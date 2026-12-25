@@ -87,6 +87,20 @@ describe('PostPluginArtifactDto', () => {
     ).resolves.toEqual(['registry']);
   });
 
+  describe('the release channel of a registry entry (#1101)', () => {
+    it.each(['Stable', 'Beta', 'Dev'])('accepts %s', async (channel) => {
+      await expect(invalidProperties({ registry: { ...ENTRY, channel } })).resolves.toEqual([]);
+    });
+
+    // A null is not an omitted channel: it would reach the server as one named.
+    it.each(['beta', 'Nightly', '', null, 2])('refuses %j', async (channel) => {
+      const errors = await validate(toDto({ registry: { ...ENTRY, channel } }));
+
+      expect(errors.map((error) => error.property)).toEqual(['registry']);
+      expect(errors[0]?.children?.map((child) => child.property)).toEqual(['channel']);
+    });
+  });
+
   it('refuses a registry entry that is not an object (#1097)', async () => {
     await expect(invalidProperties({ registry: 'bge-official/demo-sink@1.2.0' })).resolves.toEqual(['registry']);
   });

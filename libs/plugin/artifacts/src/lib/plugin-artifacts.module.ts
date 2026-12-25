@@ -5,6 +5,7 @@ import { NpmAdvisoryClient } from './advisory/npm-advisory.client';
 import { PluginAdvisoryCheck } from './advisory/plugin-advisory-check';
 import { PluginArtifactInstaller } from './install/plugin-artifact.installer';
 import { PluginArtifactReceiver } from './receive/plugin-artifact.receiver';
+import { PluginRegistrySourceService } from './registry/plugin-registry-source.service';
 import { PluginRegistryCatalog } from './registry/plugin-registry.catalog';
 import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
@@ -17,14 +18,17 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
  * it as an update of an installed plugin (#1096), and the sweep that removes
  * what nothing needs from the plugins root. Beside them are the registry
  * client and catalog (#1097), which read a plugin registry's index and look up
- * the release an install from one of its entries names.
+ * the release an install from one of its entries names, and the registry
+ * source service (#1101), which adds, changes and removes the sources.
  *
  * Its other collaborators come from global modules the host configures once.
  * The plugin runtime, `PluginModule.forRootAsync`, exports the installer, the
  * update service, the directory resolver, the authority check and its module
  * options, which name the plugins root. Importing `PluginModule` here would
  * build a second runtime with no options. `SecureHttpModule` provides the
- * download, and the request to npm's advisory database (#1095). The database
+ * download, and the request to npm's advisory database (#1095). The host's
+ * `EventEmitterModule` provides the emitter the source service announces its
+ * changes on. The database
  * module is not global, so it is imported, and so is `AuditContextModule`,
  * which provides the sweep's system actor scope over the host's global
  * `ClsModule`.
@@ -45,6 +49,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginArtifactSweepService,
     PluginRegistryCatalog,
     PluginRegistryClient,
+    PluginRegistrySourceService,
   ],
   exports: [
     PluginArtifactReceiver,
@@ -53,6 +58,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginArtifactStore,
     PluginRegistryCatalog,
     PluginRegistryClient,
+    PluginRegistrySourceService,
   ],
 })
 export class PluginArtifactsModule {}

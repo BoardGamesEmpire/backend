@@ -1,5 +1,12 @@
 import type { AuditContextService } from '@bge/actor-context';
-import { Action, PluginCategory, PluginExecutionMode, ResourceType, RiskLevel } from '@bge/database';
+import {
+  Action,
+  PluginCategory,
+  PluginExecutionMode,
+  PluginReleaseChannel,
+  ResourceType,
+  RiskLevel,
+} from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
 import { I18nResponseInterceptor } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
@@ -79,6 +86,8 @@ const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
     state,
     version: state === 'none' ? null : '1.0.0',
     executionModeOverride: null as PluginExecutionMode | null,
+    registrySlug: null as string | null,
+    registryChanged: false,
   },
   // What staging it as an update would do (#1096): nothing, for a slug nobody installed.
   update: null as PluginUpdateAssessment | null,
@@ -133,6 +142,7 @@ describe('PluginArtifactsController (#1094)', () => {
     recheckAdvisories: jest.Mock;
   };
   let installer: { install: jest.Mock };
+  let catalog: { outOfUse: jest.Mock; outOfUseAfterCommit: jest.Mock };
   let inventory: jest.Mocked<Pick<PluginInventoryService, 'getBySlug' | 'existsUnderCeiling'>>;
   let auditContext: jest.Mocked<Pick<AuditContextService, 'getLocale'>>;
   let abilityService: MockAbilityService;
@@ -149,6 +159,7 @@ describe('PluginArtifactsController (#1094)', () => {
       SUPPORTED_LOCALES,
       scopeComposer,
       POLICY,
+      catalog as never,
     );
 
   beforeEach(() => {
@@ -159,7 +170,11 @@ describe('PluginArtifactsController (#1094)', () => {
       read: jest.fn().mockResolvedValue(receipt('installed')),
       recheckAdvisories: jest.fn().mockResolvedValue(receipt()),
     };
-    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink' } }) };
+    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: null } }) };
+    catalog = {
+      outOfUse: jest.fn().mockResolvedValue(null),
+      outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
+    };
     inventory = {
       getBySlug: jest.fn().mockResolvedValue(INVENTORY_DETAIL as never),
       existsUnderCeiling: jest.fn().mockResolvedValue(true),
@@ -177,6 +192,7 @@ describe('PluginArtifactsController (#1094)', () => {
       SUPPORTED_LOCALES,
       scopeComposer,
       POLICY,
+      catalog as never,
     );
   });
 
@@ -199,7 +215,7 @@ describe('PluginArtifactsController (#1094)', () => {
           forbiddenImportsToAccept: ['axios'],
           analysis: { findings: [], truncated: false, scannedFileCount: 3 },
           warnings: [],
-          installedPlugin: { state: 'none', version: null },
+          installedPlugin: { state: 'none', version: null, registrySlug: null, registryChanged: false },
         }),
       );
     });
@@ -236,6 +252,33 @@ describe('PluginArtifactsController (#1094)', () => {
       await expect(firstValueFrom(edge.intercept(http, { handle: () => of(result) }))).resolves.toMatchObject({
         warnings: [{ ...warning, message: 'de:errors.plugin_manifest.in_process_requested' }],
       });
+    });
+
+    it("warns on every artifact answer when the artifact's registry is switched off (#1101)", async () => {
+      const received = receipt();
+      const fromAcme = { ...received, artifact: { ...received.artifact, registrySlug: 'acme' } };
+      receiver.receiveByLink.mockResolvedValue(fromAcme);
+      receiver.read.mockResolvedValue(fromAcme);
+      receiver.recheckAdvisories.mockResolvedValue(fromAcme);
+      catalog.outOfUse.mockResolvedValue({ registrySlug: 'acme', state: 'switched_off' });
+
+      const answers = [
+        await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA })),
+        await firstValueFrom(controller.read(SHA)),
+        await firstValueFrom(controller.recheckAdvisories(SHA)),
+      ];
+
+      expect(catalog.outOfUse.mock.calls).toEqual([['acme'], ['acme'], ['acme']]);
+      for (const { registryWarning } of answers) {
+        expect(registryWarning).toEqual({
+          code: 'PLUGIN_REGISTRY_SWITCHED_OFF',
+          message: expect.objectContaining({
+            key: 'errors.plugin.registry_warning_switched_off',
+            args: { registrySlug: 'acme' },
+          }),
+          registrySlug: 'acme',
+        });
+      }
     });
 
     it('hands an upload to the receiver with the counted checksum and size (#1094)', async () => {
@@ -291,6 +334,20 @@ describe('PluginArtifactsController (#1094)', () => {
         });
         expect(receiver.receiveByLink).not.toHaveBeenCalled();
         expect(receiver.receiveUpload).not.toHaveBeenCalled();
+      });
+
+      // The API spells a release channel as its Prisma enum does; the catalog
+      // takes the manifest's word (#1101).
+      it('passes a named release channel on as the manifest spells it (#1101)', async () => {
+        await firstValueFrom(controller.post({ registry: { ...REGISTRY_ENTRY, channel: PluginReleaseChannel.Beta } }));
+
+        expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
+          registrySlug: 'bge-official',
+          slug: 'demo-sink',
+          version: '1.2.0',
+          channel: 'beta',
+          actorId: MOCK_ACTING_USER_ID,
+        });
       });
 
       it('passes a checksum sent beside the entry on, for the receiver to cross-check', async () => {
@@ -532,7 +589,12 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.read(SHA));
 
       expect(receiver.read).toHaveBeenCalledWith(SHA, MOCK_ACTING_USER_ID);
-      expect(result.installedPlugin).toEqual({ state: 'installed', version: '1.0.0' });
+      expect(result.installedPlugin).toEqual({
+        state: 'installed',
+        version: '1.0.0',
+        registrySlug: null,
+        registryChanged: false,
+      });
       expect(result.artifact.sha256).toBe(SHA);
     });
 
@@ -675,7 +737,28 @@ describe('PluginArtifactsController (#1094)', () => {
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
       expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
-      expect(result).toEqual({ plugin: INVENTORY_DETAIL });
+      expect(result).toEqual({ plugin: INVENTORY_DETAIL, registryWarning: null });
+    });
+
+    // It may have been switched off after the server admin read the artifact,
+    // so the install says so itself.
+    it('warns when the registry the plugin came from is switched off or removed (#1101)', async () => {
+      installer.install.mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: 'acme' } });
+      catalog.outOfUseAfterCommit.mockResolvedValue({ registrySlug: 'acme', state: 'removed' });
+
+      const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
+
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
+      expect(result.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_REMOVED', registrySlug: 'acme' });
+    });
+
+    it('answers the installed plugin without a warning when its registry could not be read (#1101)', async () => {
+      catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
+
+      const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
+
+      expect(result.plugin).toEqual(INVENTORY_DETAIL);
+      expect(result.registryWarning).toBeUndefined();
     });
 
     it('answers 201, the default for a POST that creates (#1094)', () => {
@@ -770,6 +853,49 @@ describe('PluginArtifactsController (#1094)', () => {
           effective: PluginExecutionMode.InProcess,
           requested: null,
           override: PluginExecutionMode.InProcess,
+        });
+      },
+    );
+
+    // Where the installed version came from is the plugin's state too, so it is
+    // withheld with the block, even when there is no block and no override to
+    // withhold (#1101).
+    it.each(routes)(
+      "$route withholds the installed plugin's registry outside the ceiling (#1101)",
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.registrySlug = 'a';
+        installed.installedPlugin.registryChanged = true;
+        received().mockResolvedValue(installed);
+        inventory.existsUnderCeiling.mockResolvedValue(false);
+
+        const result = await firstValueFrom(call());
+
+        expect(inventory.existsUnderCeiling).toHaveBeenCalledTimes(1);
+        expect(result.installedPlugin).toEqual({
+          state: 'installed',
+          version: '1.0.0',
+          registrySlug: null,
+          registryChanged: false,
+        });
+      },
+    );
+
+    it.each(routes)(
+      "$route presents the installed plugin's registry under the ceiling (#1101)",
+      async ({ call, received }) => {
+        const installed = receipt('installed');
+        installed.installedPlugin.registrySlug = 'a';
+        installed.installedPlugin.registryChanged = true;
+        received().mockResolvedValue(installed);
+
+        const result = await firstValueFrom(call());
+
+        expect(result.installedPlugin).toEqual({
+          state: 'installed',
+          version: '1.0.0',
+          registrySlug: 'a',
+          registryChanged: true,
         });
       },
     );

@@ -1,6 +1,6 @@
 import type { PluginReleaseChannelValue } from './constants.js';
 import type { RegistryEntry, RegistryRelease } from './registry-index.js';
-import { entryChannels, offeredRelease, parseRegistryIndex } from './registry-index.js';
+import { entryChannels, listedReleases, offeredRelease, parseRegistryIndex } from './registry-index.js';
 
 const SHA_A = 'a'.repeat(64);
 const SHA_B = 'b'.repeat(64);
@@ -306,5 +306,25 @@ describe('offeredRelease (#1097)', () => {
 
     expect(entryChannels(all)).toEqual(['stable', 'beta', 'dev']);
     expect(entryChannels(entryWith({}))).toEqual([]);
+  });
+});
+
+describe('listedReleases (#1101)', () => {
+  const entry = entryWith({ beta: release('1.5.0'), stable: release('1.4.0') });
+
+  it('lists a release for every channel the entry has one on, stable first, each marked enabled or not', () => {
+    expect(listedReleases(entry, enabled('stable', 'beta'))).toEqual([
+      { channel: 'stable', enabled: true, release: release('1.4.0') },
+      { channel: 'beta', enabled: true, release: release('1.5.0') },
+    ]);
+    expect(listedReleases(entry, enabled('stable'))).toEqual([
+      { channel: 'stable', enabled: true, release: release('1.4.0') },
+      { channel: 'beta', enabled: false, release: release('1.5.0') },
+    ]);
+  });
+
+  it('keeps every release when no channel is enabled, and lists none for an entry with none', () => {
+    expect(listedReleases(entry, enabled()).map((listed) => listed.enabled)).toEqual([false, false]);
+    expect(listedReleases(entryWith({}), enabled('stable'))).toEqual([]);
   });
 });

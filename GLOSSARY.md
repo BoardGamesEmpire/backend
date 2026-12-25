@@ -1259,7 +1259,7 @@ One plugin as a plugin registry's index lists it, with its releases on each rele
 _Avoid_: listing, package
 
 **Registry source**:
-One plugin registry a server reads from. Every server has the official registry, which cannot be removed.
+One plugin registry a server reads from. Every server has the official registry, which cannot be removed. A server admin can add more by the address of their index, switch any one off, and remove any but the official one. Removing or switching off a source leaves the plugins installed from it.
 _Avoid_: registry on its own, source on its own
 
 **Official plugin**:
@@ -1458,7 +1458,7 @@ A permanent record of one thing that happened to a plugin, recorded as its cause
 _Avoid_: plugin event, audit entry, provenance timeline
 
 **Enabled release channels**:
-The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says.
+The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says. A registry source may have its own set, which replaces the server's for that registry.
 _Avoid_: channel floor, minimum channel, train
 
 **Update check**:

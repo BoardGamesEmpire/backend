@@ -23,7 +23,7 @@ import {
   restartProcessRoles,
 } from '@bge/plugin';
 import type { PluginArtifactStagingResult } from '@bge/plugin-artifacts';
-import { PluginArtifactStager } from '@bge/plugin-artifacts';
+import { PluginArtifactStager, PluginRegistryCatalog } from '@bge/plugin-artifacts';
 import { paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
@@ -46,6 +46,7 @@ import {
   PluginSettingsRefusalDto,
   PluginSettingsResponseDto,
   PluginUninstallResponseDto,
+  RegistryWarningDto,
   RejectPluginUpdateDto,
   ReviewConsentDto,
   SENT_SECRET_ISSUE_KEYWORDS_TEXT,
@@ -62,6 +63,7 @@ import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { presentManifestWarnings } from './issues/manifest-issue.presentation';
 import { PLUGIN_ACTIVITY_RANGE_DESCRIPTION, PLUGIN_ACTIVITY_RANGE_REFUSED_RESPONSE } from './plugin-activity.openapi';
 import { canReadServerPlugins, SERVER_PLUGIN_COLUMN, serverPluginCeiling } from './policies/read-server-plugins.policy';
+import { presentRegistryWarning } from './registry-warning.presentation';
 
 const PaginatedPluginsResponse = PaginatedResponseDto(PluginInventoryEntryDto, 'plugins');
 
@@ -108,6 +110,7 @@ export class PluginsController {
     private readonly supportedLocales: SupportedLocalesService,
     private readonly stager: PluginArtifactStager,
     private readonly activityReader: PluginActivityReader,
+    private readonly catalog: PluginRegistryCatalog,
   ) {}
 
   // ─── Installed-plugin inventory (#354) ────────────────────────────────────
@@ -539,14 +542,22 @@ export class PluginsController {
         )
         // Read back through the inventory, as the install route reads a new
         // plugin, so a client gets one shape for it (#1096).
-        .then(async (staging) => ({ staging, plugin: await this.inventory.getBySlug(slug, locale) })),
+        .then(async (staging) => ({
+          staging,
+          plugin: await this.inventory.getBySlug(slug, locale),
+          registryWarning: await this.registryWarningAfterCommit(
+            slug,
+            staging.activated ? staging.plugin.registrySlug : staging.plugin.pendingRegistrySlug,
+          ),
+        })),
     ).pipe(
-      map(({ staging, plugin }) => ({
+      map(({ staging, plugin, registryWarning }) => ({
         message: this.stagingMessage(slug, staging),
         activated: staging.activated,
         plugin,
         dataGatewayNameConflict: staging.dataGatewayNameConflict,
         warnings: presentManifestWarnings(staging.warnings),
+        registryWarning,
       })),
     );
   }
@@ -614,8 +625,12 @@ export class PluginsController {
     ).pipe(
       // The row carries the settings document, so it lists the server
       // secrets the manifest the approval made active declares (#581).
-      mergeMap((result) => from(this.withServerSecrets(result.plugin)).pipe(map((plugin) => ({ result, plugin })))),
-      map(({ result, plugin }) => ({
+      mergeMap(async (result) => ({
+        result,
+        plugin: await this.withServerSecrets(result.plugin),
+        registryWarning: await this.registryWarningAfterCommit(slug, result.plugin.registrySlug),
+      })),
+      map(({ result, plugin, registryWarning }) => ({
         // Activation always owes a restart, so the process role that loads
         // the plugin is the one to name (#1096).
         message: t('success.plugin.update_approved', {
@@ -634,6 +649,7 @@ export class PluginsController {
         restartProcessRoles: restartProcessRoles(result.plugin),
         reconsentHouseholdUnits: result.reconsentHouseholdUnits,
         reconsentUserUnits: result.reconsentUserUnits,
+        registryWarning,
       })),
     );
   }
@@ -690,7 +706,8 @@ export class PluginsController {
       'update requires that the Server unit denied: approving grants them. unitCoverage gives, for the household ' +
       'and the user scope, switchedOn (units with the plugin switched on) and covered (those of them approving ' +
       'would ask nothing of, such as a household that already accepted the staged update); the rest are told ' +
-      'they owe re-consent when the update is approved.',
+      'they owe re-consent when the update is approved. registryWarning warns when the plugin registry the staged ' +
+      'version came from is switched off or removed on this server; the update can still be approved.',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
@@ -845,6 +862,18 @@ export class PluginsController {
   }
 
   /**
+   * The warning about the registry a version came from, as that registry stands
+   * now, for the answer to a write that has committed (#1101). It is left out
+   * when the registry can't be read, since the write stands: the catalog logs it.
+   */
+  private async registryWarningAfterCommit(
+    slug: string,
+    registrySlug: string | null,
+  ): Promise<RegistryWarningDto | null | undefined> {
+    return presentRegistryWarning(await this.catalog.outOfUseAfterCommit(slug, registrySlug));
+  }
+
+  /**
    * The staging's message, stating what the row the staging produced or found
    * shows rather than an event (#1096): a row can owe a restart for another
    * reason, and a repeated request can find no restart owed at all, so the
@@ -941,6 +970,10 @@ export class PluginsController {
       // The DataGateway name the update would take, when another holds it:
       // the update approval is refused until it is free (#1096).
       dataGatewayNameConflict: description.dataGatewayNameConflict,
+      // The registry may have been switched off or removed since the staging,
+      // and approving is still allowed (#1101). Nothing has been written, so a
+      // registry that can't be read fails this read rather than hide a warning.
+      registryWarning: presentRegistryWarning(await this.catalog.outOfUse(description.plugin.pendingRegistrySlug)),
       // The plugin envelope ({id, slug, enabled}) rides inside — one wire
       // name for one fact.
       presentation,

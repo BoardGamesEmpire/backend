@@ -14,6 +14,7 @@ import { SecureHttpService } from '@bge/secure-http';
 import { extractPluginArchive } from '@boardgamesempire/plugin-analysis';
 import type { PluginArtifactDirectory, PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import { PLUGIN_MANIFEST_FILENAME, PLUGIN_PACKAGE_JSON_FILENAME } from '@boardgamesempire/plugin-contract';
+import type { PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES } from '@boardgamesempire/plugin-manifest';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'node:fs/promises';
@@ -38,6 +39,7 @@ import type { StoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import { PluginArtifactStore, readStoredAdvisoryCheck } from '../store/plugin-artifact.store';
 import type { IncomingWorkspace } from '../workspace/incoming';
 import { allocateIncoming, INCOMING_DIRNAME } from '../workspace/incoming';
+import { describeCause } from './describe-thrown';
 import { outboundFailure } from './outbound-failure';
 import { parseRequestedSha256 } from './requested-sha256';
 
@@ -71,6 +73,19 @@ export interface PluginArtifactReceipt {
      */
     readonly executionModeOverride: PluginExecutionMode | null;
 
+    /**
+     * True when the artifact comes from another registry than the installed
+     * version did: two registries can list one slug (#1101). False when either
+     * is not known, as for a link or an upload.
+     */
+    readonly registryChanged: boolean;
+
+    /**
+     * The registry a living plugin's installed version came from; null when it
+     * came from none, and for an uninstalled plugin or no plugin at all.
+     */
+    readonly registrySlug: string | null;
+
     readonly state: 'none' | 'installed' | 'uninstalled';
     readonly version: string | null;
   };
@@ -101,6 +116,13 @@ export interface ReceivePluginArtifactFromRegistryInput {
   readonly actorId: string;
 
   /**
+   * The release channel to take the version from, since one version can be on
+   * two channels with different files (#1101). Without one, the most settled
+   * enabled channel listing the version.
+   */
+  readonly channel?: PluginReleaseChannelValue;
+
+  /**
    * A checksum the server admin expects, cross-checked against the entry's
    * before anything is downloaded. Without one, the entry's checksum is the
    * expected one.
@@ -126,6 +148,18 @@ export interface ReceivePluginArtifactUploadInput {
   /** The archive's checksum and size, which the upload storage counted as the bytes arrived. */
   readonly sha256: string;
 }
+
+/** The installed plugin as its row alone tells it, before the artifact is compared with it. */
+type InstalledPluginRead = Omit<PluginArtifactReceipt['installedPlugin'], 'registryChanged'>;
+
+const comparedWithRegistry = (
+  installed: InstalledPluginRead,
+  artifactRegistrySlug: string | null,
+): PluginArtifactReceipt['installedPlugin'] => ({
+  ...installed,
+  registryChanged:
+    installed.registrySlug !== null && artifactRegistrySlug !== null && installed.registrySlug !== artifactRegistrySlug,
+});
 
 /**
  * The checksum a server admin expects, trimmed and lowercased, so a value
@@ -187,10 +221,11 @@ const placedDirectory = (pluginsRoot: string, slug: string, sha256: PluginArtifa
  * A link with a username or password in it (`https://user:token@host/…`).
  * The link is recorded on the artifact's row, then as the installed plugin's
  * provenance, which the plugin inventory serves, and on its installed event,
- * so a secret in it would leak. A link that does not parse is left to the
+ * so a secret in it would leak. A registry source's address is stored and
+ * shown the same way (#1101). A link that does not parse is left to the
  * download, which refuses it as not usable.
  */
-const carriesCredentials = (link: string): boolean => {
+export const carriesCredentials = (link: string): boolean => {
   try {
     const url = new URL(link);
     return url.username !== '' || url.password !== '';
@@ -304,10 +339,11 @@ export class PluginArtifactReceiver {
 
   /**
    * Receives the release a registry entry lists (#1097). The server looks the
-   * entry up in the registry's index, on the release channels it has switched
-   * on, and receives the release's link exactly as `receiveByLink` would, with
-   * the entry's checksum as the expected one. A checksum the server admin sent
-   * must be the entry's, and is compared before anything is downloaded.
+   * entry up in the registry's index, on the release channels enabled for the
+   * registry, and receives the release's link exactly as `receiveByLink`
+   * would, with the entry's checksum as the expected one. A checksum the server
+   * admin sent must be the entry's, and is compared before anything is
+   * downloaded.
    *
    * The artifact must be what the entry lists: a manifest with another slug or
    * version is refused before it is placed, and no row is written. The row records the registry
@@ -322,6 +358,7 @@ export class PluginArtifactReceiver {
       input.registrySlug,
       input.slug,
       input.version,
+      input.channel,
     );
     // The index schema lowercased and checked it; this only brands it.
     const listedSha256 = normalizeExpectedSha256(release.sha256);
@@ -446,7 +483,7 @@ export class PluginArtifactReceiver {
       artifact,
       directory,
       assessment,
-      installedPlugin: await this.installedPlugin(artifact.slug),
+      installedPlugin: comparedWithRegistry(await this.installedPlugin(artifact.slug), artifact.registrySlug),
       update,
       advisoryCheck: readStoredAdvisoryCheck(artifact),
     };
@@ -606,7 +643,9 @@ export class PluginArtifactReceiver {
       artifact,
       directory,
       assessment,
-      installedPlugin,
+      // Against the row's registry, not this post's: a post by link or upload
+      // keeps the registry the row had.
+      installedPlugin: comparedWithRegistry(installedPlugin, artifact.registrySlug),
       update,
       advisoryCheck: readStoredAdvisoryCheck(artifact),
     };
@@ -626,21 +665,23 @@ export class PluginArtifactReceiver {
   }
 
   /** Whether a plugin with this slug is installed, uninstalled, or has no row at all. */
-  private async installedPlugin(slug: string): Promise<PluginArtifactReceipt['installedPlugin']> {
+  private async installedPlugin(slug: string): Promise<InstalledPluginRead> {
     const plugin = await this.db.plugin.findUnique({
       where: { slug },
-      select: { version: true, uninstalledAt: true, executionModeOverride: true },
+      select: { version: true, uninstalledAt: true, executionModeOverride: true, registrySlug: true },
     });
 
     if (plugin === null) {
-      return { state: 'none', version: null, executionModeOverride: null };
+      return { state: 'none', version: null, executionModeOverride: null, registrySlug: null };
     }
 
     if (plugin.uninstalledAt !== null) {
-      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null };
+      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null, registrySlug: null };
     }
 
-    return { state: 'installed', version: plugin.version, executionModeOverride: plugin.executionModeOverride };
+    const { version, executionModeOverride, registrySlug } = plugin;
+
+    return { state: 'installed', version, executionModeOverride, registrySlug };
   }
 
   /**
@@ -663,31 +704,9 @@ export class PluginArtifactReceiver {
       // The link did not parse; the refusal says so.
     }
 
-    // Name, code and reason only. The reason is a fixed vocabulary (a DNS
-    // failure reads differently from a policy block), where a message could
-    // quote the link.
-    const named = (value: unknown): string => {
-      if (!(value instanceof Error)) {
-        return 'a non-error value';
-      }
-
-      const code = 'code' in value ? value.code : undefined;
-      const reason = 'reason' in value ? value.reason : undefined;
-      const details = [
-        typeof code === 'string' ? `code ${code}` : null,
-        typeof reason === 'string' ? `reason ${reason}` : null,
-      ].filter((detail) => detail !== null);
-      return details.length > 0 ? `${value.name} (${details.join(', ')})` : value.name;
-    };
-
-    const inner = cause instanceof Error && cause.cause !== undefined ? `, caused by ${named(cause.cause)}` : '';
     const hasUpstreamStatus = mapped instanceof PluginArtifactDownloadFailedError && mapped.upstreamStatus !== null;
     const detail =
-      cause === undefined
-        ? hasUpstreamStatus
-          ? `HTTP status ${mapped.upstreamStatus}`
-          : ''
-        : `${named(cause)}${inner}`;
+      cause === undefined ? (hasUpstreamStatus ? `HTTP status ${mapped.upstreamStatus}` : '') : describeCause(cause);
 
     this.logger.warn(`Downloading a plugin artifact from ${host} failed as ${mapped.name}: ${detail}`);
   }

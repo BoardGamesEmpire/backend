@@ -30,12 +30,14 @@ describe('the official plugin registry source (#1097)', () => {
   // official.
   afterEach(async () => {
     const restored = {
+      enabled: true,
       indexUrl: OFFICIAL_REGISTRY_SOURCE.indexUrl,
       lastFetchError: null,
       lastFetchedAt: null,
       name: OFFICIAL_REGISTRY_SOURCE.name,
       official: true,
       registrySchemaVersion: null,
+      releaseChannels: [],
     };
 
     await db.client.pluginRegistrySource.upsert({
@@ -115,5 +117,16 @@ describe('the official plugin registry source (#1097)', () => {
       official: true,
       registrySchemaVersion: 1,
     });
+  });
+
+  it('the seed leaves the official registry switched off, on its own release channels (#1101)', async () => {
+    await db.client.pluginRegistrySource.update({
+      where: { slug: OFFICIAL_REGISTRY_SOURCE.slug },
+      data: { enabled: false, releaseChannels: ['Beta'] },
+    });
+
+    await runSeeds(db.client, silent as unknown as Logger);
+
+    expect(await official()).toMatchObject({ enabled: false, releaseChannels: ['Beta'] });
   });
 });

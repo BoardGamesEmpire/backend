@@ -1,6 +1,7 @@
 /// The release channels a plugin release is published on (#1097). A server
-/// admin switches each channel on or off (`SystemSetting.pluginReleaseChannels`),
-/// and a release is offered only on a switched-on channel. Mirrors
+/// admin switches each channel on or off (`SystemSetting.pluginReleaseChannels`,
+/// or a registry source's own `releaseChannels`, which replaces it for that
+/// source), and a release is offered only on a switched-on channel. Mirrors
 /// PLUGIN_RELEASE_CHANNELS in @boardgamesempire/plugin-manifest (lowercase wire
 /// values); the bijection is asserted by spec in @bge/plugin so the two
 /// vocabularies cannot drift.

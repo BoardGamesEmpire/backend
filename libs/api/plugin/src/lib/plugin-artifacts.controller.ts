@@ -10,9 +10,10 @@ import {
   PluginExecutionPolicy,
   PluginInventoryService,
   presentArtifactChecks,
+  PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
 } from '@bge/plugin';
-import type { PluginArtifactReceipt } from '@bge/plugin-artifacts';
-import { PluginArtifactInstaller, PluginArtifactReceiver } from '@bge/plugin-artifacts';
+import type { PluginArtifactReceipt, RegistryOutOfUse } from '@bge/plugin-artifacts';
+import { PluginArtifactInstaller, PluginArtifactReceiver, PluginRegistryCatalog } from '@bge/plugin-artifacts';
 import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
 import { resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
 import {
@@ -41,15 +42,15 @@ import {
 } from '@nestjs/swagger';
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
-import { map, switchMap } from 'rxjs/operators';
+import { switchMap } from 'rxjs/operators';
 import { presentAdvisoryCheck } from './advisory-check.presentation';
 import { consentActLocale } from './consent-act-locale';
 import {
   hasRegistryEntry,
   InstallPluginDto,
+  InstallPluginResponseDto,
   PLUGIN_ARTIFACT_SHA256_INPUT_MAX_LENGTH,
   PluginArtifactResponseDto,
-  PluginInventoryDetailResponseDto,
   PluginManifestRefusalDto,
   PostPluginArtifactDto,
 } from './dto';
@@ -57,6 +58,7 @@ import { PluginExceptionFilter } from './filters/plugin-exception.filter';
 import { presentManifestWarnings } from './issues/manifest-issue.presentation';
 import type { Translated } from './issues/value-copy';
 import { PluginArtifactSourceError } from './plugin-artifact-source.error';
+import { presentRegistryWarning } from './registry-warning.presentation';
 import { PluginArtifactUploadInterceptor } from './upload/plugin-artifact-upload.interceptor';
 import type { PluginArtifactUploadedFile } from './upload/plugin-artifact-upload.storage';
 
@@ -114,14 +116,16 @@ export class PluginArtifactsController {
     private readonly supportedLocales: SupportedLocalesService,
     private readonly scopeComposer: ScopeComposer,
     private readonly executionPolicy: PluginExecutionPolicy,
+    private readonly catalog: PluginRegistryCatalog,
   ) {}
 
   @ApiOperation({
     summary: 'Post a plugin artifact, by link, by upload or from a registry entry',
     description:
       'Takes the plugin artifact as JSON `{ url, sha256 }`, which the server downloads, as multipart `file` ' +
-      'and `sha256`, or as JSON `{ registry: { registrySlug, slug, version } }`, a plugin registry entry whose ' +
-      "release the server looks up and downloads with the entry's checksum as the expected one. The checksum is " +
+      'and `sha256`, or as JSON `{ registry: { registrySlug, slug, version, channel } }`, a plugin registry entry ' +
+      "whose release the server looks up and downloads with the entry's checksum as the expected one; `channel` " +
+      'is optional and names the release channel to take the version from. The checksum is ' +
       'the one the server admin expects, and the bytes must match it; beside a registry entry it is optional, and ' +
       "must be the entry's. A plugin artifact from a registry entry must carry the slug and version the entry " +
       'lists, and records the registry it came from. The answer is ' +
@@ -153,8 +157,9 @@ export class PluginArtifactsController {
   @ApiResponse({
     status: Http.Conflict,
     description:
-      'From a registry entry: the registry does not offer that version on a release channel this server has ' +
-      'switched on (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with `offeredVersion`)',
+      'From a registry entry: the registry does not offer that version on the release channel named, or with none ' +
+      'named on any release channel enabled for the registry (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with ' +
+      '`offeredVersion`), or the registry is switched off on this server (PLUGIN_REGISTRY_SOURCE_DISABLED)',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })
   @ApiResponse({
@@ -217,6 +222,9 @@ export class PluginArtifactsController {
                 registrySlug: registry.registrySlug,
                 slug: registry.slug,
                 version: registry.version,
+                ...(registry.channel === undefined
+                  ? {}
+                  : { channel: PRISMA_RELEASE_CHANNEL_TO_MANIFEST[registry.channel] }),
                 ...(dto.sha256 === undefined ? {} : { expectedSha256: dto.sha256 }),
                 actorId,
               })
@@ -307,9 +315,10 @@ export class PluginArtifactsController {
       'does, answers the same and installs nothing. A wrong or missing confirmation is a 409 challenge carrying ' +
       'what it expected. The advisory confirmations are checked first (#1095): a request missing those and ' +
       'others gets the advisory 409, then the next one on the next try. The artifact response lists everything ' +
-      'up front.',
+      'up front. A plugin whose registry has been switched off or removed since is still installed, with a ' +
+      'warning in `registryWarning`.',
   })
-  @ApiResponse({ status: Http.Created, type: PluginInventoryDetailResponseDto })
+  @ApiResponse({ status: Http.Created, type: InstallPluginResponseDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
@@ -362,8 +371,16 @@ export class PluginArtifactsController {
         // own server read serves a server admin, so a client gets one shape
         // for it. This is the response's own text, so it takes the request
         // locale.
-        .then(({ plugin }) => this.inventory.getBySlug(plugin.slug, locale)),
-    ).pipe(map((installed) => ({ plugin: installed })));
+        .then(async ({ plugin }) => ({
+          plugin: await this.inventory.getBySlug(plugin.slug, locale),
+          // Read now, not at the artifact's read: the registry may have been
+          // switched off or removed since (#1101). The install has committed,
+          // so a registry that can't be read leaves the warning out.
+          registryWarning: presentRegistryWarning(
+            await this.catalog.outOfUseAfterCommit(plugin.slug, plugin.registrySlug),
+          ),
+        })),
+    );
   }
 
   /**
@@ -380,13 +397,17 @@ export class PluginArtifactsController {
    * execution mode is worked out as for a plugin with none (#197). The
    * receiver reads the update and the installed plugin apart, so an override
    * can arrive with no block (a reinstall and an override between the two
-   * reads), and the ceiling is read for it all the same. The rest of the
-   * receipt is the artifact's own, apart from `installedPlugin`'s state and
-   * version, which these routes served before the block.
+   * reads), and the ceiling is read for it all the same. The registry the
+   * installed version came from, and whether the artifact's differs, are
+   * withheld the same way (#1101). The rest of the receipt is the artifact's
+   * own, apart from `installedPlugin`'s state and version, which these routes
+   * served before the block.
    */
   private async presentUnderCeiling(receipt: PluginArtifactReceipt): Promise<PluginArtifactAnswer> {
-    if (receipt.update === null && receipt.installedPlugin.executionModeOverride === null) {
-      return this.present(receipt);
+    const outOfUse = await this.catalog.outOfUse(receipt.artifact.registrySlug);
+    const { executionModeOverride, registrySlug } = receipt.installedPlugin;
+    if (receipt.update === null && executionModeOverride === null && registrySlug === null) {
+      return this.present(receipt, outOfUse);
     }
 
     const { slug } = receipt.artifact;
@@ -397,11 +418,21 @@ export class PluginArtifactsController {
     return this.present(
       underCeiling
         ? receipt
-        : { ...receipt, update: null, installedPlugin: { ...receipt.installedPlugin, executionModeOverride: null } },
+        : {
+            ...receipt,
+            update: null,
+            installedPlugin: {
+              ...receipt.installedPlugin,
+              executionModeOverride: null,
+              registrySlug: null,
+              registryChanged: false,
+            },
+          },
+      outOfUse,
     );
   }
 
-  private present(receipt: PluginArtifactReceipt): PluginArtifactAnswer {
+  private present(receipt: PluginArtifactReceipt, outOfUse: RegistryOutOfUse | null): PluginArtifactAnswer {
     const locale = this.auditContext.getLocale() ?? undefined;
     const { defaultLocale } = this.options;
     const { artifact, assessment, installedPlugin, update } = receipt;
@@ -458,7 +489,13 @@ export class PluginArtifactsController {
       },
       warnings: presentManifestWarnings(warnings),
       advisoryCheck: presentAdvisoryCheck(receipt.advisoryCheck),
-      installedPlugin: { state: installedPlugin.state, version: installedPlugin.version },
+      installedPlugin: {
+        state: installedPlugin.state,
+        version: installedPlugin.version,
+        registrySlug: installedPlugin.registrySlug,
+        registryChanged: installedPlugin.registryChanged,
+      },
+      registryWarning: presentRegistryWarning(outOfUse),
       update: update === null ? null : this.presentUpdate(update),
     };
   }

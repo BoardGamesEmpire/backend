@@ -72,7 +72,11 @@ import {
   PluginRegistryReleaseMismatchError,
   PluginRegistryReleaseNotOfferedError,
   PluginRegistrySchemaUnsupportedError,
+  PluginRegistrySourceAddressError,
+  PluginRegistrySourceDisabledError,
   PluginRegistrySourceNotFoundError,
+  PluginRegistrySourceOfficialError,
+  PluginRegistrySourceSlugTakenError,
   PluginRegistryUnreachableError,
 } from '@bge/plugin-artifacts';
 import type { ManifestIssue } from '@boardgamesempire/plugin-manifest';
@@ -1069,6 +1073,61 @@ describe('PluginExceptionFilter', () => {
       expect(body()['code']).toBe('PLUGIN_REGISTRY_SOURCE_NOT_FOUND');
       expect(body()['message']).toBe('t:errors.plugin.registry_source_not_found');
       expect(body()['registrySlug']).toBe('nope');
+    });
+
+    it('renders an install from a registry that is switched off as 409 (#1101)', () => {
+      filter.catch(new PluginRegistrySourceDisabledError('acme'), host);
+
+      expect(rendered().getStatus()).toBe(Http.Conflict);
+      expect(body()['code']).toBe('PLUGIN_REGISTRY_SOURCE_DISABLED');
+      expect(body()['message']).toBe('t:errors.plugin.registry_source_disabled');
+      expect(body()['registrySlug']).toBe('acme');
+    });
+
+    it.each([
+      [
+        'a slug a source already has',
+        new PluginRegistrySourceSlugTakenError('acme'),
+        Http.Conflict,
+        'PLUGIN_REGISTRY_SOURCE_SLUG_TAKEN',
+        'registry_source_slug_taken',
+        { registrySlug: 'acme' },
+      ],
+      [
+        'an address with a username or password',
+        new PluginRegistrySourceAddressError('credentials'),
+        Http.UnprocessableEntity,
+        'PLUGIN_REGISTRY_SOURCE_ADDRESS',
+        'registry_source_address',
+        { reason: 'credentials' },
+      ],
+      [
+        'removing the official registry',
+        new PluginRegistrySourceOfficialError('bge-official'),
+        Http.Conflict,
+        'PLUGIN_REGISTRY_SOURCE_OFFICIAL',
+        'registry_source_official',
+        { registrySlug: 'bge-official' },
+      ],
+    ])('refuses %s (#1101)', (_, error, status, code, key, fields) => {
+      filter.catch(error, host);
+
+      expect(rendered().getStatus()).toBe(status);
+      expect(body()['code']).toBe(code);
+      expect(body()['message']).toBe(`t:errors.plugin.${key}`);
+      expect(body()).toMatchObject(fields);
+    });
+
+    // An address being added has no source yet, so no slug to name (#1101).
+    it.each([
+      ['unreachable', new PluginRegistryUnreachableError(null, 'timeout', null)],
+      ['not an index', new PluginRegistryIndexMalformedError(null, ['index is not an object'])],
+      ['a newer format', new PluginRegistrySchemaUnsupportedError(null, 2)],
+    ])('renders an address being added that is %s with a null registry slug (#1101)', (_, error) => {
+      filter.catch(error, host);
+
+      expect(rendered().getStatus()).toBe(Http.BadGateway);
+      expect(body()).toHaveProperty('registrySlug', null);
     });
 
     // Each reason has its own copy, and each copy ends by saying that

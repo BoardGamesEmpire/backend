@@ -31,6 +31,17 @@ describe('pluginRegistrySourcesSeed', () => {
     });
   });
 
+  // The switch and the channel set are the server admin's, so a restart has to
+  // leave them: an official registry that was switched off stays off (#1101).
+  it('overwrites only the name, index URL and official flag of an existing row (#1101)', async () => {
+    const { client, upsert } = fakeClient();
+
+    await pluginRegistrySourcesSeed(client, logger);
+
+    const [{ update }] = upsert.mock.calls[0];
+    expect(Object.keys(update).sort()).toEqual(['indexUrl', 'name', 'official']);
+  });
+
   it('writes none of the fetch bookkeeping, so a restart keeps what the last fetch recorded (#1097)', async () => {
     const { client, upsert } = fakeClient();
 
