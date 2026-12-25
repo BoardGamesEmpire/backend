@@ -1,8 +1,10 @@
 import { AuditContextService, AuditExclude, Auditable, MutationEvent } from '@bge/actor-context';
+import { logFailure } from '@bge/logger';
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { UNATTRIBUTED_ACTOR } from '../constants/audit-log.constants';
+import type { RecordAuditEntry } from '../interfaces/record-audit-entry.interface';
 import { redactSnapshot } from '../utils/audit-snapshot.util';
 import { AuditLogService } from './audit-log.service';
 import { AuditUnattributedNotifierService } from './audit-unattributed-notifier.service';
@@ -84,7 +86,7 @@ export class AuditPersistenceListener implements OnModuleInit, OnApplicationShut
     const source = this.auditContext.getSource();
     const denylist = this.reflector.get(AuditExclude, event.constructor) ?? [];
 
-    await this.auditLog.record({
+    const entry: RecordAuditEntry = {
       event: eventName,
       actor: clsActor ?? UNATTRIBUTED_ACTOR,
       action: event.action,
@@ -98,7 +100,24 @@ export class AuditPersistenceListener implements OnModuleInit, OnApplicationShut
       after: redactSnapshot(event.after as Record<string, unknown> | null, denylist),
       initiatedAt: event.initiatedAt,
       occurredAt: event.occurredAt,
-    });
+    };
+
+    try {
+      await this.auditLog.record(entry);
+    } catch (err) {
+      if (entry.correlationId === null) {
+        throw err;
+      }
+
+      // The correlation id can come from the caller, so it must not be what
+      // keeps the change out of the audit log: try once more without it (#1942).
+      logFailure(
+        this.logger,
+        `Audit persistence failed for "${eventName}" (${event.subject} ${event.subjectId}); retrying without the correlation id`,
+        err,
+      );
+      await this.auditLog.record({ ...entry, correlationId: null });
+    }
 
     if (!clsActor) {
       // After the row is safely persisted; the notifier never throws.

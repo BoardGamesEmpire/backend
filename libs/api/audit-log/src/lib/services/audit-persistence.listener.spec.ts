@@ -237,6 +237,50 @@ describe('AuditPersistenceListener', () => {
     errorSpy.mockRestore();
   });
 
+  it('retries a failed insert once without the correlation id, which comes from the caller (#1942)', async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    auditLog.record.mockRejectedValueOnce(new Error('index row size exceeds maximum'));
+
+    anyListener('sample.created', new UndecoratedEvent(null, { id: 's1' }));
+    await flush();
+
+    expect(auditLog.record).toHaveBeenCalledTimes(2);
+    expect(auditLog.record.mock.calls[0][0].correlationId).toBe('corr-1');
+    expect(auditLog.record.mock.calls[1][0]).toEqual({ ...auditLog.record.mock.calls[0][0], correlationId: null });
+    // The first failure is still logged, with its cause and its stack.
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('index row size exceeds maximum'),
+      expect.stringMatching(/\n\s*at /),
+    );
+    errorSpy.mockRestore();
+  });
+
+  it('gives up after the retry without the correlation id fails too (#1942)', async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    auditLog.record.mockRejectedValue(new Error('db down'));
+
+    anyListener('sample.created', new UndecoratedEvent(null, { id: 's1' }));
+    await flush();
+
+    expect(auditLog.record).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenLastCalledWith(expect.stringContaining('db down'));
+    errorSpy.mockRestore();
+  });
+
+  it('does not retry a failed insert that had no correlation id (#1942)', async () => {
+    const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    auditContext.getCorrelationId.mockReturnValue(null);
+    auditLog.record.mockRejectedValue(new Error('db down'));
+
+    anyListener('sample.created', new UndecoratedEvent(null, { id: 's1' }));
+    await flush();
+
+    expect(auditLog.record).toHaveBeenCalledTimes(1);
+    errorSpy.mockRestore();
+  });
+
   it('joins array event names with the delimiter', async () => {
     anyListener(['sample', 'created'], new UndecoratedEvent(null, { id: 's1' }));
     await flush();
