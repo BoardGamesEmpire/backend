@@ -83,9 +83,12 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   event's row `FOR SHARE` in ascending id order, then nominations, then
  *   lineup games.
  * - An invite accepted (#742): this as a share, then the invite's row, then
- *   the accepting user's attendee row. An attendee removed: this, then the
- *   attendee's row, then the invites their standing sent or was offered. The
- *   two cross in order, and are safe only because the accept's lock on the
+ *   the accepting user's attendee row, then their chat state, where their read
+ *   position is set to the latest message (#1550), read from the event's chat
+ *   counter with no lock. A revived row then takes what a supplier coming back
+ *   takes (above). An attendee removed: this, then the attendee's row, then
+ *   the invites their standing sent or was offered. The accept and the removal
+ *   cross in order, and are safe only because the accept's lock on the
  *   inviter's attendee row is the foreign key's `FOR KEY SHARE`, which the
  *   removal's `FOR NO KEY UPDATE` does not conflict with. Changing that lock
  *   mode would let the two wait on each other.
@@ -153,12 +156,13 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   reads and their locks, each can lock its own row and wait on the other's,
  *   which ends as a retryable deadlock (409 `TRANSACTION_DEADLOCK`) for one
  *   of them.
- * - A read position raised (`ReadPositionService`, #1550) takes none of this,
- *   in no transaction. Its insert or update takes the attendee's chat state,
- *   and an insert then takes the attendee's row `FOR KEY SHARE` through the
- *   foreign key. It waits on nothing else. A write that locks a chat state
- *   does so holding that row as a share or `FOR NO KEY UPDATE`, neither of
- *   which a key share conflicts with, so none waits on the other in a cycle.
+ * - A read position an attendee raises (`ReadPositionService`, #1550) takes
+ *   none of this, in no transaction. Its insert or update takes the attendee's
+ *   chat state, and an insert then takes the attendee's row `FOR KEY SHARE`
+ *   through the foreign key. It waits on nothing else. A write that locks a
+ *   chat state does so holding that row as a share or `FOR NO KEY UPDATE`,
+ *   neither of which a key share conflicts with, so none waits on the other in
+ *   a cycle.
  * - A check-in (`EventCheckInService.checkIn`, #1748): the acting user's row
  *   `FOR KEY SHARE`, then this as a share, then the attendee's row
  *   `FOR SHARE`, then the check-in's row. An RSVP and a removal take this,

@@ -598,7 +598,7 @@ _Avoid_: event messages, group chat
 One message in an event chat. When it is deleted, a placeholder stays in its place and its text is erased.
 
 **Read position**:
-How far one attendee has read in an event chat, as the number of the last message they have seen. It is private: only that attendee is ever shown it. It never moves back.
+How far one attendee has read in an event chat, as the number of the last message that counts as read for them. It starts at the latest message when they join or are added back. It is private: only that attendee is ever shown it. It never moves back.
 _Avoid_: read receipt (that would show others who has read a message, and event chat has none), last seen
 
 **Unread count**:

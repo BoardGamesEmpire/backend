@@ -10,8 +10,8 @@ export class ChatStandingDto {
     format: 'int32',
     minimum: 0,
     description:
-      'The read position: the `sequence` of the last chat message the caller has seen in this event chat, or 0 for ' +
-      'none. It never moves back.',
+      'The read position: the `sequence` of the last chat message that counts as read for the caller in this event ' +
+      'chat, or 0 for none. It starts at the latest message when they join or are added back, and never moves back.',
   })
   lastReadSequence!: number;
 

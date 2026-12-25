@@ -426,6 +426,51 @@ describe('unread counts in an event chat (#1550)', () => {
     });
   });
 
+  describe('someone who joins a chat already under way', () => {
+    /** An event of a new host's who has sent 3 messages, with nobody else on it yet. */
+    const chatUnderWay = async () => {
+      const [host, joiner] = await Promise.all([actors.user(), actors.user()]);
+      const eventId = await createdEventId(host);
+      await sendAs(host, eventId, 3);
+
+      return { host, joiner, eventId };
+    };
+
+    it('starts them with nothing unread, and the whole history to read', async () => {
+      const { host, joiner, eventId } = await chatUnderWay();
+
+      await inviteAndAccept(baseUrl, host, joiner, eventId);
+
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 0 });
+      const { messages } = await chat.page(joiner, eventId);
+      expect(messages.map(({ sequence }) => sequence).sort()).toEqual([1, 2, 3]);
+
+      await sendAs(host, eventId, 1);
+
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 1 });
+    });
+
+    it('starts someone removed and added back with nothing unread, whatever was sent meanwhile', async () => {
+      const { host, joiner, eventId } = await chatUnderWay();
+      const { attendeeId } = await inviteAndAccept(baseUrl, host, joiner, eventId);
+      await request(baseUrl)
+        .delete(`${attendeesPath(eventId)}/${attendeeId}`)
+        .set(host.headers)
+        .expect(200);
+      await sendAs(host, eventId, 2);
+      // Control: their read position stayed where it was while they were gone.
+      expect(await storedReadPosition(attendeeId)).toBe(3);
+
+      await inviteAndAccept(baseUrl, host, joiner, eventId);
+
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 5, unreadCount: 0 });
+
+      await sendAs(host, eventId, 1);
+
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 5, unreadCount: 1 });
+    });
+  });
+
   it('writes no audit entry', async () => {
     const { host, participant, eventId } = await hostAndParticipant();
     await sendAs(host, eventId, 2);

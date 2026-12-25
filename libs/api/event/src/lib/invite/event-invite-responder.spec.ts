@@ -192,6 +192,8 @@ describe('EventInviteResponder', () => {
     db.eventAttendee.findFirst.mockResolvedValue(null);
     db.eventAttendee.create.mockResolvedValue(seatedRow());
     db.eventGameNomination.updateManyAndReturn.mockResolvedValue([]);
+    // Nothing was said in the event chat, unless a test says so.
+    db.eventChatCounter.findUnique.mockResolvedValue(null);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -344,6 +346,63 @@ describe('EventInviteResponder', () => {
       expect(added.action).toBe('update');
       expect(added.before).toEqual(expect.objectContaining({ id: 'att-old', removedAt }));
       expect(emitter.emit).toHaveBeenCalledWith(NominationResumedEvent.eventName, expect.any(NominationResumedEvent));
+    });
+
+    /**
+     * #1550. Someone who joins has not missed what was said before them: they
+     * start with nothing unread, and the history is theirs to read.
+     */
+    describe('the read position a seat starts at (#1550)', () => {
+      const removedRow = () =>
+        resolves({ id: 'att-old', status: EventParticipationStatus.Attending, invitedById: null, removedAt: NOW });
+
+      beforeEach(() => {
+        db.eventChatCounter.findUnique.mockResolvedValue(resolves({ lastSequence: 7 }));
+        db.eventChatState.createMany.mockResolvedValue({ count: 1 });
+      });
+
+      // After the row, so the chat state is taken while the row is held.
+      it('starts a new row at the latest message, once the row is written', async () => {
+        const order: string[] = [];
+        db.eventAttendee.create.mockImplementation((async () => (order.push('seat'), seatedRow())) as never);
+        db.eventChatState.createMany.mockImplementation((async () => (order.push('position'), { count: 1 })) as never);
+
+        await responder.accept({ inviteId: 'invite-1' }, INVITEE_ID);
+
+        expect(db.eventChatCounter.findUnique).toHaveBeenCalledWith({
+          where: { eventId: EVENT_ID },
+          select: { lastSequence: true },
+        });
+        expect(db.eventChatState.createMany).toHaveBeenCalledWith({
+          data: [{ attendeeId: 'att-new', lastReadSequence: 7 }],
+          skipDuplicates: true,
+        });
+        expect(order).toEqual(['seat', 'position']);
+      });
+
+      // Their chat state outlived the removal, so it is raised where it is.
+      it('raises the chat state a revived row already has, and never lowers it', async () => {
+        db.eventAttendee.findFirst.mockResolvedValue(removedRow());
+        db.eventAttendee.update.mockResolvedValue(seatedRow({ id: 'att-old' }));
+        db.eventChatState.createMany.mockResolvedValue({ count: 0 });
+
+        await responder.accept({ inviteId: 'invite-1' }, INVITEE_ID);
+
+        expect(db.eventChatState.updateMany).toHaveBeenCalledWith({
+          where: { attendeeId: 'att-old', lastReadSequence: { lt: 7 } },
+          data: { lastReadSequence: 7 },
+        });
+      });
+
+      it('writes no chat state where nothing was ever said', async () => {
+        db.eventChatCounter.findUnique.mockResolvedValue(null);
+
+        await responder.accept({ inviteId: 'invite-1' }, INVITEE_ID);
+
+        expect(db.eventAttendee.create).toHaveBeenCalled();
+        expect(db.eventChatState.createMany).not.toHaveBeenCalled();
+        expect(db.eventChatState.updateMany).not.toHaveBeenCalled();
+      });
     });
 
     it("evicts the invitee's graph after commit, then announces the accept and the new attendee (#742)", async () => {
