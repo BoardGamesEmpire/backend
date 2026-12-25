@@ -164,9 +164,15 @@ export class PluginArtifactStore {
     return count === 0 ? null : this.db.pluginArtifact.findUnique({ where: { sha256 } });
   }
 
-  /** A missing row is fine. */
-  async remove(sha256: PluginArtifactSha256): Promise<void> {
-    await this.db.pluginArtifact.deleteMany({ where: { sha256 } });
+  /**
+   * A missing row is fine. With `readExpiresAt`, only the row as it was read is
+   * deleted (#1180): a re-post, or another install's refresh, has moved the
+   * expiry since, and its row stays.
+   */
+  async remove(sha256: PluginArtifactSha256, readExpiresAt?: Date): Promise<void> {
+    await this.db.pluginArtifact.deleteMany({
+      where: { sha256, ...(readExpiresAt === undefined ? {} : { expiresAt: readExpiresAt }) },
+    });
   }
 
   /**
