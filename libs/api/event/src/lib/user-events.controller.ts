@@ -8,6 +8,7 @@ import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { EventService } from './event.service';
 import {
+  ATTENDANCE_CHAT_DESCRIPTION,
   EVENT_LIVE_STATUS_DESCRIPTION,
   LIST_ROW_PARTS_DESCRIPTION,
   OCCURRENCE_LIVE_DESCRIPTION,
@@ -45,7 +46,7 @@ export class UserEventsController {
       'no user, gives an empty list, which says nothing about what else they have. Each row is a `GET /events` ' +
       'row. Its `attendance` is yours, not the user’s: `null` when you don’t attend or were removed, or when ' +
       'you don’t have permission to read attendees, so `null` alone doesn’t mean you can join. Paginated: ' +
-      `\`?page=\` (1-based) and \`?limit=\`, with a \`pagination\` envelope. ${LIST_ROW_PARTS_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
+      `\`?page=\` (1-based) and \`?limit=\`, with a \`pagination\` envelope. ${LIST_ROW_PARTS_DESCRIPTION} ${ATTENDANCE_CHAT_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,
   })
   @ApiParam({ name: 'userId', type: String, description: 'The user whose events to list' })
   @ApiPaginatedEnvelope('events')

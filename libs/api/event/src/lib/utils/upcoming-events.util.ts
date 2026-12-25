@@ -4,7 +4,7 @@ import type { PaginatedRows } from '@bge/shared';
 import type { LiveClock } from '../occurrence/live-state';
 import { liveDateWhere, readLiveClock } from '../occurrence/live-state';
 import { dateNotPassedWhere } from './date-end.util';
-import type { EventListRow, OwnAttendeeWhere } from './event-attendance.util';
+import type { EventListRow, OwnAttendeeWhere, ReadChatStandings } from './event-attendance.util';
 import { readEventAttendance, withEventAttendance } from './event-attendance.util';
 import type { ListPartsWhere } from './list-row-parts.util';
 import { withListRowParts } from './list-row-parts.util';
@@ -69,15 +69,16 @@ export function upcomingEventWhere(clock: LiveClock): Prisma.EventWhereInput {
  *
  * Each row also says how the acting user attends, from `readEventAttendance` under
  * the `ownAttendeeWhere` the list hands over, which is `null` for an actor with
- * no user (#867).
+ * no user (#867). `readChatStandings` gives each attended row the acting user's
+ * standing in its event chat (#1550).
  *
  * Each date carries its live state, and every row is worked out on one clock
  * at `now` (#1747). A live date makes its event Ongoing, so a row still reads
  * Scheduled or Ongoing.
  *
- * The ids, the count, the rows, the attendance and the clock's setting come
- * from one REPEATABLE READ transaction, so `total` describes the page served
- * (#372).
+ * The ids, the count, the rows, the attendance, the chat standings and the
+ * clock's setting come from one REPEATABLE READ transaction, so `total`
+ * describes the page served (#372).
  *
  * Shared with each list of upcoming events, not with their scopes: browsing
  * (#962), a household's events (#506) and the public events (#820) each pass
@@ -90,6 +91,7 @@ export async function pageUpcomingEvents(
   now: Date,
   ownAttendeeWhere: OwnAttendeeWhere | null,
   partsWhere: ListPartsWhere,
+  readChatStandings: ReadChatStandings,
 ): Promise<PaginatedRows<EventListRow>> {
   const standing: Prisma.EventWhereInput = { AND: [standingEventWhere(), where] };
 
@@ -125,7 +127,7 @@ export async function pageUpcomingEvents(
       });
       const rows = await withListRowParts(tx, ordered, partsWhere, clock);
 
-      const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere);
+      const attendance = await readEventAttendance(tx, ids, ownAttendeeWhere, readChatStandings);
 
       return { rows: withEventAttendance(rows, attendance), total };
     },

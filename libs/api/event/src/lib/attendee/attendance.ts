@@ -10,6 +10,7 @@ import { t } from '@bge/i18n';
 import { LineupRemovalReason } from '@bge/notifications-service';
 import { ConflictException } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
+import { latestChatSequence, raiseReadPosition } from '../chat/read-position/read-position';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
 import {
   GameRemovedFromEventEvent,
@@ -451,6 +452,13 @@ export interface UserSeat {
  * nominations paused when they left resume. The revive matches only a row
  * still removed.
  *
+ * Either way their read position in the event chat is raised to its latest
+ * message, so they start with nothing unread and the history still theirs to
+ * read (#1550). It is written once the attendee row is, so the chat state is
+ * taken while that row is held (`shareLiveEvent`). The latest message is read
+ * with no lock: one a send commits after that read is unread for them, as it
+ * should be.
+ *
  * Someone already on the event answers 409, and so does a seat a concurrent
  * write took first: an insert that meets the (event, user) key, or a revive
  * that finds the row no longer removed. Either throws on the caller's
@@ -511,6 +519,8 @@ export async function seatUserWithin(tx: Prisma.TransactionClient, params: SeatU
 
     throw error;
   }
+
+  await raiseReadPosition(tx, attendee.id, await latestChatSequence(tx, eventId));
 
   if (!existing) {
     return { attendee, changes: null, revived: null };

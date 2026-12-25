@@ -329,8 +329,9 @@ export class EventAttendeeService {
 
         await tx.eventAttendeeRole.deleteMany({ where: { eventAttendeeId: marked.id } });
         // Their host mute goes with them, so adding them back starts clean.
-        // Their read position and chat mute stay: those are theirs to set
-        // (#1543).
+        // Their chat mute stays: it is theirs to set (#1543). So does their
+        // read position, which adding them back raises to the latest message
+        // (#1550).
         await tx.eventChatState.updateMany({
           where: { attendeeId: marked.id },
           data: { hostMutedAt: null, hostMutedUntil: null },

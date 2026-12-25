@@ -35,6 +35,15 @@ export const EVENT_LIVE_STATUS_DESCRIPTION =
   'While one of its dates is live, an event’s `status` is `Ongoing`, before its scheduled start too.';
 
 /**
+ * What `attendance.chat` holds on an event read (#1550): the acting user's own
+ * standing in the event chat, and nobody else's.
+ */
+export const ATTENDANCE_CHAT_DESCRIPTION =
+  '`attendance.chat` is the acting user’s own read position and unread count in the event chat, ' +
+  '`{ lastReadSequence, unreadCount }`, deleted messages and their own left out of the count. It is `null` when ' +
+  'they can’t read the chat, an API key included.';
+
+/**
  * What an event list row's `occurrences` and `policy` hold (#1026): each is
  * read under its own read permission, as `GET /events/:id` reads them.
  */

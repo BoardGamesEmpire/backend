@@ -46,6 +46,7 @@ import assert from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
 import { browseEventScope } from './browse-event-scope';
 import { assertCreatedChatPolicy } from './chat/chat-policy';
+import { ChatStandingService } from './chat/read-position/chat-standing.service';
 import { ATTENDEE_ORDER } from './constants/attendee-order.constant';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from './constants/attendee-user-and-role.constant';
 import type { CreatedEvent } from './constants/event-create-include.constant';
@@ -71,7 +72,7 @@ import {
 import { assertPolicyReferencesExist, policyListsCreateData } from './policy/policy-lists';
 import type { EventPolicyView, OccurrencePolicyView } from './policy/policy-view';
 import { POLICY_VIEW_INCLUDE } from './policy/policy-view';
-import type { EventAttendance, EventListRow, OwnAttendeeWhere } from './utils/event-attendance.util';
+import type { EventAttendance, EventListRow, OwnAttendeeWhere, ReadChatStandings } from './utils/event-attendance.util';
 import {
   EVENT_ATTENDANCE_SELECT,
   readEventAttendance,
@@ -99,6 +100,7 @@ export class EventService {
     private readonly invites: InviteService,
     private readonly eventInvites: EventInviteService,
     private readonly quotas: QuotaService,
+    private readonly chatStandings: ChatStandingService,
   ) {}
 
   /**
@@ -144,6 +146,9 @@ export class EventService {
    * gets it through its role. An actor who can't read the row, such as a key with
    * no read on attendees, gets `null`.
    *
+   * That attendance carries `chat`, the caller's own read position and unread
+   * count in the event chat, or `null` where they can't read it (#1550).
+   *
    * Rows, count, parts and attendance come from one REPEATABLE READ snapshot,
    * so an event created or soft-deleted between the statements cannot make
    * `total` describe a list the actor was not served, and a row's parts and
@@ -176,6 +181,7 @@ export class EventService {
           tx,
           events.map(({ id }) => id),
           this.ownAttendeeWhere(userId),
+          this.readChatStandings,
         );
 
         const clock = await readLiveClock(tx, now);
@@ -228,6 +234,7 @@ export class EventService {
       new Date(),
       this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService)),
       this.listPartsWhere(),
+      this.readChatStandings,
     );
   }
 
@@ -260,8 +267,12 @@ export class EventService {
       new Date(),
       this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService)),
       this.listPartsWhere(),
+      this.readChatStandings,
     );
   }
+
+  /** The caller's own standings in the chats of a list's events, on the page's transaction (#1550). */
+  private readonly readChatStandings: ReadChatStandings = (tx, eventIds) => this.chatStandings.read(tx, eventIds);
 
   /**
    * The ceilings a list's rows take their dates and policy under, bound to the
@@ -333,6 +344,7 @@ export class EventService {
       new Date(),
       this.ownAttendeeWhere(userId),
       this.listPartsWhere(),
+      this.readChatStandings,
     );
   }
 
@@ -367,6 +379,11 @@ export class EventService {
    * An actor with no user gets `null` with no read at all: this route admits
    * them, and `EventAttendee.userId` is nullable, so a where on `userId: null`
    * would match the row of an attendee with no account.
+   *
+   * The caller's standing in the event chat, `attendance.chat`, is read after
+   * those, on the plain client, and only for a caller who has a row (#1550). So
+   * the unread count can be a moment newer than the event it is served on, and
+   * a 404, or a caller who doesn't attend, costs no extra read.
    *
    * The reads share one REPEATABLE READ snapshot, as the list's rows and count
    * do, so the parts describe the event at one moment. They run whether or not
@@ -432,6 +449,7 @@ export class EventService {
     // `ownRows` is undefined when no read was made, and `@@unique([eventId, userId])`
     // leaves at most one row when one was.
     const ownRow = ownRows?.[0];
+    const chat = ownRow ? ((await this.chatStandings.read(this.db, [id])).get(id) ?? null) : null;
 
     const servedOccurrenceIds = new Set(occurrences.map(({ id: occurrenceId }) => occurrenceId));
     const clock = toLiveClock(liveSetting, now);
@@ -445,7 +463,7 @@ export class EventService {
         occurrencePolicyRows.filter(({ occurrenceId }) => servedOccurrenceIds.has(occurrenceId)),
         policyRow !== null,
       ),
-      attendance: ownRow ? toEventAttendance(ownRow) : null,
+      attendance: ownRow ? toEventAttendance(ownRow, chat) : null,
     };
   }
 
