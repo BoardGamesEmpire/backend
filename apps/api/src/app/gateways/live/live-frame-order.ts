@@ -45,21 +45,23 @@ export const liveFrameArrivalOf = (body: unknown): number | undefined =>
  * whichever fails first. A body that isn't an object, such as `null`, was
  * never numbered, and the pipe refuses it with a 400. Throwing here would
  * answer it with a 500 first, so it gets `NaN`, which the handler never sees.
- * An object body that reached a handler without a number is a bug, thrown
- * rather than ordered by guess.
+ * So does the array Nest makes of a frame's arguments when there are two or
+ * more, which `LiveFrameOrder` doesn't number and the pipe refuses too
+ * (#1965). Any other object body that reached a handler without a number is a
+ * bug, thrown rather than ordered by guess.
  */
 export const LiveFrameArrival = createParamDecorator((_data: unknown, context: ExecutionContext): number => {
   const body: unknown = context.switchToWs().getData();
-  if (!isNumberable(body)) {
+  const arrival = liveFrameArrivalOf(body);
+  if (arrival !== undefined) {
+    return arrival;
+  }
+
+  if (!isNumberable(body) || Array.isArray(body)) {
     return Number.NaN;
   }
 
-  const arrival = liveFrameArrivalOf(body);
-  if (arrival === undefined) {
-    throw new Error('A live frame reached its handler without an arrival number');
-  }
-
-  return arrival;
+  throw new Error('A live frame reached its handler without an arrival number');
 });
 
 /** One socket's subscribes and unsubscribes: those not yet done, and the latest about each live topic. */
@@ -90,10 +92,17 @@ interface SocketFrames {
 export class LiveFrameOrder {
   private readonly sockets = new WeakMap<Socket, SocketFrames>();
 
-  /** Numbers each subscribe and unsubscribe `client` sends as it arrives, before Nest runs a guard on it. */
+  /**
+   * Numbers each subscribe and unsubscribe `client` sends as it arrives, before Nest runs a guard on it.
+   * Only a frame with one argument, plus an optional ack, is numbered (#1965): with more, Nest hands
+   * the handler and `LiveFrameFilter` an array of them, which could never end a number keyed on the
+   * first. Such a frame is refused unnumbered, by the throttle or the pipe.
+   */
   watch(client: Socket): void {
-    client.use(([event, body]: Event, next) => {
-      if (ORDERED_LIVE_FRAMES.has(event) && isNumberable(body)) {
+    client.use((packet: Event, next) => {
+      const [event, body, ack] = packet;
+      const oneArgument = packet.length === 2 || (packet.length === 3 && typeof ack === 'function');
+      if (ORDERED_LIVE_FRAMES.has(event) && oneArgument && isNumberable(body)) {
         const arrival = ++liveFrameArrivalCount;
         liveFrameArrivals.set(body, arrival);
         this.framesOf(client).inFlight.add(arrival);
@@ -134,7 +143,12 @@ export class LiveFrameOrder {
       return;
     }
 
-    const oldest = Math.min(...frames.inFlight);
+    // A loop, not Math.min(...inFlight), which overflows the stack on a large set (#1965).
+    let oldest = Infinity;
+    for (const inFlight of frames.inFlight) {
+      oldest = Math.min(oldest, inFlight);
+    }
+
     for (const [topic, latest] of frames.latest) {
       if (latest < oldest) {
         frames.latest.delete(topic);

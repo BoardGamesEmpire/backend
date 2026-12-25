@@ -736,11 +736,42 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
           socket.emit(LiveEvents.Unsubscribe, { topic: refusedTopic });
         },
       ],
+      // Nest hands a handler the arguments as an array once there are two,
+      // so the filter never sees the first argument the middleware would
+      // have numbered (#1965).
+      [
+        'a subscribe sent with two arguments',
+        (socket) =>
+          socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'd') }, {}),
+      ],
+      [
+        'an unsubscribe sent with two arguments',
+        (socket) => socket.emit(LiveEvents.Unsubscribe, { topic: noteTopic(OWNER, 'e') }, {}),
+      ],
     ])('ends %s (#1533)', async (_path, send) => {
       const socket = await connectedAs(OWNER);
 
       send(socket);
 
+      await expectEveryFrameEnded(socket);
+    });
+
+    it('ends a subscribe sent with two arguments that the throttle refuses (#1965)', async () => {
+      const socket = await connectedAs(OWNER);
+      const exceptions: WsErrorPayload[] = [];
+      socket.on(WsErrorEvents.Exception, (payload: WsErrorPayload) => exceptions.push(payload));
+
+      // The pipe refuses each, after the throttle has counted it.
+      for (let sent = 0; sent < 2 * MAX_LIVE_TOPICS_PER_SOCKET; sent++) {
+        socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: 42 });
+      }
+
+      socket.emit(LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'f') }, {});
+      await until(() => exceptions.length > 2 * MAX_LIVE_TOPICS_PER_SOCKET);
+
+      expect(exceptions.filter(({ statusCode }) => statusCode === 429)).toEqual([
+        expect.objectContaining({ code: 'RATE_LIMITED' }),
+      ]);
       await expectEveryFrameEnded(socket);
     });
   });
@@ -792,6 +823,21 @@ describe('LiveGateway (over a real socket) (#1533)', () => {
         expect(socket.connected).toBe(true);
       },
     );
+
+    // With two arguments Nest hands the pipe and the arrival number an array of
+    // them, which the middleware never numbers. The pipe must still be the one
+    // to answer (#1965).
+    it.each([
+      [LiveEvents.Subscribe, { correlationId: randomUUID(), topic: noteTopic(OWNER, 'groceries') }],
+      [LiveEvents.Unsubscribe, { topic: noteTopic(OWNER, 'groceries') }],
+    ])('refuses a %s sent with two arguments as a 400, and keeps the socket open (#1965)', async (event, body) => {
+      const socket = await connectedAs(OWNER);
+      const answer = new Promise<WsErrorPayload>((resolve) => socket.once(WsErrorEvents.Exception, resolve));
+      socket.emit(event, body, {});
+
+      expect(await answer).toMatchObject({ statusCode: 400, error: 'Bad Request', pattern: event });
+      expect(socket.connected).toBe(true);
+    });
 
     it('answers an authorize that throws unexpectedly with the 500 envelope, joins nothing, and keeps the socket open (#1533)', async () => {
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
