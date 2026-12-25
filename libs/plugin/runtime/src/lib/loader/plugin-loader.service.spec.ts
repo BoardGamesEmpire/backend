@@ -43,10 +43,8 @@ interface ModuleImporter {
 }
 
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
+  ...jest.requireActual('@boardgamesempire/plugin-manifest'),
   validatePluginManifest: jest.fn(),
-  isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
-  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
-  PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
 describe('PluginLoaderService', () => {
@@ -59,6 +57,7 @@ describe('PluginLoaderService', () => {
     scope: 'server',
     config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
+    network: { outboundDomains: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions({ bgeVersion: '0.1.0' });
 
@@ -1577,6 +1576,29 @@ describe('PluginLoaderService', () => {
       warn.mockRestore();
     });
 
+    // An update can start taking a host from a setting that already holds
+    // something else. Loaded anyway, every request would fail with nothing
+    // said to the server admin (#1293).
+    it('skips a plugin whose stored settings name no host where it takes one from them, and says which (#1293)', async () => {
+      const row = makePluginRow({ config: { address: 'tcp://nas:9000' } });
+      db.plugin.findMany.mockResolvedValue([row]);
+      const validated = validatedWith({
+        type: 'object',
+        properties: { address: { type: 'string', format: 'uri' } },
+      });
+      validateMock.mockReturnValue({
+        ...validated,
+        manifest: { ...validated.manifest, network: { outboundDomains: [{ setting: 'address' }] } },
+      });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expectNothingLoadedOrQuarantined(row.slug);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('/address: names no host'));
+      warn.mockRestore();
+    });
+
     // The runtime is judged first: no settings write lets this process run
     // the plugin, so the skip's record and reason come whatever the settings
     // say, and the inventory names the cause that holds after the fix (#197).
@@ -1832,7 +1854,12 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(assertUsable).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+      expect(assertUsable).toHaveBeenCalledWith({
+        slug: 'demo-sink',
+        version: '1.2.3',
+        schema: requiringSchema,
+        hostSettings: new Map(),
+      });
     });
 
     describe('of the plugins another process loads (#697)', () => {
@@ -1861,7 +1888,12 @@ describe('PluginLoaderService', () => {
           },
           select: { slug: true, manifestJson: true },
         });
-        expect(warm).toHaveBeenCalledWith({ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema });
+        expect(warm).toHaveBeenCalledWith({
+          slug: 'demo-sink',
+          version: '1.2.3',
+          schema: requiringSchema,
+          hostSettings: new Map(),
+        });
         // Its `{}` document fails the schema, and that is its own process's to say.
         expectNothingLoadedOrQuarantined(other.slug);
         expect(warn).not.toHaveBeenCalled();
@@ -1887,8 +1919,8 @@ describe('PluginLoaderService', () => {
         await gatewayOnly().loadAllEnabled();
 
         expect(warm.mock.calls).toEqual([
-          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema }],
-          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema, hostSettings: new Map() }],
+          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema, hostSettings: new Map() }],
         ]);
       });
 

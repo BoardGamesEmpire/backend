@@ -743,6 +743,7 @@
     "latest": "This must be {limit} or earlier.",
     "exclusive_earliest": "This must be later than {limit}.",
     "exclusive_latest": "This must be earlier than {limit}.",
+    "outbound_host": "Enter an address the server can connect to over http or https, such as https://example.com.",
     "not_accepted": "The plugin doesn't accept this here.",
     "name_not_accepted": "The plugin doesn't accept this name. Use a different one.",
     "unknown_fields": "A plugin manifest has no fields with these names here: {names}.",

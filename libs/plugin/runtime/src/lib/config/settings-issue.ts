@@ -98,5 +98,10 @@ function textOrNull(value: unknown): string | null {
 
 /** A setting's name as one segment of a JSON pointer (RFC 6901), cut first so an escape is never split. */
 function pointerSegment(name: string): string {
-  return shownIssueName(name).replace(/~/g, '~0').replace(/\//g, '~1');
+  return escapedPointerSegment(shownIssueName(name));
+}
+
+/** A name as one segment of a JSON pointer (RFC 6901), whole, as the validator writes it in a path of its own. */
+export function escapedPointerSegment(name: string): string {
+  return name.replace(/~/g, '~0').replace(/\//g, '~1');
 }

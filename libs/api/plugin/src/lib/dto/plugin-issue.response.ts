@@ -54,7 +54,8 @@ export class PluginSettingsIssueDto implements PluginConfigIssue {
   @ApiProperty({
     description:
       'The JSON Schema keyword the setting breaks, such as required or type; a keyword starting with secret- for ' +
-      "a plugin secret; uncheckable, when the settings couldn't be checked at all; or more-issues, when there are " +
+      'a plugin secret; outbound-host, when the plugin takes a host it connects to from the setting and the value ' +
+      "names none; uncheckable, when the settings couldn't be checked at all; or more-issues, when there are " +
       'more problems than the answer lists. When params.nameRefused is true, the keyword is about the name of the ' +
       'setting, not its value',
   })
