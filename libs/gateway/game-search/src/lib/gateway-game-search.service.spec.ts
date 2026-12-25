@@ -7,6 +7,7 @@ import type {
   StoredCoverage,
 } from '@bge/gateway-registry';
 import { coverageOverlaps, GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import type { CacheMock, MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
@@ -320,6 +321,40 @@ describe('GatewayGameSearchService', () => {
 
       expect(frames).toEqual([]);
       expect(registry.resolved).toEqual([]);
+    });
+
+    // One id repeated must not start one search per copy (#1946).
+    it('searches a DataGateway named more than once only once', async () => {
+      const bgg = new InMemoryGatewayDriver({ searchResults: [catan] });
+      registry.register('bgg', bgg);
+      const searched = jest.spyOn(bgg, 'searchGames');
+
+      const frames = await collect(service.searchGames(searchRequest({ gatewayIds: ['bgg', 'bgg', 'bgg'] })));
+
+      expect(searched).toHaveBeenCalledTimes(1);
+      expect(registry.resolved).toEqual(['bgg']);
+      expect(frames.filter((frame) => frame.status === SOURCE_DONE)).toHaveLength(1);
+    });
+
+    // gRPC is the coordinator's own boundary, so it refuses an over-limit list
+    // whatever the API sent, before asking any DataGateway (#1946).
+    it('refuses a list of more ids than a search may name with an ERROR frame, asking no DataGateway', async () => {
+      const bgg = new InMemoryGatewayDriver({ searchResults: [catan] });
+      registry.register('bgg', bgg);
+      const searched = jest.spyOn(bgg, 'searchGames');
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      try {
+        const gatewayIds = Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => 'bgg');
+        const frames = await collect(service.searchGames(searchRequest({ gatewayIds })));
+
+        expect(frames).toEqual([expect.objectContaining({ correlationId: 'corr-1', gatewayId: '', status: ERROR })]);
+        expect(searched).not.toHaveBeenCalled();
+        expect(registry.resolved).toEqual([]);
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('completes empty when nothing is targeted and no gateway is connected', async () => {

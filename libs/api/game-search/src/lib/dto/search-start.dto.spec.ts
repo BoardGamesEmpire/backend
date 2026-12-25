@@ -1,3 +1,4 @@
+import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -41,7 +42,37 @@ describe('SearchStartDto', () => {
       expect(dto.gatewayIds).toBe('igdb-gw-1,bgg-gw-1');
       expect(validationCatalogKeys((await validate(dto)).filter((e) => e.property === 'gatewayIds'))).toEqual({
         'gatewayIds.isArray': 'validation.isArray',
+        'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
       });
+    });
+
+    // Each id starts a DataGateway search, so a frame of thousands of them
+    // starts thousands (#1946). The list is cut one past the limit first, so
+    // the entries beyond it are never checked one by one (#1894).
+    it('refuses more ids than a search may name with validation.arrayMaxSize alone', async () => {
+      const gatewayIds = [...Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS }, () => 'bgg-gw-1'), 'bgg-gw-1', 5, ''];
+      const dto = toDto({ ...base, gatewayIds });
+
+      expect(dto.gatewayIds).toHaveLength(GAME_SEARCH_MAX_GATEWAY_IDS + 1);
+      expect(validationCatalogKeys((await validate(dto)).filter((e) => e.property === 'gatewayIds'))).toEqual({
+        'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
+      });
+    });
+
+    it('takes as many ids as a search may name', async () => {
+      const gatewayIds = Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS }, (_, i) => `gw-${i}`);
+
+      expect((await validate(toDto({ ...base, gatewayIds }))).filter((e) => e.property === 'gatewayIds')).toEqual([]);
+    });
+
+    it('refuses a blank or overlong id with validation.each.isLength (#1946)', async () => {
+      for (const id of ['', 'x'.repeat(129)]) {
+        const errors = await validate(toDto({ ...base, gatewayIds: ['bgg-gw-1', id] }));
+
+        expect(validationCatalogKeys(errors.filter((e) => e.property === 'gatewayIds'))).toEqual({
+          'gatewayIds.isLength': 'validation.each.isLength',
+        });
+      }
     });
   });
 
@@ -217,7 +248,9 @@ describe('SearchStartDto', () => {
         'correlationId.isUuid': 'validation.isUUID',
         'query.isString': 'validation.isString',
         'gatewayIds.isArray': 'validation.isArray',
+        'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
         'gatewayIds.isString': 'validation.each.isString',
+        'gatewayIds.isLength': 'validation.each.isLength',
         'platformTypes.isArray': 'validation.isArray',
         'platformTypes.isIn': 'validation.each.isIn',
         'contentTypes.isIn': 'validation.each.isIn',

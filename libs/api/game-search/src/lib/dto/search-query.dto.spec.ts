@@ -1,3 +1,4 @@
+import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { DECORATORS } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
@@ -54,6 +55,26 @@ describe('SearchQueryDto', () => {
     it('passes through an array unchanged', async () => {
       const dto = toDto({ query: 'test', gatewayIds: ['a', 'b'] });
       expect(dto.gatewayIds).toEqual(['a', 'b']);
+    });
+
+    // The query string is split into a list before the list is cut one past
+    // the limit, so the ids beyond it are never checked one by one (#1946).
+    it('refuses more comma-separated ids than a search may name with validation.arrayMaxSize alone', async () => {
+      const ids = [...Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => 'bgg-gw-1'), 'x'.repeat(200)];
+      const dto = toDto({ query: 'test', gatewayIds: ids.join(',') });
+
+      expect(dto.gatewayIds).toHaveLength(GAME_SEARCH_MAX_GATEWAY_IDS + 1);
+      expect(validationCatalogKeys((await validate(dto)).filter((e) => e.property === 'gatewayIds'))).toEqual({
+        'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
+      });
+    });
+
+    it('refuses an overlong id with validation.each.isLength (#1946)', async () => {
+      const dto = toDto({ query: 'test', gatewayIds: `bgg-gw-1,${'x'.repeat(129)}` });
+
+      expect(validationCatalogKeys((await validate(dto)).filter((e) => e.property === 'gatewayIds'))).toEqual({
+        'gatewayIds.isLength': 'validation.each.isLength',
+      });
     });
 
     it('is optional', async () => {
@@ -439,7 +460,9 @@ describe('SearchQueryDto', () => {
       expect(validationCatalogKeys(await validate(dto))).toEqual({
         'query.isString': 'validation.isString',
         'gatewayIds.isArray': 'validation.isArray',
+        'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
         'gatewayIds.isString': 'validation.each.isString',
+        'gatewayIds.isLength': 'validation.each.isLength',
         'platformTypes.isArray': 'validation.isArray',
         'platformTypes.isIn': 'validation.each.isIn',
         'contentTypes.isArray': 'validation.isArray',
