@@ -182,11 +182,12 @@ describe('UnknownErrorFilter (integration, #527)', () => {
       expect(translate).toHaveBeenCalledWith('errors.request.failed', expect.objectContaining({ lang: 'fr' }));
     });
 
-    it('ends a response whose headers were already sent, rather than writing a second body', async () => {
-      const res = await fetch(await url('/half-sent'));
+    // Ending it would pass the partial body off as complete (#1860).
+    it('destroys a response whose headers were already sent, rather than writing a second body', async () => {
+      const read = fetch(await url('/half-sent')).then((res) => res.text());
 
-      expect(res.status).toBe(200);
-      await expect(res.text()).resolves.toBe('partial');
+      // Which of the two calls rejects depends on what had left the socket.
+      await expect(read).rejects.toThrow(/fetch failed|terminated/);
     });
   });
 
