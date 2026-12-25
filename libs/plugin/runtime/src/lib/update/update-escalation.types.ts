@@ -1,5 +1,5 @@
 import type { PluginGrantScope, PluginGrantStatus, RiskLevel } from '@bge/database';
-import type { PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
+import type { OutboundDomainEntry, PluginConsentScopeValue } from '@boardgamesempire/plugin-manifest';
 
 /**
  * Escalation vocabulary for the update comparison (#59 Phase C3).
@@ -36,15 +36,14 @@ export type UpdateEscalation =
       readonly scopeType: PluginGrantScope;
       readonly slug: string;
     }
-  /** A domain joins `network.outboundDomains`. */
+  /** A domain joins `network.outboundDomains`, or one that is there may use another port (#1332). */
   | { readonly domain: string; readonly kind: 'outbound-domain-added' }
   /**
-   * `network.outboundDomains` moves from an explicit list to the literal
-   * `'configured'` — a BROADENING: reach delegates from an enumerated
-   * set to whatever the runtime SafeHttp policy permits. The reverse
-   * transition is a narrowing and produces nothing.
+   * `network.outboundDomains` newly takes a host from a server setting: the
+   * plugin will reach whatever host the setting holds, which may have been
+   * filled in for another purpose (#1293).
    */
-  | { readonly kind: 'outbound-domains-configured' }
+  | { readonly kind: 'outbound-domain-setting-added'; readonly setting: string }
   /**
    * A permission requested by both versions changed which unit consents to
    * it. Not a widening or a narrowing but a DIFFERENT consent act: a
@@ -72,7 +71,7 @@ export interface ManifestComparisonView {
     readonly required: boolean;
   }[];
 
-  readonly outboundDomains: readonly string[] | 'configured';
+  readonly outboundDomains: readonly OutboundDomainEntry[];
   readonly writesCore: readonly string[];
 }
 
