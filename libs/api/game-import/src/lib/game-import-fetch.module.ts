@@ -1,5 +1,6 @@
 import { AuditContextModule } from '@bge/actor-context';
 import { DatabaseModule } from '@bge/database';
+import { LanguageLinkModule } from '@bge/language';
 import { NotificationsServiceModule } from '@bge/notifications-service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
@@ -32,6 +33,8 @@ import { FetchJobFailureService } from './services/fetch-job-failure.service';
   imports: [
     AuditContextModule,
     DatabaseModule,
+    // Translates a job's language tag for its DataGateway (#39).
+    LanguageLinkModule,
     NotificationsServiceModule,
     // Consumer-side registration only. Retry/backoff and removeOn* are set at
     // PRODUCE time on the flow nodes (FETCH_JOB_OPTS in import-flow.builder) —

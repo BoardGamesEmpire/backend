@@ -6,9 +6,11 @@ import {
   DatabaseService,
   DataGatewayCapability,
   DataGatewayInterviewFailure,
+  LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
 } from '@bge/database';
+import type { SearchLanguageFormats } from '@bge/language';
 import { CACHE_REDIS_CLIENT } from '@bge/redis';
 import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
 import type { InMemoryGatewayFixtures } from '@boardgamesempire/gateway-driver-contract-testing';
@@ -69,6 +71,12 @@ const TABLETOP_GAMES: StoredCoverage = {
 const VIDEO_GAMES: StoredCoverage = {
   coveragePlatformTypes: [PlatformType.Console, PlatformType.PC],
   coverageContentTypes: [ContentType.BaseGame, ContentType.DLC],
+};
+
+/** What a row says of a DataGateway that declared nothing of the languages it reads. */
+const NO_LANGUAGE_FORMATS: SearchLanguageFormats = {
+  acceptedLanguageCodeFormats: [],
+  passthroughSearchLanguage: null,
 };
 
 /** The version the in-memory driver reports on Ping. */
@@ -410,6 +418,7 @@ describe('GatewayRegistryService', () => {
         covers: true,
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
+        languageFormats: NO_LANGUAGE_FORMATS,
         driver: expect.any(Function),
       });
       await expect(service.searchRoute('bgg', { platformTypes: new Set([PlatformType.PC]) })).resolves.toEqual({
@@ -417,6 +426,7 @@ describe('GatewayRegistryService', () => {
         covers: false,
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
+        languageFormats: NO_LANGUAGE_FORMATS,
         driver: expect.any(Function),
       });
       expect(factory.create).not.toHaveBeenCalled();
@@ -464,6 +474,7 @@ describe('GatewayRegistryService', () => {
         driver,
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
+        languageFormats: NO_LANGUAGE_FORMATS,
       });
     });
 
@@ -511,9 +522,10 @@ describe('GatewayRegistryService', () => {
 
       await expect(service.searchRoute('bgg', {})).resolves.toMatchObject({ contentFormat: ContentFormat.Html });
       await expect(service.resolveSearch('bgg', {})).resolves.toMatchObject({ contentFormat: ContentFormat.Html });
-      await expect(service.resolveWithContentFormat('bgg', FetchExpansions)).resolves.toEqual({
+      await expect(service.resolveWithFormats('bgg', FetchExpansions)).resolves.toEqual({
         driver,
         contentFormat: ContentFormat.Html,
+        languageFormats: NO_LANGUAGE_FORMATS,
       });
     });
 
@@ -521,11 +533,29 @@ describe('GatewayRegistryService', () => {
       interviewedRow('bgg');
       table.patch('bgg', { disabledCapabilities: [FetchExpansions] });
 
-      await expect(service.resolveWithContentFormat('bgg', FetchExpansions)).rejects.toMatchObject({
+      await expect(service.resolveWithFormats('bgg', FetchExpansions)).rejects.toMatchObject({
         name: GatewayRoutingRefusedError.name,
         reason: 'switched_off',
       });
       expect(factory.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the language formats', () => {
+    // The caller translates the search language for the DataGateway by these,
+    // so its row isn't read again (#39).
+    it('come with each route and resolution, as the row stores them (#39)', async () => {
+      coveringRow('bgg', TABLETOP_GAMES);
+      const languageFormats = {
+        acceptedLanguageCodeFormats: [LanguageCodeFormat.Name, LanguageCodeFormat.IetfBcp47],
+        passthroughSearchLanguage: true,
+      };
+      table.patch('bgg', languageFormats);
+      stubFactory(makeDriver());
+
+      await expect(service.searchRoute('bgg', {})).resolves.toMatchObject({ languageFormats });
+      await expect(service.resolveSearch('bgg', {})).resolves.toMatchObject({ languageFormats });
+      await expect(service.resolveWithFormats('bgg', FetchExpansions)).resolves.toMatchObject({ languageFormats });
     });
   });
 

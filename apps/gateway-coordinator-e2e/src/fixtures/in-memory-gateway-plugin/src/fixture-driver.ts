@@ -127,6 +127,25 @@ export class FixtureDriver extends InMemoryGatewayDriver {
     );
   }
 
+  /**
+   * A search whose query starts with the language probe's answers one game
+   * titled with the search language this driver was sent, or `none` (#39).
+   * Any other search is the in-memory driver's to answer.
+   */
+  override searchGames(request: proto.GatewaySearchRequest): Observable<proto.GatewaySearchResult> {
+    if (!request.query.startsWith(build.languageProbeQuery)) {
+      return super.searchGames(request);
+    }
+
+    return super
+      .searchGames(request)
+      .pipe(
+        map((frame) =>
+          frame.game ? { ...frame, game: { ...frame.game, title: request.searchLanguage ?? 'none' } } : frame,
+        ),
+      );
+  }
+
   /** Each probe's external ID, and what its answer's message reports. */
   private probes(): ReadonlyMap<string, () => unknown> {
     return new Map<string, () => unknown>([

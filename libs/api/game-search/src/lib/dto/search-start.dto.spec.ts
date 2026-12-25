@@ -52,6 +52,15 @@ describe('SearchStartDto', () => {
       await expect(failed({ searchLanguage: longest })).resolves.toEqual([]);
       await expect(failed({ searchLanguage: `${longest}a` })).resolves.toEqual([['searchLanguage', ['maxLength']]]);
     });
+
+    // The api's pipe converts by the declared type, and null must survive it:
+    // turned into 'null', it would be refused as no language tag.
+    it('reads null as null, not as text (#39)', async () => {
+      const dto = toDto({ ...base, searchLanguage: null });
+
+      expect((await validate(dto)).filter((e) => e.property === 'searchLanguage')).toEqual([]);
+      expect(dto.searchLanguage).toBeNull();
+    });
   });
 
   // REST splits a comma-separated list; a frame sends an array, so a string

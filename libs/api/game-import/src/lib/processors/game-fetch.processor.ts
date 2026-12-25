@@ -1,5 +1,6 @@
 import { DatabaseService, DataGatewayCapability, JobStatus } from '@bge/database';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { SearchLanguageService } from '@bge/language';
 import { ActorAwareWorkerHost } from '@bge/queue-actor-context';
 import { guardWorkerEvent } from '@bge/utils';
 import { DataGatewayThrottledError, throttledError } from '@boardgamesempire/gateway-driver-contract';
@@ -69,6 +70,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     private readonly events: EventEmitter2,
     private readonly failure: FetchJobFailureService,
     private readonly batchedFetch: BatchedFetchService,
+    private readonly searchLanguages: SearchLanguageService,
   ) {
     super();
   }
@@ -153,14 +155,20 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // for BullMQ to retry — by which time a newly added DataGateway may have
     // become connectable. A refusal never counts toward auto-disable: the
     // DataGateway did nothing wrong.
-    const driver = await this.gatewayRegistry.resolve(gatewayId, DataGatewayCapability.Fetch);
+    const { driver, languageFormats } = await this.gatewayRegistry.resolveWithFormats(
+      gatewayId,
+      DataGatewayCapability.Fetch,
+    );
+
+    // The job's data keeps the tag, so a retry translates it afresh (#39).
+    const sentLanguage = await this.searchLanguages.translate(gatewayId, searchLanguage, languageFormats);
 
     try {
       const response = await firstValueFrom(
         driver.fetchGame({
           correlationId,
           externalId,
-          searchLanguage,
+          searchLanguage: sentLanguage,
           // Every import is background, even one a user started: the queue's
           // priority, not the traffic class, puts user-started imports first
           // (#925, #928).
