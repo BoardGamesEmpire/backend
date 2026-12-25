@@ -16,6 +16,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -388,7 +389,7 @@ describe('SecureHttpService', () => {
         });
       });
 
-      it("asks the rule once per hop, with each hop's hostname (#1083)", async () => {
+      it("asks the rule once per hop, with each hop's hostname and port (#1083)", async () => {
         const dns = new FakeDnsResolver();
         dns.set('example.com', [v4('8.8.8.8')]);
         dns.set('elsewhere.com', [v4('1.1.1.1')]);
@@ -403,23 +404,51 @@ describe('SecureHttpService', () => {
         const response = await service.request('http://example.com/redirect', { allowHost });
 
         expect(response.status).toBe(Http.Ok);
-        expect(allowHost.mock.calls).toEqual([['example.com'], ['elsewhere.com']]);
+        expect(allowHost.mock.calls).toEqual([
+          ['example.com', 80],
+          ['elsewhere.com', 80],
+        ]);
       });
 
-      // A caller's rule names hosts, not ports: a plugin manifest can't
-      // declare a port, so a declared host must pass on whichever port the
-      // URL names (#1083).
-      it('asks the rule with the hostname, without the port (#1083)', async () => {
+      // `URL.port` is empty for a scheme's own port, so a rule given only
+      // that couldn't tell http from https (#1332).
+      it.each([
+        ['http://example.com:8080', 8080],
+        ['http://example.com', 80],
+        ['https://example.com', 443],
+        ['https://example.com:443', 443],
+      ])("asks the rule with the port the URL names, or the scheme's own, for %s (#1332)", async (origin, port) => {
         const dns = new FakeDnsResolver();
         dns.set('example.com', [v4('8.8.8.8')]);
-        mockAgent.get('http://example.com:8080').intercept({ path: '/data' }).reply(Http.Ok, { ok: true });
-        const allowHost = jest.fn((hostname: string) => hostname === 'example.com');
+        mockAgent.get(new URL(origin).origin).intercept({ path: '/data' }).reply(Http.Ok, { ok: true });
+        const allowHost = jest.fn(() => true);
         const { service } = buildService({ dns, mockAgent });
 
-        const response = await service.request('http://example.com:8080/data', { allowHost });
+        const response = await service.request(`${origin}/data`, { allowHost });
 
         expect(response.status).toBe(Http.Ok);
-        expect(allowHost.mock.calls).toEqual([['example.com']]);
+        expect(allowHost.mock.calls).toEqual([['example.com', port]]);
+      });
+
+      it('refuses a redirect to another port the rule rejects (#1332)', async () => {
+        const dns = new FakeDnsResolver();
+        dns.set('example.com', [v4('8.8.8.8')]);
+        mockAgent
+          .get('https://example.com')
+          .intercept({ path: '/redirect' })
+          .reply(Http.Found, '', { headers: { location: 'https://example.com:8443/final' } });
+        const build = jest.spyOn(FakeDispatcherFactory.prototype, 'build');
+        const { service } = buildService({ dns, mockAgent });
+
+        const refusal = service.request('https://example.com/redirect', {
+          allowHost: (_hostname, port) => port === 443,
+        });
+
+        await expect(refusal).rejects.toMatchObject({
+          code: 'REDIRECT_DENIED',
+          cause: { code: 'OUTBOUND_HOST_NOT_ALLOWED', host: 'example.com', port: 8443 },
+        });
+        expect(build).toHaveBeenCalledTimes(1);
       });
 
       it('never retries a host refusal (#1083)', async () => {
@@ -458,10 +487,10 @@ describe('SecureHttpService', () => {
 
     // The caller's headers ride along on every hop. A credential among them
     // is meant for the origin the caller named, so a redirect that leaves
-    // that origin (another host, another port, or https down to http) goes
-    // on without it, as fetch does. A plugin's declared hosts are checked by
-    // name only, so without this its key would follow a redirect onto http
-    // or onto another declared host (#1083).
+    // that origin for another host, port or scheme goes on without it, as
+    // fetch does. Without this a plugin's key would follow a redirect onto
+    // another of its declared hosts (#1083). A redirect from https to http
+    // goes nowhere at all (#1331).
     describe("the caller's credentials on a redirect (#1083)", () => {
       const sent = {
         Authorization: 'Bearer KEY',
@@ -499,7 +528,6 @@ describe('SecureHttpService', () => {
 
       it.each([
         ['another host', 'https://example.com/a', 'https://elsewhere.com/b'],
-        ['http, from https', 'https://example.com/a', 'http://example.com/b'],
         ['another port', 'https://example.com/a', 'https://example.com:8443/b'],
       ])('drops them when the redirect goes to %s (#1083)', async (_label, from, to) => {
         const seen = await headersAfterRedirect(from, to);
@@ -550,6 +578,91 @@ describe('SecureHttpService', () => {
         expect(seen).not.toHaveProperty('authorization');
         expect(seen['x-trace']).toBe('t-1');
       });
+    });
+  });
+
+  // The first URL was asked for over https, so an answer that moves it to http
+  // would put the request, and what comes back, on the wire in the clear (#1331).
+  describe('a redirect from https to http (#1331)', () => {
+    /** Answers `from` with a redirect to `to`. */
+    const redirecting = (from: string, to: string): void => {
+      const { origin, pathname } = new URL(from);
+      mockAgent
+        .get(origin)
+        .intercept({ path: pathname })
+        .reply(Http.Found, '', { headers: { location: to } });
+    };
+
+    const publicDns = (): FakeDnsResolver => {
+      const dns = new FakeDnsResolver();
+      dns.set('example.com', [v4('8.8.8.8')]);
+      dns.set('elsewhere.com', [v4('1.1.1.1')]);
+
+      return dns;
+    };
+
+    it('is refused before any lookup, for a caller with no rule of its own (#1331)', async () => {
+      redirecting('https://example.com/a', 'http://elsewhere.com/b');
+      const onRedirectDenied = jest.fn();
+      const evaluate = jest.spyOn(IpPolicyService.prototype, 'evaluate');
+      const build = jest.spyOn(FakeDispatcherFactory.prototype, 'build');
+      const { service } = buildService({ dns: publicDns(), mockAgent, observer: { onRedirectDenied } });
+
+      const refusal = service.request('https://example.com/a');
+
+      await expect(refusal).rejects.toBeInstanceOf(RedirectToDisallowedTargetError);
+      const err = (await refusal.catch((e: unknown) => e)) as RedirectToDisallowedTargetError;
+      expect(err.code).toBe('REDIRECT_DENIED');
+      expect(err.cause).toBeInstanceOf(RedirectSchemeDowngradeError);
+      expect(err.cause).toMatchObject({ code: 'REDIRECT_SCHEME_DOWNGRADE', host: 'elsewhere.com' });
+      expect(onRedirectDenied).toHaveBeenCalledWith({
+        from: 'https://example.com/a',
+        to: 'http://elsewhere.com/b',
+        reason: 'scheme-downgrade',
+      });
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(build).toHaveBeenCalledTimes(1);
+    });
+
+    it('is refused on a later hop of a chain that began over http (#1331)', async () => {
+      redirecting('http://example.com/a', 'https://example.com/b');
+      redirecting('https://example.com/b', 'http://example.com/c');
+      const { service } = buildService({ dns: publicDns(), mockAgent });
+
+      await expect(service.request('http://example.com/a')).rejects.toMatchObject({
+        code: 'REDIRECT_DENIED',
+        cause: { code: 'REDIRECT_SCHEME_DOWNGRADE' },
+      });
+    });
+
+    it('is never retried (#1331)', async () => {
+      redirecting('https://example.com/a', 'http://example.com/b');
+      const build = jest.spyOn(FakeDispatcherFactory.prototype, 'build');
+      const { service } = buildService({ dns: publicDns(), mockAgent });
+
+      await expect(
+        service.request('https://example.com/a', { retry: { attempts: 3, baseDelayMs: 1, jitter: false } }),
+      ).rejects.toMatchObject({ code: 'REDIRECT_DENIED' });
+      expect(build).toHaveBeenCalledTimes(1);
+    });
+
+    it("names a host the caller's rule refuses rather than the scheme, when both apply (#1331)", async () => {
+      redirecting('https://example.com/a', 'http://elsewhere.com/b');
+      const { service } = buildService({ dns: publicDns(), mockAgent });
+
+      await expect(
+        service.request('https://example.com/a', { allowHost: (hostname) => hostname === 'example.com' }),
+      ).rejects.toMatchObject({ cause: { code: 'OUTBOUND_HOST_NOT_ALLOWED', host: 'elsewhere.com' } });
+    });
+
+    it('leaves a redirect from http to https alone (#1331)', async () => {
+      redirecting('http://example.com/a', 'https://example.com/b');
+      mockAgent.get('https://example.com').intercept({ path: '/b' }).reply(Http.Ok, { ok: true });
+      const { service } = buildService({ dns: publicDns(), mockAgent });
+
+      const response = await service.request('http://example.com/a');
+
+      expect(response.finalUrl).toBe('https://example.com/b');
     });
   });
 
@@ -957,6 +1070,21 @@ describe('SecureHttpService', () => {
       await expect(
         service.download('http://example.com/r', { destination, maxBytes: 1024, timeoutMs: 5_000 }),
       ).rejects.toBeInstanceOf(RedirectToDisallowedTargetError);
+      expect(existsSync(destination)).toBe(false);
+    });
+
+    it('refuses a redirect from https to http and writes nothing (#1331)', async () => {
+      const dns = new FakeDnsResolver();
+      dns.set('example.com', [v4('8.8.8.8')]);
+      mockAgent
+        .get('https://example.com')
+        .intercept({ path: '/r' })
+        .reply(Http.Found, '', { headers: { location: 'http://example.com/a.tgz' } });
+      const { service } = buildService({ dns, mockAgent });
+
+      await expect(
+        service.download('https://example.com/r', { destination, maxBytes: 1024, timeoutMs: 5_000 }),
+      ).rejects.toMatchObject({ code: 'REDIRECT_DENIED', cause: { code: 'REDIRECT_SCHEME_DOWNGRADE' } });
       expect(existsSync(destination)).toBe(false);
     });
 

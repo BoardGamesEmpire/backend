@@ -69,6 +69,7 @@ describe('plugin artifact errors (#1094)', () => {
     ['invalid-link', 'no username or password'],
     ['blocked-by-policy', 'outbound HTTP policy'],
     ['redirect-blocked', 'redirects to an address'],
+    ['redirect-insecure', 'from https to http'],
     ['too-many-redirects', 'too many times'],
   ] as const)('explains a link refused as %s (#1094)', (reason, wording) => {
     expect(new PluginArtifactLinkRefusedError(reason).message).toContain(wording);

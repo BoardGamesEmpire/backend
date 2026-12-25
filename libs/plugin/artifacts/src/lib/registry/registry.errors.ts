@@ -71,6 +71,7 @@ const UNREACHABLE_REASONS: Readonly<Record<PluginRegistryUnreachableReason, (sta
   'blocked-by-policy': () => "The server's outbound HTTP policy does not allow the registry's address.",
   'invalid-link': () => "The registry's address is not one the server can use.",
   'redirect-blocked': () => "The registry redirects to an address the server's outbound HTTP policy does not allow.",
+  'redirect-insecure': () => 'The registry redirects from https to http, which the server never follows.',
   'too-large': () => "The registry's index is larger than the server reads.",
   'too-many-redirects': () => 'The registry redirects too many times.',
   timeout: () => 'The registry did not answer within the time limit.',

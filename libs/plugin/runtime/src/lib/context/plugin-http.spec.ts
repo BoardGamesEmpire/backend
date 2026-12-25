@@ -146,11 +146,11 @@ describe('buildPluginHttp', () => {
   // the URL, whose query can carry a token (#1083).
   it("turns a host refusal into the plugin's own coded error (#1083)", async () => {
     const refusals = [
-      new HostNotAllowedError('evil.example.com'),
+      new HostNotAllowedError('evil.example.com', 443),
       new RedirectToDisallowedTargetError(
         'https://api.example.com/r?token=s3cret',
         'https://evil.example.com/x?token=s3cret',
-        new HostNotAllowedError('evil.example.com'),
+        new HostNotAllowedError('evil.example.com', 443),
       ),
     ];
 
@@ -594,7 +594,7 @@ describe('buildPluginHttp', () => {
     // secure-http raises HostNotAllowedError only from the plugin's own
     // `allowHost` rule, the hosts its plugin manifest declares (#67).
     it('counts a host the plugin manifest does not declare, on the first URL, as a refusal and no outbound call (#67)', async () => {
-      request.mockRejectedValueOnce(new HostNotAllowedError('evil.example.com'));
+      request.mockRejectedValueOnce(new HostNotAllowedError('evil.example.com', 443));
 
       const err = await fetchOnce();
 
@@ -609,7 +609,7 @@ describe('buildPluginHttp', () => {
         new RedirectToDisallowedTargetError(
           asked,
           'https://evil.example.com/x',
-          new HostNotAllowedError('evil.example.com'),
+          new HostNotAllowedError('evil.example.com', 443),
         ),
       );
 
@@ -621,13 +621,13 @@ describe('buildPluginHttp', () => {
     });
 
     it.each([
-      ['on the first URL', new HostNotAllowedError('evil.example.com')],
+      ['on the first URL', new HostNotAllowedError('evil.example.com', 443)],
       [
         'on a redirect',
         new RedirectToDisallowedTargetError(
           asked,
           'https://evil.example.com/x',
-          new HostNotAllowedError('evil.example.com'),
+          new HostNotAllowedError('evil.example.com', 443),
         ),
       ],
     ])('logs the host it refused, %s, and never the URL (#67)', async (_label, failure) => {
@@ -779,7 +779,7 @@ describe('buildPluginHttp', () => {
         throw new RedirectToDisallowedTargetError(
           asked,
           'https://evil.example.com/x',
-          new HostNotAllowedError('evil.example.com'),
+          new HostNotAllowedError('evil.example.com', 443),
         );
       });
 

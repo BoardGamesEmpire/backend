@@ -40,7 +40,7 @@ describe('HttpTargetHealthIndicator (#1509)', () => {
   });
 
   it('reports down with the error code when the outbound HTTP policy refuses the host', async () => {
-    const secureHttp = { request: jest.fn().mockRejectedValue(new HostNotAllowedError('10.0.0.5')) };
+    const secureHttp = { request: jest.fn().mockRejectedValue(new HostNotAllowedError('10.0.0.5', 80)) };
     const indicator = await buildIndicator(secureHttp);
 
     await expect(indicator.check('site', 'http://10.0.0.5')).resolves.toEqual({

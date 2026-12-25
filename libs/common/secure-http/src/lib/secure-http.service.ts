@@ -11,6 +11,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -35,7 +36,7 @@ import type {
   SafeHttpRetryPolicy,
   SsrfRejectionEvent,
 } from './interfaces';
-import { IpFamily } from './ip';
+import { IpFamily, requestPort } from './ip';
 import { IpPolicyService } from './ip/ip-policy.service';
 import { SafeHttpPolicyService } from './policy/safe-http-policy.service';
 import { OUTBOUND_HTTP_OBSERVER } from './safe-http.tokens';
@@ -83,7 +84,7 @@ const DEFAULT_MAX_BACKOFF_MS = 30_000;
  */
 interface ResolvedOptions {
   /** The caller's host rule, asked on every hop. `download()` never sets it. */
-  allowHost?: (hostname: string) => boolean;
+  allowHost?: (hostname: string, port: number) => boolean;
 
   body?: SafeHttpRequestBody;
 
@@ -357,6 +358,7 @@ export class SecureHttpService {
     let currentBody = options.body;
     let currentHeaders = options.headers;
     let redirectCount = 0;
+    let previousProtocol: string | undefined;
 
     while (true) {
       const parsedUrl = this.parseUrl(currentUrl);
@@ -367,8 +369,9 @@ export class SecureHttpService {
 
       // ── Caller's host rule for this hop ────────────────────────
       // Ahead of the lookup, so a refused host is never resolved (#1083).
-      if (options.allowHost && !options.allowHost(parsedUrl.hostname)) {
-        const hostErr = new HostNotAllowedError(parsedUrl.hostname);
+      const port = requestPort(parsedUrl);
+      if (options.allowHost && !options.allowHost(parsedUrl.hostname, port)) {
+        const hostErr = new HostNotAllowedError(parsedUrl.hostname, port);
         if (redirectCount === 0) {
           throw hostErr;
         }
@@ -376,6 +379,20 @@ export class SecureHttpService {
         await this.notify('onRedirectDenied', { from: initialUrl, to: currentUrl, reason: 'host-not-allowed' });
         throw new RedirectToDisallowedTargetError(initialUrl, currentUrl, hostErr);
       }
+
+      // ── No way down from https to http ─────────────────────────
+      // Also ahead of the lookup, and after the host rule, so a host the
+      // caller never named is reported as that (#1331).
+      if (previousProtocol === 'https:' && parsedUrl.protocol === 'http:') {
+        await this.notify('onRedirectDenied', { from: initialUrl, to: currentUrl, reason: 'scheme-downgrade' });
+        throw new RedirectToDisallowedTargetError(
+          initialUrl,
+          currentUrl,
+          new RedirectSchemeDowngradeError(parsedUrl.hostname),
+        );
+      }
+
+      previousProtocol = parsedUrl.protocol;
 
       // ── SSRF gauntlet for this hop ─────────────────────────────
       const decision = await this.ipPolicy.evaluate(parsedUrl, snapshot);
@@ -437,9 +454,9 @@ export class SecureHttpService {
           currentBody = undefined;
         }
 
-        // Another host, another port, or https down to http: the caller's
-        // credentials were not meant for it. Once dropped they stay dropped
-        // for the rest of the chain, as in fetch (#1083).
+        // Another host, port or scheme: the caller's credentials were not
+        // meant for it. Once dropped they stay dropped for the rest of the
+        // chain, as in fetch (#1083).
         if (new URL(nextUrl).origin !== parsedUrl.origin) {
           currentHeaders = withoutCredentials(currentHeaders);
         }

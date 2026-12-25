@@ -803,9 +803,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       // As the service does: it asks the caller's host rule before anything leaves.
       server.secureHttp.request.mockImplementation(async (url: string, options: SafeHttpRequestOptions) => {
-        const { hostname } = new URL(url);
-        if (options.allowHost?.(hostname) !== true) {
-          throw new HostNotAllowedError(hostname);
+        const { hostname, port } = new URL(url);
+        const asked = port === '' ? 443 : Number(port);
+        if (options.allowHost?.(hostname, asked) !== true) {
+          throw new HostNotAllowedError(hostname, asked);
         }
 
         throw new Error('the request would have left the server');

@@ -21,8 +21,9 @@ export type AdvisoryCheckResult =
 /**
  * What a thrown request means for the check, or null when it is not an
  * outbound failure: that is a bug, and must not read as npm being down. The
- * reason decides, not the kind: `outboundFailure` files a redirect limit under
- * a refused link, and no policy refused anything there.
+ * reason decides, not the kind: `outboundFailure` files a redirect limit and a
+ * redirect from https to http under a refused link, and no setting of the
+ * policy would allow either.
  */
 const failureOf = (err: unknown): AdvisoryFailure | null => {
   const failure = outboundFailure(err);

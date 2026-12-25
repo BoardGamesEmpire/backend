@@ -2,6 +2,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -59,7 +60,11 @@ export const outboundFailure = (err: unknown): OutboundFailure => {
   }
 
   if (err instanceof RedirectToDisallowedTargetError) {
-    return { kind: 'link-refused', reason: 'redirect-blocked' };
+    // Refused for every caller whatever the policy's settings say, so it must
+    // not read as an address a server admin could allow (#1331).
+    const insecure = err.cause instanceof RedirectSchemeDowngradeError;
+
+    return { kind: 'link-refused', reason: insecure ? 'redirect-insecure' : 'redirect-blocked' };
   }
 
   if (err instanceof RedirectLimitExceededError) {
