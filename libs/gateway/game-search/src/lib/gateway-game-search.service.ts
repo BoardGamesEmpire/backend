@@ -3,7 +3,7 @@ import type { ContentFormat, SearchFilterAxis } from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { GatewayResolution, SearchResolution, SearchRoute } from '@bge/gateway-registry';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
-import { DEFAULT_MAX_OFFSET, FAMILY_GAMES_MAX_LIMIT } from '@bge/shared';
+import { DEFAULT_MAX_OFFSET, FAMILY_GAMES_MAX_LIMIT, GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { upstreamAccountKeyOf } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -155,6 +155,17 @@ export class GatewayGameSearchService {
     );
 
     const resultFilter = toResultFilter(request.filter);
+    const rawIds = request.gatewayIds ?? [];
+
+    // Each id starts a search, and gRPC is the coordinator's own boundary, so
+    // a list longer than the API allows is refused here too, before any
+    // DataGateway is asked, and a repeated id is searched once (#1946).
+    if (rawIds.length > GAME_SEARCH_MAX_GATEWAY_IDS) {
+      const message = `gatewayIds may name at most ${GAME_SEARCH_MAX_GATEWAY_IDS} DataGateways, not ${rawIds.length}`;
+      this.logger.warn(`Refused a search request: ${message}`);
+
+      return this.errorGameSearchResult('', request.correlationId, message);
+    }
 
     // Filter blank/invalid ids: a targeted request searches only the valid
     // ids among those given (never resolves '' or a non-string leaked from a
@@ -162,9 +173,8 @@ export class GatewayGameSearchService {
     // connected DataGateway that may search. Distinguishing on the raw array
     // keeps ['bgg',''] a targeted search of ['bgg'], and [''] an empty
     // targeted search (→ EMPTY) rather than silently widening to "all".
-    const rawIds = request.gatewayIds ?? [];
     const targeted = rawIds.length > 0;
-    const requestedIds = rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const requestedIds = [...new Set(rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0))];
 
     // A named DataGateway that may not search is still asked for, so its
     // refusal comes back as an UNAVAILABLE frame that says why. One this

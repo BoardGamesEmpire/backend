@@ -1,12 +1,21 @@
 import { PlatformType } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
-import { CappedOffsetPaginationQueryDto, NotLessThanProperty, TransformBoolean } from '@bge/shared';
+import {
+  CappedOffsetPaginationQueryDto,
+  GAME_SEARCH_MAX_GATEWAY_IDS,
+  NotLessThanProperty,
+  TransformBoolean,
+  TransformCutPast,
+} from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 import type { SearchableContentType } from '../search-filter';
 import { SEARCHABLE_CONTENT_TYPES } from '../search-filter';
 import { INT32_MAX, INT32_MIN, TransformRangeBound } from './range-bound';
+
+/** The longest DataGateway id a search may name; ids are cuids, far shorter (#1946). */
+const MAX_GATEWAY_ID_LENGTH = 128;
 
 /**
  * The fields a game search takes over REST and over the WebSocket, declared
@@ -22,11 +31,16 @@ export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100
   query!: string;
 
   /**
-   * Gateway IDs to include in the search.
+   * Gateway IDs to include in the search. Each one is searched, so the list is
+   * capped, and cut one past the cap before its entries are checked (#1946).
+   * A repeated id is searched once: the coordinator drops the repeats.
    */
   @IsOptional()
+  @TransformCutPast(GAME_SEARCH_MAX_GATEWAY_IDS)
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
+  @ArrayMaxSize(GAME_SEARCH_MAX_GATEWAY_IDS, { message: i18nValidationMessage('validation.arrayMaxSize') })
   @IsString({ each: true, message: i18nValidationMessage('validation.each.isString') })
+  @Length(1, MAX_GATEWAY_ID_LENGTH, { each: true, message: i18nValidationMessage('validation.each.isLength') })
   gatewayIds?: string[] | null;
 
   /**

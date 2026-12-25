@@ -1,5 +1,5 @@
 import { PlatformType } from '@bge/database';
-import { TransformList } from '@bge/shared';
+import { GAME_SEARCH_MAX_GATEWAY_IDS, TransformCutPast, TransformList } from '@bge/shared';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import type { SearchableContentType } from '../search-filter';
 import { SEARCHABLE_CONTENT_TYPES } from '../search-filter';
@@ -8,6 +8,7 @@ import { SearchFieldsDto } from './search-fields.dto';
 /**
  * A REST game search. The list fields are redeclared only to split a
  * comma-separated query string: their validators stay on the base (#565).
+ * `gatewayIds` is cut again below the split, which builds the list (#1946).
  */
 export class SearchQueryDto extends SearchFieldsDto {
   @ApiPropertyOptional({
@@ -15,6 +16,7 @@ export class SearchQueryDto extends SearchFieldsDto {
     type: String,
   })
   @TransformList()
+  @TransformCutPast(GAME_SEARCH_MAX_GATEWAY_IDS)
   override gatewayIds?: string[];
 
   @ApiPropertyOptional({

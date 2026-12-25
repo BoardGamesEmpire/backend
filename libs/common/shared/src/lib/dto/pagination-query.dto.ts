@@ -56,6 +56,13 @@ export const DEFAULT_MAX_OFFSET = 100_000;
  */
 export const FAMILY_GAMES_MAX_LIMIT = 50;
 
+/**
+ * The most DataGateways one game search may name (#1946). Each named one is
+ * searched, so the API's route refuses a longer list, and the coordinator
+ * refuses one too, whatever the API sent. No server has more than a handful.
+ */
+export const GAME_SEARCH_MAX_GATEWAY_IDS = 32;
+
 /** Where an offset-native read starts when the caller names no offset. */
 const DEFAULT_OFFSET = 0;
 
