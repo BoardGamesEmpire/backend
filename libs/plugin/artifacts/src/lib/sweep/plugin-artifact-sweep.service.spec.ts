@@ -1,11 +1,11 @@
 import type { SystemActorScope } from '@bge/actor-context';
 import { PLUGIN_LOAD_STALE_MS } from '@bge/database';
-import { buildPluginModuleOptions } from '@bge/plugin';
+import { buildPluginModuleOptions, PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS } from '@bge/plugin';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import { Logger } from '@nestjs/common';
-import { lstat, mkdir, mkdtemp, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, lutimes, mkdir, mkdtemp, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
@@ -22,6 +22,7 @@ jest.mock('node:fs/promises', () => {
   const actual = jest.requireActual('node:fs/promises');
   return {
     ...actual,
+    mkdir: jest.fn(actual.mkdir),
     readdir: jest.fn(actual.readdir),
     rename: jest.fn(actual.rename),
     rm: jest.fn(actual.rm),
@@ -29,6 +30,7 @@ jest.mock('node:fs/promises', () => {
 });
 
 const {
+  mkdir: actualMkdir,
   readdir: actualReaddir,
   rename: actualRename,
   rm: actualRm,
@@ -45,6 +47,7 @@ type LoadRow = { heartbeatAt: Date; processId: string; sha256: string; slug: str
 /** A mocked Prisma delegate, as far as the in-memory fake below drives it. */
 interface FakeableDelegate {
   deleteMany: { mockImplementation(fn: never): unknown };
+  findFirst: { mockImplementation(fn: never): unknown };
   findMany: { mockImplementation(fn: never): unknown };
   findUnique: { mockImplementation(fn: never): unknown };
   updateMany: { mockImplementation(fn: never): unknown };
@@ -53,11 +56,15 @@ interface FakeableDelegate {
 /**
  * Whether a row matches a Prisma `where` of the shapes the sweep and the
  * store send: a plain value, a date or `null` for equality, `{ lte }` or
- * `{ gt }` on a date. Any other shape throws, so the fake never quietly
+ * `{ gt }` on a date, and `OR` over such shapes. Any other shape throws, so the fake never quietly
  * matches a query it does not understand.
  */
 const matches = (row: Row, where: Where = {}): boolean =>
   Object.entries(where).every(([column, condition]) => {
+    if (column === 'OR') {
+      return (condition as Where[]).some((arm) => matches(row, arm));
+    }
+
     const value = row[column];
 
     if (condition === null || typeof condition !== 'object') {
@@ -99,12 +106,17 @@ describe('PluginArtifactSweepService (#1094)', () => {
   let root: string;
   let db: MockDatabaseService;
   let tables: { artifacts: ArtifactRow[]; loads: LoadRow[]; plugins: PluginRow[] };
-  /** What the fake database saw, in order: each delete, and each read's start and end. */
+  /**
+   * What the fake database saw, in order: each delete, each read's start and
+   * end, each lock and each transaction's end.
+   */
   let events: string[];
   /** Runs once a read has taken its result, before returning it: a change a test makes land there. */
   let afterRead: ((table: string) => void) | undefined;
   /** Runs as a delete starts, before it picks its rows. */
   let beforeDelete: ((table: string) => Promise<void>) | undefined;
+  /** Runs once the sweep holds a checksum's lock: whatever committed while it waited (#1180). */
+  let onLock: ((name: string) => Promise<void> | void) | undefined;
   let store: PluginArtifactStore;
   let scope: { run: jest.Mock };
   /** The runs the scope started, so a test can wait for one it did not await. */
@@ -125,6 +137,11 @@ describe('PluginArtifactSweepService (#1094)', () => {
       events.push(`end read ${table}`);
       afterRead?.(table);
       return result;
+    }) as never);
+    delegate.findFirst.mockImplementation((async ({ where, select }: { select?: Select; where?: Where } = {}) => {
+      events.push(`ask ${table}`);
+      const row = rows.find((candidate) => matches(candidate, where));
+      return row === undefined ? null : pick(row, select);
     }) as never);
     delegate.deleteMany.mockImplementation((async ({ where }: { where?: Where } = {}) => {
       await beforeDelete?.(table);
@@ -227,7 +244,20 @@ describe('PluginArtifactSweepService (#1094)', () => {
     events = [];
     afterRead = undefined;
     beforeDelete = undefined;
+    onLock = undefined;
     db = createMockDatabaseService();
+    db.$transaction.mockImplementation(async (cb) => {
+      try {
+        return await cb(db);
+      } finally {
+        events.push('release');
+      }
+    });
+    db.$executeRaw.mockImplementation((async (_query: unknown, name: string) => {
+      events.push(`lock ${name}`);
+      await onLock?.(name);
+      return 0;
+    }) as never);
     backWithTable(db.pluginArtifact, 'pluginArtifact', tables.artifacts);
     backWithTable(db.plugin, 'plugin', tables.plugins);
     backWithTable(db.pluginProcessLoad, 'pluginProcessLoad', tables.loads);
@@ -255,6 +285,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     // Back to the real calls, including any once-implementation a failed test left queued.
+    jest.mocked(mkdir).mockReset().mockImplementation(actualMkdir);
     jest
       .mocked(readdir)
       .mockReset()
@@ -775,6 +806,233 @@ describe('PluginArtifactSweepService (#1094)', () => {
       expect(await exists(stuck)).toBe(true);
       expect(await exists(other)).toBe(false);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')} `));
+    });
+  });
+
+  describe("deciding again under the checksum's lock (#1180)", () => {
+    /** Aged, and named by nothing when the run starts. */
+    let dir: string;
+
+    beforeEach(async () => {
+      dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+    });
+
+    it('keeps a directory a re-post touched while it waited for the lock (#1180)', async () => {
+      onLock = () => utimes(dir, new Date(), new Date());
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+      expect(await exists(dir)).toBe(true);
+    });
+
+    it.each<[string, () => void]>([
+      ['an artifact row', () => tables.artifacts.push(artifactRow(sha('a'), new Date(now.getTime() + HOUR)))],
+      ['an installed plugin', () => tables.plugins.push(pluginRow({ installedSha256: sha('a') }))],
+      ['a staged update', () => tables.plugins.push(pluginRow({ installedSha256: sha('b'), pendingSha256: sha('a') }))],
+      ['a load record', () => tables.loads.push(loadRow(sha('a'), now))],
+    ])('keeps a directory %s names by the time it holds the lock (#1180)', async (_what, name) => {
+      onLock = name;
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+      expect(await exists(dir)).toBe(true);
+    });
+
+    it('removes a directory only an uninstalled plugin names by then (#1180)', async () => {
+      onLock = () => {
+        tables.plugins.push(pluginRow({ installedSha256: sha('a'), uninstalledAt: now }));
+      };
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 1 });
+
+      expect(await exists(dir)).toBe(false);
+    });
+
+    it("leaves alone a symbolic link that took the directory's place while it waited for the lock (#1180)", async () => {
+      const elsewhere = await mkdtemp(join(tmpdir(), 'bge-sweep-elsewhere-'));
+      try {
+        onLock = async () => {
+          await actualRm(dir, { recursive: true });
+          await symlink(elsewhere, dir);
+          await lutimes(dir, ago(AGED), ago(AGED));
+        };
+
+        await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+        expect((await lstat(dir)).isSymbolicLink()).toBe(true);
+        expect(await exists(elsewhere)).toBe(true);
+      } finally {
+        await actualRm(elsewhere, { recursive: true, force: true });
+      }
+    });
+
+    it('counts nothing for a directory another sweep moved away while it waited for the lock (#1180)', async () => {
+      onLock = () => actualRm(dir, { recursive: true });
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('asks in the order install and load commit: artifact row, plugin row, load record (#1180)', async () => {
+      await service.runSweep(now);
+
+      expect(events.slice(events.findIndex((event) => event.startsWith('lock')))).toEqual([
+        `lock bge:plugin-artifact:${sha('a')}`,
+        'ask pluginArtifact',
+        'ask plugin',
+        'ask pluginProcessLoad',
+        'release',
+      ]);
+      // Read Committed: each question after the wait needs a fresh snapshot.
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        timeout: PLUGIN_ARTIFACT_LOCK_TRANSACTION_TIMEOUT_MS,
+      });
+    });
+
+    it('takes no lock for a directory it already knows to keep (#1180)', async () => {
+      await artifactDirectory('demo-sink', sha('b'), YOUNG);
+      await artifactDirectory('demo-sink', sha('c'), AGED);
+      tables.plugins.push(pluginRow({ installedSha256: sha('c') }));
+
+      await service.runSweep(now);
+
+      expect(events.filter((event) => event.startsWith('lock'))).toEqual([`lock bge:plugin-artifact:${sha('a')}`]);
+    });
+
+    it('deletes the files only after the lock is released (#1180)', async () => {
+      jest.mocked(rename).mockImplementation(async (from, to) => {
+        events.push('rename');
+        return actualRename(from, to);
+      });
+      jest.mocked(rm).mockImplementation(async (path, options) => {
+        events.push('rm');
+        return actualRm(path, options);
+      });
+
+      await service.runSweep(now);
+
+      // The second rename names the copy for removal, once the move is final.
+      expect(events.filter((event) => ['rename', 'release', 'rm'].includes(event))).toEqual([
+        'rename',
+        'release',
+        'rename',
+        'rm',
+      ]);
+      expect(await incomingEntries()).toEqual([]);
+    });
+
+    // Prisma lets the lock go when a transaction's time is up, and the code in
+    // it runs on: only its next statement fails.
+    it('moves nothing when its transaction runs out during the file work under the lock (#1180)', async () => {
+      let expired = false;
+      const ask = db.pluginProcessLoad.findFirst.getMockImplementation() as (args: unknown) => Promise<unknown>;
+      db.pluginProcessLoad.findFirst.mockImplementation((async (args: unknown) => {
+        if (expired) {
+          throw new Error('Transaction already closed');
+        }
+
+        return ask(args);
+      }) as never);
+      jest.mocked(mkdir).mockImplementation((async (path: string) => {
+        expired = true;
+        return actualMkdir(path);
+      }) as never);
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+      expect(expired).toBe(true);
+      expect(await exists(dir)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+    });
+
+    describe('when the lock may have been lost before the move was over (#1180)', () => {
+      /** The sweep's transaction moves the directory, `meanwhile` happens, and then its commit fails. */
+      const failCommitAfter = (meanwhile: () => Promise<unknown> = async () => undefined) => {
+        db.$transaction.mockImplementationOnce(async (cb) => {
+          await cb(db);
+          expect(await exists(dir)).toBe(false);
+          await meanwhile();
+          throw new Error('Transaction already closed');
+        });
+      };
+
+      it('puts the directory back whole when the commit fails (#1180)', async () => {
+        failCommitAfter();
+
+        await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0, removedIncoming: 0 });
+
+        expect(await actualReaddir(dir)).toEqual(['manifest.json']);
+        expect(await incomingEntries()).toEqual([]);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+      });
+
+      // A sweep in another process clears what a removal left in .incoming/,
+      // and a half-cleared copy must never go back to the checksum path.
+      it('moves a copy no other sweep removes before the commit (#1180)', async () => {
+        failCommitAfter(() => sweepWith(root).runSweep(now));
+
+        await service.runSweep(now);
+
+        expect(await actualReaddir(dir)).toEqual(['manifest.json']);
+      });
+
+      it("leaves a re-post's own copy in place, and its moved one as scratch (#1180)", async () => {
+        failCommitAfter(async () => {
+          await artifactDirectory('demo-sink', sha('a'), YOUNG);
+          await writeFile(join(dir, 'reposted'), '');
+        });
+
+        await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+        expect((await actualReaddir(dir)).sort()).toEqual(['manifest.json', 'reposted']);
+        expect(await incomingEntries()).toHaveLength(1);
+
+        const later = new Date(Date.now() + 2 * PLUGIN_ARTIFACT_SWEEP_GRACE_MS);
+        tables.plugins.push(pluginRow({ installedSha256: sha('a') }));
+        await expect(service.runSweep(later)).resolves.toMatchObject({ removedIncoming: 1 });
+      });
+
+      // Network storage can do the rename, lose the answer, and report the
+      // second try's failure: nothing is there to move any more.
+      it('puts back a directory whose move was reported as failed (#1180)', async () => {
+        jest.mocked(rename).mockImplementationOnce(async (from, to) => {
+          await actualRename(from, to);
+          throw Object.assign(new Error('no such file or directory'), { code: 'ENOENT' });
+        });
+
+        await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+        expect(await actualReaddir(dir)).toEqual(['manifest.json']);
+      });
+
+      it('says where the copy is when it cannot be put back (#1180)', async () => {
+        failCommitAfter(async () => {
+          jest.mocked(rename).mockRejectedValueOnce(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }));
+        });
+
+        await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
+
+        const [leftover] = await incomingEntries();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(new RegExp(`demo-sink/${sha('a')}.*${INCOMING_DIRNAME}/${leftover}.*EIO`)),
+        );
+      });
+    });
+
+    it('logs a directory whose lock it cannot get, leaves it, and goes on (#1180)', async () => {
+      const other = await artifactDirectory('other-plugin', sha('b'), AGED);
+      onLock = (name) => {
+        if (name.endsWith(sha('a'))) {
+          throw new Error('transaction timed out');
+        }
+      };
+
+      await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 1 });
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+      expect(await exists(dir)).toBe(true);
+      expect(await exists(other)).toBe(false);
     });
   });
 
