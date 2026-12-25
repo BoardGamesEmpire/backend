@@ -245,7 +245,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         gatewayIds: dto.gatewayIds || [],
         limit: dto.limit,
         offset: dto.offset,
-        locale: dto.locale,
+        searchLanguage: dto.searchLanguage,
         filter: toProtoSearchFilter(dto),
       });
 

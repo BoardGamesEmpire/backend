@@ -47,7 +47,7 @@ describe('GameFetchProcessor', () => {
     externalId: 'ext-1',
     initiatorType: InitiatorType.User,
     userId: 'user-7',
-    locale: 'en',
+    searchLanguage: 'en',
     origin: ImportJobOrigin.Requested,
   };
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
@@ -135,7 +135,7 @@ describe('GameFetchProcessor', () => {
         expect.objectContaining({ where: { id: 'job-1', status: JobStatus.Pending } }),
       );
       expect(fetchGame).toHaveBeenCalledWith(
-        expect.objectContaining({ correlationId: 'corr-1', externalId: 'ext-1', locale: 'en' }),
+        expect.objectContaining({ correlationId: 'corr-1', externalId: 'ext-1', searchLanguage: 'en' }),
       );
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
       expect(result).toBe(game);

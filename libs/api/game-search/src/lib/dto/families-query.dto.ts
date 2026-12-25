@@ -58,11 +58,12 @@ export class FamiliesQueryDto extends CappedOffsetPaginationQueryDto(
   familyExternalId?: string;
 
   @ApiPropertyOptional({
-    description: 'The locale to ask the DataGateway in, as a hint (e.g. "en", "de")',
+    description:
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
     maxLength: EXPANSIONS_LOCALE_MAX_LENGTH,
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @MaxLength(EXPANSIONS_LOCALE_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
-  locale?: string;
+  searchLanguage?: string;
 }

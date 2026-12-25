@@ -40,7 +40,7 @@ describe('BatchedFetchService (#928)', () => {
   const payload = (over: Partial<BatchedFetchJobPayload> = {}): BatchedFetchJobPayload => ({
     gatewayId: 'bgg',
     correlationId: 'corr-1',
-    locale: 'en',
+    searchLanguage: 'en',
     initiatorType: InitiatorType.User,
     userId: 'user-7',
     games: [game(1), game(2), game(3)],
@@ -162,7 +162,7 @@ describe('BatchedFetchService (#928)', () => {
     expect(fetchGames).toHaveBeenCalledWith({
       correlationId: 'corr-1',
       externalIds: ['ext-1', 'ext-2', 'ext-3'],
-      locale: 'en',
+      searchLanguage: 'en',
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
     });
   });
@@ -192,7 +192,7 @@ describe('BatchedFetchService (#928)', () => {
           externalId: 'ext-1',
           gatewayId: 'bgg',
           correlationId: 'corr-1',
-          locale: 'en',
+          searchLanguage: 'en',
           background: true,
           initiatorType: InitiatorType.User,
           userId: 'user-7',
@@ -281,7 +281,7 @@ describe('BatchedFetchService (#928)', () => {
       externalId: 'ext-1',
       gatewayId: 'bgg',
       correlationId: 'corr-1',
-      locale: 'en',
+      searchLanguage: 'en',
       background: true,
       initiatorType: InitiatorType.User,
       userId: 'user-7',

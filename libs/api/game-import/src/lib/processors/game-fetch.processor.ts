@@ -118,7 +118,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
 
   private async fetchOne(job: SingleFetchJob, token: string | undefined): Promise<proto.GameData> {
     const initiatedAt = new Date();
-    const { jobId, batchId, gatewayId, externalId, locale, correlationId, origin } = job.data;
+    const { jobId, batchId, gatewayId, externalId, searchLanguage, correlationId, origin } = job.data;
 
     this.logger.log(`${job.name} jobId=${jobId} gatewayId=${gatewayId} externalId=${externalId} — fetching`);
 
@@ -160,7 +160,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
         driver.fetchGame({
           correlationId,
           externalId,
-          locale,
+          searchLanguage,
           // Every import is background, even one a user started: the queue's
           // priority, not the traffic class, puts user-started imports first
           // (#925, #928).

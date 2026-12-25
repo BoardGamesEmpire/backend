@@ -14,7 +14,7 @@ describe('ExpansionsQueryDto', () => {
     return errors.map((error) => error.property);
   };
 
-  it('accepts each id at its limit, and a locale at its limit', async () => {
+  it('accepts each id at its limit, and a search language at its limit', async () => {
     const id = 'a'.repeat(EXPANSIONS_ID_MAX_LENGTH);
 
     expect(
@@ -22,7 +22,7 @@ describe('ExpansionsQueryDto', () => {
         gatewayId: id,
         externalId: id,
         gameId: id,
-        locale: 'a'.repeat(EXPANSIONS_LOCALE_MAX_LENGTH),
+        searchLanguage: 'a'.repeat(EXPANSIONS_LOCALE_MAX_LENGTH),
       }),
     ).toEqual([]);
   });
@@ -31,7 +31,9 @@ describe('ExpansionsQueryDto', () => {
     expect(await failingFields({ [field]: 'a'.repeat(EXPANSIONS_ID_MAX_LENGTH + 1) })).toEqual([field]);
   });
 
-  it('refuses a locale one character past the limit', async () => {
-    expect(await failingFields({ locale: 'a'.repeat(EXPANSIONS_LOCALE_MAX_LENGTH + 1) })).toEqual(['locale']);
+  it('refuses a search language one character past the limit', async () => {
+    expect(await failingFields({ searchLanguage: 'a'.repeat(EXPANSIONS_LOCALE_MAX_LENGTH + 1) })).toEqual([
+      'searchLanguage',
+    ]);
   });
 });

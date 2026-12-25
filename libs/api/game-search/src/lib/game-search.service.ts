@@ -107,7 +107,7 @@ export class GameSearchService {
       mergeMap((links) =>
         links.length === 0
           ? of<SearchGamesResponse>({ correlationId, results: [] })
-          : this.fetchExternalExpansions(correlationId, links, dto.locale),
+          : this.fetchExternalExpansions(correlationId, links, dto.searchLanguage),
       ),
       map((external) => this.buildResponse(correlationId, [], external)),
     );
@@ -155,7 +155,7 @@ export class GameSearchService {
       const gameFamilies$: Observable<GameFamilies> =
         'familyExternalId' in named
           ? of({ families: [{ externalId: named.familyExternalId }] })
-          : this.gameFamilies(correlationId, gatewayId, named.externalId, dto.locale, deadline);
+          : this.gameFamilies(correlationId, gatewayId, named.externalId, dto.searchLanguage, deadline);
 
       return gameFamilies$.pipe(
         mergeMap((answer) => {
@@ -384,7 +384,7 @@ export class GameSearchService {
         gatewayIds: dto.gatewayIds ?? [],
         limit: dto.limit,
         offset: dto.offset,
-        locale: dto.locale,
+        searchLanguage: dto.searchLanguage,
         filter: toProtoSearchFilter(dto),
       })
       .pipe(
@@ -435,7 +435,7 @@ export class GameSearchService {
   private fetchExternalExpansions(
     correlationId: string,
     links: DataGatewayLink[],
-    locale: string | undefined,
+    searchLanguage: string | undefined,
   ): Observable<SearchGamesResponse> {
     return defer(() => {
       // The links whose coordinator call ended before the deadline.
@@ -443,7 +443,7 @@ export class GameSearchService {
 
       const perLink = links.map(({ gatewayId, externalId }, index) =>
         defer(() =>
-          this.coordinator.fetchExpansions({ correlationId, gatewayId, baseExternalId: externalId, locale }),
+          this.coordinator.fetchExpansions({ correlationId, gatewayId, baseExternalId: externalId, searchLanguage }),
         ).pipe(
           catchError((err) => {
             logFailure(this.logger, `Expansions fetch failed for DataGateway ${gatewayId}`, err);
@@ -487,12 +487,12 @@ export class GameSearchService {
     correlationId: string,
     gatewayId: string,
     externalId: string,
-    locale: string | undefined,
+    searchLanguage: string | undefined,
     deadline: Date,
   ): Observable<GameFamilies> {
     const unavailable: GameFamilies = { status: { unavailableSources: [gatewayId] } };
 
-    return defer(() => this.coordinator.fetchGame({ correlationId, gatewayId, externalId, locale })).pipe(
+    return defer(() => this.coordinator.fetchGame({ correlationId, gatewayId, externalId, searchLanguage })).pipe(
       takeUntil(timer(deadline)),
       map((response: CoordinatorFetchGameResponse): GameFamilies | undefined =>
         this.familiesOfFetchedGame(response, gatewayId, externalId),
@@ -566,7 +566,7 @@ export class GameSearchService {
    */
   private familyAnswer(
     correlationId: string,
-    { gatewayId, locale, pageSize, offset }: FamiliesQueryDto,
+    { gatewayId, searchLanguage, pageSize, offset }: FamiliesQueryDto,
     family: FamilyHeaderDto,
     excludedExternalId: string | undefined,
     deadline: Date,
@@ -586,7 +586,7 @@ export class GameSearchService {
           correlationId,
           gatewayId,
           familyExternalId: family.externalId,
-          locale,
+          searchLanguage,
           limit: pageSize,
           offset,
         }),

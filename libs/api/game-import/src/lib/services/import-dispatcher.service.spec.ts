@@ -26,7 +26,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
     background: false,
     correlationId: 'corr-1',
     initiatorType: InitiatorType.User,
-    locale: 'en',
+    searchLanguage: 'en',
     userId: 'user-7',
   };
 
@@ -118,7 +118,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
       expect(first.data).toMatchObject({
         gatewayId: 'bgg',
         correlationId: 'corr-1',
-        locale: 'en',
+        searchLanguage: 'en',
         background: false,
         initiatorType: InitiatorType.User,
         userId: 'user-7',
@@ -173,7 +173,7 @@ describe('ImportDispatcherService (#122, #928)', () => {
           batchId: 'batch-1',
           externalId: '0',
           gatewayId: 'bgg',
-          locale: 'en',
+          searchLanguage: 'en',
           expansionExternalIds: ['exp-0'],
           origin: ImportJobOrigin.Requested,
         },

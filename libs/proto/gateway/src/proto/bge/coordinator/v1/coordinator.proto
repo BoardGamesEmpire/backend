@@ -42,9 +42,9 @@ service CoordinatorService {
   // Asks one DataGateway for a page of a family's games, by the family's
   // external ID there, as live traffic (#1450). The SOURCE_DONE frame carries
   // the family's total when the DataGateway knows it. A page is cached per
-  // DataGateway, family, locale, limit and offset for 5 minutes. A limit
-  // outside 1 to 50, or an offset outside 0 to 100000, answers ERROR without
-  // asking the DataGateway.
+  // DataGateway, family, search language, limit and offset for 5 minutes. A
+  // limit outside 1 to 50, or an offset outside 0 to 100000, answers ERROR
+  // without asking the DataGateway.
   rpc FetchFamilyGames(CoordinatorFetchFamilyGamesRequest) returns (stream SearchGameResult);
 
   // Asks one DataGateway for a user's upstream account, by username or by
@@ -120,9 +120,8 @@ message SearchGamesRequest {
   // whose coverage doesn't overlap the filter answers SOURCE_DONE without
   // being asked.
   repeated string gateway_ids = 3;
-  // e.g. "en", "de", used for locale-specific search optimizations in gateways
-  // that support it;
-  optional string locale = 4;
+  // The language to ask the DataGateways in, as a language tag such as "en" or "pt-BR".
+  optional string search_language = 4;
   optional int32 limit = 5;
   optional int32 offset = 6;
   // What to narrow the search to. Every DataGateway's results are narrowed
@@ -158,7 +157,7 @@ message CoordinatorFetchGameRequest {
   string correlation_id = 1;
   string gateway_id = 2;
   string external_id = 3;
-  optional string locale = 4;
+  optional string search_language = 4;
 }
 
 message CoordinatorFetchGameResponse {
@@ -179,7 +178,7 @@ message CoordinatorFetchExpansionsRequest {
   reserved 2;
   reserved "game_id";
   string correlation_id = 1;
-  optional string locale = 3;
+  optional string search_language = 3;
   // The DataGateway to ask.
   string gateway_id = 4;
   // The base game's external ID at that DataGateway.
@@ -193,7 +192,7 @@ message CoordinatorFetchFamilyGamesRequest {
   // The family's external ID at that DataGateway, as it sent it in
   // GameData.families.
   string family_external_id = 3;
-  optional string locale = 4;
+  optional string search_language = 4;
   // The page: at most limit games, from offset. A limit of 1 to 50 and an
   // offset of 0 to 100000 are accepted (#1450).
   int32 limit = 5;
@@ -247,7 +246,7 @@ message StartGameImportRequest {
   reserved 2, 3, 4;
   reserved "gateway_id", "external_id", "expansion_external_ids";
   string correlation_id = 1;
-  optional string locale = 5;
+  optional string search_language = 5;
   // null when triggered by system processes (e.g., scheduled enrichment)
   optional string user_id = 6;
   repeated ImportGame games = 7;

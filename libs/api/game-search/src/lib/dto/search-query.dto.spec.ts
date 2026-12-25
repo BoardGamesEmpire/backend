@@ -452,7 +452,7 @@ describe('SearchQueryDto', () => {
         gatewayIds: 42,
         includeLocal: 'yes',
         includeExternal: 'yes',
-        locale: 42,
+        searchLanguage: 42,
         platformTypes: 42,
         contentTypes: 42,
       });
@@ -469,23 +469,23 @@ describe('SearchQueryDto', () => {
         'contentTypes.isIn': 'validation.each.isIn',
         'includeLocal.isBoolean': 'validation.isBoolean',
         'includeExternal.isBoolean': 'validation.isBoolean',
-        'locale.isString': 'validation.isString',
+        'searchLanguage.isString': 'validation.isString',
       });
     });
   });
 
-  describe('locale', () => {
+  describe('searchLanguage', () => {
     it('is optional', async () => {
       const dto = toDto({ query: 'test' });
       const errors = await validate(dto);
-      expect(errors.filter((e) => e.property === 'locale')).toHaveLength(0);
+      expect(errors.filter((e) => e.property === 'searchLanguage')).toHaveLength(0);
     });
 
-    it('accepts a valid locale string', async () => {
-      const dto = toDto({ query: 'test', locale: 'de' });
+    it('accepts a valid searchLanguage string', async () => {
+      const dto = toDto({ query: 'test', searchLanguage: 'de' });
       const errors = await validate(dto);
-      expect(errors.filter((e) => e.property === 'locale')).toHaveLength(0);
-      expect(dto.locale).toBe('de');
+      expect(errors.filter((e) => e.property === 'searchLanguage')).toHaveLength(0);
+      expect(dto.searchLanguage).toBe('de');
     });
   });
 });

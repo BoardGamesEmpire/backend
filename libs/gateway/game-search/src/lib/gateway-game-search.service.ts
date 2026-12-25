@@ -211,7 +211,7 @@ export class GatewayGameSearchService {
           return driver.fetchGame({
             correlationId,
             externalId: request.externalId,
-            locale: request.locale,
+            searchLanguage: request.searchLanguage,
             // A user is waiting on screen for this fetch; every import goes
             // through the gateway worker as background instead (#925).
             trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
@@ -311,7 +311,7 @@ export class GatewayGameSearchService {
       request.gatewayId,
       request.baseExternalId,
       request.correlationId,
-      request.locale,
+      request.searchLanguage,
     );
   }
 
@@ -336,7 +336,7 @@ export class GatewayGameSearchService {
     const gatewayRequest: proto.FetchFamilyGamesRequest = {
       correlationId,
       familyExternalId: request.familyExternalId,
-      locale: request.locale,
+      searchLanguage: request.searchLanguage,
       limit: request.limit,
       offset: request.offset,
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
@@ -660,13 +660,13 @@ export class GatewayGameSearchService {
     gatewayId: string,
     baseExternalId: string,
     correlationId: string,
-    locale?: string,
+    searchLanguage?: string,
   ): Observable<proto.SearchGameResult> {
     // A user is waiting on screen for the list (#925).
     const gatewayRequest: proto.FetchExpansionsRequest = {
       correlationId,
       baseExternalId,
-      locale,
+      searchLanguage,
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
     };
     const cacheKey = this.buildExpansionsCacheKey(gatewayId, gatewayRequest);
@@ -889,7 +889,7 @@ export class GatewayGameSearchService {
       query: request.query,
       limit: request.limit,
       offset: request.offset,
-      locale: request.locale,
+      searchLanguage: request.searchLanguage,
       // A user is waiting on screen for a search (#925).
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
       ...(sentFilter && { filter: sentFilter }),
@@ -946,7 +946,7 @@ export class GatewayGameSearchService {
       this.searchCachePrefix,
       gatewayId,
       encodeURIComponent(request.query),
-      encodeURIComponent(request.locale ?? ''),
+      encodeURIComponent(request.searchLanguage ?? ''),
       request.limit ?? '',
       request.offset ?? '',
       request.filter?.platformTypes.join(',') ?? '',
@@ -965,7 +965,7 @@ export class GatewayGameSearchService {
 
   /**
    * Keyed by the DataGateway, the base game's external ID there and the
-   * locale. The last two slots are for `limit` and `offset`, empty until the
+   * search language. The last two slots are for `limit` and `offset`, empty until the
    * request carries paging, so a later paged request is never answered with
    * the first page from the cache (#1067, #1092).
    */
@@ -974,14 +974,14 @@ export class GatewayGameSearchService {
       this.expansionsCachePrefix,
       gatewayId,
       encodeURIComponent(request.baseExternalId),
-      encodeURIComponent(request.locale ?? ''),
+      encodeURIComponent(request.searchLanguage ?? ''),
       '',
       '',
     ].join(':');
   }
 
   /**
-   * Keyed by the DataGateway, the family's external ID there, the locale and
+   * Keyed by the DataGateway, the family's external ID there, the search language and
    * the page, so each page of a family is cached apart (#1450). The ID is
    * encoded: IGDB's carry their kind after a colon (#1395).
    */
@@ -990,7 +990,7 @@ export class GatewayGameSearchService {
       this.familiesCachePrefix,
       gatewayId,
       encodeURIComponent(request.familyExternalId),
-      encodeURIComponent(request.locale ?? ''),
+      encodeURIComponent(request.searchLanguage ?? ''),
       request.limit,
       request.offset,
     ].join(':');

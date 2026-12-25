@@ -194,7 +194,7 @@ export class GameImportEnqueuerService {
         background: input.background,
         correlationId: input.correlationId,
         initiatorType: initiatorTypeOf(input),
-        locale: input.locale,
+        searchLanguage: input.searchLanguage,
         userId: input.userId,
       },
       this.actorMeta(input),
@@ -331,7 +331,7 @@ export interface StartGameImportInput {
 
   correlationId: string;
   games: readonly RequestedGame[];
-  locale?: string;
+  searchLanguage?: string;
   userId: string | null;
 }
 

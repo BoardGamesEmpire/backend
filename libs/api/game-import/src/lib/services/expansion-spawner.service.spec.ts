@@ -45,7 +45,7 @@ describe('ExpansionSpawnerService', () => {
       correlationId: 'corr-1',
       gatewayId: 'bgg',
       expansionExternalIds: ['exp-1', 'exp-2'],
-      locale: 'en',
+      searchLanguage: 'en',
       initiatorType: InitiatorType.User,
       userId: 'user-7',
     };
@@ -181,7 +181,7 @@ describe('ExpansionSpawnerService', () => {
       correlationId: 'corr-1',
       gatewayId: 'bgg',
       externalId: '13',
-      locale: 'en',
+      searchLanguage: 'en',
       initiatorType: InitiatorType.User,
       userId: 'user-7',
     };
@@ -212,7 +212,12 @@ describe('ExpansionSpawnerService', () => {
       expect(flow.opts?.jobId).toBe('base-job-13');
       expect(flow.children?.[0]?.name).toBe('game.fetch');
       expect(flow.data).toEqual(
-        expect.objectContaining({ jobId: 'base-job-13', externalId: '13', origin: 'AddedBaseGame', locale: 'en' }),
+        expect.objectContaining({
+          jobId: 'base-job-13',
+          externalId: '13',
+          origin: 'AddedBaseGame',
+          searchLanguage: 'en',
+        }),
       );
       expect(flow.data).not.toHaveProperty('expansionExternalIds');
       expect(extractJobMeta(flow.data)).toEqual(meta);

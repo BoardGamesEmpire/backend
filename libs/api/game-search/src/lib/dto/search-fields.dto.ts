@@ -251,8 +251,11 @@ export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100
   @TransformBoolean()
   includeExternal?: boolean = true;
 
-  @ApiPropertyOptional({ description: 'Locale hint for gateway-side optimizations (e.g. "en", "de")' })
+  @ApiPropertyOptional({
+    description:
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+  })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
-  locale?: string;
+  searchLanguage?: string;
 }

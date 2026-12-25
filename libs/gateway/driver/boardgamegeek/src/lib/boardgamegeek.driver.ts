@@ -467,7 +467,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
 
             return from(
               [...asked].map(([id, externalId]) =>
-                answer(externalId, this.toFetchGamesAnswer(externalId, thingsById.get(id), request.locale)),
+                answer(externalId, this.toFetchGamesAnswer(externalId, thingsById.get(id))),
               ),
             );
           }),
@@ -499,7 +499,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /** One id's answer to FetchGames: its game, NOT_FOUND when BGG's answer lacks it, or ERROR when it can't be read. */
-  private toFetchGamesAnswer(externalId: string, thing: BggThing | undefined, locale?: string): FetchGamesAnswer {
+  private toFetchGamesAnswer(externalId: string, thing: BggThing | undefined): FetchGamesAnswer {
     if (!thing) {
       return {
         status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
@@ -508,7 +508,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     }
 
     try {
-      return { status: proto.ResultStatus.RESULT_STATUS_RESULT, game: thingToGameData(thing, locale) };
+      return { status: proto.ResultStatus.RESULT_STATUS_RESULT, game: thingToGameData(thing) };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`fetchGames couldn't read externalId '${externalId}': ${message}`);
@@ -598,7 +598,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
           };
         }
 
-        const gameData = thingToGameData(thing, request.locale);
+        const gameData = thingToGameData(thing);
         this.logger.debug(
           `fetchGame mapped BGG thing to GameData: ${gameData.title} (externalId: ${gameData.externalId}, releases: ${gameData.releases.length})`,
         );

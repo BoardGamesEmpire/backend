@@ -1580,7 +1580,7 @@ describe('GatewayGameSearchService', () => {
       correlationId: 'corr-3',
       gatewayId: 'bgg',
       baseExternalId: '13',
-      locale: 'en',
+      searchLanguage: 'en',
       ...overrides,
     });
 
@@ -1628,11 +1628,11 @@ describe('GatewayGameSearchService', () => {
 
     // The two empty slots are limit and offset, so a later paged request is
     // never answered with the first page from the cache (#1067, #1092).
-    it('keys the cache by DataGateway, external ID and locale, with empty paging slots', async () => {
+    it('keys the cache by DataGateway, external ID and search language, with empty paging slots', async () => {
       registry.register('bgg', listingSeafarers().driver);
 
       await collect(service.fetchExpansions(expansionsRequest()));
-      await collect(service.fetchExpansions(expansionsRequest({ locale: 'de' })));
+      await collect(service.fetchExpansions(expansionsRequest({ searchLanguage: 'de' })));
 
       expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:en::', [seafarers], 5 * 60 * 1000);
       expect(cache.get).toHaveBeenCalledWith('bge:expansions:bgg:13:de::');
@@ -1746,7 +1746,7 @@ describe('GatewayGameSearchService', () => {
       correlationId: 'corr-4',
       gatewayId: 'bgg',
       familyExternalId: '3',
-      locale: 'en',
+      searchLanguage: 'en',
       limit: 20,
       offset: 0,
       ...overrides,
@@ -1802,7 +1802,7 @@ describe('GatewayGameSearchService', () => {
       expect(asked).toHaveBeenCalledWith({
         correlationId: 'corr-4',
         familyExternalId: '3',
-        locale: 'en',
+        searchLanguage: 'en',
         limit: 5,
         offset: 10,
         trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
@@ -1835,14 +1835,14 @@ describe('GatewayGameSearchService', () => {
       );
     });
 
-    it('asks the DataGateway again for another page, locale or family', async () => {
+    it('asks the DataGateway again for another page, search language or family', async () => {
       const { driver, asked } = answering(twoOf37());
       registry.register('bgg', driver);
 
       await collect(service.fetchFamilyGames(familyRequest()));
       await collect(service.fetchFamilyGames(familyRequest({ offset: 20 })));
       await collect(service.fetchFamilyGames(familyRequest({ limit: 10 })));
-      await collect(service.fetchFamilyGames(familyRequest({ locale: 'de' })));
+      await collect(service.fetchFamilyGames(familyRequest({ searchLanguage: 'de' })));
       await collect(service.fetchFamilyGames(familyRequest({ familyExternalId: '4' })));
 
       expect(asked).toHaveBeenCalledTimes(5);
@@ -1850,12 +1850,12 @@ describe('GatewayGameSearchService', () => {
 
     // IGDB's family ids carry their kind (#1395), so the id is encoded into
     // the key rather than splitting it at the colon.
-    it('keys the cache by DataGateway, encoded family ID, locale, limit and offset', async () => {
+    it('keys the cache by DataGateway, encoded family ID, search language, limit and offset', async () => {
       registry.register('igdb', answering(twoOf37()).driver);
 
       await collect(
         service.fetchFamilyGames(
-          familyRequest({ gatewayId: 'igdb', familyExternalId: 'franchise:12', locale: undefined, offset: 20 }),
+          familyRequest({ gatewayId: 'igdb', familyExternalId: 'franchise:12', searchLanguage: undefined, offset: 20 }),
         ),
       );
 
