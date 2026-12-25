@@ -2,7 +2,6 @@ import { InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contrac
 import type { IGDBClient, IgdbRequest } from '../client/igdb-client.interface';
 import { GameType } from '../constants';
 import { IGDB_FAMILY_PREFIX } from '../mappers/game.mapper';
-import { resolveLanguageIds } from '../mappers/language.mapper';
 import type { IgdbGame, IgdbSearchNarrowing } from '../types';
 import { IGDB_LIST_PAGE_SIZE } from './vocabulary.requests';
 
@@ -95,12 +94,14 @@ function escapeSearchQuery(query: string): string {
  * `version_parent = null` excludes alternate versions (regional, GOTY, etc.)
  * from search results — they clutter results without adding meaningful
  * information at the search stage.
+ *
+ * The request's language narrows no games request: it is a preference, so a
+ * game that doesn't list it is still searched, fetched and listed (#1991, #39).
  */
 export function searchGamesRequest(
   query: string,
   limit = 20,
   offset = 0,
-  locale?: string,
   narrowing: IgdbSearchNarrowing = {},
 ): IgdbRequest<IgdbGame[]> {
   const clauses = [`version_parent = null & ${NOT_AN_UPDATE}`];
@@ -126,8 +127,10 @@ export function searchGamesRequest(
   }
 
   return (client: IGDBClient, signal: AbortSignal) => {
-    const builder = client.fields(GAME_SEARCH_FIELDS).search(escapeSearchQuery(query));
-    return includeLanguageFilter(builder, locale, clauses.join(' & '))
+    return client
+      .fields(GAME_SEARCH_FIELDS)
+      .search(escapeSearchQuery(query))
+      .where(clauses.join(' & '))
       .limit(limit)
       .offset(offset)
       .request<IgdbGame>(GAMES_ENDPOINT, signal)
@@ -159,29 +162,6 @@ function releasedBetweenClause({
 }
 
 /**
- * Applies the mandatory `whereQuery` (e.g. `id = '...'`) and, when a locale
- * resolves to known IGDB language IDs, an additional language-support filter.
- *
- * The `whereQuery` is always preserved: an unmapped locale (e.g. 'fr-CA',
- * 'en-AU') simply contributes no language clause. Previously an empty language
- * result short-circuited and dropped `whereQuery` entirely, which let the
- * mandatory id/parent_game filter fall away — fetching an arbitrary game or
- * returning unrelated expansions.
- */
-function includeLanguageFilter(builder: IGDBClient, locale?: string, whereQuery?: string): IGDBClient {
-  const languageIds = locale ? resolveLanguageIds(locale) : [];
-
-  const clauses = [whereQuery];
-  if (languageIds.length > 0) {
-    clauses.push(`(language_supports.language = (${languageIds.join(',')}) | language_supports.language = null)`);
-  }
-
-  const where = clauses.filter(Boolean).join(' & ');
-
-  return where ? builder.where(where) : builder;
-}
-
-/**
  * The IGDB id an external ID names. Throws unless it's a positive integer,
  * written in digits as IGDB gives it: the external ID comes from a user's
  * request (#1067), and IGDB's query language doesn't escape what's put into
@@ -202,12 +182,13 @@ export function parseIgdbExternalId(externalId: string): number {
  * Fetch a single game by its IGDB numeric id, returning full GameData fields.
  * A malformed id throws here, when the request is built, before any call.
  */
-export function fetchGameRequest(externalId: string, locale?: string): IgdbRequest<IgdbGame[]> {
+export function fetchGameRequest(externalId: string): IgdbRequest<IgdbGame[]> {
   const id = parseIgdbExternalId(externalId);
 
   return (client: IGDBClient, signal: AbortSignal) => {
-    const builder = client.fields(GAME_FETCH_FIELDS);
-    return includeLanguageFilter(builder, locale, `id = '${id}' & ${NOT_AN_UPDATE}`)
+    return client
+      .fields(GAME_FETCH_FIELDS)
+      .where(`id = '${id}' & ${NOT_AN_UPDATE}`)
       .limit(1)
       .request<IgdbGame>(GAMES_ENDPOINT, signal)
       .then((response) => response.data);
@@ -223,12 +204,13 @@ export function fetchGameRequest(externalId: string, locale?: string): IgdbReque
  * A malformed id throws here, when the request is built, before any call; the
  * driver answers it NOT_FOUND and leaves it out first (#928, #970).
  */
-export function fetchGamesRequest(externalIds: readonly string[], locale?: string): IgdbRequest<IgdbGame[]> {
+export function fetchGamesRequest(externalIds: readonly string[]): IgdbRequest<IgdbGame[]> {
   const ids = externalIds.map(parseIgdbExternalId);
 
   return (client: IGDBClient, signal: AbortSignal) => {
-    const builder = client.fields(GAME_FETCH_FIELDS);
-    return includeLanguageFilter(builder, locale, `id = (${ids.join(',')}) & ${NOT_AN_UPDATE}`)
+    return client
+      .fields(GAME_FETCH_FIELDS)
+      .where(`id = (${ids.join(',')}) & ${NOT_AN_UPDATE}`)
       .limit(ids.length)
       .request<IgdbGame>(GAMES_ENDPOINT, signal)
       .then((response) => response.data);
@@ -249,21 +231,13 @@ export function fetchGamesRequest(externalIds: readonly string[], locale?: strin
  *
  * A malformed base id throws here, when the request is built, before any call.
  */
-export function fetchExpansionsRequest(
-  baseExternalId: string,
-  offset: number,
-  locale?: string,
-): IgdbRequest<IgdbGame[]> {
+export function fetchExpansionsRequest(baseExternalId: string, offset: number): IgdbRequest<IgdbGame[]> {
   const id = parseIgdbExternalId(baseExternalId);
 
   return (client: IGDBClient, signal: AbortSignal) => {
-    const builder = client.fields(GAME_SEARCH_FIELDS);
-
-    return includeLanguageFilter(
-      builder,
-      locale,
-      `(parent_game = '${id}' | version_parent = '${id}') & ${NOT_AN_UPDATE}`,
-    )
+    return client
+      .fields(GAME_SEARCH_FIELDS)
+      .where(`(parent_game = '${id}' | version_parent = '${id}') & ${NOT_AN_UPDATE}`)
       .sort('id', 'asc')
       .limit(IGDB_LIST_PAGE_SIZE)
       .offset(offset)
@@ -306,8 +280,8 @@ export function parseIgdbFamilyExternalId(externalId: string): { id: number; res
  * share so they can't disagree about what the family holds. A franchise's
  * games are those whose main franchise it is, which IGDB keeps in `franchise`,
  * and those listing it among `franchises` (#1395). A collection's are those
- * listing it in `collections`. Updates are left out (#1396), and the whole is
- * wrapped by `includeLanguageFilter`, as the expansions' is (#1450).
+ * listing it in `collections`. Updates are left out (#1396). The request's
+ * language narrows it no more than any other games request (#1991, #39).
  */
 function familyGamesWhere(familyExternalId: string): string {
   const { resource, id } = parseIgdbFamilyExternalId(familyExternalId);
@@ -326,12 +300,13 @@ export function fetchFamilyGamesRequest(
   familyExternalId: string,
   limit: number,
   offset: number,
-  locale?: string,
 ): IgdbRequest<IgdbGame[]> {
   const where = familyGamesWhere(familyExternalId);
 
   return (client: IGDBClient, signal: AbortSignal) =>
-    includeLanguageFilter(client.fields(GAME_SEARCH_FIELDS), locale, where)
+    client
+      .fields(GAME_SEARCH_FIELDS)
+      .where(where)
       .sort('id', 'asc')
       .limit(limit)
       .offset(offset)
@@ -344,9 +319,8 @@ export function fetchFamilyGamesRequest(
  * total counts every page (#1450). A malformed family id throws here, when the
  * request is built, before any call.
  */
-export function countFamilyGamesRequest(familyExternalId: string, locale?: string): IgdbRequest<number> {
+export function countFamilyGamesRequest(familyExternalId: string): IgdbRequest<number> {
   const where = familyGamesWhere(familyExternalId);
 
-  return (client: IGDBClient, signal: AbortSignal) =>
-    includeLanguageFilter(client, locale, where).count(GAMES_ENDPOINT, signal);
+  return (client: IGDBClient, signal: AbortSignal) => client.where(where).count(GAMES_ENDPOINT, signal);
 }

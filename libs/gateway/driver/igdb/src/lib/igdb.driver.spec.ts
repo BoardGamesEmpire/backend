@@ -838,6 +838,61 @@ describe('IgdbDriver', () => {
       }
     });
   });
+
+  // The request's language is a preference, never a filter: a game that doesn't
+  // list it is still fetched, and a list holds the same games with it as without
+  // it (#1991, #39).
+  describe("the request's language (#1991)", () => {
+    const asks: [string, (locale?: string) => Promise<unknown>][] = [
+      ['searchGames', (locale) => firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'Hades', locale }))],
+      ['fetchGame', (locale) => firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '1942', locale }))],
+      [
+        'fetchGames',
+        (locale) => firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['1942', '9001'], locale })),
+      ],
+      [
+        'fetchExpansions',
+        (locale) => firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942', locale })),
+      ],
+      [
+        'fetchFamilyGames, its page and its count',
+        (locale) =>
+          firstValueFrom(
+            driver.fetchFamilyGames({
+              correlationId: 'c',
+              familyExternalId: 'franchise:7',
+              limit: 20,
+              offset: 0,
+              locale,
+            }),
+          ),
+      ],
+    ];
+
+    /** The `where` clauses of every request the driver asked IGDB, in the order it asked. */
+    const whereClausesAsked = async (ask: (locale?: string) => Promise<unknown>, locale?: string) => {
+      igdbService.call.mockReset();
+      igdbService.call.mockReturnValueOnce(of([])).mockReturnValueOnce(of(0));
+      await ask(locale);
+
+      const clauses: unknown[][][] = [];
+      for (const [request] of igdbService.call.mock.calls) {
+        const builder = fakeBuilder();
+        await (request as IgdbRequest<unknown>)(builder as never, new AbortController().signal);
+        clauses.push(builder.where.mock.calls);
+      }
+
+      return clauses;
+    };
+
+    it.each(asks)('%s asks IGDB the same where clauses with a language as without one', async (_, ask) => {
+      const withoutLanguage = await whereClausesAsked(ask);
+
+      expect(withoutLanguage.length).toBeGreaterThan(0);
+      await expect(whereClausesAsked(ask, 'en')).resolves.toEqual(withoutLanguage);
+      await expect(whereClausesAsked(ask, 'fr-FR')).resolves.toEqual(withoutLanguage);
+    });
+  });
 });
 
 /** `count` games with consecutive ids from `firstId`, as one page of IGDB's answer. */
@@ -855,6 +910,7 @@ function fakeBuilder() {
     search: jest.fn(),
     where: jest.fn(),
     sort: jest.fn(),
+    count: jest.fn().mockResolvedValue(0),
     request: jest.fn().mockResolvedValue({ data: [] }),
   };
 
