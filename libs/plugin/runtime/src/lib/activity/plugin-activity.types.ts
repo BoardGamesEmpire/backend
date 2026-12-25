@@ -43,5 +43,4 @@ export type PluginActivitySample =
  * Why a plugin was refused, the only labels a `Refusal` sample carries
  * (#67). A fixed set, so a refused host never becomes a label.
  */
-export type PluginActivityRefusal =
-  'configured_domains' | 'outbound_http_policy' | 'undeclared_emit' | 'undeclared_host';
+export type PluginActivityRefusal = 'outbound_http_policy' | 'undeclared_emit' | 'undeclared_host';

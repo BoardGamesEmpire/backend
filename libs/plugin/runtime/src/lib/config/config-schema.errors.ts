@@ -33,6 +33,15 @@ export interface PluginConfigIssue {
   readonly path: string;
 }
 
+/** The issue that says the list of issues stops short (#1173). */
+export const MORE_ISSUES_KEYWORD = 'more-issues';
+
+/** The issue of a setting a plugin takes a host from, when its value names none the server can connect to (#1293). */
+export const OUTBOUND_HOST_KEYWORD = 'outbound-host';
+
+/** The issue of settings the schema's validator could not judge (#1151). */
+export const UNCHECKABLE_KEYWORD = 'uncheckable';
+
 /** The submitted settings violate the schema of their part of the manifest's `config` — a caller error, collect-all. */
 export class PluginConfigValidationError extends Error {
   override readonly name = 'PluginConfigValidationError';

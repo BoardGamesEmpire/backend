@@ -37,6 +37,10 @@ const formatCopy = ({ format }: DiagnosticParams): I18nPath => {
   }
 };
 
+/** An example of a web address would mislead in a field that takes a host name alone (#1293). */
+const outboundHostCopy = ({ format }: DiagnosticParams): I18nPath =>
+  format === 'hostname' ? 'errors.invalid_value.format' : 'errors.invalid_value.outbound_host';
+
 /** Text no shorter than one character has one way to be too short, as a plugin manifest's own values do. */
 const minLengthCopy = ({ limit }: DiagnosticParams): I18nPath =>
   limit === 1 ? 'errors.invalid_value.empty' : 'errors.invalid_value.too_short';
@@ -46,7 +50,7 @@ const itemsCopy = ({ limit }: DiagnosticParams): I18nPath =>
 
 /**
  * The JSON Schema keywords with a text of their own (#1173), and the server's
- * own `uncheckable` and `more-issues`. The keywords belong to the validator,
+ * own `uncheckable`, `more-issues` and `outbound-host`. The keywords belong to the validator,
  * not to a type this repo owns, so any keyword missing here (`not`, `oneOf`,
  * `contains`) gets the general text instead of failing.
  *
@@ -79,6 +83,7 @@ const KEYWORD_COPY: ReadonlyMap<string, DiagnosticCopy> = new Map<string, Diagno
   ['minimum', 'errors.invalid_value.minimum'],
   ['more-issues', 'errors.invalid_value.more_issues'],
   ['multipleOf', 'errors.invalid_value.multiple_of'],
+  ['outbound-host', outboundHostCopy],
   ['pattern', 'errors.invalid_value.format'],
   ['required', 'errors.invalid_value.required'],
   ['type', typesCopy],

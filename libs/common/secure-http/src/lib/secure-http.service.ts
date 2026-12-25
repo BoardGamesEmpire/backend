@@ -11,6 +11,7 @@ import {
   InvalidRequestUrlError,
   OutboundNetworkError,
   RedirectLimitExceededError,
+  RedirectSchemeDowngradeError,
   RedirectToDisallowedTargetError,
   RequestTimeoutError,
   ResponseTooLargeError,
@@ -35,7 +36,7 @@ import type {
   SafeHttpRetryPolicy,
   SsrfRejectionEvent,
 } from './interfaces';
-import { IpFamily } from './ip';
+import { IpFamily, requestPort } from './ip';
 import { IpPolicyService } from './ip/ip-policy.service';
 import { SafeHttpPolicyService } from './policy/safe-http-policy.service';
 import { OUTBOUND_HTTP_OBSERVER } from './safe-http.tokens';
@@ -83,7 +84,7 @@ const DEFAULT_MAX_BACKOFF_MS = 30_000;
  */
 interface ResolvedOptions {
   /** The caller's host rule, asked on every hop. `download()` never sets it. */
-  allowHost?: (hostname: string) => boolean;
+  allowHost?: (hostname: string, port: number) => boolean;
 
   body?: SafeHttpRequestBody;
 
@@ -357,6 +358,9 @@ export class SecureHttpService {
     let currentBody = options.body;
     let currentHeaders = options.headers;
     let redirectCount = 0;
+    let previousProtocol: string | undefined;
+    /** The hop that answered with the redirect being followed: what a refusal names as its `from`. */
+    let redirectingUrl = initialUrl;
 
     while (true) {
       const parsedUrl = this.parseUrl(currentUrl);
@@ -367,15 +371,30 @@ export class SecureHttpService {
 
       // ── Caller's host rule for this hop ────────────────────────
       // Ahead of the lookup, so a refused host is never resolved (#1083).
-      if (options.allowHost && !options.allowHost(parsedUrl.hostname)) {
-        const hostErr = new HostNotAllowedError(parsedUrl.hostname);
+      const port = requestPort(parsedUrl);
+      if (options.allowHost && !options.allowHost(parsedUrl.hostname, port)) {
+        const hostErr = new HostNotAllowedError(parsedUrl.hostname, port);
         if (redirectCount === 0) {
           throw hostErr;
         }
 
-        await this.notify('onRedirectDenied', { from: initialUrl, to: currentUrl, reason: 'host-not-allowed' });
-        throw new RedirectToDisallowedTargetError(initialUrl, currentUrl, hostErr);
+        await this.notify('onRedirectDenied', { from: redirectingUrl, to: currentUrl, reason: 'host-not-allowed' });
+        throw new RedirectToDisallowedTargetError(redirectingUrl, currentUrl, hostErr);
       }
+
+      // ── No way down from https to http ─────────────────────────
+      // Also ahead of the lookup, and after the host rule, so a host the
+      // caller never named is reported as that (#1331).
+      if (previousProtocol === 'https:' && parsedUrl.protocol === 'http:') {
+        await this.notify('onRedirectDenied', { from: redirectingUrl, to: currentUrl, reason: 'scheme-downgrade' });
+        throw new RedirectToDisallowedTargetError(
+          redirectingUrl,
+          currentUrl,
+          new RedirectSchemeDowngradeError(parsedUrl.hostname),
+        );
+      }
+
+      previousProtocol = parsedUrl.protocol;
 
       // ── SSRF gauntlet for this hop ─────────────────────────────
       const decision = await this.ipPolicy.evaluate(parsedUrl, snapshot);
@@ -394,17 +413,16 @@ export class SecureHttpService {
 
         // Redirect hop rejection — wrap with the from/to context.
         await this.notify('onRedirectDenied', {
-          from: initialUrl,
+          from: redirectingUrl,
           to: currentUrl,
           reason: decision.reason,
         });
-        throw new RedirectToDisallowedTargetError(initialUrl, currentUrl, ssrfErr);
+        throw new RedirectToDisallowedTargetError(redirectingUrl, currentUrl, ssrfErr);
       }
 
       // ── Execute single hop with pinned IP ──────────────────────
       const hop = await this.executeHop(
         parsedUrl,
-        decision.hostname,
         decision.pinnedIp,
         decision.pinnedFamily,
         currentMethod,
@@ -437,13 +455,14 @@ export class SecureHttpService {
           currentBody = undefined;
         }
 
-        // Another host, another port, or https down to http: the caller's
-        // credentials were not meant for it. Once dropped they stay dropped
-        // for the rest of the chain, as in fetch (#1083).
+        // Another host, port or scheme: the caller's credentials were not
+        // meant for it. Once dropped they stay dropped for the rest of the
+        // chain, as in fetch (#1083).
         if (new URL(nextUrl).origin !== parsedUrl.origin) {
           currentHeaders = withoutCredentials(currentHeaders);
         }
 
+        redirectingUrl = currentUrl;
         currentUrl = nextUrl;
         redirectCount++;
 
@@ -461,7 +480,6 @@ export class SecureHttpService {
 
   private async executeHop(
     url: URL,
-    hostname: string,
     pinnedIp: string,
     pinnedFamily: IpFamily,
     method: SafeHttpMethod,
@@ -472,7 +490,7 @@ export class SecureHttpService {
     deadline: AbortSignal | undefined,
     sink: DownloadSink | undefined,
   ): Promise<HopResult> {
-    const { headers, payload } = this.marshalRequest(callerHeaders, body, hostname);
+    const { headers, payload } = this.marshalRequest(callerHeaders, body, url.host);
 
     const timeoutSignal = deadline ?? AbortSignal.timeout(timeoutMs);
     const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
@@ -538,7 +556,7 @@ export class SecureHttpService {
   private marshalRequest(
     callerHeaders: Record<string, string>,
     body: SafeHttpRequestBody | undefined,
-    hostname: string,
+    host: string,
   ): { headers: Record<string, string>; payload: string | Buffer | undefined } {
     // Lower-case all header keys for consistent overrides and matching.
     const headers: Record<string, string> = {};
@@ -546,9 +564,11 @@ export class SecureHttpService {
       headers[k.toLowerCase()] = v;
     }
 
-    // Force Host header to the original hostname — undici typically sets
-    // this itself, but being explicit avoids surprises when pinning.
-    headers['host'] = hostname;
+    // Force the Host header to the URL's own host — undici typically sets
+    // this itself, but being explicit avoids surprises when pinning. It
+    // carries a port that isn't the scheme's own: a service builds the
+    // addresses it redirects to from it (#1293).
+    headers['host'] = host;
 
     if (body === undefined || body === null) {
       return { headers, payload: undefined };

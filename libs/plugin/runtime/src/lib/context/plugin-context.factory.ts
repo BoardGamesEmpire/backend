@@ -18,6 +18,7 @@ import type { PluginActivitySample } from '../activity/plugin-activity.types';
 import { PluginConfigService } from '../config/plugin-config.service';
 import { PluginEmitNotDeclaredError } from '../loader/loader.errors';
 import { PluginSecretSnapshotService } from '../secrets/plugin-secret-snapshot.service';
+import { outboundHostsOf } from './outbound-hosts';
 import { toPluginActorView } from './plugin-actor-view.projection';
 import { buildPluginHttp } from './plugin-http';
 import { PluginUnitSettingsReader } from './plugin-unit-settings.reader';
@@ -61,6 +62,11 @@ export class PluginContextFactory {
   ) {}
 
   create(input: PluginContextInput): PluginContext {
+    // Copied when the context is made, as the declared emits are: a later
+    // mutation of the plugin manifest object must not widen where the plugin
+    // may go. The settings are read on every fetch (#1083, #1293).
+    const manifest = structuredClone(input.manifest);
+
     return {
       pluginId: input.pluginId,
       slug: input.slug,
@@ -73,7 +79,7 @@ export class PluginContextFactory {
         input.slug,
         input.pluginId,
         input.installedAt,
-        input.manifest.network.outboundDomains,
+        () => outboundHostsOf(manifest, this.configService.snapshotFor(input.slug)),
         this.secureHttp,
         this.record,
       ),

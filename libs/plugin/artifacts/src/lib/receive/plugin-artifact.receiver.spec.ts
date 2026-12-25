@@ -579,11 +579,22 @@ describe('PluginArtifactReceiver (#1094)', () => {
           () => {
             origin()
               .intercept({ path: PATH })
-              .reply(302, '', { headers: { location: `http://${BLOCKED_HOST}${PATH}` } });
+              .reply(302, '', { headers: { location: `https://${BLOCKED_HOST}${PATH}` } });
             return LINK;
           },
           PluginArtifactLinkRefusedError,
           { reason: 'redirect-blocked' },
+        ],
+        [
+          'a redirect from https to http, whatever the policy allows (#1331)',
+          () => {
+            origin()
+              .intercept({ path: PATH })
+              .reply(302, '', { headers: { location: `http://${HOST}${PATH}` } });
+            return LINK;
+          },
+          PluginArtifactLinkRefusedError,
+          { reason: 'redirect-insecure' },
         ],
         [
           'a link that redirects past the limit',

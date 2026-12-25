@@ -985,6 +985,7 @@ describe('PluginLifecycleService', () => {
       expect(settings).toEqual({
         schema: SCHEMA,
         config: { retries: 3 },
+        outboundHosts: ['api.example.com'],
         secrets: [
           { name: 'apiKey', label: 'API key', description: null, required: true, set: false, updatedAt: null },
           {
@@ -1004,6 +1005,25 @@ describe('PluginLifecycleService', () => {
       expect(db.pluginSecret.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ select: { name: true, updatedAt: true } }),
       );
+    });
+
+    it('lists the hosts the plugin may reach with the stored document (#1293)', async () => {
+      const manifest = buildPluginManifest({
+        network: { outboundDomains: ['api.example.com', { setting: 'address' }] },
+        config: { server: { schema: { type: 'object', properties: { address: { type: 'string', format: 'uri' } } } } },
+      });
+      const row = (config: Prisma.JsonValue) =>
+        makePlugin({ manifestJson: manifest as unknown as Prisma.JsonValue, config });
+
+      db.plugin.findUnique.mockResolvedValueOnce(row({ address: 'http://nas:8000/base' }));
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toMatchObject({
+        outboundHosts: ['api.example.com', 'nas:8000'],
+      });
+
+      db.plugin.findUnique.mockResolvedValueOnce(row(null));
+      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toMatchObject({
+        outboundHosts: ['api.example.com'],
+      });
     });
 
     it("labels each secret in the reader's language, falling back to the server's default (#581)", async () => {

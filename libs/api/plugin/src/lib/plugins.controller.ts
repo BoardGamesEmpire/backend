@@ -327,6 +327,7 @@ export class PluginsController {
       "secret is refused; issues[] names the violations of both together, a setting's by its JSON pointer, " +
       'one that is missing or not accepted included, ' +
       `and a secret's by the path secrets.<name> with the keyword ${SENT_SECRET_ISSUE_KEYWORDS_TEXT}. ` +
+      'The keyword outbound-host marks a setting the plugin takes a host from whose value names none (#1293). ' +
       'PLUGIN_SETTINGS_UNDECLARED: the plugin has no server settings, so neither a document nor a secret can be ' +
       'written (#581).',
   })
@@ -364,7 +365,8 @@ export class PluginsController {
       "The server's settings as they stand, with what a settings form needs to draw itself: the server part's " +
       'JSON Schema (schema), the stored document (config), and each plugin secret the active plugin manifest ' +
       "declares for the server, with its label and description in the request's language, whether it is " +
-      'required, and whether it is set and since when (secrets), never a value (#581). Gated as the settings ' +
+      'required, and whether it is set and since when (secrets), never a value (#581). outboundHosts lists the ' +
+      'hosts the plugin may reach with these settings (#1293). Gated as the settings ' +
       'write is, because the document is the settings a server admin writes.',
   })
   @ApiOkResponse({ type: PluginSettingsResponseDto })

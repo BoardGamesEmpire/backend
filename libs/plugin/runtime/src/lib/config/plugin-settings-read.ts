@@ -28,6 +28,13 @@ export interface PluginSettingsRead {
   readonly config: Record<string, unknown>;
 
   /**
+   * The server's settings only: the hosts the plugin may reach with these
+   * settings, each with its port when only that port is allowed (#1293). The
+   * outbound HTTP policy can still refuse one.
+   */
+  readonly outboundHosts?: readonly string[];
+
+  /**
    * A household's or a user's part only: whether a first switch-on must
    * bring a settings document. Absent for the server's settings, which a
    * server admin writes apart from any switch.

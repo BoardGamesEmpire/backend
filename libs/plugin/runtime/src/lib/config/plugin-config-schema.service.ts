@@ -4,7 +4,7 @@ import type { AsyncValidateFunction, ValidateFunction } from 'ajv/dist/2020';
 import Ajv2020 from 'ajv/dist/2020';
 import { createHash } from 'node:crypto';
 import type { PluginConfigIssue } from './config-schema.errors';
-import { PluginConfigSchemaUnusableError } from './config-schema.errors';
+import { PluginConfigSchemaUnusableError, UNCHECKABLE_KEYWORD } from './config-schema.errors';
 import { settingsIssueOf } from './settings-issue';
 import { limitedIssues } from './settings-issue-limit';
 
@@ -161,7 +161,7 @@ export class PluginConfigSchemaService {
 /** What `validate` answers for a payload its validator threw on. */
 const UNCHECKABLE_PAYLOAD: PluginConfigIssue = {
   path: '',
-  keyword: 'uncheckable',
+  keyword: UNCHECKABLE_KEYWORD,
   message: 'the settings could not be checked against the schema',
   params: {},
 };

@@ -103,7 +103,7 @@ export default async (context) => {
     context.logger.info('unit:' + JSON.stringify(await context.config.unit()));
   }
 
-  const describe = (err) => ({ name: err?.name, code: err?.code, hostname: err?.hostname, message: err?.message });
+  const describe = (err) => ({ name: err?.name, code: err?.code, hostname: err?.hostname, port: err?.port, message: err?.message });
   const get = (url, signal) => context.http.fetch(url, { method: 'GET', headers: { accept: 'text/plain' }, signal });
 
   const driver = {
@@ -803,9 +803,10 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       // As the service does: it asks the caller's host rule before anything leaves.
       server.secureHttp.request.mockImplementation(async (url: string, options: SafeHttpRequestOptions) => {
-        const { hostname } = new URL(url);
-        if (options.allowHost?.(hostname) !== true) {
-          throw new HostNotAllowedError(hostname);
+        const { hostname, port } = new URL(url);
+        const asked = port === '' ? 443 : Number(port);
+        if (options.allowHost?.(hostname, asked) !== true) {
+          throw new HostNotAllowedError(hostname, asked);
         }
 
         throw new Error('the request would have left the server');
@@ -817,6 +818,9 @@ describeOnSupportedNode("the server's side of a plugin's separate process (#197)
       expect(answer).toMatchObject({
         name: 'PluginOutboundDomainNotDeclaredError',
         code: 'PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED',
+        hostname: 'elsewhere.example.org',
+        port: 443,
+        message: expect.stringContaining("'elsewhere.example.org:443'"),
       });
       expect(server.recorded).toEqual([
         {

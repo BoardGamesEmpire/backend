@@ -10,6 +10,28 @@ Run `nx build plugin-manifest` to build the library.
 
 Run `nx test plugin-manifest` to execute the unit tests via [Jest](https://jestjs.io).
 
+## Outbound domains
+
+`network.outboundDomains` lists the hosts a plugin may reach (#1293). An entry
+is one of:
+
+- **A host**: a lowercase DNS name with at least one dot, such as
+  `api.example.com`, or that name with a port, `api.example.com:8443`. No
+  scheme, path, wildcard or IP address.
+- **A setting**: `{ "setting": "address" }` names a string property of the
+  server settings schema (`config.server.schema`) whose `format` is `uri` or
+  `hostname`. The plugin may reach the host a server admin enters there, and
+  nothing while it is empty. That host may be a single name or an IP address.
+  A plugin secret can't be named.
+
+A port allows that port only; an entry without one allows 80 and 443 (#1332).
+In a setting, a port written out counts even when it is the scheme's own:
+`https://nas:443` allows 443 only. An empty list means the plugin reaches
+nothing.
+
+The outbound HTTP policy applies on top, so a private address must be allowed
+there as well.
+
 ## Settings and secrets
 
 A manifest's `config` has one optional part for each kind of consent unit

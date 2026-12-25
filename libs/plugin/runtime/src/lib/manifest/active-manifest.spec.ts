@@ -136,6 +136,24 @@ describe('activeManifestOf (#1151)', () => {
       expect(householdUnder({}).judgeSettings('household', held(document))).toBe('rejected');
     });
 
+    // An update can name a setting that already holds a value. A write of that
+    // value would be refused, so the stored one is no better (#1293).
+    it('reads a stored setting that names no host, where the plugin takes one from it, as rejected (#1293)', () => {
+      const manifest = activeManifest({
+        scope: 'household',
+        network: { outboundDomains: [{ setting: 'address' }] },
+        config: {
+          server: { schema: { type: 'object', properties: { address: { type: 'string', format: 'uri' } } } },
+          household: { schema: {}, required: false },
+        },
+      });
+
+      expect(manifest.judgeSettings('server', held({ address: 'tcp://nas:9000' }))).toBe('rejected');
+      expect(manifest.judgeSettings('server', held({ address: 'http://nas:9000' }))).toBe('conforms');
+      expect(manifest.judgeSettings('server', held({}))).toBe('conforms');
+      expect(manifest.judgeSettings('household', held({ address: 'tcp://nas:9000' }))).toBe('conforms');
+    });
+
     it('reads an empty document under a schema of {} as conforming', () => {
       expect(householdUnder({}).judgeSettings('household', held({}))).toBe('conforms');
     });

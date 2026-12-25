@@ -28,6 +28,7 @@ import type {
   PluginManifestValidationResult,
   PluginSettingsPartBase,
 } from './manifest.types.js';
+import { outboundSettingFormatOf, parseOutboundDomain } from './outbound-domains.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
 import { schemaIssueParams } from './schema-issue.js';
 import { isCanonicalVersion } from './version-order.js';
@@ -70,16 +71,6 @@ export interface ManifestValidationOptions {
    */
   readonly separateProcessCategories?: ReadonlySet<PluginCategoryValue>;
 }
-
-/**
- * RFC-1035-shaped FQDN: dot-separated labels, alphanumeric with interior
- * hyphens, alphabetic TLD (punycode `xn--` satisfies the label charset).
- * Uppercase, schemes, ports, paths, IP literals, and wildcards are all
- * rejected — `SafeHttpService` (#55) enforcement is exact-host, and a
- * wildcard grant is a consent-surface change that belongs in an explicit
- * future manifest revision, not in lenient parsing.
- */
-const FQDN_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:xn--[a-z0-9-]{2,59}|[a-z]{2,63})$/;
 
 // Core permission slug shape, matched against the seeded `Permission.slug`
 // vocabulary (libs/database/src/lib/seeds/roles-permissions.seed.ts): a verb segment plus
@@ -140,6 +131,29 @@ const schemaHasProperty = (schema: Record<string, unknown>, name: string): boole
   const properties = schema['properties'];
 
   return isPlainJsonObject(properties) && Object.hasOwn(properties, name);
+};
+
+type OutboundSettingProblem = 'not-a-host' | 'secret' | 'undeclared';
+
+/** Why a host can't come from the server setting `name`, or null when it can (#1293). */
+const outboundSettingProblem = (manifest: PluginManifest, name: string): OutboundSettingProblem | null => {
+  const { server } = manifest.config;
+
+  if (server?.secrets.some((secret) => secret.name === name)) {
+    return 'secret';
+  }
+
+  if (server === undefined || !schemaHasProperty(server.schema, name)) {
+    return 'undeclared';
+  }
+
+  return outboundSettingFormatOf(manifest, name) === null ? 'not-a-host' : null;
+};
+
+const OUTBOUND_SETTING_PROBLEM_TEXT: Readonly<Record<OutboundSettingProblem, (name: string) => string>> = {
+  'not-a-host': (name) => `The server setting '${name}' must be a string with the format 'uri' or 'hostname'`,
+  secret: (name) => `'${name}' is a secret; a host must come from a property of the server settings schema`,
+  undeclared: (name) => `'${name}' is not a property of the server settings schema`,
 };
 
 interface LocalizedField {
@@ -632,27 +646,50 @@ export const validatePluginManifest = (
   );
 
   // ── network.outboundDomains (#59 step 6) ──────────────────────────────
-  if (manifest.network.outboundDomains !== 'configured') {
-    manifest.network.outboundDomains.forEach((domain, index) => {
-      if (!FQDN_PATTERN.test(domain)) {
+  manifest.network.outboundDomains.forEach((entry, index) => {
+    if (typeof entry === 'string') {
+      if (parseOutboundDomain(entry) === null) {
         push(
           ManifestErrorCode.OUTBOUND_DOMAIN_INVALID,
           `network.outboundDomains[${index}]`,
-          `'${domain}' is not a bare lowercase FQDN (no scheme, port, path, wildcard, or IP literal)`,
-          { name: domain },
+          `'${entry}' is not a bare lowercase FQDN with an optional port (no scheme, path, wildcard, or IP literal)`,
+          { name: entry },
         );
       }
-    });
 
-    eachDuplicate(manifest.network.outboundDomains, (domain, index) => {
+      return;
+    }
+
+    const problem = outboundSettingProblem(manifest, entry.setting);
+
+    if (problem !== null) {
+      push(
+        ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID,
+        `network.outboundDomains[${index}].setting`,
+        OUTBOUND_SETTING_PROBLEM_TEXT[problem](entry.setting),
+        { name: entry.setting, reason: problem },
+      );
+    }
+  });
+
+  // One pass over the whole list, so each index is the manifest's own. The key
+  // carries the entry's kind: a fixed host and a setting can share a name.
+  eachDuplicate(
+    manifest.network.outboundDomains.map((entry) =>
+      typeof entry === 'string' ? `host ${entry}` : `setting ${entry.setting}`,
+    ),
+    (_key, index) => {
+      const entry = manifest.network.outboundDomains[index];
+      const name = typeof entry === 'object' ? entry.setting : entry;
+
       push(
         ManifestErrorCode.OUTBOUND_DOMAIN_DUPLICATE,
         `network.outboundDomains[${index}]`,
-        `'${domain}' listed more than once`,
-        { name: domain },
+        `'${name}' listed more than once`,
+        { name },
       );
-    });
-  }
+    },
+  );
 
   // ── topics (#196 manifest surface) ──────────────────────────────────
   eachDuplicate(

@@ -210,12 +210,14 @@ const LINK_REFUSAL_COPY: Readonly<
     'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link',
     'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy',
     'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked',
+    'redirect-insecure': 'errors.plugin.artifact_link_refused_redirect_insecure',
     'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects',
   },
   'registry-entry': {
     'invalid-link': 'errors.plugin.artifact_link_refused_invalid_link_registry_entry',
     'blocked-by-policy': 'errors.plugin.artifact_link_refused_blocked_by_policy_registry_entry',
     'redirect-blocked': 'errors.plugin.artifact_link_refused_redirect_blocked_registry_entry',
+    'redirect-insecure': 'errors.plugin.artifact_link_refused_redirect_insecure_registry_entry',
     'too-many-redirects': 'errors.plugin.artifact_link_refused_too_many_redirects_registry_entry',
   },
 };

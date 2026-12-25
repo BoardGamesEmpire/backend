@@ -45,14 +45,15 @@ export type SafeHttpRequestBody = string | Uint8Array | ArrayBuffer | Record<str
  */
 export interface SafeHttpRequestOptions {
   /**
-   * The caller's own host rule, asked with `URL.hostname` of the first URL
-   * and of every redirect target, before the outbound HTTP policy looks the
-   * address up. It narrows the policy and never widens it. A refusal is a
-   * `HostNotAllowedError` on the first URL, and a
-   * `RedirectToDisallowedTargetError` caused by one on a redirect; neither
-   * is retried (#1083).
+   * The caller's own host rule, asked with `URL.hostname` and the port of the
+   * first URL and of every redirect target. A URL that names no port is asked
+   * about with its scheme's own, 80 or 443 (#1332). The rule is asked before
+   * the outbound HTTP policy looks the address up. It narrows the policy and
+   * never widens it. A refusal is a `HostNotAllowedError` on the first URL,
+   * and a `RedirectToDisallowedTargetError` caused by one on a redirect;
+   * neither is retried (#1083).
    */
-  allowHost?: (hostname: string) => boolean;
+  allowHost?: (hostname: string, port: number) => boolean;
 
   /** Request body. Object/array bodies are JSON-stringified. */
   body?: SafeHttpRequestBody;
@@ -62,10 +63,10 @@ export interface SafeHttpRequestOptions {
    * to the URL's original hostname (for vhost routing on a pinned IP); any
    * `Host` entry the caller supplies is overwritten.
    *
-   * A redirect to another origin (another host, another port, or https down
-   * to http) goes on without `authorization`, `cookie` and
-   * `proxy-authorization`, as fetch does. Any other header follows every
-   * redirect (#1083).
+   * A redirect to another origin (another host, port or scheme) goes on
+   * without `authorization`, `cookie` and `proxy-authorization`, as fetch
+   * does. Any other header follows every redirect (#1083). One from https to
+   * http is refused (#1331).
    */
   headers?: Record<string, string>;
 

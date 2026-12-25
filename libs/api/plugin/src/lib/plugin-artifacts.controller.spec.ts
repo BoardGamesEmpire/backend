@@ -48,6 +48,7 @@ const manifest = {
   description: { en: 'Sinks events', de: 'Schluckt Ereignisse' },
   features: [{ name: 'digest', displayName: { en: 'Digest', de: 'Zusammenfassung' }, description: { en: 'Weekly' } }],
   network: { outboundDomains: ['example.test'] },
+  config: {},
 };
 
 const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
@@ -390,6 +391,38 @@ describe('PluginArtifactsController (#1094)', () => {
         expect(refused).toBeInstanceOf(PluginArtifactSourceError);
         expect((refused as PluginArtifactSourceError).reason).toBe('none');
         expect(receiver.receiveFromRegistry).not.toHaveBeenCalled();
+      });
+    });
+
+    it('lists the fixed domains apart from the settings the plugin takes hosts from (#1293)', async () => {
+      const artifact = receipt();
+      artifact.assessment.validated.manifest = {
+        ...manifest,
+        network: {
+          outboundDomains: [{ setting: 'address' }, 'api.example.test:8443', { setting: 'mirror' }],
+        },
+        config: {
+          server: {
+            schema: {
+              properties: {
+                address: { type: 'string', format: 'uri', title: 'Server address' },
+                mirror: { type: 'string', format: 'uri' },
+              },
+            },
+            secrets: [],
+          },
+        },
+      } as unknown as typeof manifest;
+      receiver.receiveByLink.mockResolvedValue(artifact);
+
+      const answer = await firstValueFrom(controller.post({ url: 'https://example.test/x.tgz', sha256: SHA }));
+
+      expect(answer.manifest).toMatchObject({
+        outboundDomains: ['api.example.test:8443'],
+        outboundDomainSettings: [
+          { setting: 'address', title: 'Server address' },
+          { setting: 'mirror', title: null },
+        ],
       });
     });
 

@@ -1,5 +1,6 @@
 import type { RiskLevel } from '@bge/database';
 import { PluginGrantScope, PluginGrantStatus, requestedByManifest, riskCovers } from '@bge/database';
+import { parseOutboundDomain } from '@boardgamesempire/plugin-manifest';
 import { requestedPermissionsOf } from '../manifest/active-manifest';
 import type {
   GrantComparisonView,
@@ -31,10 +32,10 @@ export interface EscalationComparatorInput {
  * (#1149).
  *
  * Set semantics throughout — removal of a permission, a domain, or a
- * writesCore entry never escalates (narrowings are free), and the
- * `'configured'` transitions are asymmetric: list → `'configured'`
- * broadens and gates, `'configured'` → list narrows, `'configured'` →
- * `'configured'` is no change.
+ * writesCore entry never escalates (narrowings are free). A new domain and a
+ * setting newly named as the source of a host both gate, in every direction:
+ * a fixed host that replaces a setting is one the server admin never chose
+ * (#1293).
  *
  * Each escalation is routed to the principal who owns the decision: server
  * escalations gate approval, unit escalations become per-unit re-consent.
@@ -179,7 +180,7 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
           escalation.scopeType === PluginGrantScope.Server &&
           nextRequiredSlugs.has(escalation.slug)) ||
         escalation.kind === 'outbound-domain-added' ||
-        escalation.kind === 'outbound-domains-configured' ||
+        escalation.kind === 'outbound-domain-setting-added' ||
         escalation.kind === 'writes-core-added',
     );
 
@@ -255,23 +256,34 @@ export const deniedRequiredServerSlugs = (
     .map((check) => check.canonicalSlug);
 };
 
+/**
+ * The hosts and settings `next` adds (#1293). A setting is covered only by the
+ * same setting: which hosts it holds is the admin's choice, so neither a fixed
+ * host nor another setting stands for it, in either direction.
+ */
 const compareOutboundDomains = (
-  active: readonly string[] | 'configured',
-  next: readonly string[] | 'configured',
+  active: ManifestComparisonView['outboundDomains'],
+  next: ManifestComparisonView['outboundDomains'],
 ): UpdateEscalation[] => {
-  if (next === 'configured') {
-    // 'configured' → 'configured' is no change; list → 'configured' is the
-    // broadening.
-    return active === 'configured' ? [] : [{ kind: 'outbound-domains-configured' }];
-  }
+  const activeSettings = new Set(active.flatMap((entry) => (typeof entry === 'string' ? [] : [entry.setting])));
+  const activeDomains = new Set(active.filter((entry) => typeof entry === 'string'));
 
-  if (active === 'configured') {
-    // 'configured' → explicit list is a narrowing: the runtime policy could
-    // already reach anything the list names.
-    return [];
-  }
+  return next.flatMap((entry): UpdateEscalation[] => {
+    if (typeof entry !== 'string') {
+      return activeSettings.has(entry.setting)
+        ? []
+        : [{ kind: 'outbound-domain-setting-added', setting: entry.setting }];
+    }
 
-  const known = new Set(active);
+    return activeDomains.has(entry) || isNarrowedDomain(activeDomains, entry)
+      ? []
+      : [{ kind: 'outbound-domain-added', domain: entry }];
+  });
+};
 
-  return next.filter((domain) => !known.has(domain)).map((domain) => ({ kind: 'outbound-domain-added', domain }));
+/** Whether `entry` is an active domain held to one of the two ports it already had: 80 or 443 (#1332). */
+const isNarrowedDomain = (activeDomains: ReadonlySet<string>, entry: string): boolean => {
+  const host = parseOutboundDomain(entry);
+
+  return host !== null && (host.port === 80 || host.port === 443) && activeDomains.has(host.hostname);
 };

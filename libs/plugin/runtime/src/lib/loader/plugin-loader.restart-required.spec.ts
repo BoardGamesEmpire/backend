@@ -26,10 +26,8 @@ import type { PluginLoadRecorder } from './plugin-load-recorder.service';
 import { PluginLoaderService } from './plugin-loader.service';
 
 jest.mock('@boardgamesempire/plugin-manifest', () => ({
+  ...jest.requireActual('@boardgamesempire/plugin-manifest'),
   validatePluginManifest: jest.fn(),
-  isPlainJsonObject: jest.requireActual('@boardgamesempire/plugin-manifest').isPlainJsonObject,
-  PLUGIN_SETTINGS_PARTS: jest.requireActual('@boardgamesempire/plugin-manifest').PLUGIN_SETTINGS_PARTS,
-  PLUGIN_SLUG_PATTERN: /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
 }));
 
 /**
@@ -46,6 +44,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     scope: 'server',
     config: { server: { schema: { type: 'object' }, secrets: [] } },
     events: { subscribes: [], emits: [] },
+    network: { outboundDomains: [] },
   } as unknown as PluginManifest;
   const options = buildPluginModuleOptions();
 

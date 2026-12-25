@@ -1333,7 +1333,7 @@ A look at npm's list of known security problems for the dependencies in a plugin
 _Avoid_: npm audit, audit (that is the audit log), vulnerability scan
 
 **Outbound domains**:
-The internet hosts a plugin declares it will contact. A plugin may instead declare them `configured`, which counts as widening its reach; until what that allows is designed, such a plugin is refused every request (#1293).
+The hosts a plugin declares it will contact, named in its plugin manifest or taken from a server setting the manifest names, which a server admin fills in. One that names a port allows that port only; one that names none allows 80 and 443. An update that adds a host, or a setting to take one from, needs approval.
 _Avoid_: allowlist, network reach
 
 **Plugin-owned storage**:
@@ -1357,7 +1357,7 @@ Counts of what a plugin did (outbound HTTP calls, emitted events, DataGateway ca
 _Avoid_: telemetry, usage stats
 
 **Refusal**:
-A plugin trying a host or an event its plugin manifest didn't declare, any host while its outbound domains are `configured`, or a host the outbound HTTP policy refuses. Plugin activity counts it by reason, never by the refused host, which only the server's log keeps.
+A plugin trying a host or port outside its outbound domains, an event its plugin manifest didn't declare, or a request the outbound HTTP policy refuses. Plugin activity counts it by reason, never by the refused host, which only the server's log keeps.
 _Avoid_: blocked call
 
 ### Plugin consent

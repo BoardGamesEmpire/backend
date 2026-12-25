@@ -74,10 +74,45 @@ plugin reaches it with `context.http.fetch` and nothing else.
   `network.outboundDomains`; IGDB declares `api.igdb.com` and `id.twitch.tv`
   in `plugins/igdb/manifest.json`. A request to any other host is refused with
   `PLUGIN_OUTBOUND_DOMAIN_NOT_DECLARED`.
+- **A host only the server admin knows comes from a setting.** For a service
+  people host themselves, name the setting that holds its address, a `uri` or
+  a `hostname`, in place of a host:
+
+  ```json
+  "network": { "outboundDomains": [{ "setting": "address" }] },
+  "config": {
+    "server": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "address": { "type": "string", "format": "uri", "title": "Server address" }
+        }
+      },
+      "secrets": []
+    }
+  }
+  ```
+
+  The plugin may reach the host the setting holds, and nothing while it is
+  empty. A change applies to the next request, so read the setting on each use.
+  Give the setting a `title`: a server admin sees it before installing.
+  A value that names no host, such as `ftp://nas`, is refused when it is saved.
+  If your update starts to take a host from a setting that already holds such a
+  value, the plugin doesn't load until a server admin corrects it. A usable
+  address already stored there needs no change.
+
+- **A named port allows that port only.** `nas.example.com:8443`, or a setting
+  holding `https://nas.example.com:8443`, allows 8443 and nothing else. Leave
+  the port out to allow both 80 and 443, which a service that redirects http
+  to https needs.
+- **A private address needs the server admin twice.** The outbound HTTP policy
+  refuses private addresses whatever the plugin declares, so an admin who
+  points your plugin at a machine on their own network must allow that address
+  in the policy too. Until then a request fails with `SSRF_REJECTION`.
 - **Redirects count.** The check runs on the first address and on every
   redirect, so a redirect to a host you didn't declare is refused too
-  (`libs/plugin/contract/src/lib/context/plugin-http.ts`). The server's
-  outbound HTTP policy applies on top.
+  (`libs/plugin/contract/src/lib/context/plugin-http.ts`). So is any redirect
+  from https to http. The server's outbound HTTP policy applies on top.
 - **Pass an abort signal on every call.** `PluginHttpRequest` takes a
   `signal`, and a cancelled request rejects with the signal's reason. The
   official drivers pass one on each request, so the server can cancel a slow

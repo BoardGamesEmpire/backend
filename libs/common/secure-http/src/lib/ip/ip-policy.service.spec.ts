@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { DefaultDnsResolver } from '../dns/default-dns-resolver';
 import type { DnsResolver, ResolvedAddress } from '../dns/dns-resolver.interface';
 import { DnsResolutionError } from '../dns/dns-resolver.interface';
 import type { SafeHttpPolicySnapshot } from '../interfaces/safe-http-policy-snapshot.interface';
@@ -297,6 +298,57 @@ describe('IpPolicyService', () => {
         expect(decision.pinnedIp).toBe('8.8.8.8');
         expect(decision.pinnedFamily).toBe(4);
       }
+    });
+  });
+
+  // A NAT64 gateway or a 6to4 relay sends these on to the IPv4 address they
+  // carry, so the IPv4 lists must judge that address too. Typed as an address
+  // they need no DNS record, since the resolver answers one as itself (#1293).
+  describe('an IPv6 address that carries an IPv4 one (#1293)', () => {
+    beforeEach(() => {
+      service = new IpPolicyService(new DefaultDnsResolver());
+    });
+
+    const verdictOn = async (address: string, policy: Partial<SafeHttpPolicySnapshot> = {}): Promise<string> => {
+      const decision = await service.evaluate(new URL(`http://[${address}]/`), buildSnapshot(policy));
+
+      return decision.allowed ? `to ${decision.pinnedIp}` : decision.reason;
+    };
+
+    it.each([
+      ['NAT64', '64:ff9b::169.254.169.254'],
+      ['6to4', '2002:a9fe:a9fe::1'],
+      ['IPv4-compatible', '::169.254.169.254'],
+    ])('refuses cloud metadata carried by a %s address, whatever the admin allows', async (_form, address) => {
+      await expect(verdictOn(address, { allowedCidrs: ['::/0', '0.0.0.0/0'] })).resolves.toBe('permanent-blocklist');
+    });
+
+    it.each([
+      ['NAT64', '64:ff9b::10.0.0.5'],
+      ['6to4', '2002:a00:5::1'],
+      ['IPv4-compatible', '::127.0.0.1'],
+    ])('refuses a private address carried by a %s address', async (_form, address) => {
+      await expect(verdictOn(address)).resolves.toBe('private-range');
+    });
+
+    it('refuses the NAT64 prefix networks keep for their own use (RFC 8215)', async () => {
+      await expect(verdictOn('64:ff9b:1::1')).resolves.toBe('private-range');
+    });
+
+    it("applies the admin's own IPv4 lists to the address carried", async () => {
+      await expect(verdictOn('64:ff9b::8.8.8.8', { blockedCidrs: ['8.8.8.0/24'] })).resolves.toBe('admin-blocklist');
+      await expect(verdictOn('64:ff9b::10.0.0.5', { allowedCidrs: ['10.0.0.0/8'] })).resolves.toBe('to 64:ff9b::a00:5');
+    });
+
+    // On an IPv6-only network with DNS64, every IPv4-only host resolves to one.
+    it('allows a public address, and connects to the IPv6 one', async () => {
+      await expect(verdictOn('64:ff9b::8.8.8.8')).resolves.toBe('to 64:ff9b::808:808');
+    });
+
+    it('takes the loopback address ::1 for itself, not for 0.0.0.1', async () => {
+      const lists = { allowedCidrs: ['::1/128'], blockedCidrs: ['0.0.0.0/8'] };
+
+      await expect(verdictOn('::1', lists)).resolves.toBe('to ::1');
     });
   });
 

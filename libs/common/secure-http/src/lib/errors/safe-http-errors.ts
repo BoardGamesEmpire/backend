@@ -37,7 +37,7 @@ export class InvalidRequestUrlError extends SafeHttpError {
 
 /**
  * The caller's own host rule (`SafeHttpRequestOptions.allowHost`) refused the
- * hostname, before any address lookup. On a redirect hop
+ * hostname or its port, before any address lookup. On a redirect hop
  * `RedirectToDisallowedTargetError` wraps this and is thrown instead (#1083).
  * Its code isn't `HOST_NOT_ALLOWED`, which names the api's inbound Host-header
  * refusal (#977): a log line keeps one name for one meaning.
@@ -45,15 +45,33 @@ export class InvalidRequestUrlError extends SafeHttpError {
 export class HostNotAllowedError extends SafeHttpError {
   readonly code = 'OUTBOUND_HOST_NOT_ALLOWED' as const;
 
+  constructor(
+    readonly host: string,
+    /** The port the URL names, or its scheme's own. */
+    readonly port: number,
+  ) {
+    super(`Host not allowed by the caller's rule: ${host}:${port}`);
+  }
+}
+
+/**
+ * An https URL answered with a redirect to http. Following it would put the
+ * request and its answer on the wire in the clear, so it is refused for every
+ * caller, before any address lookup. Only ever the `cause` of a
+ * `RedirectToDisallowedTargetError` (#1331).
+ */
+export class RedirectSchemeDowngradeError extends SafeHttpError {
+  readonly code = 'REDIRECT_SCHEME_DOWNGRADE' as const;
+
   constructor(readonly host: string) {
-    super(`Host not allowed by the caller's rule: ${host}`);
+    super(`Redirect from https to http: ${host}`);
   }
 }
 
 /**
  * A `Location` header on a 3xx response pointed at a destination that failed
- * the SSRF gauntlet or the caller's host rule. The inner `cause` carries the
- * underlying rejection.
+ * the SSRF gauntlet or the caller's host rule, or that left https for http.
+ * The inner `cause` carries the underlying rejection.
  *
  * Common attack pattern: attacker registers `https://benign.example.com`
  * which responds with `Location: http://169.254.169.254/`. Initial URL
@@ -63,9 +81,10 @@ export class RedirectToDisallowedTargetError extends SafeHttpError {
   readonly code = 'REDIRECT_DENIED' as const;
 
   constructor(
+    /** The URL that returned the redirect, which on a longer chain isn't the first one asked for. */
     readonly from: string,
     readonly to: string,
-    override readonly cause: SsrfRejectionError | HostNotAllowedError,
+    override readonly cause: SsrfRejectionError | HostNotAllowedError | RedirectSchemeDowngradeError,
   ) {
     super(`Redirect from ${from} to disallowed target ${to}: ${cause.message}`);
   }

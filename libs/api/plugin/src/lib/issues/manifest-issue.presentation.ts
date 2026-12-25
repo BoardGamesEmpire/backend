@@ -15,6 +15,17 @@ const scopeIncoherentCopy = ({ reason }: DiagnosticParams): I18nPath => {
   }
 };
 
+const outboundDomainSettingCopy = ({ reason }: DiagnosticParams): I18nPath => {
+  switch (reason) {
+    case 'secret':
+      return 'errors.plugin_manifest.outbound_domain_setting_secret';
+    case 'undeclared':
+      return 'errors.plugin_manifest.outbound_domain_setting_undeclared';
+    default:
+      return 'errors.plugin_manifest.outbound_domain_setting_not_a_host';
+  }
+};
+
 /** A plugin's name goes in front of a permission with vertical bars now, and with `plugin:` in older manifests. */
 const permissionCheckShapeCopy = ({ reason, slug }: DiagnosticParams): I18nPath => {
   if (reason !== 'prefixed') {
@@ -56,6 +67,7 @@ const MANIFEST_ISSUE_COPY: Readonly<Record<ManifestErrorCode, DiagnosticCopy>> =
   [ManifestErrorCode.LOCALE_TAG_INVALID]: 'errors.plugin_manifest.locale_tag_invalid',
   [ManifestErrorCode.OUTBOUND_DOMAIN_DUPLICATE]: 'errors.plugin_manifest.outbound_domain_duplicate',
   [ManifestErrorCode.OUTBOUND_DOMAIN_INVALID]: 'errors.plugin_manifest.outbound_domain_invalid',
+  [ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID]: outboundDomainSettingCopy,
   [ManifestErrorCode.OWN_TABLE_DUPLICATE]: 'errors.plugin_manifest.own_table_duplicate',
   [ManifestErrorCode.OWN_TABLE_PREFIX]: 'errors.plugin_manifest.own_table_prefix',
   [ManifestErrorCode.PERMISSION_CHECK_DUPLICATE]: 'errors.plugin_manifest.permission_check_duplicate',

@@ -17,6 +17,7 @@ const REGISTRY_UNREACHABLE_COPY: Readonly<Record<PluginRegistryUnreachableReason
   'blocked-by-policy': 'errors.plugin.registry_unreachable_blocked_by_policy',
   'invalid-link': 'errors.plugin.registry_unreachable_invalid_link',
   'redirect-blocked': 'errors.plugin.registry_unreachable_redirect_blocked',
+  'redirect-insecure': 'errors.plugin.registry_unreachable_redirect_insecure',
   timeout: 'errors.plugin.registry_unreachable_timeout',
   'too-large': 'errors.plugin.registry_unreachable_too_large',
   'too-many-redirects': 'errors.plugin.registry_unreachable_too_many_redirects',

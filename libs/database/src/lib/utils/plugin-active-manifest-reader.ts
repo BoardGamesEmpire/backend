@@ -69,7 +69,8 @@ export interface PluginActiveManifest {
    * is; otherwise a document that is not a plain object is `'rejected'`, and
    * so is one the schema's validator cannot get through (a document nested
    * deeper than a recursive schema can follow), and so are settings missing a
-   * required secret. Neither the document nor an unusable schema makes it
+   * required secret or holding a value that names no host where the plugin
+   * takes one from it (#1293). Neither the document nor an unusable schema makes it
    * throw, since both are answers, and every read of the unit asks.
    */
   judgeSettings(part: PluginSettingsPart, held: PluginHeldSettings): PluginConfigVerdict;

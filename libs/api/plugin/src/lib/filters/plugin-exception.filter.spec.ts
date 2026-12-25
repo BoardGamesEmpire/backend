@@ -894,6 +894,7 @@ describe('PluginExceptionFilter', () => {
       ['invalid-link', 'artifact_link_refused_invalid_link'],
       ['blocked-by-policy', 'artifact_link_refused_blocked_by_policy'],
       ['redirect-blocked', 'artifact_link_refused_redirect_blocked'],
+      ['redirect-insecure', 'artifact_link_refused_redirect_insecure'],
       ['too-many-redirects', 'artifact_link_refused_too_many_redirects'],
     ] as const)('says why a %s link was refused, as 422 (#1094)', (reason, key) => {
       filter.catch(new PluginArtifactLinkRefusedError(reason), host);
@@ -936,6 +937,10 @@ describe('PluginExceptionFilter', () => {
       [
         new PluginArtifactLinkRefusedError('redirect-blocked', { source: 'registry-entry' }),
         'artifact_link_refused_redirect_blocked',
+      ],
+      [
+        new PluginArtifactLinkRefusedError('redirect-insecure', { source: 'registry-entry' }),
+        'artifact_link_refused_redirect_insecure',
       ],
       [
         new PluginArtifactLinkRefusedError('too-many-redirects', { source: 'registry-entry' }),
@@ -1139,6 +1144,7 @@ describe('PluginExceptionFilter', () => {
       ['blocked-by-policy', null, 'registry_unreachable_blocked_by_policy'],
       ['invalid-link', null, 'registry_unreachable_invalid_link'],
       ['redirect-blocked', null, 'registry_unreachable_redirect_blocked'],
+      ['redirect-insecure', null, 'registry_unreachable_redirect_insecure'],
       ['too-many-redirects', null, 'registry_unreachable_too_many_redirects'],
       ['too-large', null, 'registry_unreachable_too_large'],
     ] as const)('says why a registry that is %s could not be read, as 502', (reason, upstreamStatus, key) => {
