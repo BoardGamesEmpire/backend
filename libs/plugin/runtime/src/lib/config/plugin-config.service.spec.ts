@@ -171,6 +171,81 @@ describe('PluginConfigService', () => {
 
       expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'old' });
     });
+
+    // Two quick settings writes start two reads, and the database may answer
+    // the first one last. The snapshot decides which hosts the plugin may
+    // reach, so a host the second write removed must not come back (#1293).
+    describe('when two overlap (#1293)', () => {
+      /** One read of the plugin's row, answered when the test says. */
+      const pendingRead = () => {
+        let resolve: (row: Plugin) => void = () => undefined;
+        let reject: (error: Error) => void = () => undefined;
+        const promise = new Promise<Plugin>((onResolve, onReject) => {
+          resolve = onResolve;
+          reject = onReject;
+        });
+
+        return { promise, resolve, reject };
+      };
+
+      /** Starts two refreshes, and answers the functions that end the first's read and the second's. */
+      const startTwo = () => {
+        const first = pendingRead();
+        const second = pendingRead();
+        db.plugin.findUnique.mockReturnValueOnce(first.promise as never).mockReturnValueOnce(second.promise as never);
+
+        return { first, second, refreshes: [service.refresh('demo-sink'), service.refresh('demo-sink')] as const };
+      };
+
+      it('keeps what the later one read when the earlier one answers last', async () => {
+        const refreshed: string[] = [];
+        service.prime('demo-sink', { host: 'https://zero.test' });
+        service.onRefreshed((slug) => refreshed.push(slug));
+        const { first, second, refreshes } = startTwo();
+
+        second.resolve(makePluginRow({ config: { host: 'https://new.test' } }));
+        await refreshes[1];
+        first.resolve(makePluginRow({ config: { host: 'https://old.test' } }));
+        await refreshes[0];
+
+        expect(service.snapshotFor('demo-sink')).toEqual({ host: 'https://new.test' });
+        expect(refreshed).toEqual(['demo-sink']);
+      });
+
+      it('keeps the snapshot dropped when the later one found the plugin uninstalled', async () => {
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        service.prime('demo-sink', { host: 'https://old.test' });
+        const { first, second, refreshes } = startTwo();
+
+        try {
+          second.resolve(makePluginRow({ uninstalledAt: new Date('2026-12-24T00:00:00Z') }));
+          await refreshes[1];
+          first.resolve(makePluginRow({ config: { host: 'https://old.test' } }));
+          await refreshes[0];
+
+          expect(service.snapshotFor('demo-sink')).toEqual({});
+        } finally {
+          warnSpy.mockRestore();
+        }
+      });
+
+      it('takes what the earlier one read when the later one fails', async () => {
+        const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        service.prime('demo-sink', { host: 'https://old.test' });
+        const { first, second, refreshes } = startTwo();
+
+        try {
+          second.reject(new Error('db down'));
+          await refreshes[1];
+          first.resolve(makePluginRow({ config: { host: 'https://new.test' } }));
+          await refreshes[0];
+
+          expect(service.snapshotFor('demo-sink')).toEqual({ host: 'https://new.test' });
+        } finally {
+          errorSpy.mockRestore();
+        }
+      });
+    });
   });
 
   describe('onModuleInit subscription', () => {

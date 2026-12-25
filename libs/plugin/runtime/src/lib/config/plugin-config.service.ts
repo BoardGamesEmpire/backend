@@ -41,6 +41,17 @@ export class PluginConfigService implements OnModuleInit {
 
   private readonly snapshots = new Map<string, Readonly<Record<string, unknown>>>();
 
+  /** Numbers each refresh in the order they start. */
+  private refreshCount = 0;
+
+  /**
+   * The number of the last refresh that settled, per slug. A refresh settles
+   * only when it started after that one, so an older slow read never brings
+   * back settings a newer one replaced, nor a host they no longer name
+   * (#1293). One that failed never settles.
+   */
+  private readonly settled = new Map<string, number>();
+
   constructor(
     private readonly db: DatabaseService,
     private readonly events: PluginConfigEventsService,
@@ -110,12 +121,22 @@ export class PluginConfigService implements OnModuleInit {
 
   /**
    * Swaps or drops `slug`'s snapshot from its row, and answers whether that
-   * changed it; a failed read keeps it and is logged. Every interval re-reads
-   * each plugin's row, and most find it as it was.
+   * changed it; a failed read keeps it and is logged, and one that a later
+   * refresh has overtaken changes nothing. Every interval re-reads each
+   * plugin's row, and most find it as it was.
    */
   private async reread(slug: string): Promise<boolean> {
+    this.refreshCount += 1;
+    const refresh = this.refreshCount;
+
     try {
       const row = await this.db.plugin.findUnique({ where: { slug }, select: { config: true, uninstalledAt: true } });
+
+      if (refresh < (this.settled.get(slug) ?? 0)) {
+        return false;
+      }
+
+      this.settled.set(slug, refresh);
 
       if (row === null) {
         const dropped = this.snapshots.delete(slug);
