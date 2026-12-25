@@ -89,6 +89,20 @@ export class PluginExecutionPolicy {
       : PluginExecutionMode.InProcess;
   }
 
+  /**
+   * Every override, no override (`null`) included, under which the plugin
+   * keeps the effective mode it has (#1180). The override route asks for no
+   * restart for a change among these, so the loader takes a row that holds
+   * any of them as still naming the mode it loaded.
+   */
+  overridesKeepingModeOf(plugin: ModeInputs): readonly (PluginExecutionMode | null)[] {
+    const mode = this.effectiveModeOf(plugin);
+
+    return [null, ...Object.values(PluginExecutionMode)].filter(
+      (executionModeOverride) => this.effectiveModeOf({ category: plugin.category, executionModeOverride }) === mode,
+    );
+  }
+
   modeOf(plugin: ModeInputs, manifest: Pick<PluginManifest, 'executionMode'>): ExecutionModeReading {
     return {
       effective: this.effectiveModeOf(plugin),

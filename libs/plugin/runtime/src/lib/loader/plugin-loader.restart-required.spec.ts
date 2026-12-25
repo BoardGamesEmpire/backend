@@ -1,12 +1,13 @@
 import type { PluginActorScope, SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService, Plugin } from '@bge/database';
-import { PluginCategory, PluginScope } from '@bge/database';
+import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { PluginArtifactDirectory, PluginContext } from '@boardgamesempire/plugin-contract';
 import { buildPluginArtifactSha256 as sha } from '@boardgamesempire/plugin-contract';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
 import { validatePluginManifest } from '@boardgamesempire/plugin-manifest';
+import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -55,10 +56,26 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   let registry: PluginInstanceRegistry;
   let emitter: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
   let loader: PluginLoaderService;
+  let separateProcess: { start: jest.Mock };
 
   const INSTALLED_AT = new Date('2026-10-01T00:00:00Z');
   const context: PluginContext = {} as PluginContext;
   const validateMock = validatePluginManifest as jest.MockedFunction<typeof validatePluginManifest>;
+
+  /**
+   * The guard on clearing the restart notice: the living install, artifact and
+   * execution mode this process loaded (#1180). FeedbackSink runs in-process
+   * by default, so no override and an in-process one name the same mode.
+   */
+  const loadedAs = {
+    id: 'plugin-1',
+    uninstalledAt: null,
+    installedSha256: 'a'.repeat(64),
+    installedAt: INSTALLED_AT,
+    OR: [{ executionModeOverride: null }, { executionModeOverride: PluginExecutionMode.InProcess }],
+  };
+
+  const failureCleared = { loadFailed: false, loadError: null };
 
   const makePluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     ({
@@ -117,6 +134,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       warnings: [],
     });
 
+    separateProcess = { start: jest.fn() };
     const recorder = {
       record: jest.fn().mockResolvedValue(true),
       markReady: jest.fn().mockResolvedValue(undefined),
@@ -135,7 +153,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       new InProcessPluginStarter(pluginActorScope as unknown as PluginActorScope, (entrypointPath) =>
         importer.importModule(entrypointPath),
       ),
-      { start: jest.fn() },
+      separateProcess,
       contextFactory as unknown as PluginContextFactory,
       registry,
       configService as unknown as PluginConfigService,
@@ -173,12 +191,14 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     expect(registry.has('demo-sink')).toBe(true);
     expect(db.plugin.updateMany).toHaveBeenCalledWith({
-      where: { id: 'plugin-1' },
+      where: loadedAs,
       data: { restartRequired: false },
     });
   });
 
-  it('clears restartRequired and stale quarantine flags in ONE recovery write', async () => {
+  // An update or an override during the load owes a restart, but the plugin
+  // still loaded, so each flag is cleared on its own terms (#1180).
+  it('clears the restart notice and the stale failure each under a guard of its own (#1180)', async () => {
     const plugin = makePluginRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' });
     db.plugin.findMany.mockResolvedValue([plugin]);
     directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
@@ -186,11 +206,74 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     await loader.loadAllEnabled();
 
     expect(db.plugin.update).not.toHaveBeenCalled();
-    expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
-    expect(db.plugin.updateMany).toHaveBeenCalledWith({
-      where: { id: 'plugin-1', enabled: true },
-      data: { loadFailed: false, loadError: null, restartRequired: false },
-    });
+    expect(db.plugin.updateMany.mock.calls).toEqual([
+      [
+        {
+          where: { id: 'plugin-1', installedAt: INSTALLED_AT, enabled: true, uninstalledAt: null },
+          data: failureCleared,
+        },
+      ],
+      [{ where: loadedAs, data: { restartRequired: false } }],
+    ]);
+  });
+
+  it.each([
+    ['restart notice', 'restartRequired', 'recovered from a prior load failure', 'restartRequired cleared'],
+    ['stale failure', 'loadFailed', 'restartRequired cleared', 'recovered from a prior load failure'],
+  ])(
+    'a %s the row keeps does not keep the other flag, nor claim to be cleared (#1180)',
+    async (_what, kept, said, unsaid) => {
+      db.plugin.findMany.mockResolvedValue([
+        makePluginRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' }),
+      ]);
+      db.plugin.updateMany.mockImplementation((async ({ data }: { data: object }) => ({
+        count: kept in data ? 0 : 1,
+      })) as never);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+      await loader.loadAllEnabled();
+
+      expect(registry.has('demo-sink')).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(said));
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining(unsaid));
+      log.mockRestore();
+    },
+  );
+
+  // An update approved, an uninstall, or a change of execution mode while
+  // this process loaded the plugin asks for a restart of its own. A new
+  // override that keeps the mode asks for none, so it keeps no notice either.
+  it.each<[PluginExecutionMode | null, object[]]>([
+    [null, loadedAs.OR],
+    [PluginExecutionMode.InProcess, loadedAs.OR],
+    [PluginExecutionMode.SeparateProcess, [{ executionModeOverride: PluginExecutionMode.SeparateProcess }]],
+  ])(
+    'clears restartRequired only while the row names what this process loaded, with the override %s (#1180)',
+    async (executionModeOverride, sameMode) => {
+      db.plugin.findMany.mockResolvedValue([makePluginRow({ restartRequired: true, executionModeOverride })]);
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+      separateProcess.start.mockResolvedValue({ product: {}, dispose: jest.fn() });
+
+      await loader.loadAllEnabled();
+
+      expect(db.plugin.updateMany.mock.calls.map(([{ where }]) => where)).toStrictEqual([
+        { ...loadedAs, OR: sameMode },
+      ]);
+    },
+  );
+
+  it('says nothing was cleared when the row moved on during the load (#1180)', async () => {
+    db.plugin.findMany.mockResolvedValue([makePluginRow({ restartRequired: true })]);
+    db.plugin.updateMany.mockResolvedValue({ count: 0 });
+    directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+    await loader.loadAllEnabled();
+
+    expect(registry.has('demo-sink')).toBe(true);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('restartRequired cleared'));
+    log.mockRestore();
   });
 
   it('writes nothing after a clean load with neither flag set', async () => {

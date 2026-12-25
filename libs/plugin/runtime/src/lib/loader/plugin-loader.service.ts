@@ -57,12 +57,6 @@ import { IN_PROCESS_PLUGIN_STARTER, SEPARATE_PROCESS_PLUGIN_STARTER } from './pl
  */
 export const PLUGIN_BOOT_LOAD_PASSES = 3;
 
-/** The self-healing flags a boot clears on a plugin row, each when set. */
-interface SelfHealingFlags {
-  readonly loadFailed: boolean;
-  readonly restartRequired: boolean;
-}
-
 /** A stored manifest re-validated, or why it failed. */
 type ManifestReading = { readonly validated: PluginManifestValidationResult } | { readonly error: unknown };
 
@@ -638,43 +632,60 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     await this.markReady(plugin.slug);
 
     // The code now running is the activated version — the disk check above
-    // proved it — so a clean load is what clears both self-healing flags,
-    // in one recovery write.
-    if (plugin.loadFailed || plugin.restartRequired) {
-      const cleared = await this.clearSelfHealingFlags(plugin, plugin);
+    // proved it — so a clean load is what clears both self-healing flags.
+    if (plugin.loadFailed && (await this.clearLoadFailure(plugin))) {
+      this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
+    }
 
-      if (!cleared) {
-        return;
-      }
-
-      if (plugin.loadFailed) {
-        this.logger.log(`Plugin '${plugin.slug}' recovered from a prior load failure`);
-      }
-
-      if (plugin.restartRequired) {
-        this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
-      }
+    if (plugin.restartRequired && (await this.clearRestartNotice(plugin))) {
+      this.logger.log(`Plugin '${plugin.slug}' v${plugin.version} loaded post-update — restartRequired cleared`);
     }
   }
 
   /**
-   * Clears the self-healing flags set in `flags` in one write on the row: what
-   * a clean load does with both, and a skip with `restartRequired` alone.
-   * Answers whether it wrote.
+   * Clears an earlier load failure after a clean load, and answers whether it
+   * did. A write of its own: an update approved, or the execution mode
+   * changed, during the load owes a restart, but this install did load, and a
+   * failure left on its row would hide it from the running plugins (#1180).
    *
-   * A load failure is cleared only while the row is still switched on (#197).
-   * The boot read the failure, and a plugin in a separate process can crash
-   * its way into a new quarantine before a slow write of its record lets the
-   * load finish. That quarantine switched the row off, and its failure is
-   * the one a server admin must see, not one this load cleared.
+   * Only while the row is still switched on (#197). The boot read the
+   * failure, and a plugin in a separate process can crash its way into a new
+   * quarantine before a slow write of its record lets the load finish. That
+   * quarantine switched the row off, and its failure is the one a server
+   * admin must see, not one this load cleared.
    */
-  private async clearSelfHealingFlags(plugin: Plugin, flags: SelfHealingFlags): Promise<boolean> {
+  private async clearLoadFailure(plugin: Plugin): Promise<boolean> {
     const { count } = await this.db.plugin.updateMany({
-      where: { id: plugin.id, ...(flags.loadFailed ? { enabled: true } : {}) },
-      data: {
-        ...(flags.loadFailed ? { loadFailed: false, loadError: null } : {}),
-        ...(flags.restartRequired ? { restartRequired: false } : {}),
+      where: { id: plugin.id, installedAt: plugin.installedAt, enabled: true, uninstalledAt: null },
+      data: { loadFailed: false, loadError: null },
+    });
+
+    return count === 1;
+  }
+
+  /**
+   * Clears `restartRequired`, after a clean load or a skip, and answers
+   * whether it did.
+   *
+   * Only while the row still names the living install, the artifact and the
+   * execution mode this process read (#1180). An update approved, an
+   * uninstall, or a change of mode while the plugin loaded asked for a restart
+   * of its own, and clearing that notice would hide it from the server admin.
+   * The mode is compared, not the override: an override that names the mode
+   * the plugin already runs in asks for no restart, so it keeps no notice.
+   */
+  private async clearRestartNotice(plugin: Plugin): Promise<boolean> {
+    const { count } = await this.db.plugin.updateMany({
+      where: {
+        id: plugin.id,
+        uninstalledAt: null,
+        installedSha256: plugin.installedSha256,
+        installedAt: plugin.installedAt,
+        OR: this.executionPolicy
+          .overridesKeepingModeOf(plugin)
+          .map((executionModeOverride) => ({ executionModeOverride })),
       },
+      data: { restartRequired: false },
     });
 
     return count === 1;
@@ -716,10 +727,11 @@ export class PluginLoaderService implements OnApplicationBootstrap {
     }
 
     try {
-      await this.clearSelfHealingFlags(plugin, { loadFailed: false, restartRequired: true });
-      this.logger.log(
-        `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
-      );
+      if (await this.clearRestartNotice(plugin)) {
+        this.logger.log(
+          `Plugin '${plugin.slug}' can't run on this Node.js, so a restart on it changes nothing — restartRequired cleared`,
+        );
+      }
     } catch (err) {
       logFailure(this.logger, `Failed to clear restartRequired for plugin '${plugin.slug}'`, err);
     }

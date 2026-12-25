@@ -119,6 +119,9 @@ describe('PluginLoaderService', () => {
     slug: row.slug,
   });
 
+  /** The guard on clearing a load failure: this install, living and still switched on. */
+  const stillOn = (row: Plugin) => ({ id: row.id, installedAt: INSTALLED_AT, enabled: true, uninstalledAt: null });
+
   /** Scaffolds a real on-disk plugin dir so descriptor reading + entrypoint resolution run unmocked. */
   const scaffoldDirectory = async (slug: string): Promise<PluginArtifactDirectory> => {
     const rootDir = join(workDir, slug);
@@ -393,7 +396,7 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: row.id, enabled: true },
+        where: stillOn(row),
         data: { loadFailed: false, loadError: null },
       });
     });
@@ -411,9 +414,7 @@ describe('PluginLoaderService', () => {
 
       await loader.loadAllEnabled();
 
-      expect(db.plugin.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: row.id, enabled: true } }),
-      );
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: stillOn(row) }));
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining('recovered from a prior load failure'));
       expect(registry.isEnabled(row.slug)).toBe(true);
       log.mockRestore();
@@ -820,9 +821,8 @@ describe('PluginLoaderService', () => {
     // the cold enable is cleared as a load clears it; the inventory's
     // notRunning says why the plugin isn't running (#197).
     it('clears restartRequired as a load does, and nothing else', async () => {
-      db.plugin.findMany.mockResolvedValue([
-        gatewayRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' }),
-      ]);
+      const row = gatewayRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' });
+      db.plugin.findMany.mockResolvedValue([row]);
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
       await buildLoader(separateOptions, oldNode).loadAllEnabled();
@@ -830,9 +830,30 @@ describe('PluginLoaderService', () => {
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
-        where: { id: 'plugin-1' },
+        where: {
+          id: row.id,
+          uninstalledAt: null,
+          installedSha256: 'a'.repeat(64),
+          installedAt: INSTALLED_AT,
+          // Either way it runs apart, which this process can't do.
+          OR: [{ executionModeOverride: null }, { executionModeOverride: PluginExecutionMode.SeparateProcess }],
+        },
         data: { restartRequired: false },
       });
+      error.mockRestore();
+    });
+
+    it('keeps the restart notice of a row that moved on, and says nothing was cleared (#1180)', async () => {
+      db.plugin.findMany.mockResolvedValue([gatewayRow({ restartRequired: true })]);
+      db.plugin.updateMany.mockResolvedValue({ count: 0 });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+      await buildLoader(separateOptions, oldNode).loadAllEnabled();
+
+      expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('restartRequired cleared'));
+      log.mockRestore();
       error.mockRestore();
     });
 
