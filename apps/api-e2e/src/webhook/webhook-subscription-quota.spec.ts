@@ -161,9 +161,9 @@ describe('webhook subscription quota (#1253)', () => {
     });
 
     /** `QuotaService.advisoryLockKey`'s digest for a user's quota, which `quota-advisory-lock.spec.ts` pins. */
-    const quotaKey = (userId: string): string =>
+    const quotaKey = (scopeId: string): string =>
       createHash('sha1')
-        .update(bindTemplate(keyFormat, [RESOURCE, QuotaScope.User, userId]))
+        .update(bindTemplate(keyFormat, [RESOURCE, QuotaScope.User, scopeId]))
         .digest()
         .readBigInt64BE(0)
         .toString();
