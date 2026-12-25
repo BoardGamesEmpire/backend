@@ -81,6 +81,7 @@ export class RedirectToDisallowedTargetError extends SafeHttpError {
   readonly code = 'REDIRECT_DENIED' as const;
 
   constructor(
+    /** The URL that returned the redirect, which on a longer chain isn't the first one asked for. */
     readonly from: string,
     readonly to: string,
     override readonly cause: SsrfRejectionError | HostNotAllowedError | RedirectSchemeDowngradeError,

@@ -389,6 +389,36 @@ describe('SecureHttpService', () => {
         });
       });
 
+      it.each([
+        ["the caller's rule", 'host-not-allowed', (hostname: string) => hostname !== 'internal.com'],
+        ['the outbound HTTP policy', 'private-range', undefined],
+      ])('names the hop that redirected when %s refuses a later one (#1293)', async (_who, reason, allowHost) => {
+        const dns = new FakeDnsResolver();
+        dns.set('example.com', [v4('8.8.8.8')]);
+        dns.set('elsewhere.com', [v4('1.1.1.1')]);
+        dns.set('internal.com', [v4('127.0.0.1')]);
+        mockAgent
+          .get('http://example.com')
+          .intercept({ path: '/a' })
+          .reply(Http.Found, '', { headers: { location: 'http://elsewhere.com/b' } });
+        mockAgent
+          .get('http://elsewhere.com')
+          .intercept({ path: '/b' })
+          .reply(Http.Found, '', { headers: { location: 'http://internal.com/c' } });
+        const onRedirectDenied = jest.fn();
+        const { service } = buildService({ dns, mockAgent, observer: { onRedirectDenied } });
+
+        await expect(service.request('http://example.com/a', { allowHost })).rejects.toMatchObject({
+          from: 'http://elsewhere.com/b',
+          to: 'http://internal.com/c',
+        });
+        expect(onRedirectDenied).toHaveBeenCalledWith({
+          from: 'http://elsewhere.com/b',
+          to: 'http://internal.com/c',
+          reason,
+        });
+      });
+
       it("asks the rule once per hop, with each hop's hostname and port (#1083)", async () => {
         const dns = new FakeDnsResolver();
         dns.set('example.com', [v4('8.8.8.8')]);
@@ -659,6 +689,24 @@ describe('SecureHttpService', () => {
       await expect(service.request('http://example.com/a')).rejects.toMatchObject({
         code: 'REDIRECT_DENIED',
         cause: { code: 'REDIRECT_SCHEME_DOWNGRADE' },
+      });
+    });
+
+    it('names the hop that redirected, not the first address, when a later one is refused (#1331)', async () => {
+      redirecting('http://example.com/a', 'https://example.com/b');
+      redirecting('https://example.com/b', 'http://elsewhere.com/c');
+      const onRedirectDenied = jest.fn();
+      const { service } = buildService({ dns: publicDns(), mockAgent, observer: { onRedirectDenied } });
+
+      await expect(service.request('http://example.com/a')).rejects.toMatchObject({
+        from: 'https://example.com/b',
+        to: 'http://elsewhere.com/c',
+        cause: { code: 'REDIRECT_SCHEME_DOWNGRADE' },
+      });
+      expect(onRedirectDenied).toHaveBeenCalledWith({
+        from: 'https://example.com/b',
+        to: 'http://elsewhere.com/c',
+        reason: 'scheme-downgrade',
       });
     });
 

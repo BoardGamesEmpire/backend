@@ -359,6 +359,8 @@ export class SecureHttpService {
     let currentHeaders = options.headers;
     let redirectCount = 0;
     let previousProtocol: string | undefined;
+    /** The hop that answered with the redirect being followed: what a refusal names as its `from`. */
+    let redirectingUrl = initialUrl;
 
     while (true) {
       const parsedUrl = this.parseUrl(currentUrl);
@@ -376,17 +378,17 @@ export class SecureHttpService {
           throw hostErr;
         }
 
-        await this.notify('onRedirectDenied', { from: initialUrl, to: currentUrl, reason: 'host-not-allowed' });
-        throw new RedirectToDisallowedTargetError(initialUrl, currentUrl, hostErr);
+        await this.notify('onRedirectDenied', { from: redirectingUrl, to: currentUrl, reason: 'host-not-allowed' });
+        throw new RedirectToDisallowedTargetError(redirectingUrl, currentUrl, hostErr);
       }
 
       // ── No way down from https to http ─────────────────────────
       // Also ahead of the lookup, and after the host rule, so a host the
       // caller never named is reported as that (#1331).
       if (previousProtocol === 'https:' && parsedUrl.protocol === 'http:') {
-        await this.notify('onRedirectDenied', { from: initialUrl, to: currentUrl, reason: 'scheme-downgrade' });
+        await this.notify('onRedirectDenied', { from: redirectingUrl, to: currentUrl, reason: 'scheme-downgrade' });
         throw new RedirectToDisallowedTargetError(
-          initialUrl,
+          redirectingUrl,
           currentUrl,
           new RedirectSchemeDowngradeError(parsedUrl.hostname),
         );
@@ -411,11 +413,11 @@ export class SecureHttpService {
 
         // Redirect hop rejection — wrap with the from/to context.
         await this.notify('onRedirectDenied', {
-          from: initialUrl,
+          from: redirectingUrl,
           to: currentUrl,
           reason: decision.reason,
         });
-        throw new RedirectToDisallowedTargetError(initialUrl, currentUrl, ssrfErr);
+        throw new RedirectToDisallowedTargetError(redirectingUrl, currentUrl, ssrfErr);
       }
 
       // ── Execute single hop with pinned IP ──────────────────────
@@ -460,6 +462,7 @@ export class SecureHttpService {
           currentHeaders = withoutCredentials(currentHeaders);
         }
 
+        redirectingUrl = currentUrl;
         currentUrl = nextUrl;
         redirectCount++;
 
