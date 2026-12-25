@@ -3,7 +3,7 @@ import { AuditContextModule, AuditContextService } from '@bge/actor-context';
 import { AuditContextInternalService } from '@bge/actor-context';
 import { PluginCategory, PluginExecutionMode, PluginScope } from '@bge/database';
 import type { LoadedPlugin, RunningServerPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
+import { PluginConfigService, PluginInstanceRegistry } from '@bge/plugin';
 import type { PluginArtifactSha256 } from '@boardgamesempire/plugin-contract';
 import type { OutboundDomainEntry } from '@boardgamesempire/plugin-manifest';
 import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
@@ -20,6 +20,11 @@ import { AnalyticsSinkScope } from './analytics-sink-scope';
 
 const deliver = async (): Promise<void> => undefined;
 
+/** Server settings with one, `host`, that a sink can take a host from. */
+const HOST_SETTING = {
+  server: { schema: { type: 'object', properties: { host: { type: 'string', format: 'uri' } } } },
+};
+
 const running = (slug: string, category: PluginCategory = PluginCategory.AnalyticsSink): RunningServerPlugin => ({
   category,
   displayName: `Name of ${slug}`,
@@ -31,6 +36,7 @@ describe('AnalyticsRecipientsService (#49)', () => {
   let module: TestingModule;
   let registry: PluginInstanceRegistry;
   let service: AnalyticsRecipientsService;
+  let settings: Record<string, unknown>;
   let warn: jest.SpyInstance;
 
   const load = (
@@ -44,7 +50,12 @@ describe('AnalyticsRecipientsService (#49)', () => {
       executionMode: PluginExecutionMode.InProcess,
       installedAt: new Date('2026-01-01T00:00:00Z'),
       instance,
-      manifest: buildPluginManifest({ slug, category: 'analytics-sink', network: { outboundDomains } }),
+      manifest: buildPluginManifest({
+        slug,
+        category: 'analytics-sink',
+        network: { outboundDomains },
+        config: HOST_SETTING,
+      }),
       pluginId: `id-${slug}`,
       scope: PluginScope.Server,
       sha256: 'a'.repeat(64) as PluginArtifactSha256,
@@ -68,12 +79,14 @@ describe('AnalyticsRecipientsService (#49)', () => {
 
   beforeEach(async () => {
     registry = new PluginInstanceRegistry();
+    settings = {};
     module = await Test.createTestingModule({
       imports: [ClsModule.forRoot({ global: true, middleware: { mount: false } }), AuditContextModule],
       providers: [
         AnalyticsRecipientsService,
         AnalyticsSinkScope,
         { provide: PluginInstanceRegistry, useValue: registry },
+        { provide: PluginConfigService, useValue: { snapshotFor: () => settings } },
       ],
     }).compile();
     service = module.get(AnalyticsRecipientsService);
@@ -122,6 +135,46 @@ describe('AnalyticsRecipientsService (#49)', () => {
     load('self-hosted', { deliver, recipientPrivacyPolicyUrl: null }, [{ setting: 'host' }]);
 
     expect(service.among([running('self-hosted')])).toEqual([]);
+
+    load('silent', { deliver, recipientPrivacyPolicyUrl: null }, []);
+
+    expect(service.among([running('silent')])).toEqual([]);
+    // Nothing is wrong with the plugin: it is waiting for an admin.
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("follows the host in the server's settings, and asks users again when it changes (#1293)", () => {
+    load('self-hosted', { deliver, recipientPrivacyPolicyUrl: null }, [{ setting: 'host' }]);
+    const idWith = (host: string): string | undefined => {
+      settings = { host };
+
+      return service.among([running('self-hosted')])[0]?.id;
+    };
+
+    const first = idWith('https://stats.example.test/collect');
+
+    expect(first).toBe(analyticsRecipientId('self-hosted', ['stats.example.test']));
+    expect(idWith('https://stats.example.test/another/path')).toBe(first);
+    expect(idWith('https://stats.example.test:8443')).toBe(
+      analyticsRecipientId('self-hosted', ['stats.example.test:8443']),
+    );
+    expect(idWith('https://other.example.test')).toBe(analyticsRecipientId('self-hosted', ['other.example.test']));
+    expect(idWith('ftp://stats.example.test')).toBeUndefined();
+    expect(idWith('https://stats.example.test/collect')).toBe(first);
+  });
+
+  it('lists a sink by its fixed host while its setting holds none (#1293)', () => {
+    load('mixed', { deliver, recipientPrivacyPolicyUrl: null }, ['stats.example.test', { setting: 'host' }]);
+
+    expect(service.among([running('mixed')])[0]?.id).toBe(analyticsRecipientId('mixed', ['stats.example.test']));
+  });
+
+  // Users' consent is recorded against this id, so a sink whose hosts are
+  // fixed must keep the one it had before hosts could come from settings.
+  it('keeps the id of a sink with a fixed host as it was (#1293)', () => {
+    load('own', { deliver, recipientPrivacyPolicyUrl: null });
+
+    expect(service.among([running('own')])[0]?.id).toBe('9eac1ca001d534e082bd077a86cc86fb');
   });
 
   it('takes the hosts from the loaded manifest, since that is the code running', () => {

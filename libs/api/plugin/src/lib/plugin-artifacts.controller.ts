@@ -15,7 +15,12 @@ import {
 import type { PluginArtifactReceipt, RegistryOutOfUse } from '@bge/plugin-artifacts';
 import { PluginArtifactInstaller, PluginArtifactReceiver, PluginRegistryCatalog } from '@bge/plugin-artifacts';
 import type { ManifestWarning } from '@boardgamesempire/plugin-manifest';
-import { fixedOutboundDomains, resolveLocalizedString } from '@boardgamesempire/plugin-manifest';
+import {
+  fixedOutboundDomains,
+  outboundDomainSettings,
+  outboundSettingTitleOf,
+  resolveLocalizedString,
+} from '@boardgamesempire/plugin-manifest';
 import {
   Body,
   Controller,
@@ -470,6 +475,10 @@ export class PluginArtifactsController {
         bgeCompat: manifest.bgeCompat,
         executionMode: manifest.executionMode ?? null,
         outboundDomains: [...fixedOutboundDomains(manifest)],
+        outboundDomainSettings: outboundDomainSettings(manifest).map((setting) => ({
+          setting,
+          title: outboundSettingTitleOf(manifest, setting),
+        })),
         features: manifest.features.map((feature) => ({
           name: feature.name,
           displayName: text(feature.displayName),

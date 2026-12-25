@@ -77,6 +77,18 @@ class ArtifactFeatureDto {
   description!: string;
 }
 
+class ArtifactOutboundDomainSettingDto {
+  @ApiProperty({ description: 'The name of the setting, a property of the server settings' })
+  setting!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: "The setting's title from the server settings schema, as the author wrote it; null when it has none",
+  })
+  title!: string | null;
+}
+
 class ArtifactManifestDto {
   @ApiProperty()
   slug!: string;
@@ -109,13 +121,20 @@ class ArtifactManifestDto {
   executionMode!: PluginExecutionModeValue | null;
 
   @ApiProperty({
-    oneOf: [
-      { type: 'array', items: { type: 'string' } },
-      { type: 'string', enum: ['configured'] },
-    ],
-    description: "The domains the plugin says it will reach, or 'configured' when a server admin supplies them",
+    type: [String],
+    description:
+      'The domains the plugin manifest names itself, each with its port when it is held to that one; without a port ' +
+      'the plugin may use 80 and 443. The plugin also reaches the hosts of outboundDomainSettings',
   })
-  outboundDomains!: string[] | 'configured';
+  outboundDomains!: string[];
+
+  @ApiProperty({
+    type: [ArtifactOutboundDomainSettingDto],
+    description:
+      'The server settings the plugin takes hosts from. It may reach whatever host a server admin enters there, and ' +
+      'nothing through a setting left empty',
+  })
+  outboundDomainSettings!: ArtifactOutboundDomainSettingDto[];
 
   @ApiProperty({ type: [ArtifactFeatureDto] })
   features!: ArtifactFeatureDto[];

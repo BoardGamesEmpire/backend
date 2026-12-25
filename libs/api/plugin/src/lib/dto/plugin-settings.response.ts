@@ -48,6 +48,15 @@ export class PluginSettingsResponseDto implements PluginSettingsRead {
   })
   config!: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      "The server's settings only: the hosts the plugin may reach now, from its plugin manifest and these settings, " +
+      'each with its port when only that port is allowed. The outbound HTTP policy can still refuse one, such as a ' +
+      "private address. Absent for a household's or a user's settings.",
+  })
+  outboundHosts?: string[];
+
   @ApiProperty({
     type: [PluginSecretFieldDto],
     description:

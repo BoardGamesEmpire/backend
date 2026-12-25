@@ -64,6 +64,21 @@ export function outboundDomainSettings(manifest: PluginManifest): readonly strin
  * every other property and for one that isn't there (#1293).
  */
 export function outboundSettingFormatOf(manifest: PluginManifest, setting: string): OutboundSettingFormat | null {
+  const property = serverSettingOf(manifest, setting);
+  const format = property?.['format'];
+
+  return property?.['type'] === 'string' && (format === 'uri' || format === 'hostname') ? format : null;
+}
+
+/** The title the server settings schema gives a setting, for a person to know it by; null when it gives none (#1293). */
+export function outboundSettingTitleOf(manifest: PluginManifest, setting: string): string | null {
+  const title = serverSettingOf(manifest, setting)?.['title'];
+
+  return typeof title === 'string' ? title : null;
+}
+
+/** One property of the server settings schema, or null when it isn't there or is no object. */
+function serverSettingOf(manifest: PluginManifest, setting: string): Record<string, unknown> | null {
   const properties = manifest.config.server?.schema['properties'];
 
   if (!isPlainJsonObject(properties) || !Object.hasOwn(properties, setting)) {
@@ -72,11 +87,5 @@ export function outboundSettingFormatOf(manifest: PluginManifest, setting: strin
 
   const property = properties[setting];
 
-  if (!isPlainJsonObject(property) || property['type'] !== 'string') {
-    return null;
-  }
-
-  const format = property['format'];
-
-  return format === 'uri' || format === 'hostname' ? format : null;
+  return isPlainJsonObject(property) ? property : null;
 }

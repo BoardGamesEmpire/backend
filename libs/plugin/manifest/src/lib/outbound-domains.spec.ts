@@ -5,6 +5,7 @@ import {
   fixedOutboundDomains,
   outboundDomainSettings,
   outboundSettingFormatOf,
+  outboundSettingTitleOf,
   parseOutboundDomain,
 } from './outbound-domains.js';
 import { buildPluginManifest } from './testing/manifest-fixture.js';
@@ -12,10 +13,10 @@ import { buildPluginManifest } from './testing/manifest-fixture.js';
 const SCHEMA = {
   type: 'object',
   properties: {
-    address: { type: 'string', format: 'uri' },
+    address: { type: 'string', format: 'uri', title: 'Server address' },
     host: { type: 'string', format: 'hostname' },
     contact: { type: 'string', format: 'email' },
-    plain: { type: 'string' },
+    plain: { type: 'string', title: 5 },
     port: { type: 'integer' },
     anything: true,
   },
@@ -92,6 +93,15 @@ describe('the entries of network.outboundDomains (#1293)', () => {
 
   it('has no format for any setting when the plugin has no server settings', () => {
     expect(outboundSettingFormatOf(naming([], {}), 'host')).toBeNull();
+  });
+
+  it.each([
+    ['address', 'Server address'],
+    ['host', null],
+    ['plain', null],
+    ['missing', null],
+  ])("reads the title of the setting '%s' as %s", (setting, title) => {
+    expect(outboundSettingTitleOf(naming([]), setting)).toBe(title);
   });
 
   it('accepts settings that hold a web address or a host name, beside fixed hosts', () => {

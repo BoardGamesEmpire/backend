@@ -1,9 +1,8 @@
 import { PluginCategory } from '@bge/database';
 import type { RunningServerPlugin } from '@bge/plugin';
-import { PluginInstanceRegistry } from '@bge/plugin';
+import { formatOutboundHost, outboundHostsOf, PluginConfigService, PluginInstanceRegistry } from '@bge/plugin';
 import type { AnalyticsSink } from '@boardgamesempire/plugin-contract';
 import { readAnalyticsSink } from '@boardgamesempire/plugin-contract';
-import { fixedOutboundDomains } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { analyticsRecipientId } from './analytics-recipient-id';
 import { AnalyticsSinkScope } from './analytics-sink-scope';
@@ -34,6 +33,7 @@ export class AnalyticsRecipientsService {
 
   constructor(
     private readonly registry: PluginInstanceRegistry,
+    private readonly config: PluginConfigService,
     private readonly sinkScope: AnalyticsSinkScope,
   ) {}
 
@@ -55,8 +55,10 @@ export class AnalyticsRecipientsService {
         return [];
       }
 
-      // The loaded manifest, not the stored one: it is the code running.
-      const hosts = fixedOutboundDomains(loaded.manifest);
+      // The loaded manifest, not the stored one: it is the code running. The
+      // settings are the ones that code reads now, so a sink pointed at
+      // another host is another recipient at once (#1293).
+      const hosts = outboundHostsOf(loaded.manifest, this.config.snapshotFor(slug)).map(formatOutboundHost);
 
       if (hosts.length === 0) {
         return [];
