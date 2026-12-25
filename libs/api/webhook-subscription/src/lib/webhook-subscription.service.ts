@@ -307,8 +307,16 @@ export class WebhookSubscriptionService {
       abilities,
     );
 
-    const takesPlace = WEBHOOK_SUBSCRIPTION_OFF.includes(existing.status);
     const { updated, softOverages } = await this.db.$transaction(async (tx) => {
+      // Whether this takes a place is decided under the quota's lock, from the
+      // status read again after it: decided from the read above, a disable that
+      // committed meanwhile freed the place, a create took it, and this write
+      // turned the row on uncounted (#1967). Consuming nothing takes the lock;
+      // its answer is ignored, since a row that stays on takes no place even
+      // when usage is already past a lowered limit.
+      await this.quotas.consume('webhook_subscription_count', 0n, { userId: existing.createdById }, tx);
+      const current = await tx.webhookSubscription.findUnique({ where: { id }, select: { status: true } });
+      const takesPlace = current !== null && WEBHOOK_SUBSCRIPTION_OFF.includes(current.status);
       const softOverages = takesPlace ? await this.takeQuotaPlace(existing.createdById, tx) : [];
       const updated = await this.writeScoped(
         id,

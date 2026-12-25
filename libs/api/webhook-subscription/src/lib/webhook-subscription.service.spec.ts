@@ -224,6 +224,9 @@ describe('WebhookSubscriptionService', () => {
     // An event-type change re-reads the row it wrote, and every write's
     // response says what stops it (#727), so that read returns a row.
     db.webhookSubscription.findUniqueOrThrow.mockResolvedValue(makeWebhookSub());
+    // A reactivation reads the row's status again under the quota's lock
+    // (#1967); it finds the row on unless a case says otherwise.
+    db.webhookSubscription.findUnique.mockResolvedValue(makeWebhookSub());
   });
 
   /**
@@ -1259,6 +1262,15 @@ describe('WebhookSubscriptionService', () => {
           eventTypes: [makeEventType({ eventType: WebhookEventType.EventCreated })],
         });
 
+      // The decision rests on the status as read under the lock, not as the
+      // request first read it (#1967).
+      const readUnderLock = (status: WebhookSubscriptionStatus) => {
+        db.webhookSubscription.findFirst.mockResolvedValue(off(WebhookSubscriptionStatus.Active));
+        db.webhookSubscription.findUnique.mockResolvedValue(off(status));
+      };
+
+      const placesTaken = () => quotas.consume.mock.calls.filter(([, amount]) => amount === 1n);
+
       beforeEach(() => {
         db.webhookSubscription.update.mockResolvedValue(makeWebhookSub());
       });
@@ -1274,6 +1286,7 @@ describe('WebhookSubscriptionService', () => {
             ...db,
             webhookSubscription: {
               ...db.webhookSubscription,
+              findUnique: jest.fn().mockResolvedValue(off(status)),
               update: jest.fn().mockResolvedValue(makeWebhookSub()),
             },
           } as unknown as MockDatabaseService;
@@ -1285,23 +1298,95 @@ describe('WebhookSubscriptionService', () => {
           expect(quotas.consume).toHaveBeenCalledWith('webhook_subscription_count', 1n, { userId: 'creator-1' }, tx);
           expect(tx.webhookSubscription.update).toHaveBeenCalledTimes(1);
           expect(db.webhookSubscription.update).not.toHaveBeenCalled();
-          expect(quotas.consume.mock.invocationCallOrder[0]).toBeLessThan(
+          expect(quotas.consume.mock.invocationCallOrder[1]).toBeLessThan(
             tx.webhookSubscription.update.mock.invocationCallOrder[0] as number,
           );
         },
       );
 
-      it('takes nothing more for one already on, which the quota already counts', async () => {
+      // A disable doesn't take the quota's lock, so without it a disable could
+      // commit, and a create take the freed place, between the status read and
+      // the write. The lock is taken first, and the status read after it, in
+      // the write's transaction.
+      it('reads the status again under the quota’s lock, in the write’s transaction (#1967)', async () => {
         db.webhookSubscription.findFirst.mockResolvedValue(off(WebhookSubscriptionStatus.Active));
+        const tx = {
+          ...db,
+          webhookSubscription: {
+            ...db.webhookSubscription,
+            findUnique: jest.fn().mockResolvedValue(off(WebhookSubscriptionStatus.Active)),
+            update: jest.fn().mockResolvedValue(makeWebhookSub()),
+          },
+        } as unknown as MockDatabaseService;
+        db.$transaction.mockImplementation(((work: (client: MockDatabaseService) => Promise<unknown>) =>
+          work(tx)) as never);
 
         await service.reactivate('sub-1');
 
-        expect(quotas.consume).not.toHaveBeenCalled();
+        expect(quotas.consume).toHaveBeenCalledWith('webhook_subscription_count', 0n, { userId: 'creator-1' }, tx);
+        expect(tx.webhookSubscription.findUnique).toHaveBeenCalledWith({
+          where: { id: 'sub-1' },
+          select: { status: true },
+        });
+        expect(quotas.consume.mock.invocationCallOrder[0]).toBeLessThan(
+          tx.webhookSubscription.findUnique.mock.invocationCallOrder[0] as number,
+        );
+      });
+
+      it.each([WebhookSubscriptionStatus.Disabled, WebhookSubscriptionStatus.Failed])(
+        'takes a place for one read as on that is %s by the time the lock is held (#1967)',
+        async (status) => {
+          readUnderLock(status);
+
+          await service.reactivate('sub-1');
+
+          expect(placesTaken()).toHaveLength(1);
+          expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
+        },
+      );
+
+      it('refuses with 402 one read as on that is off by the time the lock is held and the quota is full (#1967)', async () => {
+        readUnderLock(WebhookSubscriptionStatus.Disabled);
+        quotas.consume.mockImplementation(async (_resource, amount) =>
+          amount === 1n
+            ? { ...UNCONSTRAINED, allowed: false, scope: QuotaScope.User, currentUsage: 2n, limit: 2n }
+            : UNCONSTRAINED,
+        );
+
+        await expect(service.reactivate('sub-1')).rejects.toBeInstanceOf(QuotaExceededException);
+        expect(db.webhookSubscription.update).not.toHaveBeenCalled();
+      });
+
+      it('takes nothing more for one already on, which the quota already counts', async () => {
+        readUnderLock(WebhookSubscriptionStatus.Active);
+
+        await service.reactivate('sub-1');
+
+        expect(placesTaken()).toHaveLength(0);
+        expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
+      });
+
+      // An admin may lower the limit below what is already on. Taking the lock
+      // consumes nothing, and its refusal says only that usage is already over.
+      it('turns on one that stays on even when usage is already past the limit (#1967)', async () => {
+        readUnderLock(WebhookSubscriptionStatus.Active);
+        quotas.consume.mockResolvedValue({
+          ...UNCONSTRAINED,
+          allowed: false,
+          scope: QuotaScope.User,
+          currentUsage: 3n,
+          limit: 2n,
+        });
+
+        await service.reactivate('sub-1');
+
+        expect(placesTaken()).toHaveLength(0);
         expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
       });
 
       it('refuses with 402 when the quota is already full, and writes nothing', async () => {
         db.webhookSubscription.findFirst.mockResolvedValue(off(WebhookSubscriptionStatus.Failed));
+        db.webhookSubscription.findUnique.mockResolvedValue(off(WebhookSubscriptionStatus.Failed));
         quotas.consume.mockResolvedValue({
           ...UNCONSTRAINED,
           allowed: false,
@@ -1336,7 +1421,7 @@ describe('WebhookSubscriptionService', () => {
           attemptedAmount: '1',
           limit: '3',
         };
-        db.webhookSubscription.findFirst.mockResolvedValue(off(WebhookSubscriptionStatus.Disabled));
+        readUnderLock(WebhookSubscriptionStatus.Disabled);
         quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
         let warnedInside: boolean | undefined;
         db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {

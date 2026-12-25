@@ -2,8 +2,11 @@ import { QuotaScope, ResourceType, WebhookSubscriptionStatus } from '@bge/databa
 import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { WebhookEventType } from '@bge/webhooks';
+import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expectAdvisoryWaiter, expectBackendsQueuedBehind, withBarrier } from '../support/lock-barrier';
+import { bindTemplate, readShippedSql, readShippedValue } from '../support/shipped-sql';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { subscriptionEnvelope } from './webhook-wire';
@@ -133,6 +136,101 @@ describe('webhook subscription quota (#1253)', () => {
     await request(baseUrl).post(`${SUBSCRIPTIONS_PATH}/${first}/reactivate`).set(owner.headers).expect(201);
 
     expect(await liveOf(owner)).toEqual([{ id: first, status: WebhookSubscriptionStatus.Active }]);
+  });
+
+  /**
+   * A reactivation of a webhook subscription that is on, disabled while the
+   * reactivation is in flight (#1967). Until then the reactivation decided from
+   * its first read that it took no place, and took no lock, so a disable could
+   * free the place, a create take it, and the reactivation turn the webhook
+   * subscription back on uncounted.
+   *
+   * A disable takes no quota lock, so the barrier holds the quota's lock to
+   * pin the order: the reactivation queues on it, the disable commits, and the
+   * create queues behind the reactivation. Every waiting request is inside a
+   * Prisma interactive transaction on the default 5s budget, so the barrier
+   * lets go as soon as both are seen queued.
+   */
+  describe('a reactivation racing a disable and a create (#1967)', () => {
+    const QUOTA_SERVICE = 'libs/common/quota/src/lib/quota.service.ts';
+
+    const lockStatement = readShippedSql(QUOTA_SERVICE, ['key'], { matching: /pg_advisory_xact_lock/ });
+
+    const keyFormat = readShippedValue(QUOTA_SERVICE, ['resource', 'scope', 'scopeId'], {
+      after: 'private advisoryLockKey',
+    });
+
+    /** `QuotaService.advisoryLockKey`'s digest for a user's quota, which `quota-advisory-lock.spec.ts` pins. */
+    const quotaKey = (userId: string): string =>
+      createHash('sha1')
+        .update(bindTemplate(keyFormat, [RESOURCE, QuotaScope.User, userId]))
+        .digest()
+        .readBigInt64BE(0)
+        .toString();
+
+    /** Fires a request that is expected to block, as `webhook-subscription-delete-race.spec.ts` does. */
+    const fire = (pending: request.Test) => {
+      let outcome: string | undefined;
+      const settled = pending.then(
+        (response) => {
+          outcome = `HTTP ${response.status}`;
+
+          return response;
+        },
+        (error: unknown) => {
+          outcome = `it failed: ${error instanceof Error ? error.message : String(error)}`;
+          throw error;
+        },
+      );
+
+      settled.catch(() => undefined);
+
+      return { settled, settledEarly: () => outcome };
+    };
+
+    it('ends with no more webhook subscriptions on than the quota allows', async () => {
+      const { owner, householdId } = await ownedHousehold();
+      await setQuota(owner.user.id, 1);
+      const first = await subscribe(owner, householdId);
+
+      const [reactivated, created] = await withBarrier(async (barrier) => {
+        const { holder } = barrier;
+
+        await holder.begin();
+        await holder.query(lockStatement.text, [quotaKey(owner.user.id)]);
+
+        const reactivating = fire(
+          request(baseUrl).post(`${SUBSCRIPTIONS_PATH}/${first}/reactivate`).set(owner.headers),
+        );
+
+        await expectAdvisoryWaiter(barrier, {
+          heldBy: holder.pid,
+          description: 'the reactivation of a webhook subscription that is on',
+          // Its checks run before its transaction opens, so a cold run may
+          // take its time reaching the lock without spending the budget.
+          timeoutMs: 20_000,
+          exclude: [barrier.waiter.pid, barrier.observer.pid],
+          settledEarly: reactivating.settledEarly,
+        });
+
+        await request(baseUrl).post(`${SUBSCRIPTIONS_PATH}/${first}/disable`).set(owner.headers).expect(201);
+        const creating = fire(createSubscription(owner, householdId));
+
+        await expectBackendsQueuedBehind(barrier, {
+          heldBy: holder.pid,
+          count: 2,
+          description: 'the reactivation, and the create behind it',
+        });
+
+        await holder.rollback();
+
+        return [await reactivating.settled, await creating.settled] as const;
+      });
+
+      // Whichever takes the lock first takes the place the disable freed.
+      expect([reactivated.status, created.status].sort((left, right) => left - right)).toEqual([201, 402]);
+      expect((await liveOf(owner)).filter(({ status }) => status === WebhookSubscriptionStatus.Active)).toHaveLength(1);
+    });
   });
 
   it('limits nobody without a quota', async () => {
