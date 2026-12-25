@@ -177,8 +177,12 @@ export interface CoordinatorClient {
 
   reinterviewGateway(gatewayId: string): Promise<GatewayAdminReply>;
 
-  /** Every frame of a search that names `gatewayId`. `query` keys the coordinator's search cache. */
-  searchGames(gatewayId: string, query: string, actor?: Actor): Promise<CoordinatorSearchFrame[]>;
+  /**
+   * Every frame of a search that names `gatewayId`, in `searchLanguage` when
+   * one is given. `query` keys the coordinator's search cache, and so does the
+   * language the DataGateway is sent.
+   */
+  searchGames(gatewayId: string, query: string, searchLanguage?: string): Promise<CoordinatorSearchFrame[]>;
 
   startGameImport(call: StartGameImportCall): Promise<StartGameImportReply>;
 }
@@ -379,12 +383,12 @@ function coordinatorClient(client: ServiceClient): CoordinatorClient {
   return {
     // Check carries no actor: a health probe has none, and the coordinator exempts it.
     check: () => unary(client, 'Check', { service: '' }, new grpc.Metadata()),
-    searchGames: (gatewayId, query, actor = E2E_ACTOR) =>
+    searchGames: (gatewayId, query, searchLanguage) =>
       serverStream(
         client,
         'SearchGames',
-        { correlationId: randomUUID(), query, gatewayIds: [gatewayId] },
-        callMetadata(actor),
+        { correlationId: randomUUID(), query, gatewayIds: [gatewayId], searchLanguage },
+        callMetadata(E2E_ACTOR),
       ),
     fetchGame: (gatewayId, externalId, actor = E2E_ACTOR) =>
       unary(client, 'FetchGame', { correlationId: randomUUID(), gatewayId, externalId }, callMetadata(actor)),

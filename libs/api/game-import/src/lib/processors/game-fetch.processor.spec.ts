@@ -1,7 +1,8 @@
 import type { DatabaseService } from '@bge/database';
-import { DataGatewayCapability, InitiatorType, JobStatus, ResourceType } from '@bge/database';
+import { DataGatewayCapability, InitiatorType, JobStatus, LanguageCodeFormat, ResourceType } from '@bge/database';
 import type { GatewayRegistryService } from '@bge/gateway-registry';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import type { SearchLanguageFormats, SearchLanguageService } from '@bge/language';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
 import { WebhookEventType } from '@bge/webhooks';
@@ -32,12 +33,20 @@ describe('GameFetchProcessor', () => {
     job: { findFirst: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     systemSetting: { findUnique: jest.Mock };
   };
-  let gatewayRegistry: jest.Mocked<Pick<GatewayRegistryService, 'resolve' | 'reportSuccess' | 'reportFailure'>>;
+  let gatewayRegistry: jest.Mocked<
+    Pick<GatewayRegistryService, 'resolveWithFormats' | 'reportSuccess' | 'reportFailure'>
+  >;
   let events: { emit: jest.Mock };
   let batchCompletion: { checkAndEmit: jest.Mock };
   let runWith: jest.Mock;
   let fetchGame: jest.Mock;
+  let translate: jest.Mock;
   let batchedFetch: { isHandedOff: jest.Mock; run: jest.Mock };
+
+  const languageFormats: SearchLanguageFormats = {
+    acceptedLanguageCodeFormats: [LanguageCodeFormat.Name],
+    passthroughSearchLanguage: null,
+  };
 
   const payload: GameFetchJobPayload = {
     jobId: 'job-1',
@@ -53,13 +62,20 @@ describe('GameFetchProcessor', () => {
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
 
   const makeJob = (
-    over: { attempts?: number; attemptsMade?: number; throttle?: ThrottleState } = {},
+    over: { attempts?: number; attemptsMade?: number; searchLanguage?: string; throttle?: ThrottleState } = {},
   ): Job<GameFetchJobPayload> =>
     ({
       name: 'GameFetch',
       id: '1',
       queueName: 'gateway-fetch',
-      data: wrapJobData(over.throttle ? { ...payload, throttle: over.throttle } : payload, meta),
+      data: wrapJobData(
+        {
+          ...payload,
+          ...('searchLanguage' in over && { searchLanguage: over.searchLanguage }),
+          ...(over.throttle && { throttle: over.throttle }),
+        },
+        meta,
+      ),
       attemptsMade: over.attemptsMade ?? 0,
       opts: { attempts: over.attempts ?? 5 },
       updateData: jest.fn().mockResolvedValue(undefined),
@@ -86,7 +102,7 @@ describe('GameFetchProcessor', () => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW);
     fetchGame = jest.fn();
     gatewayRegistry = {
-      resolve: jest.fn().mockResolvedValue({ fetchGame }),
+      resolveWithFormats: jest.fn().mockResolvedValue({ driver: { fetchGame }, contentFormat: null, languageFormats }),
       reportSuccess: jest.fn(),
       reportFailure: jest.fn().mockResolvedValue(undefined),
     };
@@ -94,6 +110,8 @@ describe('GameFetchProcessor', () => {
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
     runWith = jest.fn((_init: unknown, fn: () => unknown) => fn());
 
+    // Sends every language as it came, unless a test translates it.
+    translate = jest.fn(async (_gatewayId: string, searchLanguage: string | undefined) => searchLanguage);
     batchedFetch = { isHandedOff: jest.fn().mockResolvedValue(false), run: jest.fn().mockResolvedValue(undefined) };
 
     processor = new GameFetchProcessor(
@@ -106,6 +124,7 @@ describe('GameFetchProcessor', () => {
         batchCompletion as unknown as ImportBatchCompletionService,
       ),
       batchedFetch as unknown as BatchedFetchService,
+      { translate } as unknown as SearchLanguageService,
     );
     // ActorAwareWorkerHost injects auditContext as a property; set it directly.
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
@@ -139,6 +158,26 @@ describe('GameFetchProcessor', () => {
       );
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
       expect(result).toBe(game);
+    });
+
+    it("sends the DataGateway the job's language in a code it accepts (#39)", async () => {
+      translate.mockResolvedValue('German');
+      fetchGame.mockReturnValue(of({ game: { title: 'Catan' } as proto.GameData }));
+
+      await processor.process(makeJob({ searchLanguage: 'de' }));
+
+      expect(translate).toHaveBeenCalledWith('bgg', 'de', languageFormats);
+      expect(fetchGame).toHaveBeenCalledWith(expect.objectContaining({ searchLanguage: 'German' }));
+    });
+
+    // An import never defaults a language: one that names none asks in none.
+    it('sends no language for a job that names none (#39)', async () => {
+      fetchGame.mockReturnValue(of({ game: { title: 'Catan' } as proto.GameData }));
+
+      await processor.process(makeJob({ searchLanguage: undefined }));
+
+      expect(fetchGame).toHaveBeenCalledTimes(1);
+      expect(fetchGame.mock.calls[0][0].searchLanguage).toBeUndefined();
     });
 
     // Every import is background, even one a user started: the queue's
@@ -485,7 +524,7 @@ describe('GameFetchProcessor', () => {
 
         expect(failure).toBeInstanceOf(ImportAlreadyFailedError);
         expect(failure).toBeInstanceOf(UnrecoverableError);
-        expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+        expect(gatewayRegistry.resolveWithFormats).not.toHaveBeenCalled();
         expect(fetchGame).not.toHaveBeenCalled();
         expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       });
@@ -525,7 +564,7 @@ describe('GameFetchProcessor', () => {
 
         expect(failure).toBeInstanceOf(ImportJobGoneError);
         expect(failure).toBeInstanceOf(UnrecoverableError);
-        expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+        expect(gatewayRegistry.resolveWithFormats).not.toHaveBeenCalled();
         expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
         expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       });
@@ -604,11 +643,11 @@ describe('GameFetchProcessor', () => {
 
       await processor.process(makeJob());
 
-      expect(gatewayRegistry.resolve).toHaveBeenCalledWith('bgg', DataGatewayCapability.Fetch);
+      expect(gatewayRegistry.resolveWithFormats).toHaveBeenCalledWith('bgg', DataGatewayCapability.Fetch);
     });
 
     it('fails the job without fetching when the gateway registry refuses the DataGateway, and never counts that as a failure', async () => {
-      gatewayRegistry.resolve.mockRejectedValue(
+      gatewayRegistry.resolveWithFormats.mockRejectedValue(
         new GatewayRoutingRefusedError('bgg', 'disabled', DataGatewayCapability.Fetch),
       );
 
@@ -880,7 +919,7 @@ describe('GameFetchProcessor', () => {
         expect.objectContaining({ actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' }),
         expect.any(Function),
       );
-      expect(gatewayRegistry.resolve).not.toHaveBeenCalled();
+      expect(gatewayRegistry.resolveWithFormats).not.toHaveBeenCalled();
       expect(db.job.updateMany).not.toHaveBeenCalled();
     });
 

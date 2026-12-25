@@ -1,4 +1,5 @@
 import { DatabaseModule } from '@bge/database';
+import { LanguageLinkModule } from '@bge/language';
 import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT, createCacheModuleStore } from '@bge/redis';
 import { CacheModule } from '@nestjs/cache-manager';
@@ -19,6 +20,7 @@ import { GatewayGameSearchService } from './gateway-game-search.service';
 @Module({
   imports: [
     DatabaseModule,
+    LanguageLinkModule,
     CacheModule.registerAsync({
       inject: [CACHE_REDIS_CLIENT],
       useFactory: (redis: Redis) => ({
