@@ -15,6 +15,7 @@ import { ChatMuteController } from './chat/mute/chat-mute.controller';
 import { ChatMuteService } from './chat/mute/chat-mute.service';
 import { ChatReactionController } from './chat/reaction/chat-reaction.controller';
 import { ChatReactionService } from './chat/reaction/chat-reaction.service';
+import { ChatStandingService } from './chat/read-position/chat-standing.service';
 import { EventCheckInController } from './check-in/event-check-in.controller';
 import { EventCheckInService } from './check-in/event-check-in.service';
 import { EventController } from './event.controller';
@@ -52,7 +53,8 @@ import { UserEventsController } from './user-events.controller';
   // AuditContextModule supplies AuditContextService, which EventChatController
   // reads the request's actor from and passes to ChatMessageService (#1545).
   // ChatMuteController reads it for ChatMuteService too (#1552), and
-  // ChatReactionController for ChatReactionService (#1548).
+  // ChatReactionController for ChatReactionService (#1548). ChatStandingService
+  // reads the actor itself, for the reads that serve an unread count (#1550).
   imports: [
     AuditContextModule,
     DatabaseModule,
@@ -96,6 +98,7 @@ import { UserEventsController } from './user-events.controller';
     ChatMessageService,
     ChatMuteService,
     ChatReactionService,
+    ChatStandingService,
     EventChatLiveListener,
     EventChatLiveTopic,
   ],

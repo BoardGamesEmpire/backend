@@ -155,14 +155,20 @@ export const CHAT_MODERATOR_WHERE = {
 type ChatFactsRow = Prisma.EventAttendeeGetPayload<{ select: typeof CHAT_FACTS_SELECT }>;
 
 /**
- * The attendee rows on an event that chat access may be decided from: none a
+ * The attendee rows that chat access may be decided from, on any event: none a
  * host has removed (#551), and none while the event isn't live, being
  * soft-deleted or in a soft-deleted household (#992). Stated once, so the read
- * of one user's facts and the read of many users' (`chatReaders`, #1545) leave
- * out the same rows.
+ * of one user's facts, the read of many users' (`chatReaders`, #1545) and the
+ * read of one user's chats across many events (`ChatStandingService`, #1550)
+ * leave out the same rows.
  */
+export function standingAttendeesWhere(): Prisma.EventAttendeeWhereInput {
+  return { ...NOT_REMOVED, event: { is: liveEventWhere() } };
+}
+
+/** {@link standingAttendeesWhere}, on one event. */
 export function chatAttendeesWhere(eventId: string) {
-  return { eventId, ...NOT_REMOVED, event: { is: liveEventWhere() } } satisfies Prisma.EventAttendeeWhereInput;
+  return { eventId, ...standingAttendeesWhere() } satisfies Prisma.EventAttendeeWhereInput;
 }
 
 /** The {@link ChatFacts} an attendee row gives (#1543). */
