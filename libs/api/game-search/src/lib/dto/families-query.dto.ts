@@ -1,8 +1,9 @@
 import { i18nValidationMessage } from '@bge/i18n';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { CappedOffsetPaginationQueryDto, FAMILY_GAMES_MAX_LIMIT } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
-import { EXPANSIONS_ID_MAX_LENGTH, EXPANSIONS_LOCALE_MAX_LENGTH } from './expansions-query.dto';
+import { EXPANSIONS_ID_MAX_LENGTH } from './expansions-query.dto';
 
 /** A family's page size when the request names none (#1450). */
 export const FAMILY_GAMES_DEFAULT_LIMIT = 20;
@@ -60,10 +61,10 @@ export class FamiliesQueryDto extends CappedOffsetPaginationQueryDto(
   @ApiPropertyOptional({
     description:
       'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
-    maxLength: EXPANSIONS_LOCALE_MAX_LENGTH,
+    maxLength: LANGUAGE_TAG_MAX_LENGTH,
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
-  @MaxLength(EXPANSIONS_LOCALE_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
+  @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   searchLanguage?: string;
 }

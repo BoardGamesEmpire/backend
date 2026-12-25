@@ -11,6 +11,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Cache } from 'cache-manager';
 import { defer, EMPTY, forkJoin, from, Observable, of } from 'rxjs';
 import { bufferCount, catchError, concatMap, endWith, map, mergeMap, tap } from 'rxjs/operators';
+import { hashedKeyPart } from './cache-key';
 import type { ResultFilter } from './search-filter';
 import { filterFor, matchesFilter, toResultFilter, unfilterableAxes } from './search-filter';
 
@@ -939,14 +940,16 @@ export class GatewayGameSearchService {
    * filter applies to the entry on the way out instead. A publish year it
    * narrows by keys the entry too, and whether it keeps unknown years: a
    * search that keeps them mustn't replay one that had them left out (#719).
-   * So do a player count and a play time it narrows by (#869).
+   * So do a player count and a play time it narrows by (#869). The query and
+   * the search language are hashed, so the key's length doesn't follow theirs
+   * (#1969).
    */
   private buildSearchCacheKey(gatewayId: string, request: proto.GatewaySearchRequest): string {
     return [
       this.searchCachePrefix,
       gatewayId,
-      encodeURIComponent(request.query),
-      encodeURIComponent(request.searchLanguage ?? ''),
+      hashedKeyPart(request.query),
+      hashedKeyPart(request.searchLanguage),
       request.limit ?? '',
       request.offset ?? '',
       request.filter?.platformTypes.join(',') ?? '',
@@ -965,7 +968,8 @@ export class GatewayGameSearchService {
 
   /**
    * Keyed by the DataGateway, the base game's external ID there and the
-   * search language. The last two slots are for `limit` and `offset`, empty until the
+   * search language. The external ID and the search language are hashed
+   * (#1969). The last two slots are for `limit` and `offset`, empty until the
    * request carries paging, so a later paged request is never answered with
    * the first page from the cache (#1067, #1092).
    */
@@ -973,24 +977,25 @@ export class GatewayGameSearchService {
     return [
       this.expansionsCachePrefix,
       gatewayId,
-      encodeURIComponent(request.baseExternalId),
-      encodeURIComponent(request.searchLanguage ?? ''),
+      hashedKeyPart(request.baseExternalId),
+      hashedKeyPart(request.searchLanguage),
       '',
       '',
     ].join(':');
   }
 
   /**
-   * Keyed by the DataGateway, the family's external ID there, the search language and
-   * the page, so each page of a family is cached apart (#1450). The ID is
-   * encoded: IGDB's carry their kind after a colon (#1395).
+   * Keyed by the DataGateway, the family's external ID there, the search
+   * language and the page, so each page of a family is cached apart (#1450).
+   * The ID is hashed, as IGDB's carry their kind after a colon (#1395), and so
+   * is the search language (#1969).
    */
   private buildFamiliesCacheKey(gatewayId: string, request: proto.FetchFamilyGamesRequest): string {
     return [
       this.familiesCachePrefix,
       gatewayId,
-      encodeURIComponent(request.familyExternalId),
-      encodeURIComponent(request.searchLanguage ?? ''),
+      hashedKeyPart(request.familyExternalId),
+      hashedKeyPart(request.searchLanguage),
       request.limit,
       request.offset,
     ].join(':');

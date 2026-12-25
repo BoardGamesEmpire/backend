@@ -17,6 +17,7 @@ import { Logger } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Observable } from 'rxjs';
 import { concat, from, lastValueFrom, of, throwError, toArray } from 'rxjs';
+import { hashedKeyPart } from './cache-key';
 import { GatewayGameSearchService } from './gateway-game-search.service';
 
 const {
@@ -890,6 +891,25 @@ describe('GatewayGameSearchService', () => {
       registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan, brass] }));
     });
 
+    it('keys a long query and search language no longer than a short one (#1969)', async () => {
+      await collect(
+        service.searchGames(searchRequest({ query: 'x'.repeat(100_000), searchLanguage: 'y'.repeat(100_000) })),
+      );
+
+      const [[key]] = cache.get.mock.calls;
+      expect(key.length).toBeLessThan(512);
+    });
+
+    it('keys a search by its search language, so one language’s results never answer another (#1969)', async () => {
+      await collect(service.searchGames(searchRequest()));
+      await collect(service.searchGames(searchRequest({ searchLanguage: 'en' })));
+      await collect(service.searchGames(searchRequest({ searchLanguage: 'de' })));
+
+      const keys = cache.get.mock.calls.map(([key]) => key);
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(3);
+    });
+
     it('stops replaying a DataGateway’s cached results once it may no longer search, and says why', async () => {
       await collect(service.searchGames(searchRequest({ gatewayIds: ['bgg'] })));
 
@@ -1622,7 +1642,11 @@ describe('GatewayGameSearchService', () => {
       await collect(service.fetchExpansions(expansionsRequest()));
       await collect(service.fetchExpansions(expansionsRequest()));
 
-      expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:en::', [seafarers], expect.any(Number));
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('en')}::`,
+        [seafarers],
+        expect.any(Number),
+      );
       expect(asked).toHaveBeenCalledTimes(1);
     });
 
@@ -1634,9 +1658,30 @@ describe('GatewayGameSearchService', () => {
       await collect(service.fetchExpansions(expansionsRequest()));
       await collect(service.fetchExpansions(expansionsRequest({ searchLanguage: 'de' })));
 
-      expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:en::', [seafarers], 5 * 60 * 1000);
-      expect(cache.get).toHaveBeenCalledWith('bge:expansions:bgg:13:de::');
-      expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:de::', [seafarers], 5 * 60 * 1000);
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('en')}::`,
+        [seafarers],
+        5 * 60 * 1000,
+      );
+      expect(cache.get).toHaveBeenCalledWith(`bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('de')}::`);
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('de')}::`,
+        [seafarers],
+        5 * 60 * 1000,
+      );
+    });
+
+    it('keys a long external ID and search language no longer than a short one (#1969)', async () => {
+      registry.register('bgg', listingSeafarers().driver);
+
+      await collect(
+        service.fetchExpansions(
+          expansionsRequest({ baseExternalId: 'x'.repeat(100_000), searchLanguage: 'y'.repeat(100_000) }),
+        ),
+      );
+
+      const [[key]] = cache.get.mock.calls;
+      expect(key.length).toBeLessThan(512);
     });
 
     it('does not cache a list the DataGateway reported a problem in', async () => {
@@ -1673,7 +1718,11 @@ describe('GatewayGameSearchService', () => {
     it('answers UNAVAILABLE, not the cached list, once the DataGateway may no longer fetch expansions', async () => {
       registry.register('bgg', listingSeafarers().driver);
       await collect(service.fetchExpansions(expansionsRequest()));
-      expect(cache.set).toHaveBeenCalledWith('bge:expansions:bgg:13:en::', [seafarers], expect.any(Number));
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('en')}::`,
+        [seafarers],
+        expect.any(Number),
+      );
 
       registry.register('bgg', listingSeafarers().driver, [DataGatewayCapability.Search, DataGatewayCapability.Fetch]);
       cache.get.mockClear();
@@ -1725,7 +1774,7 @@ describe('GatewayGameSearchService', () => {
 
       const frames = await collect(service.fetchExpansions(expansionsRequest()));
 
-      expect(cache.get).toHaveBeenCalledWith('bge:expansions:bgg:13:en::');
+      expect(cache.get).toHaveBeenCalledWith(`bge:expansions:bgg:${hashedKeyPart('13')}:${hashedKeyPart('en')}::`);
       expect(asked).toHaveBeenCalledTimes(1);
       expect(frames).toContainEqual(expect.objectContaining({ status: RESULT, game: seafarers }));
     });
@@ -1786,7 +1835,7 @@ describe('GatewayGameSearchService', () => {
         { correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE, total: 37 },
       ]);
       expect(cache.set).toHaveBeenCalledWith(
-        'bge:families:bgg:3:en:20:0',
+        `bge:families:bgg:${hashedKeyPart('3')}:${hashedKeyPart('en')}:20:0`,
         { games: [catanJunior, starfarers], total: 37 },
         5 * 60 * 1000,
       );
@@ -1848,9 +1897,10 @@ describe('GatewayGameSearchService', () => {
       expect(asked).toHaveBeenCalledTimes(5);
     });
 
-    // IGDB's family ids carry their kind (#1395), so the id is encoded into
-    // the key rather than splitting it at the colon.
-    it('keys the cache by DataGateway, encoded family ID, search language, limit and offset', async () => {
+    // IGDB's family ids carry their kind (#1395), so the id is hashed into
+    // the key rather than splitting it at the colon. A search language that
+    // wasn't sent leaves its slot empty.
+    it('keys the cache by DataGateway, hashed family ID, search language, limit and offset', async () => {
       registry.register('igdb', answering(twoOf37()).driver);
 
       await collect(
@@ -1859,7 +1909,20 @@ describe('GatewayGameSearchService', () => {
         ),
       );
 
-      expect(cache.get).toHaveBeenCalledWith('bge:families:igdb:franchise%3A12::20:20');
+      expect(cache.get).toHaveBeenCalledWith(`bge:families:igdb:${hashedKeyPart('franchise:12')}::20:20`);
+    });
+
+    it('keys a long family ID and search language no longer than a short one (#1969)', async () => {
+      registry.register('bgg', answering(twoOf37()).driver);
+
+      await collect(
+        service.fetchFamilyGames(
+          familyRequest({ familyExternalId: 'x'.repeat(100_000), searchLanguage: 'y'.repeat(100_000) }),
+        ),
+      );
+
+      const [[key]] = cache.get.mock.calls;
+      expect(key.length).toBeLessThan(512);
     });
 
     it('answers a family with a total of 0 with that total, live and on replay, not without one', async () => {
@@ -1888,7 +1951,11 @@ describe('GatewayGameSearchService', () => {
       await collect(service.fetchFamilyGames(familyRequest()));
       const fromCache = await collect(service.fetchFamilyGames(familyRequest()));
 
-      expect(cache.set).toHaveBeenCalledWith('bge:families:bgg:3:en:20:0', { games: [catanJunior] }, 5 * 60 * 1000);
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:families:bgg:${hashedKeyPart('3')}:${hashedKeyPart('en')}:20:0`,
+        { games: [catanJunior] },
+        5 * 60 * 1000,
+      );
       expect(fromCache.at(-1)).toEqual({ correlationId: 'corr-4', gatewayId: 'bgg', status: SOURCE_DONE });
     });
 
@@ -1936,7 +2003,11 @@ describe('GatewayGameSearchService', () => {
 
       await collect(service.fetchFamilyGames(familyRequest({ offset: 40 })));
 
-      expect(cache.set).toHaveBeenCalledWith('bge:families:bgg:3:en:20:40', { games: [catanJunior] }, 5 * 60 * 1000);
+      expect(cache.set).toHaveBeenCalledWith(
+        `bge:families:bgg:${hashedKeyPart('3')}:${hashedKeyPart('en')}:20:40`,
+        { games: [catanJunior] },
+        5 * 60 * 1000,
+      );
     });
 
     it('caches the last page, whose offset is below the total', async () => {
@@ -1951,7 +2022,7 @@ describe('GatewayGameSearchService', () => {
       await collect(service.fetchFamilyGames(familyRequest({ offset: 36 })));
 
       expect(cache.set).toHaveBeenCalledWith(
-        'bge:families:bgg:3:en:20:36',
+        `bge:families:bgg:${hashedKeyPart('3')}:${hashedKeyPart('en')}:20:36`,
         { games: [catanJunior], total: 37 },
         5 * 60 * 1000,
       );

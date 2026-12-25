@@ -1,5 +1,6 @@
 import { PlatformType } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import {
   CappedOffsetPaginationQueryDto,
   GAME_SEARCH_MAX_GATEWAY_IDS,
@@ -9,10 +10,25 @@ import {
 } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import type { SearchableContentType } from '../search-filter';
 import { SEARCHABLE_CONTENT_TYPES } from '../search-filter';
 import { INT32_MAX, INT32_MIN, TransformRangeBound } from './range-bound';
+
+/** The longest query a search takes: far more than a title search needs (#1969). */
+export const SEARCH_QUERY_MAX_LENGTH = 200;
 
 /** The longest DataGateway id a search may name; ids are cuids, far shorter (#1946). */
 const MAX_GATEWAY_ID_LENGTH = 128;
@@ -26,8 +42,9 @@ const MAX_GATEWAY_ID_LENGTH = 128;
  * mustn't accept, so `SearchQueryDto` redeclares those to add the split.
  */
 export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100, 20) {
-  @ApiProperty({ description: 'Search query string' })
+  @ApiProperty({ description: 'Search query string', maxLength: SEARCH_QUERY_MAX_LENGTH })
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(SEARCH_QUERY_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   query!: string;
 
   /**
@@ -254,8 +271,10 @@ export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100
   @ApiPropertyOptional({
     description:
       'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+    maxLength: LANGUAGE_TAG_MAX_LENGTH,
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   searchLanguage?: string;
 }

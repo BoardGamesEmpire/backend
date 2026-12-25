@@ -1,4 +1,5 @@
 import { i18nValidationMessage } from '@bge/i18n';
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -65,9 +66,11 @@ export class ImportStartDto {
   @ApiPropertyOptional({
     description:
       'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+    maxLength: LANGUAGE_TAG_MAX_LENGTH,
   })
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsOptional()
+  @MaxLength(LANGUAGE_TAG_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   searchLanguage?: string;
 
   // No ArrayMaxSize: class-validator checks every entry even so, and its
