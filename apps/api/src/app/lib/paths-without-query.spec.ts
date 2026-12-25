@@ -1,13 +1,16 @@
 import { CHAT_REACTION_PATH } from '@bge/event';
+import { MEDIA_STREAM_ROUTE_PATH } from '@bge/media';
+import { QueryWithholdingSpanProcessor } from '@bge/otel';
 import { Controller, Delete, Put } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:net';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
-import { requestSerializer } from './paths-without-query';
+import { PATHS_WITHOUT_QUERY, requestSerializer } from './paths-without-query';
 
 describe('PATHS_WITHOUT_QUERY', () => {
   // A start the server refuses before reading the link ticket leaves it
@@ -27,6 +30,58 @@ describe('PATHS_WITHOUT_QUERY', () => {
 
     expect(req.url).toBe('/api/auth/app-sign-in/start');
     expect(JSON.stringify(req)).not.toContain('unspent-ticket');
+  });
+
+  // A signed media URL's signature lets anyone fetch the file until it
+  // expires, so a log reader must not be able to replay it (#1973).
+  describe('a signed media URL (#1973)', () => {
+    const SIG = 'replayable-signature';
+    const query = { slug: 'local', key: 'media/m1/cover.png', exp: '1798000000', sig: SIG };
+    const target = `${MEDIA_STREAM_ROUTE_PATH}?${new URLSearchParams(query)}`;
+
+    it('keeps the signature out of the logs', () => {
+      const req = requestSerializer({
+        id: '1',
+        method: 'GET',
+        url: target,
+        query,
+        params: {},
+        headers: {},
+        remoteAddress: '127.0.0.1',
+        remotePort: 1,
+        raw: {} as never,
+      });
+
+      expect(req.url).toBe('/api/media-stream');
+      expect(JSON.stringify(req)).not.toContain(SIG);
+    });
+
+    // The span is held to this list's own rule, not to the instrumentation's
+    // default redaction, which happens to name `sig`.
+    it('keeps the signature out of trace spans', async () => {
+      const processor = new QueryWithholdingSpanProcessor();
+      const exporter = new InMemorySpanExporter();
+      const provider = new TracerProvider({ spanProcessors: [processor, new SimpleSpanProcessor({ exporter })] });
+      processor.withholdQueryFor(PATHS_WITHOUT_QUERY);
+
+      provider
+        .getTracer('spec')
+        .startSpan('GET', {
+          attributes: {
+            'http.target': target,
+            'url.path': MEDIA_STREAM_ROUTE_PATH,
+            'url.query': target.split('?')[1],
+          },
+        })
+        .end();
+      const [span] = exporter.getFinishedSpans();
+      await provider.shutdown();
+
+      expect(span.attributes).toEqual({
+        'http.target': MEDIA_STREAM_ROUTE_PATH,
+        'url.path': MEDIA_STREAM_ROUTE_PATH,
+      });
+    });
   });
 });
 
