@@ -9,6 +9,8 @@ import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
 import { ChatMessageService } from './chat/chat-message.service';
 import { EventChatController } from './chat/event-chat.controller';
+import { ChatListController } from './chat/list/chat-list.controller';
+import { ChatListService } from './chat/list/chat-list.service';
 import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
 import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
 import { ChatMuteController } from './chat/mute/chat-mute.controller';
@@ -56,8 +58,9 @@ import { UserEventsController } from './user-events.controller';
   // reads the request's actor from and passes to ChatMessageService (#1545).
   // ChatMuteController reads it for ChatMuteService too (#1552), and
   // ChatReactionController for ChatReactionService (#1548), and
-  // ReadPositionController for ReadPositionService (#1550). ChatStandingService
-  // reads the actor itself, for the reads that serve an unread count (#1550).
+  // ReadPositionController for ReadPositionService (#1550), and
+  // ChatListController for ChatListService (#1874). ChatStandingService reads
+  // the actor itself, for the reads that serve an unread count (#1550).
   imports: [
     AuditContextModule,
     DatabaseModule,
@@ -84,6 +87,7 @@ import { UserEventsController } from './user-events.controller';
     ChatMuteController,
     ChatReactionController,
     ReadPositionController,
+    ChatListController,
   ],
   providers: [
     EventService,
@@ -104,6 +108,7 @@ import { UserEventsController } from './user-events.controller';
     ChatReactionService,
     ChatStandingService,
     ReadPositionService,
+    ChatListService,
     EventChatLiveListener,
     EventChatLiveTopic,
   ],

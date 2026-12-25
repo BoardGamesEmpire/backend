@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { Caller } from '../support/api-key';
-import type { ChatHistoryWire, ChatMessageWire, ChatMuteWire, ChatStandingWire } from './event-chat-wire';
+import type { ChatHistoryWire, ChatListWire, ChatMessageWire, ChatMuteWire, ChatStandingWire } from './event-chat-wire';
 import {
   chatHistoryEnvelope,
+  chatListEnvelope,
   chatMessageEnvelope,
   chatMuteEnvelope,
   chatMutesEnvelope,
@@ -43,6 +44,16 @@ const chatMutePath = (eventId: string, attendeeId: string) => `${chatMutesPath(e
 /** `/api/events/:eventId/chat/read-position`: where the caller marks an event chat as read (#1550). */
 const chatReadPositionPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/read-position`;
 
+/** `/api/event-chats`: where the caller's own event chats are listed (#1874). */
+const EVENT_CHATS_PATH = '/api/event-chats';
+
+/** A page of the caller's event chats to ask for, as its query is sent (#1874). */
+export interface ChatListQuery {
+  readonly includeArchived?: boolean;
+  readonly limit?: number;
+  readonly page?: number;
+}
+
 /** A page of history to ask for, as its query is sent. */
 export interface ChatHistoryQuery {
   readonly after?: number;
@@ -71,6 +82,12 @@ export interface EventChatClient {
 
   /** `GET /api/events/:eventId/chat/messages`, with `query` as sent. */
   history(caller: Caller, eventId: string, query?: ChatHistoryQuery): request.Test;
+
+  /** `GET /api/event-chats`, with `query` as sent. */
+  listChats(caller: Caller, query?: ChatListQuery): request.Test;
+
+  /** The page of the caller's event chats, failing the test unless the list answers 200. */
+  listedChats(caller: Caller, query?: ChatListQuery): Promise<ChatListWire>;
 
   /**
    * Where the caller stands after marking as read, failing the test unless it
@@ -131,6 +148,12 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
       .query({ ...query })
       .set(caller.headers);
 
+  const listChats = (caller: Caller, query: ChatListQuery = {}) =>
+    request(baseUrl)
+      .get(EVENT_CHATS_PATH)
+      .query({ ...query })
+      .set(caller.headers);
+
   const send = (caller: Caller, eventId: string, message: ChatSend) =>
     request(baseUrl)
       .post(chatMessagesPath(eventId))
@@ -161,6 +184,9 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
         'PATCH /api/events/:eventId/chat/messages/:messageId',
       ),
     history,
+    listChats,
+    listedChats: async (caller, query) =>
+      chatListEnvelope(await listChats(caller, query).expect(200), 'GET /api/event-chats'),
     page: async (caller, eventId, query) =>
       chatHistoryEnvelope(await history(caller, eventId, query).expect(200), 'GET /api/events/:eventId/chat/messages'),
     markRead,
