@@ -20,7 +20,9 @@ The schema had two overlapping homes for a result when this was decided: a score
 
 ## Consequences
 
-- Every play has sides, even when each holds one player. The server creates them, so someone recording a simple play never has to know about them.
-- Statistics read a player's outcome in one order: their own if they have one, then their side's.
+- Every play has sides, even when each holds one player. A play sent without sides gets one for each person playing, so someone recording a simple play never has to know about them.
+- That default is wrong for a cooperative game: until someone puts the players on one side, they count as opponents. This is accepted, because leaving the sides unknown would keep most simple plays out of every with and against count. A client can suggest "everyone together" for a cooperative game, and correcting the sides corrects the counts.
+- Statistics read a player's outcome in one order: their own if they have one, then their side's, then one worked out from placements.
+- An outcome is worked out from placements only when the play is completed, has two or more sides and has placements but no stated outcome. Sides in first place won and the rest lost, and sides tied for first share the win unless a draw is stated. It is worked out when read and never stored, so correcting a placement corrects the winner. The server never works out a winner from scores, because the lowest score wins some games.
 - A play can be played at more than one event, because a weekly game night is a series of separate events. Whatever decides who may read, edit or delete a play has to allow for that.
 - A game whose players win or lose separately while playing together, such as Dead of Winter, fits only through the players' own outcomes.

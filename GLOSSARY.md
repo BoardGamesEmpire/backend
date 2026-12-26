@@ -947,7 +947,7 @@ One recorded playing of a game, from its start to its end. A game that is paused
 _Avoid_: play session, game session, session
 
 **Sitting**:
-Planned: one stretch of a play, on one date and in one place. Most plays have one; a paused play gains another each time it resumes.
+Planned: one stretch of a play, in one place. Its date is the day it began, so playing past midnight is still one sitting. Most plays have one; a paused play gains another each time it resumes.
 _Avoid_: session, continuation
 
 **Player**:
@@ -974,7 +974,7 @@ Planned: what one person writes about a play they took part in or watched. It is
 _Avoid_: comment; play log (for one person's own words)
 
 **Play audience**:
-Planned: who can see a play: the people on it, everyone at its event, or the household it was recorded for.
+Planned: who can see a play. The user who recorded it and the people on it always can. So can everyone at the events it was played at, unless it is limited to the people on it. If it was recorded for a household, so can the household's members.
 _Avoid_: reach (how far an item can be seen from its owner), visibility
 
 **Play context**:
