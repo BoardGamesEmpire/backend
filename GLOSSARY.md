@@ -692,7 +692,7 @@ _Avoid_: side game
 ### Games
 
 **Game**:
-A title a group can pick when deciding what to play, with facts of its own about how it plays, such as its player count and play time. It stands apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions and bundles are games too, told apart by their content type. An accessory is a product, not a game.
+A title a group can pick when deciding what to play, with facts of its own about how it plays, such as its player count and play time. It stands apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions and bundles are games too, told apart by their content type. An accessory is planned to be a product, not a game: until #1580, the server still stores one as a game and links it as an add-on.
 _Avoid_: game record, title (that is only its name)
 
 **Game catalog**:
@@ -877,7 +877,7 @@ One game or, planned, one product in a user's collection, with its copies.
 _Avoid_: game collection
 
 **Copy**:
-One physical or digital copy of a game or, planned, a product in a collection entry, with its own acquisition, condition, edition and removal. A game sold and bought again is two copies.
+One physical or digital copy of a game or, planned, a product in a collection entry, with its own acquisition, condition, edition (for a product, its product version) and removal. A game sold and bought again is two copies.
 _Avoid_: item, unit, instance
 
 **Acquisition**:
