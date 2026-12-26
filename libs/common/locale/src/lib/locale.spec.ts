@@ -9,6 +9,7 @@ import {
   parseAcceptLanguage,
   parseTag,
   resolveCatalogLocale,
+  shorterTags,
 } from './locale';
 
 describe('parseAcceptLanguage', () => {
@@ -145,6 +146,21 @@ describe('lookupTag', () => {
 
   it('skips deprecated extlang ranges, which canonicalizeTag rejects (#1406)', () => {
     expect(lookupTag(['zh-cmn-Hans', 'en'], available)).toBe('en');
+  });
+});
+
+describe('shorterTags', () => {
+  it('lists the forms truncation gives, longest first and without the tag itself (#39)', () => {
+    expect(shorterTags('zh-Hant-TW')).toEqual(['zh-Hant', 'zh']);
+    expect(shorterTags('en')).toEqual([]);
+  });
+
+  it('drops an extension singleton with its last subtag (#39)', () => {
+    expect(shorterTags('en-u-ca-gregory')).toEqual(['en-u-ca', 'en']);
+  });
+
+  it('never leaves a trailing singleton, which is no tag (#39)', () => {
+    expect(shorterTags('en-x-a-b')).toEqual(['en']);
   });
 });
 

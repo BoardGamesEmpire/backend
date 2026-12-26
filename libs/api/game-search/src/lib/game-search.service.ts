@@ -1,10 +1,11 @@
+import { actorUserId, AuditContextService } from '@bge/actor-context';
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import type { Prisma } from '@bge/database';
 import { Action, DatabaseService, ResourceType } from '@bge/database';
 import type { DataGatewayLink } from '@bge/game';
 import { gameListScope, GameService } from '@bge/game';
 import { toStoredFamilyType } from '@bge/gateway-registry';
-import { t } from '@bge/i18n';
+import { LocaleResolutionService, searchLanguageTag, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, everyAbilityCan, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { CoordinatorFetchGameResponse, SearchGameResult } from '@boardgamesempire/proto-gateway';
@@ -67,19 +68,26 @@ export class GameSearchService {
     private readonly ability: AbilityService,
     private readonly scopeComposer: ScopeComposer,
     private readonly gameService: GameService,
+    private readonly auditContext: AuditContextService,
+    private readonly localeResolution: LocaleResolutionService,
   ) {}
 
   search(dto: SearchQueryDto): Observable<SearchResponseDto> {
     const correlationId = crypto.randomUUID();
 
-    // Both checked here, outside each half's catchError: a refusal is an
-    // authorization failure and must not come back as "no games found".
+    // All checked here, outside each half's catchError: a refusal must not
+    // come back as "no games found".
     if (dto.includeExternal !== false) {
       this.assertMayAskDataGateways();
     }
 
+    // Checked even when the DataGateways aren't asked, so a bad one is refused
+    // either way (#39).
+    const requestedLanguage = searchLanguageTag(dto.searchLanguage);
+
     const local$ = dto.includeLocal !== false ? this.searchLocal(dto, this.localSearchScope()) : of([]);
-    const external$ = dto.includeExternal !== false ? this.searchExternal(correlationId, dto) : of(null);
+    const external$ =
+      dto.includeExternal !== false ? this.searchExternal(correlationId, dto, requestedLanguage) : of(null);
 
     return forkJoin({ local: local$, external: external$ }).pipe(
       map(({ local, external }) => this.buildResponse(correlationId, local, external)),
@@ -93,13 +101,15 @@ export class GameSearchService {
    * DataGateway links. A game with none answers an empty result.
    *
    * The refusals are synchronous, as search's are, so none comes back as "no
-   * expansions": an actor who may not ask the DataGateways, and a request
-   * that names the base game both ways or neither. Reading the game's links
-   * answers 404 or 403 as `GET /games/:id` does, uncaught for the same reason.
+   * expansions": an actor who may not ask the DataGateways, a search language
+   * that is no language tag, and a request that names the base game both ways
+   * or neither. Reading the game's links answers 404 or 403 as
+   * `GET /games/:id` does, uncaught for the same reason.
    */
   fetchExpansions(dto: ExpansionsQueryDto): Observable<SearchResponseDto> {
     this.assertMayAskDataGateways();
 
+    const requestedLanguage = searchLanguageTag(dto.searchLanguage);
     const links$ = this.expansionsBaseGameLinks(dto);
     const correlationId = crypto.randomUUID();
 
@@ -107,7 +117,7 @@ export class GameSearchService {
       mergeMap((links) =>
         links.length === 0
           ? of<SearchGamesResponse>({ correlationId, results: [] })
-          : this.fetchExternalExpansions(correlationId, links, dto.searchLanguage),
+          : this.fetchExternalExpansions(correlationId, links, requestedLanguage),
       ),
       map((external) => this.buildResponse(correlationId, [], external)),
     );
@@ -119,18 +129,21 @@ export class GameSearchService {
    * a game's external ID there, whose families are each listed in the order
    * the DataGateway sends them, or by one family's external ID.
    *
-   * The refusals are synchronous, as search's are, so neither comes back as
-   * "no families": an actor who may not ask the DataGateways, and a request
-   * that names the families both ways or neither.
+   * The refusals are synchronous, as search's are, so none comes back as "no
+   * families": an actor who may not ask the DataGateways, a search language
+   * that is no language tag, and a request that names the families both ways
+   * or neither.
    *
-   * One 15-second deadline covers the whole answer, reading the game
-   * included. A game still being read then answers no families with the
-   * DataGateway unavailable at the top level, so it doesn't read as a game
-   * with none. A family still being listed then answers unavailable on its
-   * own entry, keeping the rows it sent.
+   * One 15-second deadline covers the whole answer, reading the user's
+   * preferred language and the game included. A game still being read then
+   * answers no families with the DataGateway unavailable at the top level, so
+   * it doesn't read as a game with none. A family still being listed then
+   * answers unavailable on its own entry, keeping the rows it sent.
    */
   fetchFamilies(dto: FamiliesQueryDto): Observable<FamiliesResponseDto> {
     this.assertMayAskDataGateways();
+
+    const requestedLanguage = searchLanguageTag(dto.searchLanguage);
 
     // A field sent as JSON null counts as left out, as one never sent does.
     const { gatewayId, externalId, familyExternalId } = dto;
@@ -152,10 +165,14 @@ export class GameSearchService {
       // clock after the game is read, and the answer could take up to 30 s.
       const deadline = new Date(Date.now() + DATA_GATEWAY_DEADLINE_MS);
 
+      // Read once, so the game and each of its families are asked for in one
+      // language, and awaited by each stage within its own deadline (#39).
+      const language = this.languageToAskIn(requestedLanguage);
+
       const gameFamilies$: Observable<GameFamilies> =
         'familyExternalId' in named
           ? of({ families: [{ externalId: named.familyExternalId }] })
-          : this.gameFamilies(correlationId, gatewayId, named.externalId, dto.searchLanguage, deadline);
+          : this.gameFamilies(correlationId, gatewayId, named.externalId, language, deadline);
 
       return gameFamilies$.pipe(
         mergeMap((answer) => {
@@ -166,7 +183,7 @@ export class GameSearchService {
           return from(answer.families.map((family, index) => ({ family, index }))).pipe(
             mergeMap(
               ({ family, index }) =>
-                this.familyAnswer(correlationId, dto, family, answer.excludedExternalId, deadline).pipe(
+                this.familyAnswer(correlationId, dto, family, answer.excludedExternalId, language, deadline).pipe(
                   map((entry) => ({ entry, index })),
                 ),
               FAMILY_CONCURRENCY,
@@ -218,6 +235,29 @@ export class GameSearchService {
     if (!everyAbilityCan(this.ability.getCurrentAbilities(), Action.read, ResourceType.DataGatewaySearch)) {
       throw new ForbiddenException(t('errors.game_search.data_gateways_forbidden'));
     }
+  }
+
+  /**
+   * The language to ask the DataGateways in: the one the request names, else
+   * the acting user's preferred language, else none (#39). `requested` is
+   * what `searchLanguageTag` answered for the request.
+   *
+   * Read from the actor rather than with `getActingUserId()`, which refuses an
+   * actor with no user behind it: one that may ask the DataGateways is
+   * answered, in no language of its own.
+   */
+  async languageToAskIn(requested: string | undefined): Promise<string | undefined> {
+    if (requested !== undefined) {
+      return requested;
+    }
+
+    const actor = this.auditContext.getActor();
+    const userId = actor && actorUserId(actor);
+    if (!userId) {
+      return undefined;
+    }
+
+    return (await this.localeResolution.storedLanguage(userId)) ?? undefined;
   }
 
   private searchLocal(dto: SearchQueryDto, scope: LocalSearchScope): Observable<WsGameSearchResult[]> {
@@ -376,29 +416,34 @@ export class GameSearchService {
     }));
   }
 
-  private searchExternal(correlationId: string, dto: SearchQueryDto): Observable<SearchGamesResponse> {
-    return this.coordinator
-      .searchGames({
-        correlationId,
-        query: dto.query,
-        gatewayIds: dto.gatewayIds ?? [],
-        limit: dto.limit,
-        offset: dto.offset,
-        searchLanguage: dto.searchLanguage,
-        filter: toProtoSearchFilter(dto),
-      })
-      .pipe(
-        takeUntil(timer(15000)),
-        toArray(),
-        map<SearchGameResult[], SearchGamesResponse>((results) => ({
+  private searchExternal(
+    correlationId: string,
+    dto: SearchQueryDto,
+    requestedLanguage: string | undefined,
+  ): Observable<SearchGamesResponse> {
+    return defer(() => this.languageToAskIn(requestedLanguage)).pipe(
+      mergeMap((searchLanguage) =>
+        this.coordinator.searchGames({
           correlationId,
-          results,
-        })),
-        catchError((err) => {
-          logFailure(this.logger, 'External search failed', err);
-          return of({ correlationId, results: [] } satisfies SearchGamesResponse);
+          query: dto.query,
+          gatewayIds: dto.gatewayIds ?? [],
+          limit: dto.limit,
+          offset: dto.offset,
+          searchLanguage,
+          filter: toProtoSearchFilter(dto),
         }),
-      );
+      ),
+      takeUntil(timer(15000)),
+      toArray(),
+      map<SearchGameResult[], SearchGamesResponse>((results) => ({
+        correlationId,
+        results,
+      })),
+      catchError((err) => {
+        logFailure(this.logger, 'External search failed', err);
+        return of({ correlationId, results: [] } satisfies SearchGamesResponse);
+      }),
+    );
   }
 
   /**
@@ -435,16 +480,20 @@ export class GameSearchService {
   private fetchExternalExpansions(
     correlationId: string,
     links: DataGatewayLink[],
-    searchLanguage: string | undefined,
+    requestedLanguage: string | undefined,
   ): Observable<SearchGamesResponse> {
     return defer(() => {
       // The links whose coordinator call ended before the deadline.
       const finished = new Set<number>();
 
+      // Read once, so every link is asked in one language (#39).
+      const language = this.languageToAskIn(requestedLanguage);
+
       const perLink = links.map(({ gatewayId, externalId }, index) =>
-        defer(() =>
-          this.coordinator.fetchExpansions({ correlationId, gatewayId, baseExternalId: externalId, searchLanguage }),
-        ).pipe(
+        from(language).pipe(
+          mergeMap((searchLanguage) =>
+            this.coordinator.fetchExpansions({ correlationId, gatewayId, baseExternalId: externalId, searchLanguage }),
+          ),
           catchError((err) => {
             logFailure(this.logger, `Expansions fetch failed for DataGateway ${gatewayId}`, err);
             return of<SearchGameResult>({ correlationId, gatewayId, status: ResultStatus.RESULT_STATUS_UNAVAILABLE });
@@ -487,12 +536,15 @@ export class GameSearchService {
     correlationId: string,
     gatewayId: string,
     externalId: string,
-    searchLanguage: string | undefined,
+    language: Promise<string | undefined>,
     deadline: Date,
   ): Observable<GameFamilies> {
     const unavailable: GameFamilies = { status: { unavailableSources: [gatewayId] } };
 
-    return defer(() => this.coordinator.fetchGame({ correlationId, gatewayId, externalId, searchLanguage })).pipe(
+    return from(language).pipe(
+      mergeMap((searchLanguage) =>
+        this.coordinator.fetchGame({ correlationId, gatewayId, externalId, searchLanguage }),
+      ),
       takeUntil(timer(deadline)),
       map((response: CoordinatorFetchGameResponse): GameFamilies | undefined =>
         this.familiesOfFetchedGame(response, gatewayId, externalId),
@@ -566,9 +618,10 @@ export class GameSearchService {
    */
   private familyAnswer(
     correlationId: string,
-    { gatewayId, searchLanguage, pageSize, offset }: FamiliesQueryDto,
+    { gatewayId, pageSize, offset }: FamiliesQueryDto,
     family: FamilyHeaderDto,
     excludedExternalId: string | undefined,
+    language: Promise<string | undefined>,
     deadline: Date,
   ): Observable<FamilyAnswerDto> {
     const unavailable: SearchGameResult = { correlationId, gatewayId, status: ResultStatus.RESULT_STATUS_UNAVAILABLE };
@@ -581,16 +634,17 @@ export class GameSearchService {
 
       let finished = false;
 
-      return defer(() =>
-        this.coordinator.fetchFamilyGames({
-          correlationId,
-          gatewayId,
-          familyExternalId: family.externalId,
-          searchLanguage,
-          limit: pageSize,
-          offset,
-        }),
-      ).pipe(
+      return from(language).pipe(
+        mergeMap((searchLanguage) =>
+          this.coordinator.fetchFamilyGames({
+            correlationId,
+            gatewayId,
+            familyExternalId: family.externalId,
+            searchLanguage,
+            limit: pageSize,
+            offset,
+          }),
+        ),
         catchError((err) => {
           logFailure(this.logger, `Family games fetch failed for DataGateway ${gatewayId}`, err);
           return of(unavailable);

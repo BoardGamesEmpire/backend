@@ -81,4 +81,16 @@ describe('game search expansions', () => {
     await expansions(creator, { gatewayId: 'bgg' }).expect(400);
     await expansions(creator, { gatewayId: 'bgg', externalId: '1'.repeat(129) }).expect(400);
   });
+
+  // An empty field is one the client left alone, not a mistake (#39).
+  it('refuses a search language that is no language tag with its code, and takes a tag or a blank (#39)', async () => {
+    const creator = await actors.user();
+    const game = await arrangeGame(creator.user.id, Reach.Private);
+
+    const refused = await expansions(creator, { gameId: game.id, searchLanguage: 'english' }).expect(400);
+    expect(refused.body).toMatchObject({ code: 'SEARCH_LANGUAGE_INVALID' });
+
+    await expansions(creator, { gameId: game.id, searchLanguage: 'pt-BR' }).expect(200);
+    await expansions(creator, { gameId: game.id, searchLanguage: '' }).expect(200);
+  });
 });

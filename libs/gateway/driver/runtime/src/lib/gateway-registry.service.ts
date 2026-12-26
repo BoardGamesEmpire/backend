@@ -1,6 +1,7 @@
 import { SystemActorScope } from '@bge/actor-context';
-import type { ContentFormat, ContentType, PlatformType, SearchFilterAxis } from '@bge/database';
+import type { ContentFormat, ContentType, LanguageCodeFormat, PlatformType, SearchFilterAxis } from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
+import type { SearchLanguageFormats } from '@bge/language';
 import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
 import {
   Inject,
@@ -67,6 +68,7 @@ interface FailureTrack {
  * DataGateway, of its plugin beside it (#1083).
  */
 interface RoutingRow {
+  acceptedLanguageCodeFormats: LanguageCodeFormat[];
   capabilities: DataGatewayCapability[];
   contentFormat: ContentFormat | null;
   coverageContentTypes: ContentType[];
@@ -75,6 +77,7 @@ interface RoutingRow {
   enabled: boolean;
   filterableAxes: SearchFilterAxis[];
   firstInterviewedAt: Date | null;
+  passthroughSearchLanguage: boolean | null;
   plugin: RoutedPlugin | null;
   pluginId: string | null;
 }
@@ -90,6 +93,8 @@ const ROUTING_FIELDS = {
   coverageContentTypes: true,
   filterableAxes: true,
   contentFormat: true,
+  acceptedLanguageCodeFormats: true,
+  passthroughSearchLanguage: true,
 } as const;
 
 /** A DataGateway's coverage, as its row stores it. */
@@ -118,21 +123,33 @@ export type SearchRoute =
       /** The search filters its search narrows by. The filter it's sent carries only these. */
       readonly filterableAxes: readonly SearchFilterAxis[];
 
+      /** How it reads the search language, which is translated for it before it's asked (#39). */
+      readonly languageFormats: SearchLanguageFormats;
+
       readonly routable: true;
     };
 
 /**
  * A DataGateway resolved for one operation, with the content format its free
- * text arrives in, null when it declared none.
+ * text arrives in, null when it declared none, and how it reads the search
+ * language, which its caller translates for it (#39).
  */
 export interface GatewayResolution {
   readonly contentFormat: ContentFormat | null;
   readonly driver: DataGatewayDriver;
+  readonly languageFormats: SearchLanguageFormats;
 }
 
 /** A DataGateway a search will ask, and the search filters its search narrows by. */
 export interface SearchResolution extends GatewayResolution {
   readonly filterableAxes: readonly SearchFilterAxis[];
+}
+
+function languageFormatsOf({
+  acceptedLanguageCodeFormats,
+  passthroughSearchLanguage,
+}: RoutingRow): SearchLanguageFormats {
+  return { acceptedLanguageCodeFormats, passthroughSearchLanguage };
 }
 
 /**
@@ -573,18 +590,23 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
    * feed the same auto-disable tracking as any other failed interaction.
    */
   async resolve(gatewayId: string, capability: DataGatewayCapability): Promise<DataGatewayDriver> {
-    return (await this.resolveWithContentFormat(gatewayId, capability)).driver;
+    return (await this.resolveWithFormats(gatewayId, capability)).driver;
   }
 
   /**
    * {@link resolve}, with the content format the DataGateway's free text
-   * arrives in, from the same read of its row: for a caller that converts
-   * that text, as a search's results' summaries are.
+   * arrives in and how it reads the search language, from the same read of
+   * its row: for a caller that converts that text, as a search's results'
+   * summaries are, or that sends a language, which it translates first (#39).
    */
-  async resolveWithContentFormat(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
+  async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
     const row = await this.routedRow(gatewayId, capability);
 
-    return { driver: await this.driverFor(gatewayId), contentFormat: row.contentFormat };
+    return {
+      driver: await this.driverFor(gatewayId),
+      contentFormat: row.contentFormat,
+      languageFormats: languageFormatsOf(row),
+    };
   }
 
   /**
@@ -606,6 +628,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
       driver: await this.driverFor(gatewayId),
       filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
+      languageFormats: languageFormatsOf(row),
     };
   }
 
@@ -647,6 +670,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
       covers: coverageOverlaps(row, filter),
       filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
+      languageFormats: languageFormatsOf(row),
       driver: () => this.driverFor(gatewayId),
     };
   }

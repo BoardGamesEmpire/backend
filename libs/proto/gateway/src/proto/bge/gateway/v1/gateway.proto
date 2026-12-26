@@ -179,12 +179,18 @@ enum SearchFilterAxis {
 }
 
 // How a DataGateway writes language codes. Search and fetch requests carry
-// the search language in their `search_language` field: the server translates
-// it into the first of `accepted_request_formats` it can produce, and reads
-// the language codes the DataGateway sends as `response_format`.
+// the search language in their `search_language` field, in one of
+// `accepted_request_formats`, and the server reads the language codes the
+// DataGateway sends as `response_format`.
 //
-// The server doesn't translate yet. Declare accurate formats anyway, so that
-// nothing changes for the DataGateway when it does.
+// The server sends the DataGateway's own value for the language when it has
+// one, from ListLanguages or from a game it sent. Otherwise it computes a
+// language tag or an ISO 639 code, but never a name, so a DataGateway that
+// accepts only names should list them. With no accepted format and no
+// passthrough, it sends no language (#39).
+//
+// The search language is a preference, not a filter: a DataGateway may answer
+// in it, or rank by it, but must not leave out a game for it.
 message LanguageCodeFormats {
   // The formats it accepts on requests, most preferred first.
   repeated LanguageCodeFormat accepted_request_formats = 1;
@@ -192,10 +198,10 @@ message LanguageCodeFormats {
   // The format of the language codes in the LanguageData it sends.
   LanguageCodeFormat response_format = 2;
 
-  // When true, the server sends the search language untranslated and
-  // ignores `accepted_request_formats`. For a DataGateway whose upstream
-  // does more with the language than filter by it, such as ranking results
-  // by region or localizing them.
+  // When true, the server sends the search language untranslated, as a BCP 47
+  // language tag, and ignores `accepted_request_formats`. For a DataGateway
+  // whose upstream reads the whole tag, such as to rank results by region or
+  // to localize them.
   bool passthrough_search_language = 3;
 }
 

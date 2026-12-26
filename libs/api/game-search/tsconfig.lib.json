@@ -18,6 +18,9 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../common/actor-context/tsconfig.lib.json"
+    },
+    {
       "path": "../../gateway/driver/runtime/tsconfig.lib.json"
     },
     {

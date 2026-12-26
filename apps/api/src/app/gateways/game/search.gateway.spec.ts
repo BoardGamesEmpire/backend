@@ -13,7 +13,15 @@ import type {
 } from '@bge/game-search';
 import { GameSearchService, SearchCancelDto, SearchEvents, SearchStartDto } from '@bge/game-search';
 import type { I18nTranslations } from '@bge/i18n';
-import { FALLBACK_LOCALE, I18N_CATALOG_DIR, isI18nMessage, LocaleResolutionService, t } from '@bge/i18n';
+import {
+  CodedHttpException,
+  FALLBACK_LOCALE,
+  I18N_CATALOG_DIR,
+  isI18nMessage,
+  LocaleResolutionService,
+  SEARCH_LANGUAGE_INVALID,
+  t,
+} from '@bge/i18n';
 import { AbilityContextNotPrimedError, AbilityService, PoliciesGuard, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -51,6 +59,7 @@ describe('GameSearchGateway', () => {
   let coordinator: jest.Mocked<GatewayCoordinatorClientService>;
   let abilityService: MockAbilityService;
   let i18n: I18nService<I18nTranslations>;
+  let storedLanguage: jest.Mock<Promise<string | null>, [string]>;
   let mockEmit: jest.Mock;
   let mockClusterEmit: jest.Mock;
   let mockTo: jest.Mock<{ emit: jest.Mock; local: { emit: jest.Mock } }, [string]>;
@@ -64,6 +73,9 @@ describe('GameSearchGateway', () => {
       connectGateway: jest.fn(),
       disconnectGateway: jest.fn(),
     } as unknown as jest.Mocked<GatewayCoordinatorClientService>;
+
+    // No preferred language, unless a test stores one.
+    storedLanguage = jest.fn<Promise<string | null>, [string]>().mockResolvedValue(null);
 
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([FRAME_READ]);
@@ -106,9 +118,13 @@ describe('GameSearchGateway', () => {
         { provide: AbilityService, useValue: abilityService },
         { provide: WsFrameScope, useValue: {} },
         WsTranslator,
-        { provide: LocaleResolutionService, useValue: { resolve: jest.fn() } },
-        // For the gateway's WsErrorFilter, which Nest builds with the gateway.
-        { provide: AuditContextService, useValue: { getLocale: () => null } },
+        { provide: LocaleResolutionService, useValue: { resolve: jest.fn(), storedLanguage } },
+        // The frame's actor for the search service, and the locale for the
+        // gateway's WsErrorFilter, which Nest builds with the gateway.
+        {
+          provide: AuditContextService,
+          useValue: { getActor: () => ({ kind: 'user', userId: SOCKET_USER_ID }), getLocale: () => null },
+        },
       ],
     });
 
@@ -244,6 +260,20 @@ describe('GameSearchGateway', () => {
         expect(coordinator.searchGames).not.toHaveBeenCalled();
       });
 
+      it('refuses a search language that is no language tag, with its code and nothing registered (#39)', async () => {
+        const client = makeSocket(gateway);
+
+        const refusal = await gateway
+          .handleSearchStart(client, makeStartDto({ searchLanguage: 'english' }))
+          .catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(CodedHttpException);
+        expect((refusal as CodedHttpException).code).toBe(SEARCH_LANGUAGE_INVALID);
+        expect(client.join).not.toHaveBeenCalled();
+        expect(clientData(gateway, client).activeSearches.size).toBe(0);
+        expect(coordinator.searchGames).not.toHaveBeenCalled();
+      });
+
       it('joins the correlationId room before beginning the search', async () => {
         const client = makeSocket(gateway);
         coordinator.searchGames.mockReturnValue(of(makeSourceDone()));
@@ -279,6 +309,23 @@ describe('GameSearchGateway', () => {
             offset: 5,
           }),
         );
+      });
+
+      // A frame is JSON, so a client can send null for a language left alone.
+      it.each([
+        { sent: undefined, asked: 'de' },
+        { sent: null, asked: 'de' },
+        { sent: '', asked: 'de' },
+        { sent: 'PT-br', asked: 'pt-BR' },
+      ])('asks in $asked for a frame naming $sent and a user who prefers de (#39)', async ({ sent, asked }) => {
+        const client = makeSocket(gateway);
+        storedLanguage.mockResolvedValue('de');
+        coordinator.searchGames.mockReturnValue(of(makeSourceDone()));
+
+        await gateway.handleSearchStart(client, makeStartDto({ searchLanguage: sent }));
+
+        expect(coordinator.searchGames).toHaveBeenCalledTimes(1);
+        expect(coordinator.searchGames.mock.calls[0][0].searchLanguage).toBe(asked);
       });
 
       it('forwards the frame’s filter to the coordinator in proto terms', async () => {
@@ -1081,6 +1128,48 @@ describe('GameSearchGateway', () => {
       expect(mockEmit).not.toHaveBeenCalled();
     });
 
+    it('asks no DataGateway when the search is cancelled while the language is read (#39)', async () => {
+      const client = makeSocket(gateway);
+      const language = deferred<string | undefined>();
+      const languageToAskIn = jest
+        .spyOn(gatewaySearchService(gateway), 'languageToAskIn')
+        .mockReturnValue(language.promise);
+      coordinator.searchGames.mockReturnValue(of(makeResultFrame(), makeSourceDone()));
+
+      const started = gateway.handleSearchStart(client, makeStartDto());
+      await flushMicrotasks();
+      expect(languageToAskIn).toHaveBeenCalledTimes(1);
+
+      gateway.handleSearchCancel(client, makeCancelDto());
+      language.resolve('de');
+      await started;
+      await flushMicrotasks();
+
+      expect(coordinator.searchGames).not.toHaveBeenCalled();
+      expect(mockEmit).not.toHaveBeenCalled();
+    });
+
+    it('starts nothing for a search cancelled while its room is joined (#39)', async () => {
+      const client = makeSocket(gateway);
+      const joined = deferred<void>();
+      (client.join as jest.Mock).mockReturnValue(joined.promise);
+      const languageToAskIn = jest.spyOn(gatewaySearchService(gateway), 'languageToAskIn');
+      coordinator.searchGames.mockReturnValue(of(makeResultFrame(), makeSourceDone()));
+
+      const started = gateway.handleSearchStart(client, makeStartDto());
+      await flushMicrotasks();
+      expect(client.join).toHaveBeenCalledTimes(1);
+
+      gateway.handleSearchCancel(client, makeCancelDto());
+      joined.resolve();
+      await started;
+      await flushMicrotasks();
+
+      expect(languageToAskIn).not.toHaveBeenCalled();
+      expect(coordinator.searchGames).not.toHaveBeenCalled();
+      expect(mockEmit).not.toHaveBeenCalled();
+    });
+
     it('does not affect other concurrent searches on the same socket', () => {
       const client = makeSocket(gateway);
       seedActiveSearch(gateway, client, 'corr-1');
@@ -1176,6 +1265,11 @@ function makeSocket(gateway: GameSearchGateway, id = SOCKET_ID, locale = 'en'): 
     locale,
   });
   return socket;
+}
+
+/** The search service the gateway asks, to hold a call of it open. */
+function gatewaySearchService(gateway: GameSearchGateway): GameSearchService {
+  return (gateway as unknown as { gameSearch: GameSearchService }).gameSearch;
 }
 
 /** The catalog key and args a refused frame's exception names. */

@@ -18,6 +18,9 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../api/language/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/content-format/tsconfig.lib.json"
     },
     {

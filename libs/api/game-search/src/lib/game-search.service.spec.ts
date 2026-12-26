@@ -1,7 +1,9 @@
+import type { Actor } from '@bge/actor-context';
+import { AuditContextService } from '@bge/actor-context';
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import { Action, ContentType, FamilyType, PlatformType, ResourceType } from '@bge/database';
 import { gameListScope, GameService } from '@bge/game';
-import { t } from '@bge/i18n';
+import { CodedHttpException, LocaleResolutionService, SEARCH_LANGUAGE_INVALID, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb, makeGame, MOCK_ACTING_USER_ID } from '@bge/testing';
@@ -51,6 +53,8 @@ describe('GameSearchService', () => {
     searchGames: jest.Mock;
   };
   let gameService: { readDataGatewayLinks: jest.Mock };
+  let getActor: jest.Mock<Actor | null, []>;
+  let storedLanguage: jest.Mock<Promise<string | null>, [string]>;
 
   beforeEach(async () => {
     abilityService = createMockAbilityService();
@@ -63,6 +67,9 @@ describe('GameSearchService', () => {
       fetchFamilyGames: jest.fn(),
     };
     gameService = { readDataGatewayLinks: jest.fn() };
+    getActor = jest.fn((): Actor | null => ({ kind: 'user', userId: MOCK_ACTING_USER_ID }));
+    // No preferred language, unless a test stores one.
+    storedLanguage = jest.fn<Promise<string | null>, [string]>().mockResolvedValue(null);
 
     const ctx = await createTestingModuleWithDb({
       providers: [
@@ -73,6 +80,8 @@ describe('GameSearchService', () => {
         { provide: AbilityService, useValue: abilityService },
         { provide: GatewayCoordinatorClientService, useValue: coordinator },
         { provide: GameService, useValue: gameService },
+        { provide: AuditContextService, useValue: { getActor } },
+        { provide: LocaleResolutionService, useValue: { storedLanguage } },
       ],
     });
 
@@ -1154,6 +1163,213 @@ describe('GameSearchService', () => {
         expect(coordinator.fetchFamilyGames).toHaveBeenCalledTimes(4);
         expect(response.families).toHaveLength(5);
         expect(response.families.every((entry) => entry.unavailableSources?.includes('bgg'))).toBe(true);
+      });
+    });
+  });
+
+  // A search asks in the language the request names, else in the acting
+  // user's preferred language, else in none (#39).
+  describe('the search language', () => {
+    /** Each way of asking the DataGateways, and every language the coordinator was sent. */
+    const operations: {
+      ask: (searchLanguage?: string) => Observable<unknown>;
+      name: string;
+      sent: () => unknown[];
+    }[] = [
+      {
+        name: 'search',
+        ask: (searchLanguage) => service.search(plainToInstance(SearchQueryDto, { query: 'brass', searchLanguage })),
+        sent: () => languagesOf(coordinator.searchGames),
+      },
+      {
+        name: 'fetchExpansions',
+        ask: (searchLanguage) =>
+          service.fetchExpansions(
+            plainToInstance(ExpansionsQueryDto, { gatewayId: 'bgg', externalId: '13', searchLanguage }),
+          ),
+        sent: () => languagesOf(coordinator.fetchExpansions),
+      },
+      {
+        name: 'fetchFamilies',
+        ask: (searchLanguage) =>
+          service.fetchFamilies(
+            plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', familyExternalId: '3', searchLanguage }),
+          ),
+        sent: () => languagesOf(coordinator.fetchFamilyGames),
+      },
+    ];
+
+    // Compared with `toStrictEqual` where none is sent: `toEqual` takes a
+    // coordinator never asked, `[]`, for one asked in no language, `[undefined]`.
+    const languagesOf = (call: jest.Mock): unknown[] => call.mock.calls.map(([request]) => request.searchLanguage);
+
+    beforeEach(() => {
+      const done = { correlationId: 'c1', gatewayId: 'bgg', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE };
+      coordinator.searchGames.mockReturnValue(of(done));
+      coordinator.fetchExpansions.mockReturnValue(of(done));
+      coordinator.fetchFamilyGames.mockReturnValue(of(done));
+    });
+
+    describe.each(operations)('on $name', ({ ask, sent }) => {
+      it("asks in the user's preferred language when the request names none (#39)", async () => {
+        storedLanguage.mockResolvedValue('de');
+
+        await firstValueFrom(ask());
+
+        expect(storedLanguage).toHaveBeenCalledWith(MOCK_ACTING_USER_ID);
+        expect(sent()).toEqual(['de']);
+      });
+
+      it('counts a blank language as none named, so the default applies (#39)', async () => {
+        storedLanguage.mockResolvedValue('de');
+
+        await firstValueFrom(ask(' '));
+
+        expect(sent()).toEqual(['de']);
+      });
+
+      it('asks in the language the request names, in canonical form, without reading the stored one', async () => {
+        storedLanguage.mockResolvedValue('de');
+
+        await firstValueFrom(ask('PT-br'));
+
+        expect(sent()).toEqual(['pt-BR']);
+        expect(storedLanguage).not.toHaveBeenCalled();
+      });
+
+      it('asks in no language when the user prefers none', async () => {
+        await firstValueFrom(ask());
+
+        expect(sent()).toStrictEqual([undefined]);
+      });
+
+      // Not every actor that may ask the DataGateways has a user behind it.
+      it('asks in no language for an actor with no user (#39)', async () => {
+        getActor.mockReturnValue({ kind: 'system', reason: 'a-job' });
+        abilityService.getActingUserId.mockImplementation(userlessActor);
+
+        // Of a search, the local half needs a user, so it's left out here.
+        await firstValueFrom(
+          ask === operations[0].ask
+            ? service.search(plainToInstance(SearchQueryDto, { query: 'brass', includeLocal: false }))
+            : ask(),
+        );
+
+        expect(sent()).toStrictEqual([undefined]);
+        expect(storedLanguage).not.toHaveBeenCalled();
+      });
+
+      it('refuses an actor who may not ask the DataGateways before judging the language (#39)', () => {
+        abilityService.getCurrentAbilities.mockReturnValue([abilityThatMayAskDataGateways(false)] as never);
+
+        expect(() => ask('english')).toThrow(ForbiddenException);
+        expect(sent()).toEqual([]);
+      });
+
+      it('refuses what is no language tag at once, asking nothing', () => {
+        let refusal: unknown;
+        try {
+          ask('english');
+        } catch (error) {
+          refusal = error;
+        }
+
+        expect(refusal).toBeInstanceOf(CodedHttpException);
+        expect((refusal as CodedHttpException).code).toBe(SEARCH_LANGUAGE_INVALID);
+        expect(sent()).toEqual([]);
+        expect(storedLanguage).not.toHaveBeenCalled();
+      });
+    });
+
+    it('counts a null language in a search as none named (#39)', async () => {
+      storedLanguage.mockResolvedValue('de');
+
+      await firstValueFrom(service.search(plainToInstance(SearchQueryDto, { query: 'brass', searchLanguage: null })));
+
+      expect(languagesOf(coordinator.searchGames)).toEqual(['de']);
+    });
+
+    it('reads no preferred language for a search of the game catalog alone, and still refuses a bad one', async () => {
+      await firstValueFrom(service.search(localOnly()));
+
+      expect(storedLanguage).not.toHaveBeenCalled();
+      expect(() => service.search(localOnly({ searchLanguage: 'english' }))).toThrow(CodedHttpException);
+    });
+
+    it('asks each DataGateway link of a game in one language, read once (#39)', async () => {
+      storedLanguage.mockResolvedValue('de');
+      gameService.readDataGatewayLinks.mockResolvedValue([
+        { gatewayId: 'bgg', externalId: '13' },
+        { gatewayId: 'igdb', externalId: '740' },
+      ]);
+
+      await firstValueFrom(service.fetchExpansions(plainToInstance(ExpansionsQueryDto, { gameId: 'game-1' })));
+
+      expect(languagesOf(coordinator.fetchExpansions)).toEqual(['de', 'de']);
+      expect(storedLanguage).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads a game and lists each of its families in one language, read once (#39)', async () => {
+      storedLanguage.mockResolvedValue('de');
+      const families = ['3', '4'].map((externalId) => ({ externalId, kind: proto.FamilyKind.FAMILY_KIND_SERIES }));
+      coordinator.fetchGame.mockReturnValue(
+        of({ gatewayId: 'bgg', status: proto.ResultStatus.RESULT_STATUS_RESULT, game: { externalId: '13', families } }),
+      );
+
+      await firstValueFrom(
+        service.fetchFamilies(plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', externalId: '13' })),
+      );
+
+      expect(languagesOf(coordinator.fetchGame)).toEqual(['de']);
+      expect(languagesOf(coordinator.fetchFamilyGames)).toEqual(['de', 'de']);
+      expect(storedLanguage).toHaveBeenCalledTimes(1);
+    });
+
+    // The 15 seconds are the client's whole wait, so a database that hangs
+    // while the preferred language is read can't stretch them (#39).
+    describe('when the preferred language is still being read at the 15-second deadline', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+        storedLanguage.mockReturnValue(new Promise(() => undefined));
+      });
+      afterEach(() => jest.useRealTimers());
+
+      const atTheDeadline = async <T>(answer$: Observable<T>): Promise<T> => {
+        const answer = firstValueFrom(answer$);
+        await jest.advanceTimersByTimeAsync(15_000);
+
+        return answer;
+      };
+
+      it('answers a search with the results of the game catalog alone', async () => {
+        await expect(
+          atTheDeadline(service.search(plainToInstance(SearchQueryDto, { query: 'brass' }))),
+        ).resolves.toEqual(expect.objectContaining({ resultsBySource: {} }));
+        expect(coordinator.searchGames).not.toHaveBeenCalled();
+      });
+
+      it('answers an expansion list with the DataGateway unavailable', async () => {
+        const query = plainToInstance(ExpansionsQueryDto, { gatewayId: 'bgg', externalId: '13' });
+
+        await expect(atTheDeadline(service.fetchExpansions(query))).resolves.toMatchObject({
+          unavailableSources: ['bgg'],
+        });
+        expect(coordinator.fetchExpansions).not.toHaveBeenCalled();
+      });
+
+      it('answers a game’s families, or a family, with the DataGateway unavailable', async () => {
+        const ofAGame = plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', externalId: '13' });
+        const oneFamily = plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', familyExternalId: '3' });
+
+        await expect(atTheDeadline(service.fetchFamilies(ofAGame))).resolves.toMatchObject({
+          families: [],
+          unavailableSources: ['bgg'],
+        });
+        await expect(atTheDeadline(service.fetchFamilies(oneFamily))).resolves.toMatchObject({
+          families: [{ unavailableSources: ['bgg'] }],
+        });
+        expect(coordinator.fetchGame).not.toHaveBeenCalled();
+        expect(coordinator.fetchFamilyGames).not.toHaveBeenCalled();
       });
     });
   });

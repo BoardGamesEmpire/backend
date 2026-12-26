@@ -43,6 +43,12 @@ export interface FixtureBuild {
   readonly hoardExternalId: string;
 
   /**
+   * A search whose query starts with this answers one game, titled with the
+   * search language the driver was sent, or `none` (#39).
+   */
+  readonly languageProbeQuery: string;
+
+  /**
    * FetchGame of this external ID answers with the process the plugin's code
    * runs in, as JSON in the answer's `message`: its pid, its parent's pid,
    * and whether Node lets it open network connections (#197).
@@ -79,6 +85,7 @@ export const FIRST_BUILD: FixtureBuild = {
   crashQuery: 'crash the process',
   hangExternalId: 'block-the-event-loop',
   hoardExternalId: 'exhaust-the-heap',
+  languageProbeQuery: 'which language',
   upstreamAccount: {
     username: 'fixture-user',
     externalId: 'Fixture-User',

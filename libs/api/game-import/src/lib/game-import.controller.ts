@@ -1,6 +1,6 @@
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
 import { Action, ResourceType } from '@bge/database';
-import { CodedHttpException, t } from '@bge/i18n';
+import { CodedHttpException, searchLanguageTag, t } from '@bge/i18n';
 import { AbilityService, CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import { DefaultPaginationQueryDto, paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, Logger, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
@@ -57,7 +57,12 @@ export class GameImportController {
     type: ImportStartResponseDto,
     description: 'Import started, or already started by the same request',
   })
-  @ApiResponse({ status: Http.BadRequest, description: 'Invalid request, or too many games: IMPORT_TOO_MANY_GAMES' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'Invalid request, too many games: IMPORT_TOO_MANY_GAMES, or a `searchLanguage` that is no language tag: ' +
+      'SEARCH_LANGUAGE_INVALID',
+  })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
@@ -83,6 +88,10 @@ export class GameImportController {
       );
     }
 
+    // Never the importer's preferred language in place of none: everyone on
+    // the server reads the games an import stores (#39).
+    const searchLanguage = searchLanguageTag(dto.searchLanguage);
+
     this.logger.log(`REST import: user=${userId} games=${dto.games.length} expansions=${expansions}`);
 
     return this.coordinator
@@ -93,7 +102,7 @@ export class GameImportController {
           externalId,
           expansionExternalIds,
         })),
-        searchLanguage: dto.searchLanguage,
+        searchLanguage,
         userId,
       })
       .pipe(

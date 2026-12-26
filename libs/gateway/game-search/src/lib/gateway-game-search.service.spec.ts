@@ -1,4 +1,11 @@
-import { ContentFormat, ContentType, DataGatewayCapability, PlatformType, SearchFilterAxis } from '@bge/database';
+import {
+  ContentFormat,
+  ContentType,
+  DataGatewayCapability,
+  LanguageCodeFormat,
+  PlatformType,
+  SearchFilterAxis,
+} from '@bge/database';
 import type {
   CoverageFilter,
   GatewayResolution,
@@ -7,6 +14,8 @@ import type {
   StoredCoverage,
 } from '@bge/gateway-registry';
 import { coverageOverlaps, GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import type { SearchLanguageFormats } from '@bge/language';
+import { SearchLanguageService } from '@bge/language';
 import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import type { CacheMock, MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
@@ -105,12 +114,23 @@ const VIDEO_GAMES: StoredCoverage = {
   coverageContentTypes: [ContentType.BaseGame, ContentType.DLC],
 };
 
+const BY_NAME: SearchLanguageFormats = {
+  acceptedLanguageCodeFormats: [LanguageCodeFormat.Name],
+  passthroughSearchLanguage: null,
+};
+
+const BY_TAG: SearchLanguageFormats = {
+  acceptedLanguageCodeFormats: [LanguageCodeFormat.IetfBcp47],
+  passthroughSearchLanguage: null,
+};
+
 interface Registration {
   capabilities: DataGatewayCapability[];
   contentFormat: ContentFormat | null;
   coverage: StoredCoverage;
   driver: DataGatewayDriver;
   filterableAxes: SearchFilterAxis[];
+  languageFormats: SearchLanguageFormats;
 }
 
 /**
@@ -124,21 +144,21 @@ interface Registration {
  */
 class FakeRegistry implements Pick<
   GatewayRegistryService,
-  'resolve' | 'resolveWithContentFormat' | 'resolveSearch' | 'routableGatewayIds' | 'searchRoute'
+  'resolve' | 'resolveWithFormats' | 'resolveSearch' | 'routableGatewayIds' | 'searchRoute'
 > {
   readonly resolved: string[] = [];
   private readonly drivers = new Map<string, Registration>();
 
   /**
    * Connects a DataGateway that may serve `capabilities`, every one unless
-   * given, and that covers every kind of game, narrows by no axis and sends
-   * plain text, unless its answers say otherwise.
+   * given, and that covers every kind of game, narrows by no axis, reads
+   * language tags and sends plain text, unless its answers say otherwise.
    */
   register(
     gatewayId: string,
     driver: DataGatewayDriver,
     capabilities = EVERY_CAPABILITY,
-    answers: Partial<Pick<Registration, 'coverage' | 'filterableAxes' | 'contentFormat'>> = {},
+    answers: Partial<Pick<Registration, 'coverage' | 'filterableAxes' | 'contentFormat' | 'languageFormats'>> = {},
   ): this {
     this.drivers.set(gatewayId, {
       driver,
@@ -146,6 +166,7 @@ class FakeRegistry implements Pick<
       coverage: EVERYTHING,
       filterableAxes: [],
       contentFormat: ContentFormat.PlainText,
+      languageFormats: BY_TAG,
       ...answers,
     });
     return this;
@@ -170,6 +191,7 @@ class FakeRegistry implements Pick<
       covers: coverageOverlaps(connected.coverage, filter),
       filterableAxes: connected.filterableAxes,
       contentFormat: connected.contentFormat,
+      languageFormats: connected.languageFormats,
       driver: async () => {
         this.resolved.push(gatewayId);
         return connected.driver;
@@ -181,16 +203,19 @@ class FakeRegistry implements Pick<
     return this.routed(gatewayId, capability).driver;
   }
 
-  async resolveWithContentFormat(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
-    const { driver, contentFormat } = this.routed(gatewayId, capability);
+  async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
+    const { driver, contentFormat, languageFormats } = this.routed(gatewayId, capability);
 
-    return { driver, contentFormat };
+    return { driver, contentFormat, languageFormats };
   }
 
   async resolveSearch(gatewayId: string, filter: CoverageFilter): Promise<SearchResolution | null> {
-    const { driver, coverage, filterableAxes, contentFormat } = this.routed(gatewayId, DataGatewayCapability.Search);
+    const { coverage, driver, filterableAxes, contentFormat, languageFormats } = this.routed(
+      gatewayId,
+      DataGatewayCapability.Search,
+    );
 
-    return coverageOverlaps(coverage, filter) ? { driver, filterableAxes, contentFormat } : null;
+    return coverageOverlaps(coverage, filter) ? { driver, filterableAxes, contentFormat, languageFormats } : null;
   }
 
   private routed(gatewayId: string, capability: DataGatewayCapability): Registration {
@@ -229,15 +254,25 @@ describe('GatewayGameSearchService', () => {
   let cache: CacheMock;
   let registry: FakeRegistry;
 
+  /** Sends every language as it came, unless a test translates it. */
+  let translate: jest.MockedFunction<SearchLanguageService['translate']>;
+
   /** Games already imported, keyed `${gatewayId}:${externalId}` → local Game.id. */
   let imported: Map<string, string>;
 
   beforeEach(async () => {
     registry = new FakeRegistry();
     imported = new Map();
+    translate = jest.fn<ReturnType<SearchLanguageService['translate']>, Parameters<SearchLanguageService['translate']>>(
+      async (_gatewayId, searchLanguage) => searchLanguage,
+    );
 
     const ctx = await createTestingModuleWithDb({
-      providers: [GatewayGameSearchService, { provide: GatewayRegistryService, useValue: registry }],
+      providers: [
+        GatewayGameSearchService,
+        { provide: GatewayRegistryService, useValue: registry },
+        { provide: SearchLanguageService, useValue: { translate } },
+      ],
     });
 
     service = ctx.module.get(GatewayGameSearchService);
@@ -811,9 +846,12 @@ describe('GatewayGameSearchService', () => {
         const bgg = new InMemoryGatewayDriver({ searchResults: [twoToSix] });
         const searched = sentTo(bgg);
         jest.spyOn(registry, 'searchRoute').mockResolvedValue({ routable: false });
-        jest
-          .spyOn(registry, 'resolveSearch')
-          .mockResolvedValue({ driver: bgg, filterableAxes: [], contentFormat: ContentFormat.PlainText });
+        jest.spyOn(registry, 'resolveSearch').mockResolvedValue({
+          driver: bgg,
+          filterableAxes: [],
+          contentFormat: ContentFormat.PlainText,
+          languageFormats: BY_TAG,
+        });
 
         const frames = await collect(
           service.searchGames(searchRequest({ gatewayIds: ['bgg'], filter: byPlayers({ min: 4 }) })),
@@ -883,6 +921,152 @@ describe('GatewayGameSearchService', () => {
 
         expect(new Set(cache.get.mock.calls.map(([key]) => key)).size).toBe(filters.length);
       });
+    });
+  });
+
+  // Each DataGateway names languages its own way, so it's sent the search
+  // language in a code it accepts, never the tag the request carried (#39).
+  describe('the search language', () => {
+    const TRANSLATIONS: Readonly<Record<string, string | undefined>> = { de: 'German', 'de-AT': 'German' };
+
+    beforeEach(() => {
+      translate.mockImplementation(async (_gatewayId, searchLanguage) => TRANSLATIONS[searchLanguage ?? '']);
+    });
+
+    const operations: {
+      ask: (searchLanguage: string) => Observable<unknown>;
+      method: 'fetchExpansions' | 'fetchFamilyGames' | 'fetchGame' | 'searchGames';
+    }[] = [
+      {
+        method: 'searchGames',
+        ask: (searchLanguage) => service.searchGames(searchRequest({ gatewayIds: ['bgg'], searchLanguage })),
+      },
+      {
+        method: 'fetchGame',
+        ask: (searchLanguage) =>
+          service.fetchGame({ correlationId: 'corr-1', gatewayId: 'bgg', externalId: '13', searchLanguage }),
+      },
+      {
+        method: 'fetchExpansions',
+        ask: (searchLanguage) =>
+          service.fetchExpansions({ correlationId: 'corr-1', gatewayId: 'bgg', baseExternalId: '13', searchLanguage }),
+      },
+      {
+        method: 'fetchFamilyGames',
+        ask: (searchLanguage) =>
+          service.fetchFamilyGames({
+            correlationId: 'corr-1',
+            gatewayId: 'bgg',
+            familyExternalId: '3',
+            searchLanguage,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+    ];
+
+    describe.each(operations)('on $method', ({ method, ask }) => {
+      it.each([
+        { tag: 'de', sent: 'German' },
+        { tag: 'fr', sent: undefined },
+      ])('sends the DataGateway $sent for $tag (#39)', async ({ tag, sent }) => {
+        const bgg = new InMemoryGatewayDriver({ searchResults: [catan] });
+        registry.register('bgg', bgg, EVERY_CAPABILITY, { languageFormats: BY_NAME });
+        const asked = jest.spyOn(bgg, method);
+
+        await collect(ask(tag));
+
+        expect(translate).toHaveBeenCalledTimes(1);
+        expect(translate).toHaveBeenCalledWith('bgg', tag, BY_NAME);
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(asked.mock.calls[0][0].searchLanguage).toBe(sent);
+      });
+    });
+
+    it('translates one search for each DataGateway, by its own id and formats (#39)', async () => {
+      registry
+        .register('bgg', new InMemoryGatewayDriver({ searchResults: [catan] }), EVERY_CAPABILITY, {
+          languageFormats: BY_NAME,
+        })
+        .register('igdb', new InMemoryGatewayDriver({ searchResults: [halo] }), EVERY_CAPABILITY, {
+          languageFormats: BY_TAG,
+        });
+
+      await collect(service.searchGames(searchRequest({ searchLanguage: 'de' })));
+
+      // Once each: a cache miss asks with the request its key was built from.
+      expect(translate.mock.calls).toEqual([
+        ['bgg', 'de', BY_NAME],
+        ['igdb', 'de', BY_TAG],
+      ]);
+    });
+
+    // A named DataGateway this process hasn't connected is searched live, and
+    // its formats are read as it's resolved (#722).
+    it('translates on the live path too, once the DataGateway is resolved (#39)', async () => {
+      const bgg = new InMemoryGatewayDriver({ searchResults: [catan] });
+      registry.register('bgg', bgg, EVERY_CAPABILITY, { languageFormats: BY_NAME });
+      jest.spyOn(registry, 'searchRoute').mockResolvedValue({ routable: false });
+      const asked = jest.spyOn(bgg, 'searchGames');
+
+      await collect(service.searchGames(searchRequest({ gatewayIds: ['bgg'], searchLanguage: 'de' })));
+
+      expect(translate.mock.calls).toEqual([['bgg', 'de', BY_NAME]]);
+      expect(asked).toHaveBeenCalledWith(expect.objectContaining({ searchLanguage: 'German' }));
+    });
+
+    it.each(operations.filter(({ method }) => method !== 'fetchGame'))(
+      'caches $method by the language the DataGateway was sent (#39)',
+      async ({ method, ask }) => {
+        const bgg = new InMemoryGatewayDriver({
+          searchResults: [catan],
+          expansionsByBaseExternalId: { '13': [brass] },
+        });
+        registry.register('bgg', bgg);
+        const asked = jest.spyOn(bgg, method);
+
+        await collect(ask('de'));
+        await collect(ask('de-AT'));
+        expect(asked).toHaveBeenCalledTimes(1);
+
+        await collect(ask('fr'));
+        expect(asked).toHaveBeenCalledTimes(2);
+
+        // Translated to nothing, it shares the entry of a request with none.
+        await collect(ask(''));
+        expect(asked).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("still answers when the language can't be translated (#39)", async () => {
+      translate.mockResolvedValue(undefined);
+      registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan] }));
+
+      const frames = await collect(service.searchGames(searchRequest({ searchLanguage: 'de' })));
+
+      expect(frames).toEqual([
+        expect.objectContaining({ status: RESULT, game: catan }),
+        { correlationId: 'corr-1', gatewayId: 'bgg', status: SOURCE_DONE },
+      ]);
+    });
+
+    it('answers UNAVAILABLE for a DataGateway that may not fetch expansions before translating or reading the cache', async () => {
+      registry.register('steam', new InMemoryGatewayDriver({ searchResults: [halo] }), [DataGatewayCapability.Search]);
+
+      const frames = await collect(
+        service.fetchExpansions({
+          correlationId: 'corr-1',
+          gatewayId: 'steam',
+          baseExternalId: '13',
+          searchLanguage: 'de',
+        }),
+      );
+
+      expect(frames).toEqual([
+        expect.objectContaining({ status: UNAVAILABLE, message: "DataGateway steam doesn't declare FetchExpansions" }),
+      ]);
+      expect(translate).not.toHaveBeenCalled();
+      expect(cache.get).not.toHaveBeenCalled();
     });
   });
 
@@ -1054,6 +1238,7 @@ describe('GatewayGameSearchService', () => {
         covers: true,
         filterableAxes: [],
         contentFormat: null,
+        languageFormats: BY_TAG,
         driver: () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.7:50051')),
       });
 

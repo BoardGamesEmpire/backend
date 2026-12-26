@@ -3,6 +3,8 @@ import type { ContentFormat, SearchFilterAxis } from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { GatewayResolution, SearchResolution, SearchRoute } from '@bge/gateway-registry';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import type { SearchLanguageFormats } from '@bge/language';
+import { SearchLanguageService } from '@bge/language';
 import { DEFAULT_MAX_OFFSET, FAMILY_GAMES_MAX_LIMIT, GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { upstreamAccountKeyOf } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
@@ -34,6 +36,24 @@ type GatewayStream = 'Search' | 'Expansions' | 'Families';
 interface CachedGameList {
   games: proto.GameSearchData[];
   total?: number;
+}
+
+/**
+ * How one list is answered, once its request is in the DataGateway's own
+ * terms: from the cache, or by asking the DataGateway.
+ */
+interface PreparedList {
+  live: () => Observable<proto.SearchGameResult>;
+  readCache: () => Promise<CachedGameList | undefined>;
+}
+
+/**
+ * A search whose route was read: the request already built from it, which
+ * keyed the cache, and the driver to send it to.
+ */
+interface RoutedSearch {
+  gatewayRequest: proto.GatewaySearchRequest;
+  resolve: () => Promise<SearchResolution>;
 }
 
 /**
@@ -129,6 +149,7 @@ export class GatewayGameSearchService {
   constructor(
     private readonly db: DatabaseService,
     private readonly registry: GatewayRegistryService,
+    private readonly searchLanguages: SearchLanguageService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
 
@@ -204,15 +225,19 @@ export class GatewayGameSearchService {
   fetchGame(request: proto.CoordinatorFetchGameRequest): Observable<proto.CoordinatorFetchGameResponse> {
     const { gatewayId, correlationId } = request;
 
-    return defer(() => from(this.registry.resolve(gatewayId, DataGatewayCapability.Fetch))).pipe(
-      concatMap((driver) =>
+    return defer(() => from(this.registry.resolveWithFormats(gatewayId, DataGatewayCapability.Fetch))).pipe(
+      concatMap(async ({ driver, languageFormats }) => ({
+        driver,
+        searchLanguage: await this.searchLanguages.translate(gatewayId, request.searchLanguage, languageFormats),
+      })),
+      concatMap(({ driver, searchLanguage }) =>
         defer(() => {
           this.logger.debug(`Fetching game from DataGateway ${gatewayId} with externalId ${request.externalId}`);
 
           return driver.fetchGame({
             correlationId,
             externalId: request.externalId,
-            searchLanguage: request.searchLanguage,
+            searchLanguage,
             // A user is waiting on screen for this fetch; every import goes
             // through the gateway worker as background instead (#925).
             trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
@@ -333,33 +358,37 @@ export class GatewayGameSearchService {
       return this.errorGameSearchResult(gatewayId, correlationId, pagingError);
     }
 
-    // A user is waiting on screen for the list (#925).
-    const gatewayRequest: proto.FetchFamilyGamesRequest = {
-      correlationId,
-      familyExternalId: request.familyExternalId,
-      searchLanguage: request.searchLanguage,
-      limit: request.limit,
-      offset: request.offset,
-      trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
-    };
-    const cacheKey = this.buildFamiliesCacheKey(gatewayId, gatewayRequest);
-
     return this.listFromCacheOrGateway(
       'Families',
       gatewayId,
       correlationId,
       DataGatewayCapability.FetchFamilyGames,
-      () => this.cache.get<CachedGameList>(cacheKey),
-      ({ driver, contentFormat }) => {
-        const accumulator: SearchAccumulator = { games: [], partial: false, offset: gatewayRequest.offset };
+      async ({ driver, contentFormat, languageFormats }) => {
+        const gatewayRequest: proto.FetchFamilyGamesRequest = {
+          correlationId,
+          familyExternalId: request.familyExternalId,
+          searchLanguage: await this.searchLanguages.translate(gatewayId, request.searchLanguage, languageFormats),
+          limit: request.limit,
+          offset: request.offset,
+          // A user is waiting on screen for the list (#925).
+          trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
+        };
+        const cacheKey = this.buildFamiliesCacheKey(gatewayId, gatewayRequest);
 
-        return driver
-          .fetchFamilyGames(gatewayRequest)
-          .pipe(
-            concatMap((result: proto.GatewaySearchResult) =>
-              this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
-            ),
-          );
+        return {
+          readCache: () => this.cache.get<CachedGameList>(cacheKey),
+          live: () => {
+            const accumulator: SearchAccumulator = { games: [], partial: false, offset: gatewayRequest.offset };
+
+            return driver
+              .fetchFamilyGames(gatewayRequest)
+              .pipe(
+                concatMap((result: proto.GatewaySearchResult) =>
+                  this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
+                ),
+              );
+          },
+        };
       },
     );
   }
@@ -400,31 +429,44 @@ export class GatewayGameSearchService {
           return this.unfilterableSearch(gatewayId, request.correlationId, unfilterable);
         }
 
-        const cacheKey = this.buildSearchCacheKey(gatewayId, this.gatewayRequest(request, route.filterableAxes));
+        return from(this.gatewayRequest(gatewayId, request, route)).pipe(
+          mergeMap((gatewayRequest) =>
+            from(this.cache.get<proto.GameSearchData[]>(this.buildSearchCacheKey(gatewayId, gatewayRequest))).pipe(
+              catchError((err) => {
+                this.logger.warn(
+                  `Search cache read failed for gateway ${gatewayId}; falling through to live fetch: ${
+                    err instanceof Error ? err.message : err
+                  }`,
+                );
+                return of(undefined);
+              }),
+              mergeMap((cached) => {
+                if (cached === undefined) {
+                  this.logger.debug(`Cache miss for gateway ${gatewayId} and query '${request.query}'`);
+                  // Asked by the route already read, so its row isn't read
+                  // again, with the request its cache key was built from.
+                  return this.fetchFromGateway(gatewayId, request, resultFilter, {
+                    gatewayRequest,
+                    resolve: async () => ({
+                      driver: await route.driver(),
+                      filterableAxes: route.filterableAxes,
+                      contentFormat: route.contentFormat,
+                      languageFormats: route.languageFormats,
+                    }),
+                  });
+                }
 
-        return from(this.cache.get<proto.GameSearchData[]>(cacheKey)).pipe(
-          catchError((err) => {
-            this.logger.warn(
-              `Search cache read failed for gateway ${gatewayId}; falling through to live fetch: ${
-                err instanceof Error ? err.message : err
-              }`,
-            );
-            return of(undefined);
-          }),
-          mergeMap((cached) => {
-            if (cached === undefined) {
-              this.logger.debug(`Cache miss for gateway ${gatewayId} and query '${request.query}'`);
-              // Asked by the route already read, so its row isn't read again.
-              return this.fetchFromGateway(gatewayId, request, resultFilter, async () => ({
-                driver: await route.driver(),
-                filterableAxes: route.filterableAxes,
-                contentFormat: route.contentFormat,
-              }));
-            }
-
-            this.logger.debug(`Cache hit for gateway ${gatewayId} and query '${request.query}'`);
-            return this.emitCachedResults(gatewayId, request.correlationId, cached, resultFilter, route.contentFormat);
-          }),
+                this.logger.debug(`Cache hit for gateway ${gatewayId} and query '${request.query}'`);
+                return this.emitCachedResults(
+                  gatewayId,
+                  request.correlationId,
+                  cached,
+                  resultFilter,
+                  route.contentFormat,
+                );
+              }),
+            ),
+          ),
         );
       }),
       catchError((err) => {
@@ -437,18 +479,22 @@ export class GatewayGameSearchService {
   }
 
   /**
-   * Asks the DataGateway live, by `resolution`: by default the gateway
-   * registry's, which refuses one that may not search, saying why, and
-   * interviews one never interviewed. A caller that has read its route
-   * passes that route's driver instead.
+   * Asks the DataGateway live, resolving it through the gateway registry,
+   * which refuses one that may not search, saying why, and interviews one
+   * never interviewed. A caller that has read its route passes `routed`
+   * instead: that route's driver, and the request it built, so neither the
+   * row nor the language links are read twice (#39).
    */
   private fetchFromGateway(
     gatewayId: string,
     request: proto.SearchGamesRequest,
     resultFilter: ResultFilter,
-    resolution: () => Promise<SearchResolution | null> = () => this.registry.resolveSearch(gatewayId, resultFilter),
+    routed?: RoutedSearch,
   ): Observable<proto.SearchGameResult> {
-    return defer(resolution).pipe(
+    const resolve = (): Promise<SearchResolution | null> =>
+      routed ? routed.resolve() : this.registry.resolveSearch(gatewayId, resultFilter);
+
+    return defer(resolve).pipe(
       mergeMap((resolved) => {
         if (!resolved) {
           return this.uncoveredSearch(gatewayId, request.correlationId);
@@ -462,33 +508,12 @@ export class GatewayGameSearchService {
           return this.unfilterableSearch(gatewayId, request.correlationId, unfilterable);
         }
 
-        const gatewayRequest = this.gatewayRequest(request, resolved.filterableAxes);
-        const cacheKey = this.buildSearchCacheKey(gatewayId, gatewayRequest);
-        const accumulator: SearchAccumulator = { games: [], partial: false };
+        const gatewayRequest$ = routed
+          ? of(routed.gatewayRequest)
+          : from(this.gatewayRequest(gatewayId, request, resolved));
 
-        return resolved.driver.searchGames(gatewayRequest).pipe(
-          // concatMap, not mergeMap: RESULT frames resolve dedup against the
-          // DB while SOURCE_DONE maps synchronously — merged, the completion
-          // frame overtakes still-pending RESULTs and consumers finalize the
-          // source early. Serializing preserves gateway emission order (and
-          // caps dedup concurrency on the live path as a side effect).
-          concatMap((result: proto.GatewaySearchResult) =>
-            this.mapGatewayResult(
-              'Search',
-              gatewayId,
-              result,
-              accumulator,
-              cacheKey,
-              resultFilter,
-              resolved.contentFormat,
-            ),
-          ),
-          catchError((err) => {
-            const message = err instanceof Error ? err.message : String(err);
-            this.logger.error(`gRPC stream error from gateway ${gatewayId}: ${message}`);
-
-            return this.errorGameSearchResult(gatewayId, request.correlationId, message);
-          }),
+        return gatewayRequest$.pipe(
+          mergeMap((gatewayRequest) => this.searchLive(gatewayId, gatewayRequest, resultFilter, resolved)),
         );
       }),
       // Resolve/lazy-connect failure, or a refusal to route the search → the
@@ -504,6 +529,37 @@ export class GatewayGameSearchService {
           this.unavailableMessage(gatewayId, err),
           proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
         );
+      }),
+    );
+  }
+
+  /**
+   * Sends the DataGateway the search and maps its stream. A stream that
+   * errors partway ends with an ERROR frame.
+   */
+  private searchLive(
+    gatewayId: string,
+    gatewayRequest: proto.GatewaySearchRequest,
+    resultFilter: ResultFilter,
+    { contentFormat, driver }: SearchResolution,
+  ): Observable<proto.SearchGameResult> {
+    const cacheKey = this.buildSearchCacheKey(gatewayId, gatewayRequest);
+    const accumulator: SearchAccumulator = { games: [], partial: false };
+
+    return driver.searchGames(gatewayRequest).pipe(
+      // concatMap, not mergeMap: RESULT frames resolve dedup against the
+      // DB while SOURCE_DONE maps synchronously — merged, the completion
+      // frame overtakes still-pending RESULTs and consumers finalize the
+      // source early. Serializing preserves gateway emission order (and
+      // caps dedup concurrency on the live path as a side effect).
+      concatMap((result: proto.GatewaySearchResult) =>
+        this.mapGatewayResult('Search', gatewayId, result, accumulator, cacheKey, resultFilter, contentFormat),
+      ),
+      catchError((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`gRPC stream error from gateway ${gatewayId}: ${message}`);
+
+        return this.errorGameSearchResult(gatewayId, gatewayRequest.correlationId, message);
       }),
     );
   }
@@ -663,35 +719,39 @@ export class GatewayGameSearchService {
     correlationId: string,
     searchLanguage?: string,
   ): Observable<proto.SearchGameResult> {
-    // A user is waiting on screen for the list (#925).
-    const gatewayRequest: proto.FetchExpansionsRequest = {
-      correlationId,
-      baseExternalId,
-      searchLanguage,
-      trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
-    };
-    const cacheKey = this.buildExpansionsCacheKey(gatewayId, gatewayRequest);
-
     return this.listFromCacheOrGateway(
       'Expansions',
       gatewayId,
       correlationId,
       DataGatewayCapability.FetchExpansions,
-      async () => {
-        const games = await this.cache.get<proto.GameSearchData[]>(cacheKey);
+      async ({ driver, contentFormat, languageFormats }) => {
+        const gatewayRequest: proto.FetchExpansionsRequest = {
+          correlationId,
+          baseExternalId,
+          searchLanguage: await this.searchLanguages.translate(gatewayId, searchLanguage, languageFormats),
+          // A user is waiting on screen for the list (#925).
+          trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
+        };
+        const cacheKey = this.buildExpansionsCacheKey(gatewayId, gatewayRequest);
 
-        return games === undefined ? undefined : { games };
-      },
-      ({ driver, contentFormat }) => {
-        const accumulator: SearchAccumulator = { games: [], partial: false };
+        return {
+          readCache: async () => {
+            const games = await this.cache.get<proto.GameSearchData[]>(cacheKey);
 
-        return driver.fetchExpansions(gatewayRequest).pipe(
-          // Same ordering rationale as fetchFromGateway: async RESULT frames
-          // must not be overtaken by synchronously-mapped status frames.
-          concatMap((result: proto.GatewaySearchResult) =>
-            this.mapGatewayResult('Expansions', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
-          ),
-        );
+            return games === undefined ? undefined : { games };
+          },
+          live: () => {
+            const accumulator: SearchAccumulator = { games: [], partial: false };
+
+            return driver.fetchExpansions(gatewayRequest).pipe(
+              // Same ordering rationale as searchLive: async RESULT frames
+              // must not be overtaken by synchronously-mapped status frames.
+              concatMap((result: proto.GatewaySearchResult) =>
+                this.mapGatewayResult('Expansions', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
+              ),
+            );
+          },
+        };
       },
     );
   }
@@ -702,38 +762,43 @@ export class GatewayGameSearchService {
    * holds the list, or by asking the DataGateway live. It's resolved before
    * the cache is read, so one disabled, or no longer allowed to serve
    * `capability`, since its list was cached answers UNAVAILABLE, never the
-   * cached rows. A list has no search filter, so every cached row is sent.
+   * cached rows. `prepare` then builds the request in the DataGateway's own
+   * terms, its language translated, which the cache key follows (#39). A list
+   * has no search filter, so every cached row is sent.
    */
   private listFromCacheOrGateway(
     what: GatewayStream,
     gatewayId: string,
     correlationId: string,
     capability: DataGatewayCapability,
-    readCache: () => Promise<CachedGameList | undefined>,
-    live: (resolution: GatewayResolution) => Observable<proto.SearchGameResult>,
+    prepare: (resolution: GatewayResolution) => Promise<PreparedList>,
   ): Observable<proto.SearchGameResult> {
-    return defer(() => from(this.registry.resolveWithContentFormat(gatewayId, capability))).pipe(
+    return defer(() => from(this.registry.resolveWithFormats(gatewayId, capability))).pipe(
       mergeMap((resolution) =>
-        defer(readCache).pipe(
-          catchError((err) => {
-            this.logger.warn(
-              `${what} cache read failed for DataGateway ${gatewayId}; falling through to live fetch: ${
-                err instanceof Error ? err.message : err
-              }`,
-            );
-            return of(undefined);
-          }),
-          mergeMap((cached) =>
-            cached === undefined
-              ? live(resolution)
-              : this.emitCachedResults(
-                  gatewayId,
-                  correlationId,
-                  cached.games,
-                  {},
-                  resolution.contentFormat,
-                  cached.total,
-                ),
+        defer(() => prepare(resolution)).pipe(
+          mergeMap(({ live, readCache }) =>
+            defer(readCache).pipe(
+              catchError((err) => {
+                this.logger.warn(
+                  `${what} cache read failed for DataGateway ${gatewayId}; falling through to live fetch: ${
+                    err instanceof Error ? err.message : err
+                  }`,
+                );
+                return of(undefined);
+              }),
+              mergeMap((cached) =>
+                cached === undefined
+                  ? live()
+                  : this.emitCachedResults(
+                      gatewayId,
+                      correlationId,
+                      cached.games,
+                      {},
+                      resolution.contentFormat,
+                      cached.total,
+                    ),
+              ),
+            ),
           ),
           catchError((err) => {
             const message = err instanceof Error ? err.message : String(err);
@@ -877,12 +942,17 @@ export class GatewayGameSearchService {
 
   /**
    * What a DataGateway is asked: the search, with its filter cut to the axes
-   * the DataGateway's search narrows by.
+   * the DataGateway's search narrows by, and its language in a code the
+   * DataGateway accepts (#39).
    */
-  private gatewayRequest(
+  private async gatewayRequest(
+    gatewayId: string,
     request: proto.SearchGamesRequest,
-    filterableAxes: readonly SearchFilterAxis[],
-  ): proto.GatewaySearchRequest {
+    {
+      filterableAxes,
+      languageFormats,
+    }: { filterableAxes: readonly SearchFilterAxis[]; languageFormats: SearchLanguageFormats },
+  ): Promise<proto.GatewaySearchRequest> {
     const sentFilter = filterFor(request.filter, filterableAxes);
 
     return {
@@ -890,7 +960,7 @@ export class GatewayGameSearchService {
       query: request.query,
       limit: request.limit,
       offset: request.offset,
-      searchLanguage: request.searchLanguage,
+      searchLanguage: await this.searchLanguages.translate(gatewayId, request.searchLanguage, languageFormats),
       // A user is waiting on screen for a search (#925).
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_LIVE,
       ...(sentFilter && { filter: sentFilter }),
@@ -942,7 +1012,8 @@ export class GatewayGameSearchService {
    * search that keeps them mustn't replay one that had them left out (#719).
    * So do a player count and a play time it narrows by (#869). The query and
    * the search language are hashed, so the key's length doesn't follow theirs
-   * (#1969).
+   * (#1969). The language is the one the DataGateway is sent, so two tags it's
+   * sent alike share the entry (#39).
    */
   private buildSearchCacheKey(gatewayId: string, request: proto.GatewaySearchRequest): string {
     return [

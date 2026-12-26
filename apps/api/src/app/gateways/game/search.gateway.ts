@@ -19,7 +19,7 @@ import {
   SearchStartDto,
   toProtoSearchFilter,
 } from '@bge/game-search';
-import { t } from '@bge/i18n';
+import { searchLanguageTag, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { CheckPolicies } from '@bge/permissions';
 import { retryAfterSeconds } from '@boardgamesempire/gateway-driver-contract';
@@ -34,7 +34,8 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { wrapDefaults } from '@status/defaults';
-import { Subscription } from 'rxjs';
+import { defer, Subscription } from 'rxjs';
+import { mergeMap } from 'rxjs/operators';
 import type { Server, Socket } from 'socket.io';
 import { AuthenticatedGateway } from '../base/authenticated.gateway';
 import { WsFrameScope } from '../base/ws-frame-scope';
@@ -125,6 +126,9 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
       this.gameSearch.assertMayAskDataGateways();
     }
 
+    // Refused here too, not sent on: it would be dropped without a word (#39).
+    const requestedLanguage = searchLanguageTag(dto.searchLanguage);
+
     // Registered before the first await and for the whole search, local half
     // included, so the check above refuses a second search with this id
     // however the first was asked for. The gateway half adds its stream to it.
@@ -137,7 +141,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
     try {
       await Promise.all([
         this.runLocalSearch(client, dto, search, localScope),
-        this.runGatewaySearch(client, dto, search),
+        this.runGatewaySearch(client, dto, search, requestedLanguage),
       ]);
     } finally {
       this.completeSearch(client, dto.correlationId, search);
@@ -229,8 +233,14 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
     }
   }
 
-  private runGatewaySearch(client: Socket, dto: SearchStartDto, search: Subscription): Promise<void> {
-    if (dto.includeExternal === false) {
+  private runGatewaySearch(
+    client: Socket,
+    dto: SearchStartDto,
+    search: Subscription,
+    requestedLanguage: string | undefined,
+  ): Promise<void> {
+    // Closed already: the search was cancelled while its room was joined.
+    if (dto.includeExternal === false || search.closed) {
       return Promise.resolve();
     }
 
@@ -239,15 +249,21 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
       // cancel itself ends the wait.
       search.add(() => resolve());
 
-      const stream$ = this.coordinator.searchGames({
-        correlationId: dto.correlationId,
-        query: dto.query,
-        gatewayIds: dto.gatewayIds || [],
-        limit: dto.limit,
-        offset: dto.offset,
-        searchLanguage: dto.searchLanguage,
-        filter: toProtoSearchFilter(dto),
-      });
+      // The language is read within the stream, so a cancel meanwhile ends the
+      // search before the coordinator is asked (#39).
+      const stream$ = defer(() => this.gameSearch.languageToAskIn(requestedLanguage)).pipe(
+        mergeMap((searchLanguage) =>
+          this.coordinator.searchGames({
+            correlationId: dto.correlationId,
+            query: dto.query,
+            gatewayIds: dto.gatewayIds || [],
+            limit: dto.limit,
+            offset: dto.offset,
+            searchLanguage,
+            filter: toProtoSearchFilter(dto),
+          }),
+        ),
+      );
 
       const sub = stream$.subscribe({
         next: (result) => {

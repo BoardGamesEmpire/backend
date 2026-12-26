@@ -1,5 +1,13 @@
 import type { Actor } from '@bge/actor-context';
-import { AuthType, DataGatewayCapability, PluginCategory, PluginScope } from '@bge/database';
+import {
+  AuthType,
+  DataGatewayCapability,
+  LanguageCodeFormat,
+  LanguageLinkOrigin,
+  LanguageLinkStatus,
+  PluginCategory,
+  PluginScope,
+} from '@bge/database';
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { status } from '@grpc/grpc-js';
 import { firstValueFrom, lastValueFrom, toArray } from 'rxjs';
@@ -100,6 +108,51 @@ describeOnSupportedNode('a plugin DataGateway the coordinator runs', () => {
       DataGatewayCapability.FetchGames,
       DataGatewayCapability.FindUpstreamAccount,
     ]);
+  });
+
+  // The fixture declares that it reads language tags, and answers the probe
+  // with the language it was sent, so this reads the translation across the
+  // wire (#39).
+  it('sends the plugin the language as its link spells it, and a computed tag without one (#39)', async () => {
+    const titleIn = async (searchLanguage?: string): Promise<string | undefined> => {
+      const [frame] = await coordinator().service.searchGames(
+        plugin.gatewayId,
+        `${FIRST_BUILD.languageProbeQuery} ${freshQuery()}`,
+        searchLanguage,
+      );
+
+      return frame.game?.title;
+    };
+
+    const linkedValues = { de: 'x-e2e-german', no: 'x-e2e-norwegian', 'zh-Hant': 'x-e2e-traditional' };
+    const linkIds: string[] = [];
+
+    try {
+      for (const [tag, value] of Object.entries(linkedValues)) {
+        const { id: tagId } = await db().languageTag.findUniqueOrThrow({ where: { tag }, select: { id: true } });
+        const link = await db().languageGatewayLink.create({
+          data: {
+            gatewayId: plugin.gatewayId,
+            value,
+            format: LanguageCodeFormat.IetfBcp47,
+            status: LanguageLinkStatus.Resolved,
+            origin: LanguageLinkOrigin.Interview,
+            tagId,
+          },
+          select: { id: true },
+        });
+        linkIds.push(link.id);
+      }
+
+      await expect(titleIn('de-AT')).resolves.toBe('x-e2e-german');
+      // One Language holds nb and no, and zh-TW is written in zh-Hant's script.
+      await expect(titleIn('nb')).resolves.toBe('x-e2e-norwegian');
+      await expect(titleIn('zh-TW')).resolves.toBe('x-e2e-traditional');
+      await expect(titleIn('fr')).resolves.toBe('fr');
+      await expect(titleIn()).resolves.toBe('none');
+    } finally {
+      await db().languageGatewayLink.deleteMany({ where: { id: { in: linkIds } } });
+    }
   });
 
   // Linking an upstream account by username asks a DataGateway through the

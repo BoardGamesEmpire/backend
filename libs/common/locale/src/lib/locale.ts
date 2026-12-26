@@ -143,14 +143,29 @@ export function lookupTag(ranges: readonly string[], available: Iterable<string>
 }
 
 /**
- * Drop the last subtag; per RFC 4647, a now-trailing single-character
- * subtag (an extension singleton) is dropped along with it.
+ * The shorter forms RFC 4647 §3.4 truncation gives a tag, longest first and
+ * without the tag itself: "zh-Hant-TW" → ["zh-Hant", "zh"].
+ */
+export function shorterTags(tag: string): string[] {
+  const shorter: string[] = [];
+
+  for (let candidate = truncateRange(tag); candidate; candidate = truncateRange(candidate)) {
+    shorter.push(candidate);
+  }
+
+  return shorter;
+}
+
+/**
+ * Drop the last subtag; per RFC 4647, any now-trailing single-character
+ * subtags (an extension singleton, or a private use one) are dropped along
+ * with it: "en-x-a-b" → "en", since "en-x" is no tag (#39).
  */
 function truncateRange(range: string): string {
   const subtags = range.split('-');
   subtags.pop();
 
-  if (subtags.length > 0 && subtags[subtags.length - 1].length === 1) {
+  while (subtags.length > 0 && subtags[subtags.length - 1].length === 1) {
     subtags.pop();
   }
 

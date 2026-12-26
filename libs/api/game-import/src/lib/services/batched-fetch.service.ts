@@ -1,8 +1,9 @@
 import { DatabaseService, DataGatewayCapability, JobStatus } from '@bge/database';
+import type { GatewayResolution } from '@bge/gateway-registry';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { SearchLanguageService } from '@bge/language';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { extractJobMeta, wrapJobData } from '@bge/queue-actor-context';
-import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
 import { GRPC_STATUS_INVALID_ARGUMENT, throttledError } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { InjectFlowProducer, InjectQueue } from '@nestjs/bullmq';
@@ -76,6 +77,7 @@ export class BatchedFetchService {
     private readonly gatewayRegistry: GatewayRegistryService,
     private readonly events: EventEmitter2,
     private readonly failure: FetchJobFailureService,
+    private readonly searchLanguages: SearchLanguageService,
     @InjectQueue(QueueNames.GamesImport)
     private readonly importQueue: Queue,
     @InjectFlowProducer(FlowProducerNames.GamesImport)
@@ -106,13 +108,13 @@ export class BatchedFetchService {
 
     // As for a fetch job, a resolve that fails for any other reason fails the
     // job for BullMQ to retry, and connect() already counts it.
-    const driver = await this.resolveDriver(gatewayId);
-    if (!driver) {
+    const resolution = await this.resolveDriver(gatewayId);
+    if (!resolution) {
       await this.fallBackToOrdinaryFlows(job, held, meta, token);
       return;
     }
 
-    const outcome = await this.fetchGames(job, driver, meta, token);
+    const outcome = await this.fetchGames(job, resolution, meta, token);
 
     // Narrowed before anything else can fail, such as the settings read or a
     // report: the job's retry and its `failed` handler then hold only the
@@ -228,15 +230,16 @@ export class BatchedFetchService {
   }
 
   /**
-   * The driver, or null when the gateway registry won't route FetchGames to
-   * the DataGateway: it declared FetchGames when the games were enqueued and
-   * no longer does, an admin switched it off, or the DataGateway is refused
-   * for any other reason. The games then import the ordinary way, where a
-   * refusal is handled per game. A refusal never counts toward auto-disable.
+   * The DataGateway's driver, with how it reads the search language, or null
+   * when the gateway registry won't route FetchGames to the DataGateway: it
+   * declared FetchGames when the games were enqueued and no longer does, an
+   * admin switched it off, or the DataGateway is refused for any other
+   * reason. The games then import the ordinary way, where a refusal is
+   * handled per game. A refusal never counts toward auto-disable.
    */
-  private async resolveDriver(gatewayId: string): Promise<DataGatewayDriver | null> {
+  private async resolveDriver(gatewayId: string): Promise<GatewayResolution | null> {
     try {
-      return await this.gatewayRegistry.resolve(gatewayId, DataGatewayCapability.FetchGames);
+      return await this.gatewayRegistry.resolveWithFormats(gatewayId, DataGatewayCapability.FetchGames);
     } catch (err) {
       if (err instanceof GatewayRoutingRefusedError) {
         this.logger.warn(`Batched fetch for gatewayId=${gatewayId} refused: ${err.message}`);
@@ -253,14 +256,18 @@ export class BatchedFetchService {
    * whatever its status (#925). One with no game is read by its status:
    * throttled, NOT_FOUND (a missing game, a healthy answer), or anything else,
    * a failed call for that game that never reads as not found (#970).
+   *
+   * The language is translated for this call only. The job keeps the tag,
+   * since each ordinary flow it may fall back to translates it again (#39).
    */
   private async fetchGames(
     job: Job<BatchedFetchJobPayload>,
-    driver: DataGatewayDriver,
+    { driver, languageFormats }: GatewayResolution,
     meta: JobActorMeta,
     token: string | undefined,
   ): Promise<CallOutcome> {
-    const { games, correlationId, searchLanguage } = job.data;
+    const { gatewayId, games, correlationId, searchLanguage } = job.data;
+    const sentLanguage = await this.searchLanguages.translate(gatewayId, searchLanguage, languageFormats);
     const settled = new Set<string>();
     const throttledWaits: (number | undefined)[] = [];
     let failure: unknown;
@@ -272,7 +279,7 @@ export class BatchedFetchService {
         .fetchGames({
           correlationId,
           externalIds: [...new Set(games.map(({ externalId }) => externalId))],
-          searchLanguage,
+          searchLanguage: sentLanguage,
           // Every import is background, even one a user started: the queue's
           // priority, not the traffic class, puts user-started imports first
           // (#925, #928).

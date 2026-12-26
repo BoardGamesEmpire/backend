@@ -41,6 +41,19 @@ describe('ImportStartDto', () => {
     expect(failed('a'.repeat(LANGUAGE_TAG_MAX_LENGTH + 1))).toEqual([['searchLanguage', ['maxLength']]]);
   });
 
+  // The api's pipe converts by the declared type, and null must survive it:
+  // turned into 'null', it would be refused as no language tag.
+  it('reads a null search language as null, not as text (#39)', () => {
+    const dto = plainToInstance(
+      ImportStartDto,
+      { correlationId: CORRELATION_ID, games: [{ gatewayId: 'bgg', externalId: '13' }], searchLanguage: null },
+      { enableImplicitConversion: true },
+    );
+
+    expect(validateSync(dto)).toEqual([]);
+    expect(dto.searchLanguage).toBeNull();
+  });
+
   it('trims every id, so a padded id names the same game', () => {
     const { games } = read([{ gatewayId: ' bgg ', externalId: ' 13', expansionExternalIds: ['926 '] }]);
 

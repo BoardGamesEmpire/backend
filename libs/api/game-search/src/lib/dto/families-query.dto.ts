@@ -60,7 +60,8 @@ export class FamiliesQueryDto extends CappedOffsetPaginationQueryDto(
 
   @ApiPropertyOptional({
     description:
-      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it.',
+      'The language to ask the DataGateways in, as a language tag such as "pt-BR". A DataGateway may ignore it. ' +
+      'Defaults to your preferred language. It never leaves a game out.',
     maxLength: LANGUAGE_TAG_MAX_LENGTH,
   })
   @IsOptional()

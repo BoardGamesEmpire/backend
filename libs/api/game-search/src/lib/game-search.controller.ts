@@ -35,6 +35,11 @@ export class GameSearchController {
       'key ∩ owner).',
   })
   @ApiResponse({ status: 200, type: SearchResponseDto })
+  @ApiResponse({
+    status: 400,
+    description:
+      'A field failed validation, or `searchLanguage` is no language tag, with the code SEARCH_LANGUAGE_INVALID.',
+  })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({
     status: 403,
@@ -66,7 +71,7 @@ export class GameSearchController {
     status: 400,
     description:
       'The base game was named both ways, or neither, or a field failed validation, such as an external ID ' +
-      'longer than 128 characters.',
+      'longer than 128 characters, or `searchLanguage` is no language tag, with the code SEARCH_LANGUAGE_INVALID.',
   })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({
@@ -113,7 +118,8 @@ export class GameSearchController {
     status: 400,
     description:
       'The families were named both ways, or neither, or a field failed validation, such as an external ID ' +
-      'longer than 128 characters, a `limit` outside 1 to 50, or an `offset` outside 0 to 100000.',
+      'longer than 128 characters, a `limit` outside 1 to 50, or an `offset` outside 0 to 100000, or ' +
+      '`searchLanguage` is no language tag, with the code SEARCH_LANGUAGE_INVALID.',
   })
   @ApiResponse({ status: 401, description: 'Authentication required' })
   @ApiResponse({
