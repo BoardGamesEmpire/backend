@@ -115,6 +115,7 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       The registry's 3 plain `Error` throws stay English (internal, not `*Exception`). Namespace `errors.quota.*`
       / `success.quota.*` (import alias `@bge/quota`; the api lib is `@bge/quotas` — no collision). Added
       `validation.nonNegativeIntegerString` (preserves the exact `@IsNumberString` copy via `{property}`).
+      #1934 added `errors.quota.period_not_applicable`.
 - [x] `libs/api/game` — 8 exceptions + 3 success — **DONE (Phase 3 spike)**; established the
       success-response interceptor, catalog conventions, and #145 guardrail (see
       [translated-responses.md](./translated-responses.md))

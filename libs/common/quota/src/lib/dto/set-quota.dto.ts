@@ -5,7 +5,7 @@ import { IsBoolean, IsEnum, IsNumberString, IsOptional, IsString, MaxLength, Val
 
 /**
  * Body for `PATCH /quotas/:scope/:scopeId/:resource`. Scope, scope target,
- * and resource come from the route; this carries the cap itself.
+ * and resource come from the route; this carries the quota itself.
  *
  * `limit` is a non-negative integer *string* — bigint cannot be expressed in
  * JSON without precision loss, so it crosses the wire as a decimal string and
@@ -37,7 +37,9 @@ export class SetQuotaDto {
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   softOverage?: boolean;
 
-  @ApiPropertyOptional({ description: 'Master switch. False disables the cap without deleting it. Defaults to true.' })
+  @ApiPropertyOptional({
+    description: 'Master switch. False switches the quota off without deleting it. Defaults to true.',
+  })
   @ValidateIf((dto: SetQuotaDto) => dto.enforced !== undefined)
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   enforced?: boolean;

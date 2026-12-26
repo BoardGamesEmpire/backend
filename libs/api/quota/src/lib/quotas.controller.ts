@@ -29,7 +29,7 @@ import { map } from 'rxjs/operators';
 import { QuotaResourcesDto, toQuotaResourceDto } from './dto/quota-resource.dto';
 
 /**
- * Admin surface for operational caps. Server admins manage any row; household
+ * Admin surface for quotas. Server admins manage any row; household
  * admins are narrowed by CASL to their own household's `HouseholdMember` rows
  * (manage). A household's quotas are read on `GET /households/:householdId/quotas`
  * (`HouseholdQuotaController`), not here. A `:scopeId` of `*` addresses the

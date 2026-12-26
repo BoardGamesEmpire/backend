@@ -2,7 +2,7 @@ import type { QuotaPeriod, QuotaScope } from '@bge/database';
 import type { QuotaResource } from '../constants/quota-resource';
 
 /**
- * Emitted when an admin sets/changes a cap. `scopeId` is `null` for a
+ * Emitted when an admin sets or changes a quota. `scopeId` is `null` for a
  * type-level default (the sentinel is a storage detail, never surfaced).
  * `limit` is a decimal string — bigint does not survive JSON/structured
  * cloning across the listener boundary.

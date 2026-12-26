@@ -78,7 +78,7 @@ export class QuotaService {
 
   /**
    * Read-only headroom evaluation: reads usage live with no lock, so concurrent
-   * writers can both pass against the same figure and overshoot a *hard* cap.
+   * writers can both pass against the same figure and overshoot a *hard* quota.
    * Use for fast-fail/UI; the race-free pre-write gate is `consume(...)`.
    * A caller already inside an interactive transaction passes it as
    * `executor`, so the check reads on that connection rather than taking a
@@ -119,7 +119,7 @@ export class QuotaService {
    * every applicable (enforced) scope — ascending by key so overlapping sets
    * lock in one order (deadlock-free) — then re-measures usage under the lock.
    * The lock is held until the transaction commits/rolls back, so two consumers
-   * of the same cap serialize across measure+write and a hard cap can't be
+   * of the same quota serialize across measure+write and a hard one can't be
    * overshot. Limits are read just before locking; concurrent admin limit edits
    * (which don't take this lock) are out of scope, by design.
    */
@@ -350,7 +350,7 @@ export class QuotaService {
   }
 
   /** Stable signed-64-bit key for pg_advisory_xact_lock(bigint). A collision only
-   *  over-serializes two unrelated caps; it never under-locks. */
+   *  over-serializes two unrelated quotas; it never under-locks. */
   private advisoryLockKey(resource: QuotaResource, scope: QuotaScope, scopeId: string): bigint {
     return createHash('sha1').update(`quota:${resource}:${scope}:${scopeId}`).digest().readBigInt64BE(0);
   }

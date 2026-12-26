@@ -38,7 +38,7 @@ export interface QuotaConstraint {
  * constraint. `constraints` is the full per-scope breakdown for callers that
  * want it.
  *
- * `softOverages` are the ready-to-emit warnings for every soft cap this call
+ * `softOverages` are the ready-to-emit warnings for every soft quota this call
  * crossed. `check()` emits them eagerly (read path — nothing to roll back) and
  * still returns them for observability. `consume()` does NOT emit them: it runs
  * inside the caller's transaction, so emitting there would fire for a write

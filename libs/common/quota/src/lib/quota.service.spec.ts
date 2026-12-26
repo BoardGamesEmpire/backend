@@ -250,7 +250,7 @@ describe('QuotaService', () => {
       } as unknown as Prisma.TransactionClient;
     }
 
-    it('allows under cap, locking the applicable scope and measuring under the tx', async () => {
+    it('allows a write that fits, locking the applicable scope and measuring under the tx', async () => {
       defineResource([QuotaScope.User], { [QuotaScope.User]: 5n });
       const tx = makeTx();
       (tx.quota.findMany as jest.Mock).mockResolvedValue([

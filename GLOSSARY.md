@@ -425,7 +425,7 @@ _Avoid_: retry (the client's act, not the server's answer), dedup (that names ma
 ### Quotas and audit
 
 **Quota**:
-A limit on how much of something may exist, such as members per household, webhook subscriptions per user or storage used. Where no quota is set there is no limit.
+A limit on how much of something may exist, such as members per household or storage used, or on how much may be made over a period, such as invites sent. Where no quota is set there is no limit.
 _Avoid_: cap, plan; limit (for the rule itself; the limit is its number)
 
 **Quota scope**:
@@ -433,8 +433,16 @@ What a quota applies to: the whole server, one household, one membership or one 
 _Avoid_: level, tier
 
 **Quota resource**:
-The thing a quota counts, such as household members, webhook subscriptions, storage used or plugins installed. Some are defined before anything can measure them.
+The thing a quota counts, such as household members, webhook subscriptions, storage used or invites sent. Some are defined before anything can measure them.
 _Avoid_: metric, quota key
+
+**Rolling quota**:
+A quota on how much is made over a period looking back from now, such as household invites sent in the last 7 days. Room comes back as what was made grows older than the period, not when it is undone. The other kind is a total, which limits how much exists.
+_Avoid_: daily quota, rate limit (for a quota; that is a limit on requests)
+
+**Quota period**:
+How far back a rolling quota counts: the last 24 hours, 7 days or 30 days. Each rolling quota has its own.
+_Avoid_: window
 
 **Default quota**:
 A quota that applies to every household, membership or user that has no quota of its own.
