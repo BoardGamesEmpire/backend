@@ -4,6 +4,7 @@ import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
 import {
   isQuotaResource,
   ListQuotasQueryDto,
+  QuotaResourceRegistry,
   QuotaResponseDto,
   QuotaService,
   SetQuotaDto,
@@ -25,6 +26,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { QuotaResourcesDto, toQuotaResourceDto } from './dto/quota-resource.dto';
 
 /**
  * Admin surface for operational caps. Server admins manage any row; household
@@ -39,7 +41,10 @@ import { map } from 'rxjs/operators';
 @UseGuards(PoliciesGuard)
 @Controller('quotas')
 export class QuotasController {
-  constructor(private readonly quotas: QuotaService) {}
+  constructor(
+    private readonly quotas: QuotaService,
+    private readonly registry: QuotaResourceRegistry,
+  ) {}
 
   @ApiOperation({
     summary: 'List server, user and default quotas you can read',
@@ -63,12 +68,32 @@ export class QuotasController {
     return from(this.quotas.getQuotas(query)).pipe(map((page) => paginated('quotas', page, query, ResourceType.Quota)));
   }
 
+  @ApiOperation({
+    summary: 'List what a quota can be set on',
+    description:
+      'Every quota resource: the scopes it applies at, its unit, whether it is a total or rolling, the periods a ' +
+      'rolling one takes, and whether it is enforced yet. The list is fixed for a server version, short, and not ' +
+      'paginated.',
+  })
+  @ApiResponse({ status: Http.Ok, type: QuotaResourcesDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Quota))
+  @Get('resources')
+  resources(): QuotaResourcesDto {
+    return { resources: this.registry.keys().map((resource) => toQuotaResourceDto(this.registry.require(resource))) };
+  }
+
   @ApiOperation({ summary: 'Create or update a quota (partial — only provided fields change)' })
   @ApiParam({ name: 'scope', enum: QuotaScope })
   @ApiParam({ name: 'scopeId', description: 'Instance id, or "*" for the type-level default' })
   @ApiParam({ name: 'resource', description: 'A registered quota resource key' })
   @ApiResponse({ status: Http.Ok, description: 'Quota set' })
-  @ApiResponse({ status: Http.BadRequest, description: 'Unknown resource or incoherent scope target' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'Unknown resource, incoherent scope target, or a period on a quota that is a total (QUOTA_PERIOD_NOT_APPLICABLE)',
+  })
   @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Quota))
   @Patch(':scope/:scopeId/:resource')
   set(

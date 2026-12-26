@@ -43,6 +43,8 @@ const refusal = (used: bigint, limit: bigint): QuotaRefusal => ({
   scope: QuotaScope.User,
   currentUsage: used,
   limit,
+  period: null,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],

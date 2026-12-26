@@ -151,7 +151,7 @@ export class EventController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({
     status: Http.PaymentRequired,
-    description: 'The invites would use up the daily event invite quota; nothing is written',
+    description: 'The invites do not all fit in the event invite quota; nothing is written',
   })
   @ApiResponse({
     status: Http.Forbidden,

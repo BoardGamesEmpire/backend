@@ -1,4 +1,13 @@
-import { Action, InviteStatus, InviteType, Prisma, QuotaScope, ResourceType, SystemRole } from '@bge/database';
+import {
+  Action,
+  InviteStatus,
+  InviteType,
+  Prisma,
+  QuotaPeriod,
+  QuotaScope,
+  ResourceType,
+  SystemRole,
+} from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import type { InviteContextView, InviteCreation, InvitePartyView, InviteRevocation } from '@bge/invites';
 import { CONTEXT_INVITE_SELECT, InviteService } from '@bge/invites';
@@ -63,6 +72,8 @@ const REFUSAL: QuotaRefusal = {
   scope: QuotaScope.User,
   currentUsage: 1n,
   limit: 1n,
+  period: QuotaPeriod.Day,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -409,16 +420,16 @@ describe('EventInviteService', () => {
       expect(invites.createWithin).not.toHaveBeenCalled();
     });
 
-    describe('the daily invite quota (#742)', () => {
-      it('charges the daily invite quota inside the transaction', async () => {
+    describe('the event invite quota (#742)', () => {
+      it('takes a place in it inside the transaction, before the insert', async () => {
         await service.createInvite('ev-1', dto());
 
-        expect(quotas.take).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'host-1' }, db);
+        expect(quotas.take).toHaveBeenCalledWith('event_invite_count', 1n, { userId: 'host-1' }, db);
         expect(quotas.take.mock.invocationCallOrder[0]).toBeLessThan(invites.createWithin.mock.invocationCallOrder[0]);
       });
 
       it('refuses past a hard quota with 402, and writes nothing', async () => {
-        quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_daily_count', REFUSAL, 1n));
+        quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 1n));
 
         await expect(service.createInvite('ev-1', dto())).rejects.toBeInstanceOf(QuotaExceededException);
 

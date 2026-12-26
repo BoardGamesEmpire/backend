@@ -27,6 +27,16 @@ enum QuotaScope {
   @@map("quota_scopes")
 }
 
+/// How far back a rolling quota counts, from now: 24 hours, 7 days or 30 days
+/// (#1934). Not a calendar day or month, so no time zone is involved.
+enum QuotaPeriod {
+  Day
+  Week
+  ThirtyDays
+
+  @@map("quota_periods")
+}
+
 model Quota {
   id String @id @default(cuid(2))
 
@@ -54,6 +64,11 @@ model Quota {
   limit       BigInt
   softOverage Boolean @default(false) @map("soft_overage")
   enforced    Boolean @default(true)
+
+  /// The period a rolling quota counts over (#1934). Null on a total, such as
+  /// storage. A rolling quota written with none counts over its resource's
+  /// default, which is kept with the resource in @bge/quota.
+  period QuotaPeriod?
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

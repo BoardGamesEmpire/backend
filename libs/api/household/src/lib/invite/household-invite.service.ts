@@ -127,13 +127,13 @@ export class HouseholdInviteService {
    *    household ban (#782). By id, each refuses with 403. By address, only
    *    the policy refuses; the other three store the invite withheld, and it
    *    answers like any other ({@link withheldByBan}).
-   * 6. The invite takes one of the inviter's and the household's invites for
-   *    the day (#279), under the cap's advisory lock, so two invites at once
+   * 6. The invite takes a place in the inviter's and the household's invite
+   *    quotas (#279), under the quota's advisory lock, so two invites at once
    *    cannot both take the last one. One that waits for approval takes only
    *    the inviter's: the household's is taken when it is approved, so a
-   *    member's proposals cannot spend the household's day. A refused invite
+   *    member's proposals cannot use up the household's. A refused invite
    *    never gets here and takes none; a withheld one takes one like any
-   *    other. Past a hard cap the answer is 402.
+   *    other. Past a hard quota the answer is 402.
    * 7. The lib inserts. A second outstanding invite to the same id, or to the
    *    same address, is the database's 409, through the lib.
    *
@@ -169,7 +169,7 @@ export class HouseholdInviteService {
       const withheldByBan = await this.withheldByBan(tx, householdId, invitee, members, inviterId);
 
       const softOverages = await this.quotas.take(
-        'household_invite_daily_count',
+        'household_invite_count',
         1n,
         needsApproval ? { userId: inviterId } : { userId: inviterId, householdId },
         tx,
@@ -218,7 +218,7 @@ export class HouseholdInviteService {
    *    once expired or settled.
    *
    * The revoked invite is announced after commit. The row stays, so it still
-   * counts against the day's invite quotas it was counted against (#279).
+   * counts against the invite quotas it was counted against (#279).
    * A revoker who is one of the household's owners or admins gets the address
    * with it (#167).
    */
@@ -242,16 +242,16 @@ export class HouseholdInviteService {
    *    answer below and the approval.
    * 3. The question is asked again of the roster read under the lock, and that
    *    answer decides.
-   * 4. The invite takes one of the household's invites for the day (#279),
-   *    the one it did not take when it was sent: 402 past a hard cap. The
-   *    inviter's was taken then. A full cap answers ahead of the invite's own
-   *    state below.
+   * 4. The invite takes a place in the household's invite quota (#279), the
+   *    one it did not take when it was sent: 402 past a hard quota. The
+   *    inviter's was taken then. A full quota answers ahead of the invite's
+   *    own state below.
    * 5. The lib approves, bound to this household: 404 for an id from another
    *    one, 409 once expired or when it is not awaiting approval.
    * 6. Its sender must still be able to send it, directly or for approval,
    *    on the roster and policy read under the lock: the question an accept
    *    asks of an approved invite (#747). If not, the answer is 409 and the
-   *    rollback undoes the approval and the day's invite it took, so no
+   *    rollback undoes the approval and the place it took, so no
    *    approval hands out an invite the accept would revoke. The invite stays
    *    awaiting approval, for an approver to revoke.
    *
@@ -273,7 +273,7 @@ export class HouseholdInviteService {
     const approverId = this.abilityService.getActingUserId();
 
     return this.transitionAsAuthority(householdId, inviteId, approverId, APPROVE_FIELD, async (tx, scope) => {
-      const softOverages = await this.quotas.take('household_invite_daily_count', 1n, { householdId }, tx);
+      const softOverages = await this.quotas.take('household_invite_count', 1n, { householdId }, tx);
       const approval = await this.invites.approveWithin(tx, {
         inviteId,
         approverId,

@@ -15,8 +15,8 @@ const QUOTA_EXCEEDED_MESSAGE = {
   webhook_subscription_count: 'errors.quota.exceeded.webhook_subscription_count',
   storage_bytes: 'errors.quota.exceeded.storage_bytes',
   plugin_install_count: 'errors.quota.exceeded.plugin_install_count',
-  household_invite_daily_count: 'errors.quota.exceeded.household_invite_daily_count',
-  event_invite_daily_count: 'errors.quota.exceeded.event_invite_daily_count',
+  household_invite_count: 'errors.quota.exceeded.household_invite_count',
+  event_invite_count: 'errors.quota.exceeded.event_invite_count',
 } as const satisfies Record<QuotaResource, I18nPath>;
 
 /**
@@ -24,7 +24,8 @@ const QUOTA_EXCEEDED_MESSAGE = {
  * does a caller of `check` or `consume` that has something to do before it
  * refuses. Carries the binding quota so the client knows which one refused it
  * and by how much, beside the code `QUOTA_EXCEEDED` (#1260). Bigints are
- * serialized as strings in the response body.
+ * serialized as strings in the response body. A rolling quota's refusal adds
+ * its `period` and `nextPlaceAt`, when trying again can work (#1934).
  *
  * Whether 402 is the right status for a quota is #288's question.
  */
@@ -35,7 +36,7 @@ export class QuotaExceededException extends CodedHttpException {
 
   constructor(
     readonly resource: QuotaResource,
-    { scope, limit, currentUsage }: QuotaRefusal,
+    { scope, limit, currentUsage, period, nextPlaceAt }: QuotaRefusal,
     readonly attemptedAmount: bigint,
   ) {
     super(Http.PaymentRequired, 'QUOTA_EXCEEDED', t(QUOTA_EXCEEDED_MESSAGE[resource]), {
@@ -45,6 +46,7 @@ export class QuotaExceededException extends CodedHttpException {
         limit: limit.toString(),
         currentUsage: currentUsage.toString(),
         attemptedAmount: attemptedAmount.toString(),
+        ...(period === null ? {} : { period, nextPlaceAt: nextPlaceAt?.toISOString() ?? null }),
       },
     });
 

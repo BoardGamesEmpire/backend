@@ -1,8 +1,9 @@
-import { QuotaScope, ResourceType } from '@bge/database';
+import type { DatabaseService } from '@bge/database';
+import { QuotaPeriod, QuotaScope, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { PoliciesGuard } from '@bge/permissions';
 import type { QuotaView } from '@bge/quota';
-import { ListQuotasQueryDto, QuotaService } from '@bge/quota';
+import { ListQuotasQueryDto, QUOTA_RESOURCES, QuotaResourceRegistry, QuotaService } from '@bge/quota';
 import { ListScopeNotComposedError } from '@bge/shared';
 import type { TestingModuleWithDb } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
@@ -23,7 +24,11 @@ describe('QuotasController', () => {
 
     moduleRef = await createTestingModuleWithDb({
       controllers: [QuotasController],
-      providers: [{ provide: QuotaService, useValue: quotas }],
+      providers: [
+        { provide: QuotaService, useValue: quotas },
+        // The real registry, which reads no database until something is measured.
+        { provide: QuotaResourceRegistry, useValue: new QuotaResourceRegistry({} as DatabaseService) },
+      ],
       overrideGuards: [PoliciesGuard],
     });
     controller = moduleRef.module.get(QuotasController);
@@ -53,6 +58,47 @@ describe('QuotasController', () => {
 
     await expect(envelope).rejects.toThrow(ListScopeNotComposedError);
     await expect(envelope).rejects.toThrow(`intrinsic scope for '${ResourceType.Quota}'`);
+  });
+
+  describe('resources (#1922)', () => {
+    const named = (name: string) => controller.resources().resources.find(({ resource }) => resource === name);
+
+    it('lists every quota resource once', () => {
+      expect(
+        controller
+          .resources()
+          .resources.map(({ resource }) => resource)
+          .sort(),
+      ).toEqual([...QUOTA_RESOURCES].sort());
+    });
+
+    it('describes a total, which takes no period', () => {
+      expect(named('storage_bytes')).toEqual({
+        resource: 'storage_bytes',
+        scopes: [QuotaScope.Server, QuotaScope.User],
+        unit: 'Bytes',
+        kind: 'Total',
+        periods: [],
+        defaultPeriod: null,
+        enforced: true,
+      });
+    });
+
+    it('describes a rolling one, with the periods it takes, shortest first', () => {
+      expect(named('household_invite_count')).toEqual({
+        resource: 'household_invite_count',
+        scopes: [QuotaScope.User, QuotaScope.Household],
+        unit: 'Count',
+        kind: 'Rolling',
+        periods: [QuotaPeriod.Day, QuotaPeriod.Week, QuotaPeriod.ThirtyDays],
+        defaultPeriod: QuotaPeriod.Day,
+        enforced: true,
+      });
+    });
+
+    it('says which one nothing can measure yet', () => {
+      expect(named('plugin_install_count')).toMatchObject({ enforced: false });
+    });
   });
 
   it('maps a "*" scopeId to the type-level default (null) when setting', async () => {
@@ -93,6 +139,7 @@ function stubQuotaView(overrides?: Partial<QuotaView>): QuotaView {
     householdId: null,
     resource: 'household_member_count',
     limit: '8',
+    period: null,
     softOverage: false,
     enforced: true,
     description: null,

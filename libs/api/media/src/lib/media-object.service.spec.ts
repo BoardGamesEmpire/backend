@@ -73,6 +73,8 @@ const REFUSAL: QuotaRefusal = {
   scope: QuotaScope.User,
   currentUsage: 100n,
   limit: 100n,
+  period: null,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],

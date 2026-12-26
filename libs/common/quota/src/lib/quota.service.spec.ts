@@ -1,5 +1,5 @@
 import type { HouseholdMember, Quota } from '@bge/database';
-import { Action, Prisma, QuotaScope, ResourceType } from '@bge/database';
+import { Action, Prisma, QuotaPeriod, QuotaScope, ResourceType } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { DefaultPaginationQueryDto } from '@bge/shared';
@@ -16,14 +16,20 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { QuotaEvents } from './constants/quota-events.constant';
 import { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import { QuotaExceededException } from './exceptions/quota-exceeded.exception';
-import type { QuotaResourceDefinition, QuotaUsageProvider } from './interfaces';
+import type {
+  EnforceableTotalQuotaResource,
+  QuotaResourceDefinition,
+  QuotaUsageProvider,
+  RollingQuotaResource,
+  RollingUsageProvider,
+} from './interfaces';
 import { QuotaService } from './quota.service';
 import { QuotaResourceRegistry } from './registry/quota-resource.registry';
 
 type RegistryStub = {
   has: jest.MockedFunction<(resource: string) => boolean>;
   require: jest.MockedFunction<QuotaResourceRegistry['require']>;
-  requireUsage: jest.MockedFunction<QuotaResourceRegistry['requireUsage']>;
+  requireEnforceable: jest.MockedFunction<QuotaResourceRegistry['requireEnforceable']>;
 };
 
 const USER_ID = 'user_1';
@@ -41,10 +47,16 @@ function makeQuota(overrides: Partial<Quota> & Pick<Quota, 'scope' | 'scopeId' |
     resource: 'storage_bytes',
     softOverage: false,
     enforced: true,
+    period: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
   } as Quota;
+}
+
+/** A total measured in `applicableScopes`, as the registry hands it over. */
+function totalResource(applicableScopes: QuotaScope[], usage: QuotaUsageProvider): EnforceableTotalQuotaResource {
+  return { key: 'storage_bytes', kind: 'Total', unit: 'Bytes', defaultPeriod: null, applicableScopes, usage };
 }
 
 /** The order both quota lists are read in. */
@@ -66,7 +78,7 @@ describe('QuotaService', () => {
   let compose: jest.SpyInstance;
 
   beforeEach(async () => {
-    registry = { has: jest.fn(), require: jest.fn(), requireUsage: jest.fn() };
+    registry = { has: jest.fn(), require: jest.fn(), requireEnforceable: jest.fn() };
     emitter = { emit: jest.fn() };
     ability = createMockAbilityService();
 
@@ -93,12 +105,7 @@ describe('QuotaService', () => {
    */
   function defineResource(scopes: QuotaScope[], usageByScope: Partial<Record<QuotaScope, bigint>>): void {
     const usage: QuotaUsageProvider = async (scope) => usageByScope[scope] ?? 0n;
-    registry.require.mockReturnValue({
-      key: 'storage_bytes',
-      applicableScopes: scopes,
-      usage,
-    } satisfies QuotaResourceDefinition);
-    registry.requireUsage.mockReturnValue(usage);
+    registry.requireEnforceable.mockReturnValue(totalResource(scopes, usage));
   }
 
   describe('check', () => {
@@ -116,8 +123,7 @@ describe('QuotaService', () => {
     // pool while the first is held (#1251).
     it('reads limits and usage through the executor it is given (#1251)', async () => {
       const usage = jest.fn<Promise<bigint>, Parameters<QuotaUsageProvider>>(async () => 1n);
-      registry.require.mockReturnValue({ key: 'storage_bytes', applicableScopes: [QuotaScope.User], usage });
-      registry.requireUsage.mockReturnValue(usage);
+      registry.requireEnforceable.mockReturnValue(totalResource([QuotaScope.User], usage));
       const tx = { quota: { findMany: jest.fn() } } as unknown as Prisma.TransactionClient;
       (tx.quota.findMany as jest.Mock).mockResolvedValue([
         makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 10n }),
@@ -146,6 +152,8 @@ describe('QuotaService', () => {
 
       expect(result.allowed).toBe(false);
       expect(result).toMatchObject({ scope: QuotaScope.User, limit: 5n, currentUsage: 5n });
+      // A total has no period, so nothing in it stops counting with time.
+      expect(result).toMatchObject({ period: null, nextPlaceAt: null });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -214,11 +222,7 @@ describe('QuotaService', () => {
     });
 
     it('throws when checking a registered-but-pending resource', async () => {
-      registry.require.mockReturnValue({
-        key: 'storage_bytes',
-        applicableScopes: [QuotaScope.User],
-      } satisfies QuotaResourceDefinition);
-      registry.requireUsage.mockImplementation(() => {
+      registry.requireEnforceable.mockImplementation(() => {
         throw new Error('not yet enforceable');
       });
 
@@ -286,13 +290,8 @@ describe('QuotaService', () => {
     });
 
     it('passes the transaction executor to the usage provider (atomic re-measure)', async () => {
-      const usage = jest.fn().mockResolvedValue(0n);
-      registry.require.mockReturnValue({
-        key: 'storage_bytes',
-        applicableScopes: [QuotaScope.User],
-        usage,
-      } as unknown as QuotaResourceDefinition);
-      registry.requireUsage.mockReturnValue(usage as unknown as QuotaUsageProvider);
+      const usage = jest.fn<Promise<bigint>, Parameters<QuotaUsageProvider>>(async () => 0n);
+      registry.requireEnforceable.mockReturnValue(totalResource([QuotaScope.User], usage));
       const tx = makeTx();
       (tx.quota.findMany as jest.Mock).mockResolvedValue([
         makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 10n }),
@@ -371,6 +370,166 @@ describe('QuotaService', () => {
           limit: '5',
         },
       ]);
+    });
+  });
+
+  /**
+   * #1934. A rolling quota counts what was made over its own period, and its
+   * refusal says when enough of that will have stopped counting to try again.
+   */
+  describe('a rolling quota', () => {
+    const NOW = new Date('2026-12-25T12:00:00Z');
+    const HOUR_MS = 60 * 60 * 1000;
+    const DAY_MS = 24 * HOUR_MS;
+    const before = (ms: number) => new Date(NOW.getTime() - ms);
+    const after = (ms: number) => new Date(NOW.getTime() + ms);
+
+    let usage: jest.Mocked<RollingUsageProvider>;
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: NOW });
+      usage = { count: jest.fn().mockResolvedValue(0n), countedAt: jest.fn().mockResolvedValue(null) };
+      registry.requireEnforceable.mockReturnValue({
+        key: 'household_invite_count',
+        kind: 'Rolling',
+        unit: 'Count',
+        defaultPeriod: QuotaPeriod.Day,
+        applicableScopes: [QuotaScope.User, QuotaScope.Household],
+        usage,
+      } satisfies RollingQuotaResource);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const userQuota = (overrides: Partial<Quota> = {}) =>
+      makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 5n, period: QuotaPeriod.Day, ...overrides });
+
+    const householdQuota = (overrides: Partial<Quota> = {}) =>
+      makeQuota({
+        scope: QuotaScope.Household,
+        scopeId: HOUSEHOLD_ID,
+        limit: 5n,
+        period: QuotaPeriod.Week,
+        ...overrides,
+      });
+
+    const check = (amount = 1n) =>
+      service.check('household_invite_count', amount, { userId: USER_ID, householdId: HOUSEHOLD_ID });
+
+    it.each([
+      [QuotaPeriod.Day, DAY_MS],
+      [QuotaPeriod.Week, 7 * DAY_MS],
+      [QuotaPeriod.ThirtyDays, 30 * DAY_MS],
+    ])('counts back over the period it is set to: %s', async (period, length) => {
+      db.quota.findMany.mockResolvedValue([userQuota({ period })]);
+
+      const { constraints } = await check();
+
+      expect(usage.count).toHaveBeenCalledWith(QuotaScope.User, USER_ID, before(length), db);
+      expect(constraints).toEqual([expect.objectContaining({ period })]);
+    });
+
+    it("counts over the resource's default when its row has no period", async () => {
+      db.quota.findMany.mockResolvedValue([userQuota({ period: null })]);
+
+      const { constraints } = await check();
+
+      expect(usage.count).toHaveBeenCalledWith(QuotaScope.User, USER_ID, before(DAY_MS), db);
+      expect(constraints).toEqual([expect.objectContaining({ period: QuotaPeriod.Day })]);
+    });
+
+    it('counts each quota over its own period when two apply', async () => {
+      db.quota.findMany.mockResolvedValue([userQuota(), householdQuota()]);
+
+      await check();
+
+      expect(usage.count).toHaveBeenCalledWith(QuotaScope.User, USER_ID, before(DAY_MS), db);
+      expect(usage.count).toHaveBeenCalledWith(QuotaScope.Household, HOUSEHOLD_ID, before(7 * DAY_MS), db);
+    });
+
+    it('looks for no free place while the check passes', async () => {
+      usage.count.mockResolvedValue(4n);
+      db.quota.findMany.mockResolvedValue([userQuota()]);
+
+      await expect(check()).resolves.toMatchObject({ allowed: true });
+      expect(usage.countedAt).not.toHaveBeenCalled();
+    });
+
+    // Enough of the oldest must stop counting for the amount to fit: one when
+    // the quota is just full, and more when its limit was lowered under what
+    // is already counted.
+    it.each([
+      ['full by one', { used: 5n, limit: 5n, amount: 1n, position: 1 }],
+      ['past a lowered limit', { used: 7n, limit: 5n, amount: 1n, position: 3 }],
+      ['short of room for all of a larger amount', { used: 4n, limit: 5n, amount: 3n, position: 2 }],
+    ])('says when a place comes free for one that is %s', async (_name, { used, limit, amount, position }) => {
+      usage.count.mockResolvedValue(used);
+      usage.countedAt.mockResolvedValue(before(20 * HOUR_MS));
+      db.quota.findMany.mockResolvedValue([userQuota({ limit })]);
+
+      const result = await check(amount);
+
+      expect(usage.countedAt).toHaveBeenCalledTimes(1);
+      expect(usage.countedAt).toHaveBeenCalledWith(QuotaScope.User, USER_ID, before(DAY_MS), position, db);
+      expect(result).toMatchObject({ allowed: false, period: QuotaPeriod.Day, nextPlaceAt: after(4 * HOUR_MS) });
+    });
+
+    it.each([
+      ['a limit of zero', 0n, 1n],
+      ['an amount larger than the whole limit', 3n, 5n],
+    ])('names no time for %s, since waiting never helps', async (_name, limit, amount) => {
+      usage.count.mockResolvedValue(0n);
+      db.quota.findMany.mockResolvedValue([userQuota({ limit })]);
+
+      await expect(check(amount)).resolves.toMatchObject({
+        allowed: false,
+        period: QuotaPeriod.Day,
+        nextPlaceAt: null,
+      });
+      expect(usage.countedAt).not.toHaveBeenCalled();
+    });
+
+    // At the earlier of the two the other quota would still refuse.
+    it('names the later time when two quotas refuse, whichever of them binds', async () => {
+      usage.count.mockImplementation(async (scope) => (scope === QuotaScope.User ? 6n : 5n));
+      usage.countedAt.mockImplementation(async (scope) =>
+        scope === QuotaScope.User ? before(20 * HOUR_MS) : before(2 * DAY_MS),
+      );
+      db.quota.findMany.mockResolvedValue([userQuota(), householdQuota()]);
+
+      await expect(check()).resolves.toMatchObject({
+        allowed: false,
+        scope: QuotaScope.User,
+        period: QuotaPeriod.Day,
+        nextPlaceAt: after(5 * DAY_MS),
+      });
+    });
+
+    it('names no time when one of two refusing quotas never can make room', async () => {
+      usage.count.mockResolvedValue(5n);
+      usage.countedAt.mockResolvedValue(before(HOUR_MS));
+      db.quota.findMany.mockResolvedValue([userQuota(), householdQuota({ limit: 0n })]);
+
+      await expect(check()).resolves.toMatchObject({ allowed: false, nextPlaceAt: null });
+    });
+
+    it('leaves a soft quota that is also over out of the time', async () => {
+      usage.count.mockResolvedValue(5n);
+      usage.countedAt.mockResolvedValue(before(20 * HOUR_MS));
+      db.quota.findMany.mockResolvedValue([userQuota(), householdQuota({ softOverage: true })]);
+
+      await expect(check()).resolves.toMatchObject({ allowed: false, nextPlaceAt: after(4 * HOUR_MS) });
+      expect(usage.countedAt).toHaveBeenCalledTimes(1);
+    });
+
+    it('names no time when the row it looked for stopped counting between the two reads', async () => {
+      usage.count.mockResolvedValue(5n);
+      usage.countedAt.mockResolvedValue(null);
+      db.quota.findMany.mockResolvedValue([userQuota()]);
+
+      await expect(check()).resolves.toMatchObject({ allowed: false, nextPlaceAt: null });
     });
   });
 
@@ -468,6 +627,9 @@ describe('QuotaService', () => {
 
       registry.require.mockReturnValue({
         key: 'storage_bytes',
+        kind: 'Total',
+        unit: 'Bytes',
+        defaultPeriod: null,
         applicableScopes: [QuotaScope.Server, QuotaScope.Household, QuotaScope.HouseholdMember, QuotaScope.User],
       } satisfies QuotaResourceDefinition);
     });
@@ -590,6 +752,112 @@ describe('QuotaService', () => {
       expect(view.limit).toBe('9223372036854775807');
     });
 
+    /** A rolling quota's period, set through the same route as its limit (#1934). */
+    describe('the period', () => {
+      const INVITES = 'household_invite_count';
+
+      const invitesQuota = (overrides: Partial<Quota> = {}) =>
+        makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, resource: INVITES, limit: 5n, ...overrides });
+
+      const measuredAsRolling = () =>
+        registry.require.mockReturnValue({
+          key: INVITES,
+          kind: 'Rolling',
+          unit: 'Count',
+          defaultPeriod: QuotaPeriod.Day,
+          applicableScopes: [QuotaScope.User, QuotaScope.Household],
+          usage: { count: jest.fn(), countedAt: jest.fn() },
+        } satisfies RollingQuotaResource);
+
+      it('stores and answers the one it is given', async () => {
+        measuredAsRolling();
+        db.quota.upsert.mockResolvedValue(invitesQuota({ period: QuotaPeriod.Week }));
+
+        const view = await service.setQuota(QuotaScope.User, USER_ID, INVITES, {
+          limit: '5',
+          period: QuotaPeriod.Week,
+        });
+
+        expect(db.quota.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: expect.objectContaining({ period: QuotaPeriod.Week }),
+            update: expect.objectContaining({ period: QuotaPeriod.Week }),
+          }),
+        );
+        expect(view.period).toBe(QuotaPeriod.Week);
+        expect(emitter.emit).toHaveBeenCalledWith(
+          QuotaEvents.Updated,
+          expect.objectContaining({ period: QuotaPeriod.Week }),
+        );
+      });
+
+      it("creates one with the resource's default, and leaves a stored one alone, when it is left out", async () => {
+        measuredAsRolling();
+        db.quota.upsert.mockResolvedValue(invitesQuota({ period: QuotaPeriod.Day }));
+
+        await service.setQuota(QuotaScope.User, USER_ID, INVITES, { limit: '5' });
+
+        const [{ create, update }] = db.quota.upsert.mock.calls[0] as [Prisma.QuotaUpsertArgs];
+        expect(create).toMatchObject({ period: QuotaPeriod.Day });
+        expect(update).not.toHaveProperty('period');
+      });
+
+      it('changes only the period when that is all it is given', async () => {
+        measuredAsRolling();
+        db.quota.findUnique.mockResolvedValue(invitesQuota());
+        db.quota.update.mockResolvedValue(invitesQuota({ period: QuotaPeriod.ThirtyDays }));
+
+        await service.setQuota(QuotaScope.User, USER_ID, INVITES, { period: QuotaPeriod.ThirtyDays });
+
+        const [{ data }] = db.quota.update.mock.calls[0] as [Prisma.QuotaUpdateArgs];
+        expect(data).toMatchObject({ period: QuotaPeriod.ThirtyDays });
+        expect(data).not.toHaveProperty('limit');
+      });
+
+      it('creates a total with none', async () => {
+        db.quota.upsert.mockResolvedValue(makeQuota({ scope: QuotaScope.Server, scopeId: '*', limit: 1n }));
+
+        const view = await service.setQuota(QuotaScope.Server, null, 'storage_bytes', { limit: '1' });
+
+        expect(db.quota.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({ create: expect.objectContaining({ period: null }) }),
+        );
+        expect(view.period).toBeNull();
+      });
+
+      it('refuses one on a total with a coded 400, and writes nothing', async () => {
+        const refusal = await service
+          .setQuota(QuotaScope.Server, null, 'storage_bytes', { limit: '1', period: QuotaPeriod.Week })
+          .catch((e) => e);
+
+        expect(refusal).toBeInstanceOf(CodedHttpException);
+        expect(refusal.getResponse()).toEqual({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: t('errors.quota.period_not_applicable'),
+          code: 'QUOTA_PERIOD_NOT_APPLICABLE',
+          resource: 'storage_bytes',
+        });
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+
+      // The API never writes one, but a row can be written outside it, and
+      // enforcement then counts over the default.
+      it('answers with the default for a rolling quota stored without one, as it is enforced', async () => {
+        measuredAsRolling();
+        db.quota.findUnique.mockResolvedValue(invitesQuota({ period: null }));
+        db.quota.update.mockResolvedValue(invitesQuota({ period: null }));
+
+        const view = await service.setQuota(QuotaScope.User, USER_ID, INVITES, { enforced: true });
+
+        expect(view.period).toBe(QuotaPeriod.Day);
+        expect(emitter.emit).toHaveBeenCalledWith(
+          QuotaEvents.Updated,
+          expect.objectContaining({ period: QuotaPeriod.Day }),
+        );
+      });
+    });
+
     it('rejects an unknown resource', async () => {
       registry.has.mockReturnValue(false);
       await expect(service.setQuota(QuotaScope.User, USER_ID, 'storage_bytes', { limit: '1' })).rejects.toBeInstanceOf(
@@ -645,6 +913,9 @@ describe('QuotaService', () => {
     it('rejects a scope the resource is not measured in', async () => {
       registry.require.mockReturnValue({
         key: 'household_member_count',
+        kind: 'Total',
+        unit: 'Count',
+        defaultPeriod: null,
         applicableScopes: [QuotaScope.Household],
       } satisfies QuotaResourceDefinition);
       await expect(
@@ -940,7 +1211,7 @@ describe('QuotaService', () => {
         ],
         [
           'decides each resource on its own',
-          [ownQuota(), defaultQuota(), defaultQuota({ id: 'q_invites', resource: 'household_invite_daily_count' })],
+          [ownQuota(), defaultQuota(), defaultQuota({ id: 'q_invites', resource: 'household_invite_count' })],
           ['q_invites'],
         ],
       ])('%s', async (_name, candidates, defaultIds) => {
@@ -965,7 +1236,7 @@ describe('QuotaService', () => {
       // note they left are for staff, on `GET /quotas`.
       it("keeps a default's note and authors out, and a household quota's in", async () => {
         const noted = { description: 'why', createdById: ACTOR_ID, updatedById: ACTOR_ID };
-        const page = [defaultQuota(noted), ownQuota({ resource: 'household_invite_daily_count', ...noted })];
+        const page = [defaultQuota(noted), ownQuota({ resource: 'household_invite_count', ...noted })];
         stubReads(page, page);
 
         const { rows } = await service.getHouseholdQuotas(HOUSEHOLD_ID, pageOf(DefaultPaginationQueryDto));

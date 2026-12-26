@@ -619,16 +619,22 @@ export class EventService {
           // Each invitee is sent an invite, not an attendee row: they hold
           // no role on the event until they accept (#742). Each runs the
           // invite route's checks on the invitee, and one refused fails the
-          // whole create, 404 or 403 as before (#546). Each takes one of the
-          // creator's event invites for the day, so a create with more
-          // invitees than the day has left is refused whole. The creator's
+          // whole create, 404 or 403 as before (#546). The creator's
           // authority is the create's own grant: their ability, built before
           // this event existed, has no rule for it.
           //
+          // The invites take their places in the creator's event invite quota
+          // all at once, so a create with more invitees than it has room for
+          // is refused whole, and the refusal says when all of them would fit
+          // (#1934). A create with no invitees doesn't ask: taking none is
+          // still refused for a creator already past a lowered limit.
+          //
           // The event's share is taken after the household's, as every invite
           // write takes it before the invite rows (`shareLiveEvent`).
+          let softOverages: readonly QuotaSoftOverageEvent[] = [];
           if (uniqueInviteIds.length > 0) {
             await shareLiveEvent(tx, row.id);
+            softOverages = await this.quotas.take('event_invite_count', BigInt(uniqueInviteIds.length), { userId }, tx);
           }
 
           const invited: EventInviteCreation[] = [];
@@ -640,15 +646,16 @@ export class EventService {
                 inviterId: userId,
                 userId: inviteeId,
                 role: SystemRole.EventParticipant,
+                quotaTaken: true,
               }),
             );
           }
 
-          return { row, invited };
+          return { row, invited, softOverages };
         });
 
         sent.events = created.invited.flatMap(({ events }) => events);
-        sent.softOverages = created.invited.flatMap(({ softOverages }) => softOverages);
+        sent.softOverages = [...created.softOverages];
 
         // The creator's graph was cached by this request, before the host row
         // existed. Without the eviction they hold no role on the event until the

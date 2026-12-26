@@ -27,7 +27,7 @@ import { UserHouseholdsController } from './user-households.controller';
 @Module({
   // QuotaModule supplies QuotaService to the member-creation seam, which gates
   // `household_member_count` inside the caller's transaction (#159), and to
-  // the invite create and approve, which gate `household_invite_daily_count`
+  // the invite create and approve, which gate `household_invite_count`
   // in their own (#279, #166), and to the household's quota list (#515).
   // InvitesModule supplies InviteService, the only writer of an invite's
   // status; the soft delete revokes a household's outstanding invites through

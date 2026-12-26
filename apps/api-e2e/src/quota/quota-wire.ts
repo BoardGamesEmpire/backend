@@ -16,6 +16,7 @@ export interface QuotaWire {
   readonly householdId: string | null;
   readonly id: string;
   readonly limit: string;
+  readonly period: string | null;
   readonly resource: string;
   readonly scope: string;
   readonly scopeId: string | null;

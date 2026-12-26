@@ -52,7 +52,7 @@ import { UserEventsController } from './user-events.controller';
   // revokes theirs, and EventInviteResponder answers an invitee (#742).
   // QuotaModule supplies QuotaService to the invite create, and to the
   // event's create, which invites its invitees: each gates
-  // `event_invite_daily_count` in its own transaction (#742).
+  // `event_invite_count` in its own transaction (#742).
   //
   // AuditContextModule supplies AuditContextService, which EventChatController
   // reads the request's actor from and passes to ChatMessageService (#1545).

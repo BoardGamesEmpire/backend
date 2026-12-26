@@ -270,6 +270,8 @@ describe('MediaUploadService (#1251)', () => {
         scope: QuotaScope.User,
         limit: 10_000n,
         currentUsage: 9_500n,
+        period: null,
+        nextPlaceAt: null,
         softOverage: false,
         constraints: [],
         softOverages: [],

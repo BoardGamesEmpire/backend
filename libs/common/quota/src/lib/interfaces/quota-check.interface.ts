@@ -1,4 +1,4 @@
-import type { QuotaScope } from '@bge/database';
+import type { QuotaPeriod, QuotaScope } from '@bge/database';
 import type { QuotaSoftOverageEvent } from './quota-events.interface';
 
 /**
@@ -24,6 +24,10 @@ export interface QuotaConstraint {
   readonly currentUsage: bigint;
   readonly exceeded: boolean;
   readonly limit: bigint;
+
+  /** The period `currentUsage` was counted over, or null for a total (#1934). */
+  readonly period: QuotaPeriod | null;
+
   readonly scope: QuotaScope;
   readonly scopeId: string;
   readonly softOverage: boolean;
@@ -60,14 +64,25 @@ export interface QuotaAllowance extends QuotaOutcome {
 }
 
 /**
- * A check a hard constraint refused. `scope`, `limit` and `currentUsage`
- * describe the exceeded one with least headroom. A refusal always has one, so
- * none of them is null (#739).
+ * A check a hard constraint refused. `scope`, `limit`, `currentUsage` and
+ * `period` describe the exceeded one with least headroom. A refusal always has
+ * one, so the first three are never null (#739).
  */
 export interface QuotaRefusal extends QuotaOutcome {
   readonly allowed: false;
   readonly currentUsage: bigint;
   readonly limit: bigint;
+
+  /**
+   * When the same request could pass, as far as every quota that refused this
+   * one goes (#1934). Null when waiting can't help: the resource is a total, or
+   * the amount is more than a whole limit.
+   */
+  readonly nextPlaceAt: Date | null;
+
+  /** The period the binding quota counts over, or null for a total. */
+  readonly period: QuotaPeriod | null;
+
   readonly scope: QuotaScope;
 }
 

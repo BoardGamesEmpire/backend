@@ -46,6 +46,13 @@ export interface EventInviteInput {
   readonly eventId: string;
   readonly inviterId: string;
   readonly message?: string | null;
+
+  /**
+   * The caller has already taken this invite's place in the inviter's event
+   * invite quota, as the event's create does for all of its invites at once.
+   */
+  readonly quotaTaken?: true;
+
   readonly role: AssignableAttendeeRole;
   readonly userId: string;
 }
@@ -101,7 +108,7 @@ export class EventInviteService {
    *    of their grants as they stand now, as an accept asks
    *    ({@link senderCouldStillSend}): the grants the request loaded can be
    *    from before a role change this waited for.
-   * 5. {@link inviteWithin}: whom they may invite, the daily invite
+   * 5. {@link inviteWithin}: whom they may invite, the event invite
    *    quota, the insert.
    *
    * The domain events go out after commit, then any soft quota the invite went
@@ -148,8 +155,9 @@ export class EventInviteService {
    * 3. Someone already attending answers 409: accepting would offer them
    *    nothing. A removed attendee may be invited back; accepting revives
    *    their row.
-   * 4. The invite takes one of the inviter's event invites for the day, under
-   *    the quota's advisory lock: 402 past a hard quota.
+   * 4. The invite takes a place in the inviter's event invite quota, under the
+   *    quota's advisory lock: 402 past a hard quota. Skipped when the caller
+   *    has taken it (`quotaTaken`).
    * 5. The lib inserts, naming the invitee as the event's list shows them. A
    *    second outstanding invite to the same person is the database's 409,
    *    through the lib.
@@ -172,7 +180,9 @@ export class EventInviteService {
       throw new ConflictException(t('errors.attendee.already_attendee'));
     }
 
-    const softOverages = await this.quotas.take('event_invite_daily_count', 1n, { userId: inviterId }, tx);
+    const softOverages = input.quotaTaken
+      ? []
+      : await this.quotas.take('event_invite_count', 1n, { userId: inviterId }, tx);
     const invitee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: SHOWN_NAME_SELECT });
 
     const { invite, event, expired } = await this.invites.createWithin(tx, {
@@ -255,7 +265,7 @@ export class EventInviteService {
    *    once expired or settled.
    *
    * The revoked invite is announced after commit. The row stays, so it still
-   * counts against its inviter's day.
+   * counts against its inviter's quota.
    */
   async revokeInvite(eventId: string, inviteId: string): Promise<InviteContextView> {
     const revokerId = this.abilityService.getActingUserId();

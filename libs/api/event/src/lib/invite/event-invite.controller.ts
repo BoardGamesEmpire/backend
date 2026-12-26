@@ -36,12 +36,12 @@ export class EventInviteController {
       'is on, and only as a participant. Offering any other role needs the grant that gives that role out ' +
       'directly. Who may be invited is decided by the server’s invitee policy, a block between the two, and ' +
       "the invitee's own preference. The invite expires after seven days. Each invite counts toward the " +
-      "inviter's daily event invite quota.",
+      "inviter's event invite quota.",
   })
   @ApiParam({ name: 'eventId', type: String })
   @ApiResponse({ status: Http.Created, description: 'Invite sent: `{ message, invite }`, the invite `Pending`.' })
   @ApiResponse({ status: Http.BadRequest, description: 'An invalid field, or an invite to yourself' })
-  @ApiResponse({ status: Http.PaymentRequired, description: 'The daily event invite quota is used up' })
+  @ApiResponse({ status: Http.PaymentRequired, description: 'The event invite quota is used up' })
   @ApiResponse({
     status: Http.Forbidden,
     description:

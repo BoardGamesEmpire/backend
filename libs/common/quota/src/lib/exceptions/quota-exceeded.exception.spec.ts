@@ -1,4 +1,4 @@
-import { QuotaScope } from '@bge/database';
+import { QuotaPeriod, QuotaScope } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
 import type { QuotaResource } from '../constants/quota-resource';
@@ -15,8 +15,8 @@ const EXPECTED_MESSAGE: [QuotaResource, I18nPath][] = [
   ['webhook_subscription_count', 'errors.quota.exceeded.webhook_subscription_count'],
   ['storage_bytes', 'errors.quota.exceeded.storage_bytes'],
   ['plugin_install_count', 'errors.quota.exceeded.plugin_install_count'],
-  ['household_invite_daily_count', 'errors.quota.exceeded.household_invite_daily_count'],
-  ['event_invite_daily_count', 'errors.quota.exceeded.event_invite_daily_count'],
+  ['household_invite_count', 'errors.quota.exceeded.household_invite_count'],
+  ['event_invite_count', 'errors.quota.exceeded.event_invite_count'],
 ];
 
 /** What a check answers when a hard quota refuses it, down to what the exception reads. */
@@ -25,6 +25,8 @@ const refusal = (overrides: Partial<QuotaRefusal> = {}): QuotaRefusal => ({
   scope: QuotaScope.User,
   limit: 5n,
   currentUsage: 5n,
+  period: null,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -74,6 +76,32 @@ describe('QuotaExceededException', () => {
       limit: '10',
       currentUsage: '9',
       attemptedAmount: '2',
+    });
+  });
+
+  // A total's body has neither field: waiting never makes room in it (#1934).
+  it.each([
+    ['when a place comes free', new Date('2026-12-26T09:30:00.000Z'), '2026-12-26T09:30:00.000Z'],
+    ['null when waiting cannot help', null, null],
+  ])("adds a rolling quota's period, and %s (#1934)", (_name, nextPlaceAt, expected) => {
+    const exceeded = new QuotaExceededException(
+      'event_invite_count',
+      refusal({ period: QuotaPeriod.Day, nextPlaceAt }),
+      1n,
+    );
+
+    expect(exceeded.getResponse()).toEqual({
+      statusCode: 402,
+      error: 'Payment Required',
+      message: t('errors.quota.exceeded.event_invite_count'),
+      code: 'QUOTA_EXCEEDED',
+      resource: 'event_invite_count',
+      scope: QuotaScope.User,
+      limit: '5',
+      currentUsage: '5',
+      attemptedAmount: '1',
+      period: 'Day',
+      nextPlaceAt: expected,
     });
   });
 

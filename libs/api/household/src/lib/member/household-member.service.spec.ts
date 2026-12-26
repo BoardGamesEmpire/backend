@@ -193,6 +193,8 @@ describe('HouseholdMemberService', () => {
     scope: QuotaScope.Household,
     currentUsage: 8n,
     limit: 8n,
+    period: null,
+    nextPlaceAt: null,
     softOverage: false,
     constraints: [],
     softOverages: [],

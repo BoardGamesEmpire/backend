@@ -148,7 +148,7 @@ export class CreateEventDto {
       'Each user is sent an invite offering the EventParticipant role, as `POST /events/:eventId/invites` sends one; ' +
       'they become an attendee only by accepting it, and until then they hold no event role and see no attendees. ' +
       "An id that names no person answers 404, and one the server's or the user's invite settings refuse answers 403. " +
-      'Each invite counts against the daily event invite quota, which answers 402 once used up. ' +
+      'Each invite takes a place in your event invite quota. When they do not all fit, the answer is 402 and nothing is written. ' +
       'Any refusal leaves nothing written: no event and no invite.',
   })
   // ValidateIf, not IsOptional, which let null through to the service as a

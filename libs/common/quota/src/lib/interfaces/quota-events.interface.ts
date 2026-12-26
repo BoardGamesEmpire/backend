@@ -1,4 +1,4 @@
-import type { QuotaScope } from '@bge/database';
+import type { QuotaPeriod, QuotaScope } from '@bge/database';
 import type { QuotaResource } from '../constants/quota-resource';
 
 /**
@@ -11,6 +11,10 @@ export interface QuotaUpdatedEvent {
   readonly enforced: boolean;
   readonly householdId: string | null;
   readonly limit: string;
+
+  /** The period it is enforced over, or null for a total (#1934). */
+  readonly period: QuotaPeriod | null;
+
   readonly resource: QuotaResource;
   readonly scope: QuotaScope;
   readonly scopeId: string | null;

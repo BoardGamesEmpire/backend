@@ -1,4 +1,5 @@
-import { Action, DatabaseService, lockLiveHousehold, Prisma, Quota, QuotaScope, ResourceType } from '@bge/database';
+import type { Quota, QuotaPeriod } from '@bge/database';
+import { Action, DatabaseService, lockLiveHousehold, Prisma, QuotaScope, ResourceType } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
@@ -7,20 +8,23 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import { createHash } from 'node:crypto';
 import { QuotaEvents } from './constants/quota-events.constant';
+import { QUOTA_PERIOD_MS } from './constants/quota-period';
 import type { QuotaResource } from './constants/quota-resource';
 import { DEFAULT_SCOPE_ID } from './constants/quota-resource';
+import { periodOf, rollingPeriod } from './constants/quota-resource-traits';
 import type { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import type { QuotaView } from './dto/quota-response.dto';
 import type { SetQuotaDto } from './dto/set-quota.dto';
 import { QuotaExceededException } from './exceptions/quota-exceeded.exception';
 import type {
+  EnforceableQuotaResource,
   QuotaCheckContext,
   QuotaCheckResult,
   QuotaConstraint,
   QuotaExecutor,
   QuotaSoftOverageEvent,
   QuotaUpdatedEvent,
-  QuotaUsageProvider,
+  RollingQuotaResource,
 } from './interfaces';
 import { toHouseholdQuotaView, toPublicScopeId, toQuotaView, toStorageScopeId } from './quota.serialization';
 import { QuotaResourceRegistry } from './registry/quota-resource.registry';
@@ -46,7 +50,19 @@ const QUOTA_ORDER = [
 const MAX_QUOTA_LIMIT = 9223372036854775807n;
 
 /** The subset of a quota row the resolver reads. */
-type QuotaRow = { enforced: boolean; limit: bigint; scope: QuotaScope; scopeId: string; softOverage: boolean };
+type QuotaRow = {
+  enforced: boolean;
+  limit: bigint;
+  period: QuotaPeriod | null;
+  scope: QuotaScope;
+  scopeId: string;
+  softOverage: boolean;
+};
+
+/** An enforced quota row, with the concrete target it limits here. */
+interface ApplicableQuota extends ResolvedTarget {
+  readonly row: QuotaRow;
+}
 
 @Injectable()
 export class QuotaService {
@@ -78,8 +94,7 @@ export class QuotaService {
       throw new BadRequestException(t('errors.quota.check_amount_negative'));
     }
 
-    const definition = this.registry.require(resource);
-    const usage = this.registry.requireUsage(resource);
+    const definition = this.registry.requireEnforceable(resource);
 
     const targets = this.resolveTargets(definition.applicableScopes, ctx);
     if (targets.length === 0) {
@@ -92,7 +107,7 @@ export class QuotaService {
     }
 
     // Read path — no transaction to roll back, so warn eagerly (warn-every).
-    const result = await this.evaluate(executor, resource, usage, applicable, amount);
+    const result = await this.evaluate(executor, definition, applicable, amount);
     this.emitSoftOverages(result.softOverages);
     return result;
   }
@@ -118,8 +133,7 @@ export class QuotaService {
       throw new BadRequestException(t('errors.quota.consume_amount_negative'));
     }
 
-    const definition = this.registry.require(resource);
-    const usage = this.registry.requireUsage(resource);
+    const definition = this.registry.requireEnforceable(resource);
 
     const targets = this.resolveTargets(definition.applicableScopes, ctx);
     if (targets.length === 0) {
@@ -141,7 +155,7 @@ export class QuotaService {
     // Runs inside the caller's transaction — do NOT emit here. Any soft-overage
     // warnings ride back on `result.softOverages`; the caller emits them via
     // `emitSoftOverages` after commit, so they never fire for a rolled-back write.
-    return this.evaluate(tx, resource, usage, applicable, amount);
+    return this.evaluate(tx, definition, applicable, amount);
   }
 
   /**
@@ -169,7 +183,7 @@ export class QuotaService {
     executor: QuotaExecutor,
     resource: QuotaResource,
     targets: ResolvedTarget[],
-  ): Promise<{ row: QuotaRow; scope: QuotaScope; scopeId: string }[]> {
+  ): Promise<ApplicableQuota[]> {
     const rows = await executor.quota.findMany({
       where: {
         resource,
@@ -184,7 +198,7 @@ export class QuotaService {
       },
     });
 
-    const applicable: { row: QuotaRow; scope: QuotaScope; scopeId: string }[] = [];
+    const applicable: ApplicableQuota[] = [];
     for (const { scope, scopeId } of targets) {
       const row = this.mostSpecific(rows, scope, scopeId);
       if (row && row.enforced) {
@@ -200,27 +214,33 @@ export class QuotaService {
    * warnings, and picks the binding. It does NOT emit: emission is the caller's
    * to time. `check()` emits immediately; `consume()` hands the warnings back so
    * the caller emits them after its transaction commits (see `QuotaCheckResult`).
+   *
+   * A rolling quota's usage is counted over its own period, back from one `now`
+   * for every quota the check meets (#1934).
    */
   private async evaluate(
     executor: QuotaExecutor,
-    resource: QuotaResource,
-    usage: QuotaUsageProvider,
-    applicable: { row: QuotaRow; scope: QuotaScope; scopeId: string }[],
+    definition: EnforceableQuotaResource,
+    applicable: ApplicableQuota[],
     amount: bigint,
   ): Promise<QuotaCheckResult> {
-    const usages = await Promise.all(applicable.map(({ scope, scopeId }) => usage(scope, scopeId, executor)));
+    const now = Date.now();
 
-    const constraints: QuotaConstraint[] = applicable.map(({ scope, scopeId, row }, index) => {
-      const currentUsage = usages[index];
-      return {
-        scope,
-        scopeId,
-        limit: row.limit,
-        currentUsage,
-        softOverage: row.softOverage,
-        exceeded: currentUsage + amount > row.limit,
-      };
-    });
+    const constraints = await Promise.all(
+      applicable.map(async ({ scope, scopeId, row }): Promise<QuotaConstraint> => {
+        const { currentUsage, period } = await this.measure(executor, definition, { scope, scopeId, row }, now);
+
+        return {
+          scope,
+          scopeId,
+          limit: row.limit,
+          currentUsage,
+          period,
+          softOverage: row.softOverage,
+          exceeded: currentUsage + amount > row.limit,
+        };
+      }),
+    );
 
     const softOverages = constraints
       .filter((c) => c.exceeded && c.softOverage)
@@ -229,7 +249,7 @@ export class QuotaService {
           ({
             scope: violation.scope,
             scopeId: toPublicScopeId(violation.scopeId),
-            resource,
+            resource: definition.key,
             currentUsage: violation.currentUsage.toString(),
             attemptedAmount: amount.toString(),
             limit: violation.limit.toString(),
@@ -248,7 +268,73 @@ export class QuotaService {
       softOverages,
     };
 
-    return hardViolations.length > 0 ? { ...outcome, allowed: false } : { ...outcome, allowed: true };
+    if (hardViolations.length === 0) {
+      return { ...outcome, allowed: true };
+    }
+
+    return {
+      ...outcome,
+      allowed: false,
+      period: binding.period,
+      nextPlaceAt:
+        definition.kind === 'Rolling'
+          ? await this.nextPlaceAt(executor, definition, hardViolations, amount, now)
+          : null,
+    };
+  }
+
+  /** How much of the resource one quota's target has, over the quota's period when it is rolling. */
+  private async measure(
+    executor: QuotaExecutor,
+    definition: EnforceableQuotaResource,
+    { scope, scopeId, row }: ApplicableQuota,
+    now: number,
+  ): Promise<Pick<QuotaConstraint, 'currentUsage' | 'period'>> {
+    if (definition.kind === 'Total') {
+      return { currentUsage: await definition.usage(scope, scopeId, executor), period: null };
+    }
+
+    const period = rollingPeriod(definition, row.period);
+    const since = new Date(now - QUOTA_PERIOD_MS[period]);
+
+    return { currentUsage: await definition.usage.count(scope, scopeId, since, executor), period };
+  }
+
+  /**
+   * When `amount` would fit every rolling quota that refused it, if nothing
+   * else is taken meanwhile (#1934). In each, enough of the oldest must stop
+   * counting to make room, which the last of those does a whole period after it
+   * was counted. The answer is the latest of the quotas' times: at an earlier
+   * one, another quota would still refuse.
+   *
+   * Null when waiting can't help, because one of them is smaller than the
+   * amount even when empty, or when the row it looked for stopped counting
+   * since usage was read.
+   */
+  private async nextPlaceAt(
+    executor: QuotaExecutor,
+    definition: RollingQuotaResource,
+    exceeded: readonly QuotaConstraint[],
+    amount: bigint,
+    now: number,
+  ): Promise<Date | null> {
+    if (exceeded.some(({ limit }) => amount > limit)) {
+      return null;
+    }
+
+    let latest = now;
+    for (const { scope, scopeId, currentUsage, limit, period } of exceeded) {
+      const length = QUOTA_PERIOD_MS[rollingPeriod(definition, period)];
+      const toLeave = Number(currentUsage + amount - limit);
+      const countedAt = await definition.usage.countedAt(scope, scopeId, new Date(now - length), toLeave, executor);
+      if (countedAt === null) {
+        return null;
+      }
+
+      latest = Math.max(latest, countedAt.getTime() + length);
+    }
+
+    return new Date(latest);
   }
 
   /**
@@ -398,6 +484,15 @@ export class QuotaService {
       );
     }
 
+    if (dto.period !== undefined && definition.kind === 'Total') {
+      throw new CodedHttpException(
+        Http.BadRequest,
+        'QUOTA_PERIOD_NOT_APPLICABLE',
+        t('errors.quota.period_not_applicable'),
+        { fields: { resource } },
+      );
+    }
+
     this.assertScopeTargetCoherent(scope, publicScopeId);
 
     const scopeId = toStorageScopeId(publicScopeId);
@@ -418,6 +513,7 @@ export class QuotaService {
 
     const patch = {
       ...(limit !== undefined ? { limit } : {}),
+      ...(dto.period !== undefined ? { period: dto.period } : {}),
       ...(dto.softOverage !== undefined ? { softOverage: dto.softOverage } : {}),
       ...(dto.enforced !== undefined ? { enforced: dto.enforced } : {}),
       ...(dto.description !== undefined ? { description: dto.description } : {}),
@@ -445,6 +541,7 @@ export class QuotaService {
             scopeId,
             resource,
             limit,
+            period: definition.kind === 'Rolling' ? rollingPeriod(definition, dto.period ?? null) : null,
             softOverage: dto.softOverage ?? false,
             enforced: dto.enforced ?? true,
             description: dto.description ?? null,
@@ -483,6 +580,7 @@ export class QuotaService {
       householdId,
       resource,
       limit: quota.limit.toString(),
+      period: periodOf(resource, quota.period),
       softOverage: quota.softOverage,
       enforced: quota.enforced,
     } satisfies QuotaUpdatedEvent);

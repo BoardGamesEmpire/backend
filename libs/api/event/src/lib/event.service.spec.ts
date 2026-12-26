@@ -12,6 +12,7 @@ import {
   OccurrenceStatus,
   PlatformType,
   Prisma,
+  QuotaPeriod,
   QuotaScope,
   Reach,
   ResourceType,
@@ -71,6 +72,8 @@ const REFUSAL: QuotaRefusal = {
   scope: QuotaScope.User,
   currentUsage: 1n,
   limit: 1n,
+  period: QuotaPeriod.Day,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -1869,7 +1872,7 @@ describe('EventService', () => {
       }) as never);
       invites.emit.mockImplementation(() => void steps.push('emit'));
       const overage = { eventName: 'quota.soft-overage' } as unknown as QuotaSoftOverageEvent;
-      quotas.take.mockResolvedValueOnce([]).mockResolvedValueOnce([overage]);
+      quotas.take.mockResolvedValue([overage]);
 
       await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
 
@@ -1884,21 +1887,54 @@ describe('EventService', () => {
       expect(steps).toEqual(['commit', 'emit']);
     });
 
-    // Each invite takes one of the creator's event invites for the day, so a
-    // create with more invitees than the day has left is refused whole.
-    it('charges the daily invite quota once per invitee, and refuses the whole create past a hard quota (#742)', async () => {
-      quotas.take
-        .mockResolvedValueOnce([])
-        .mockRejectedValueOnce(new QuotaExceededException('event_invite_daily_count', REFUSAL, 1n));
+    // Taken one by one, a create with more invitees than the whole limit would
+    // be refused partway, with a time to try again that can never work (#1934).
+    it('takes a place for every invitee at once, after the event row and before the first invite', async () => {
+      const steps: string[] = [];
+      const created = withDates(makeEvent({ id: 'event-1', title: 'X', createdById: 'user-1' }));
+      db.event.create.mockImplementation((() => {
+        steps.push('event');
+
+        return Promise.resolve(created);
+      }) as never);
+      quotas.take.mockImplementation((_resource, amount) => {
+        steps.push(`take:${amount}`);
+
+        return Promise.resolve([]);
+      });
+      invites.createWithin.mockImplementation((_tx, { inviteeId }) => {
+        steps.push(`invite:${inviteeId}`);
+
+        return Promise.resolve(inviteCreationFor(String(inviteeId)));
+      });
+
+      await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3', 'user-2'] } as CreateEventDto);
+
+      expect(steps).toEqual(['event', 'take:2', 'invite:user-2', 'invite:user-3']);
+      expect(quotas.take).toHaveBeenCalledWith('event_invite_count', 2n, { userId: 'user-1' }, db);
+    });
+
+    it('refuses the whole create when the invites do not all fit in a hard quota (#742)', async () => {
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 2n));
 
       await expect(
         service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
       ).rejects.toThrow(QuotaExceededException);
-      expect(quotas.take).toHaveBeenCalledTimes(2);
-      expect(quotas.take).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'user-1' }, db);
+      expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
       expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    // Even taking none is refused for a creator past a lowered limit.
+    it.each([
+      ['no invitees', undefined],
+      ['only the creator invited', ['user-1']],
+    ])('asks the quota nothing for a create with %s (#1934)', async (_name, inviteUserIds) => {
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 0n));
+
+      await expect(service.createEvent({ title: 'X', inviteUserIds } as CreateEventDto)).resolves.toBeDefined();
+      expect(quotas.take).not.toHaveBeenCalled();
     });
 
     // The invitees gain no role until they accept, so only the creator's
