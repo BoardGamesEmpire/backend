@@ -197,18 +197,19 @@ function computedCode(tag: string, accepted: readonly LanguageCodeFormat[]): str
 
 function codeIn(format: LanguageCodeFormat, tag: string): string | undefined {
   const language = primarySubtag(tag);
+  // From the registry, not the server's own languages, which are only the
+  // core ones and those a DataGateway added (#39).
+  const registered = iso6393Registry.find((candidate) => candidate.iso6391 === language);
 
   switch (format) {
     case LanguageCodeFormat.IetfBcp47:
       return tag;
     case LanguageCodeFormat.Iso6391:
-      return language.length === 2 ? language : undefined;
+      return registered?.iso6391;
     case LanguageCodeFormat.Iso6393:
-      // From the registry, not the server's own languages, which are only the
-      // core ones and those a DataGateway added (#39).
-      return language.length === 3
-        ? language
-        : iso6393Registry.find((candidate) => candidate.iso6391 === language)?.iso6393;
+      // A three-letter subtag is sent unchecked: the registry package lacks
+      // codes ISO has added since 2022, such as tok.
+      return language.length === 3 ? language : registered?.iso6393;
     default:
       return undefined;
   }

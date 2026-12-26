@@ -162,6 +162,11 @@ describe('SearchLanguageService', () => {
       // Neither is a core language, so the server may hold no tag for them.
       { formats: [LanguageCodeFormat.Iso6393], sent: 'is', expected: 'isl' },
       { formats: [LanguageCodeFormat.Iso6393], sent: 'kk-KZ', expected: 'kaz' },
+      // Toki Pona is in ISO 639-3, but the registry package is too old to hold it.
+      { formats: [LanguageCodeFormat.Iso6393], sent: 'tok', expected: 'tok' },
+      // Well formed, but no language has the code.
+      { formats: [LanguageCodeFormat.Iso6391], sent: 'xq', expected: undefined },
+      { formats: [LanguageCodeFormat.Iso6393], sent: 'xq', expected: undefined },
       { formats: [LanguageCodeFormat.Name], sent: 'de', expected: undefined },
       { formats: [LanguageCodeFormat.NativeName], sent: 'de', expected: undefined },
       { formats: [LanguageCodeFormat.Name, LanguageCodeFormat.Iso6391], sent: 'de', expected: 'de' },
@@ -169,9 +174,9 @@ describe('SearchLanguageService', () => {
       await expect(service.translate(GATEWAY_ID, sent, accepts(...formats))).resolves.toBe(expected);
     });
 
-    it('goes on to the next format when a language has no three-letter code', async () => {
+    it('goes on to the next format when ISO 639 has no code for the language', async () => {
       await expect(
-        service.translate(GATEWAY_ID, 'xq', accepts(LanguageCodeFormat.Iso6393, LanguageCodeFormat.Iso6391)),
+        service.translate(GATEWAY_ID, 'xq', accepts(LanguageCodeFormat.Iso6391, LanguageCodeFormat.IetfBcp47)),
       ).resolves.toBe('xq');
     });
   });
