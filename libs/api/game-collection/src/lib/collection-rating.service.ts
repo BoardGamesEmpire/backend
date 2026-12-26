@@ -107,8 +107,8 @@ const HISTORY_ORDER: Prisma.CollectionRatingChangeOrderByWithRelationInput[] = [
  * restore a revision, on the terms copies have. Correcting the history never
  * changes the entry's current rating, and never reaches the supply sync: a
  * correction writes only rating change rows, and stamps the entry's
- * `lastUpdated`. Each write locks the entry's row first and holds the entry
- * to the actor's `update` conditions
+ * `lastUpdated`. Each write first locks the user's row and then the entry's,
+ * and holds the entry to the actor's `update` conditions
  * (`CollectionWriteService.lockOwnEntryForUpdate`); the entry must be the
  * acting user's own, so a change of another user's entry answers
  * `COLLECTION_ENTRY_NOT_FOUND`, and a change of another entry, as one that

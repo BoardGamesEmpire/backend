@@ -22,6 +22,10 @@ import { COPY_REVISION_SELECT, copyRevisionValues } from './collection-revisions
 import { OWNER_COPY_SELECT } from './collection-row';
 import { CollectionWriteService } from './collection-write.service';
 
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
+
 // The supply sync has its own spec in `@bge/event`; here it is a seam (#1221).
 jest.mock('@bge/event', () => ({
   syncCollectionEntrySupply: jest.fn(),

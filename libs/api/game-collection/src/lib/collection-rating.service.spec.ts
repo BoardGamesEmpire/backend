@@ -17,6 +17,10 @@ import type { RatingRevisionValues } from './collection-revisions';
 import { RATING_REVISION_SELECT, ratingRevisionValues } from './collection-revisions';
 import { CollectionWriteService } from './collection-write.service';
 
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
+
 // The supply sync has its own spec in `@bge/event`; a rating change never reaches it (#1231).
 jest.mock('@bge/event', () => ({
   syncCollectionEntrySupply: jest.fn(),

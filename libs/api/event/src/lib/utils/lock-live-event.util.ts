@@ -79,7 +79,8 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   attendee's row, then the collection entries behind their offers
  *   `FOR SHARE` in id order, then nominations, then lineup games.
  * - A game removed from a collection, or added back
- *   (`syncCollectionEntrySupply`): the collection entry's row, then each
+ *   (`syncCollectionEntrySupply`): its user's row `FOR KEY SHARE`, for the
+ *   reason a chat write takes it, then the collection entry's row, then each
  *   event's row `FOR SHARE` in ascending id order, then nominations, then
  *   lineup games.
  * - An invite accepted (#742): this as a share, then the invite's row, then

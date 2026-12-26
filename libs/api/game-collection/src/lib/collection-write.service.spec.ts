@@ -1,5 +1,5 @@
 import type { GameCollection, Prisma } from '@bge/database';
-import { Action, GameMedium, GameRemovalReason, ResourceType } from '@bge/database';
+import { Action, GameMedium, GameRemovalReason, lockUserKeyShare, ResourceType } from '@bge/database';
 import { uniqueViolation } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
@@ -8,6 +8,10 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CollectionWriteService, retryKeyedAdd } from './collection-write.service';
+
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
 
 // The supply sync has its own spec in `@bge/event`; here it is a seam, so the
 // tests below pin when a write runs it and what they pass (#1221).
@@ -295,18 +299,29 @@ describe('CollectionWriteService', () => {
       jest.useRealTimers();
     });
 
-    it("locks the entry's row FOR UPDATE by id, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
+    it("locks the owner's row, then the entry's FOR UPDATE by id and owner, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
       jest.useFakeTimers().setSystemTime(NOW);
       const locked = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
-      db.$queryRaw.mockResolvedValue([{ ...locked, lastUpdated: null }] as never);
+      const order: string[] = [];
+      jest.mocked(lockUserKeyShare).mockImplementationOnce(async () => void order.push('user'));
+      db.$queryRaw.mockImplementationOnce((async () => {
+        order.push('entry');
+        return [{ ...locked, lastUpdated: null }];
+      }) as never);
 
-      await expect(service.lockEntry(asTx(db), 'gc-1')).resolves.toEqual({ entry: locked, now: NOW, stamp: NOW });
+      await expect(service.lockEntry(asTx(db), 'gc-1', 'user-1')).resolves.toEqual({
+        entry: locked,
+        now: NOW,
+        stamp: NOW,
+      });
+      expect(lockUserKeyShare).toHaveBeenCalledWith(db, 'user-1');
+      expect(order).toEqual(['user', 'entry']);
 
       const [query] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
       expect(rawQueryText(query)).toBe(
-        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? FOR UPDATE',
+        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? AND user_id = ? FOR UPDATE',
       );
-      expect(query.values).toEqual(['gc-1']);
+      expect(query.values).toEqual(['gc-1', 'user-1']);
     });
 
     // The moment is read once the lock is held, so a write that waited for
@@ -321,7 +336,7 @@ describe('CollectionWriteService', () => {
         ];
       }) as never);
 
-      const locked = await service.lockEntry(asTx(db), 'gc-1');
+      const locked = await service.lockEntry(asTx(db), 'gc-1', 'user-1');
 
       expect(locked).toMatchObject({ now: LATER, stamp: LATER });
     });
@@ -335,7 +350,7 @@ describe('CollectionWriteService', () => {
         { deletedAt: null, lastUpdated: ahead, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
       ] as never);
 
-      const locked = await service.lockEntry(asTx(db), 'gc-1');
+      const locked = await service.lockEntry(asTx(db), 'gc-1', 'user-1');
 
       expect(locked).toMatchObject({ now: NOW, stamp: new Date('2026-11-26T12:00:05.001Z') });
     });
@@ -343,7 +358,7 @@ describe('CollectionWriteService', () => {
     it('answers null for an entry that does not exist', async () => {
       db.$queryRaw.mockResolvedValue([] as never);
 
-      await expect(service.lockEntry(asTx(db), 'gc-404')).resolves.toBeNull();
+      await expect(service.lockEntry(asTx(db), 'gc-404', 'user-1')).resolves.toBeNull();
     });
 
     // Given its owner, the lock names them, so another user's entry is never
@@ -370,7 +385,7 @@ describe('CollectionWriteService', () => {
 
     it("reads the entry under the action's conditions, then locks it", async () => {
       jest.useFakeTimers().setSystemTime(NOW);
-      db.gameCollection.findFirst.mockResolvedValue({ id: 'gc-1' } as never);
+      db.gameCollection.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.$queryRaw.mockResolvedValue([{ ...ENTRY, lastUpdated: null }] as never);
 
       await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.delete)).resolves.toEqual({
@@ -385,8 +400,9 @@ describe('CollectionWriteService', () => {
       );
       expect(db.gameCollection.findFirst).toHaveBeenCalledWith({
         where: { id: 'gc-1', AND: [COND] },
-        select: { id: true },
+        select: { userId: true },
       });
+      expect(lockUserKeyShare).toHaveBeenCalledWith(db, 'user-1');
       expect(db.gameCollection.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
         db.$queryRaw.mock.invocationCallOrder[0] ?? 0,
       );
@@ -405,7 +421,7 @@ describe('CollectionWriteService', () => {
     });
 
     it('answers COLLECTION_ENTRY_NOT_FOUND for an entry gone before the lock', async () => {
-      db.gameCollection.findFirst.mockResolvedValue({ id: 'gc-1' } as never);
+      db.gameCollection.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.$queryRaw.mockResolvedValue([] as never);
 
       await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.update)).rejects.toMatchObject({
@@ -494,7 +510,7 @@ describe('CollectionWriteService', () => {
 
     /** A write that locks the entry: its moment is the lock's. */
     const lockingWrite = async (tx: Prisma.TransactionClient) => {
-      const locked = await service.lockEntry(tx, 'gc-1');
+      const locked = await service.lockEntry(tx, 'gc-1', 'user-1');
 
       if (locked === null) {
         throw new Error('the entry was not locked');

@@ -5,6 +5,7 @@ import {
   identifiesConstraint,
   isPrismaForeignKeyConstraintError,
   ListKind,
+  lockUserKeyShare,
   normalizeClientRequestId,
   Prisma,
   readBaseGameLinksOnPlatform,
@@ -343,9 +344,10 @@ export class GameCollectionService {
    * the locked row and inside its write's `where`, as `PATCH` is. A key whose
    * grants are pinned to one entry therefore adds no other.
    *
-   * The identity is locked `FOR UPDATE` first, as the transaction's first
-   * lock, so the add takes turns with a nomination naming the entry, or with
-   * its attendee coming back (#1221). When no entry exists the lock holds
+   * The identity is locked `FOR UPDATE` right after the user's own row
+   * ({@link CollectionWriteService}), before any other lock, so the add takes
+   * turns with a nomination naming the entry, or with its attendee coming back
+   * (#1221). When no entry exists the lock holds
    * nothing, and a concurrent first add of the same game may insert it too.
    * The second insert waits for the first to commit, then fails on the
    * entry's unique key, and the whole transaction runs once more, finding the
@@ -384,6 +386,7 @@ export class GameCollectionService {
     const acquire = () =>
       this.writes.runForRow(
         async (tx) => {
+          await lockUserKeyShare(tx, userId);
           const [locked] = await tx.$queryRaw<
             { deletedAt: Date | null; id: string; lastUpdated: Date | null; rating: number | null }[]
           >(Prisma.sql`
@@ -476,8 +479,8 @@ export class GameCollectionService {
    *
    * A rating that differs from the entry's current one is a change of the
    * rating, kept in its history dated today, clearing it included. The
-   * current rating is read under the entry's lock, the transaction's first
-   * lock, so two patches can't both compare against the old rating and
+   * current rating is read under the entry's lock, taken before any but
+   * its user's, so two patches can't both compare against the old rating and
    * append twice (#1231). The lock is taken only on an entry inside the
    * update conditions (`lockEntryUnder`), and the entry is then written
    * under them, as ever; a miss answers `COLLECTION_ENTRY_NOT_FOUND` and the
@@ -525,8 +528,7 @@ export class GameCollectionService {
    * reason. The entry stays, so play history and the rows that name it
    * (locations, offers) survive, and adding the game again brings it back.
    *
-   * The entry's row is locked first, as the transaction's first lock
-   * (#1221), and only when it is inside the `delete` conditions
+   * The entry's row is locked before any other but its user's (#1221), and only when it is inside the `delete` conditions
    * (`lockEntryUnder`), then held to them and to being live, inside
    * the check's `where`, so a key that may only update entries removes none
    * (#1288). A missing, foreign or already-removed entry answers

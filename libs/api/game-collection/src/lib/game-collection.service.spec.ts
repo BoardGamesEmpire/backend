@@ -10,6 +10,7 @@ import {
   Prisma,
   Reach,
   ResourceType,
+  lockUserKeyShare,
 } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
@@ -25,6 +26,10 @@ import { COPY_REVISION_SELECT, copyRevisionValues } from './collection-revisions
 import { COLLECTION_INCLUDE, OWNER_COPY_SELECT } from './collection-row';
 import { CollectionWriteService } from './collection-write.service';
 import { GameCollectionService } from './game-collection.service';
+
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
 
 // The supply sync has its own spec in `@bge/event`; here it is a seam, so the
 // tests below pin when a removal or an add-back runs it and what they pass
@@ -194,6 +199,8 @@ describe('GameCollectionService', () => {
     // mock runs against itself (#1221, #1231).
     unwrapTransaction(db);
     syncSupply.mockResolvedValue([]);
+    // The read that finds the entry writable, and whose it is.
+    db.gameCollection.findFirst.mockResolvedValue({ userId: ME } as never);
     // Each read that returns rows also reads their base-game links (#1070).
     db.gameExpansion.findMany.mockResolvedValue([]);
     // The actor's wishlist is readable, unless a spec says otherwise (#1241).
@@ -761,7 +768,11 @@ describe('GameCollectionService', () => {
     // The identity lock is the transaction's first lock, so an add takes
     // turns with a nomination naming the entry, or its attendee coming back
     // (#1221).
-    it('locks the (user, platformGame, medium) identity FOR UPDATE first', async () => {
+    it("locks the user's row, then the (user, platformGame, medium) identity FOR UPDATE, before any other statement", async () => {
+      const order: string[] = [];
+      jest.mocked(lockUserKeyShare).mockImplementationOnce(async () => void order.push('user'));
+      db.$queryRaw.mockImplementationOnce((async () => (order.push('identity'), [])) as never);
+
       await service.addToCollection({ platformGameId: 'pg-1', medium: GameMedium.Physical });
 
       const [lock] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
@@ -769,6 +780,8 @@ describe('GameCollectionService', () => {
         'SELECT id, deleted_at AS "deletedAt", last_updated AS "lastUpdated", rating FROM game_collections WHERE user_id = ? AND platform_game_id = ? AND medium = ?::game_mediums FOR UPDATE',
       );
       expect(lock.values).toEqual([ME, 'pg-1', GameMedium.Physical]);
+      expect(lockUserKeyShare).toHaveBeenCalledWith(db, ME);
+      expect(order).toEqual(['user', 'identity']);
     });
 
     // A create grant pinned to one entry names a row that already exists, so
@@ -1620,7 +1633,7 @@ describe('GameCollectionService', () => {
       });
       expect(db.gameCollection.findFirst).toHaveBeenCalledWith({
         where: { id: 'gc-1', AND: [COND] },
-        select: { id: true },
+        select: { userId: true },
       });
       expect(db.$queryRaw).not.toHaveBeenCalled();
       expect(db.gameCollection.update).not.toHaveBeenCalled();
@@ -1645,8 +1658,8 @@ describe('GameCollectionService', () => {
       await service.update('gc-1', { favorite: true });
 
       const [lock] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
-      expect(rawQueryText(lock)).toMatch(/FROM game_collections WHERE id = \? FOR UPDATE$/);
-      expect(lock.values).toEqual(['gc-1']);
+      expect(rawQueryText(lock)).toMatch(/FROM game_collections WHERE id = \? AND user_id = \? FOR UPDATE$/);
+      expect(lock.values).toEqual(['gc-1', ME]);
       expect(db.gameCollection.update).toHaveBeenCalledWith({
         where: { id: 'gc-1', AND: [COND] },
         data: { favorite: true, lastUpdated: expect.any(Date) },
@@ -1862,8 +1875,8 @@ describe('GameCollectionService', () => {
       await service.remove('gc-1', { reason: GameRemovalReason.Sold });
 
       const [lock] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
-      expect(rawQueryText(lock)).toMatch(/FROM game_collections WHERE id = \? FOR UPDATE$/);
-      expect(lock.values).toEqual(['gc-1']);
+      expect(rawQueryText(lock)).toMatch(/FROM game_collections WHERE id = \? AND user_id = \? FOR UPDATE$/);
+      expect(lock.values).toEqual(['gc-1', ME]);
       expect(db.gameCollection.update).toHaveBeenNthCalledWith(1, {
         where: { id: 'gc-1', deletedAt: null, AND: [COND] },
         data: { lastUpdated: expect.any(Date) },

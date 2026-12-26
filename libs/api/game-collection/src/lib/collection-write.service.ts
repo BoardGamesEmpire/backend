@@ -5,6 +5,7 @@ import {
   DatabaseService,
   identifiesConstraint,
   isPrismaDependentRecordNotFoundError,
+  lockUserKeyShare,
   Prisma,
   ResourceType,
 } from '@bge/database';
@@ -143,12 +144,22 @@ export async function retryKeyedAdd<T>(
  * what the removal paused. The changes are emitted once the transaction
  * commits.
  *
- * A write's first lock must be the entry's row: {@link lockEntry}, or the
- * add's lock on the entry's identity. The sync then takes turns with every
- * other write that changes what the entry supplies, since each holds the
- * entry's row first (`syncCollectionEntrySupply`). The transaction keeps the
+ * A write's first locks must be the row of the entry's user, `FOR KEY SHARE`,
+ * then the entry's: {@link lockEntry}, or the add's own two, on the user and
+ * the entry's identity. The user's comes first because deleting their account
+ * locks it, then reaches the entry through its foreign key. A write would take
+ * the two in the opposite order without it: Postgres checks a foreign key
+ * again when one transaction updates a row twice, as the write and the
+ * reconcile do, and the check locks the user's row.
+ *
+ * The sync then takes turns with every other write that changes what the entry
+ * supplies, since each holds the entry's row before it reaches the events
+ * (`syncCollectionEntrySupply`). The transaction keeps the
  * default isolation, READ COMMITTED: the sync relies on each of its statements
  * reading what had committed when it started.
+ *
+ * The lock order is the user's row, the entry's, then the rows the supply sync
+ * locks.
  *
  * A write's moment is read under that lock or, for a new entry, from the
  * clock. Every write stamps the entry's `lastUpdated` with its moment's stamp,
@@ -216,19 +227,22 @@ export class CollectionWriteService {
   }
 
   /**
-   * Locks the entry's row `FOR UPDATE`, and answers what a write checks it
-   * against: the entry's owner, platform game and medium, and whether it is removed.
+   * Locks the row of `ownerId`, the entry's user, `FOR KEY SHARE`, then the
+   * entry's `FOR UPDATE`, and answers what a write checks it against: the
+   * entry's owner, platform game and medium, and whether it is removed.
    * With it comes the write's moment, read once the lock is held, so a write
    * that waited is dated after the wait, and its stamp later than the entry's
-   * last one (#1592). Null when no entry has the id, or, given `ownerId`, none of
-   * that user's has it: another user's entry is then never locked (#1231).
-   * Make it the transaction's first lock (#1221).
+   * last one (#1592). Null when no entry of that user's has the id: another
+   * user's entry is never locked (#1231). Make these the transaction's first
+   * locks (#1221).
    */
-  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId?: string): Promise<EntryLock | null> {
+  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId: string): Promise<EntryLock | null> {
+    await lockUserKeyShare(tx, ownerId);
+
     const [locked] = await tx.$queryRaw<Array<LockedEntry & { lastUpdated: Date | null }>>(Prisma.sql`
       SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId"
       FROM game_collections
-      WHERE id = ${entryId}${ownerId === undefined ? Prisma.empty : Prisma.sql` AND user_id = ${ownerId}`}
+      WHERE id = ${entryId} AND user_id = ${ownerId}
       FOR UPDATE
     `);
 
@@ -244,7 +258,7 @@ export class CollectionWriteService {
   }
 
   /**
-   * Locks the entry's row, as the transaction's first lock (#1221), only when
+   * Locks the entry's row, before any lock but its user's (#1221), only when
    * it belongs to the acting user (#1231), so a request for another user's
    * entry never makes its owner's writes wait, and stamps its `lastUpdated`
    * with the write's own stamp (#1592), under the actor's `update` conditions
@@ -280,8 +294,8 @@ export class CollectionWriteService {
    * conditions (#1231). An entry the actor may not write answers
    * `COLLECTION_ENTRY_NOT_FOUND` before anything is locked, so a request for
    * another user's entry never makes its owner's writes wait. The read takes
-   * no lock, so the entry's is still the transaction's first (#1221); the
-   * write's own `where` still holds the entry to the conditions
+   * no lock, so {@link lockEntry}'s are still the transaction's first (#1221);
+   * the write's own `where` still holds the entry to the conditions
    * ({@link writeEntryUnder}).
    */
   async lockEntryUnder(
@@ -296,9 +310,9 @@ export class CollectionWriteService {
         // eslint-disable-next-line no-restricted-syntax -- single-row pre-read for a write by id, not a collection read
         AND: abilityService.getCurrentResourceConditions(ResourceType.GameCollection, action),
       },
-      select: { id: true },
+      select: { userId: true },
     });
-    const locked = writable === null ? null : await this.lockEntry(tx, entryId);
+    const locked = writable === null ? null : await this.lockEntry(tx, entryId, writable.userId);
 
     if (locked === null) {
       throw collectionEntryNotFound(entryId);
