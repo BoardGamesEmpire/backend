@@ -1,4 +1,4 @@
-import { FriendshipStatus, InviteStatus, MemberInvitePolicy, QuotaScope, SystemRole } from '@bge/database';
+import { FriendshipStatus, InviteStatus, MemberInvitePolicy, QuotaPeriod, QuotaScope, SystemRole } from '@bge/database';
 import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { createHash, randomUUID } from 'node:crypto';
@@ -10,11 +10,14 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { inviteEnvelope } from './household-invite-wire';
 
-const RESOURCE = 'household_invite_daily_count';
+const RESOURCE = 'household_invite_count';
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 /**
- * How many household invites a day (#279): a quota resource counting, over
- * the last 24 hours, the invites an inviter sent at `User` scope and the
+ * How many household invites (#279): a rolling quota resource counting, over
+ * the quota's period (#1934), the invites an inviter sent at `User` scope and the
  * invites a household made at `Household` scope. Past a hard cap the create
  * answers 402. A member's invite that waits for approval (#166) is the
  * household's from its approval, so it takes the household's slot then, and
@@ -54,14 +57,20 @@ describe('household invite cap', () => {
       'POST /api/households/:id/invites',
     ).invite;
 
-  /** A hard cap of `limit` invites a day on one user or one household. */
-  const cap = (scope: typeof QuotaScope.User | typeof QuotaScope.Household, scopeId: string, limit: number) =>
+  /** A hard quota of `limit` invites over `period` on one user or one household. */
+  const cap = (
+    scope: typeof QuotaScope.User | typeof QuotaScope.Household,
+    scopeId: string,
+    limit: number,
+    period: QuotaPeriod | null = QuotaPeriod.Day,
+  ) =>
     db.client.quota.create({
       data: {
         scope,
         scopeId,
         resource: RESOURCE,
         limit: BigInt(limit),
+        period,
         householdId: scope === QuotaScope.Household ? scopeId : null,
       },
     });
@@ -145,7 +154,7 @@ describe('household invite cap', () => {
       return { owner, member, household };
     };
 
-    it("takes none of the household's day until it is approved, and is not refused by a full one", async () => {
+    it("takes none of the household's until it is approved, and is not refused by a full one", async () => {
       const { owner, member, household } = await withMember();
       await cap(QuotaScope.Household, household.id, 1);
 
@@ -158,7 +167,7 @@ describe('household invite cap', () => {
       await createInvite(owner, household.id, { inviteeEmail: address() }).expect(402);
     });
 
-    it("still takes one of the member's own day", async () => {
+    it("still takes one of the member's own", async () => {
       const { member, household } = await withMember();
       await cap(QuotaScope.User, member.user.id, 1);
 
@@ -246,6 +255,118 @@ describe('household invite cap', () => {
     ).toBe(true);
 
     await createInvite(owner, household.id, { inviteeEmail: address() }).expect(402);
+  });
+
+  /**
+   * #1934. The quota's own period decides what counts, and a refusal says when
+   * enough of it stops counting to try again. The invites are backdated in the
+   * database, so every time below is one the test set.
+   */
+  describe('the period, and when a place comes free (#1934)', () => {
+    /** Backdates a sent invite by `ms`, and answers with its new creation time. */
+    const sentAgo = async (id: string, ms: number) => {
+      const createdAt = new Date(Date.now() - ms);
+      await db.client.invite.update({ where: { id }, data: { createdAt } });
+
+      return createdAt;
+    };
+
+    /** An invite that needed approval, approved `ms` ago after waiting a month for it. */
+    const approvedAgo = async (id: string, ms: number) => {
+      const approvedAt = new Date(Date.now() - ms);
+      await db.client.invite.update({
+        where: { id },
+        data: { needsApproval: true, approvedAt, createdAt: new Date(approvedAt.getTime() - 30 * DAY_MS) },
+      });
+
+      return approvedAt;
+    };
+
+    const refusal = async (actor: AuthenticatedActor, householdId: string) =>
+      (await createInvite(actor, householdId, { inviteeEmail: address() }).expect(402)).body;
+
+    const later = (from: Date, ms: number) => new Date(from.getTime() + ms).toISOString();
+
+    it('counts an invite of three days ago over a week, and not over a day', async () => {
+      const weekly = await ownedHousehold();
+      const daily = await ownedHousehold();
+      await cap(QuotaScope.User, weekly.owner.user.id, 1, QuotaPeriod.Week);
+      await cap(QuotaScope.User, daily.owner.user.id, 1, QuotaPeriod.Day);
+      const sentAt = await sentAgo((await invite(weekly.owner, weekly.household.id)).id, 3 * DAY_MS);
+      await sentAgo((await invite(daily.owner, daily.household.id)).id, 3 * DAY_MS);
+
+      expect(await refusal(weekly.owner, weekly.household.id)).toMatchObject({
+        period: QuotaPeriod.Week,
+        nextPlaceAt: later(sentAt, 7 * DAY_MS),
+      });
+      await invite(daily.owner, daily.household.id);
+    });
+
+    it("counts over a day, the resource's default, for a quota stored with no period", async () => {
+      const { owner, household } = await ownedHousehold();
+      await cap(QuotaScope.User, owner.user.id, 1, null);
+      const sentAt = await sentAgo((await invite(owner, household.id)).id, 2 * HOUR_MS);
+
+      expect(await refusal(owner, household.id)).toMatchObject({
+        period: QuotaPeriod.Day,
+        nextPlaceAt: later(sentAt, DAY_MS),
+      });
+    });
+
+    // Two more than fit now that the limit is lower, so three must go.
+    it('names the time the third oldest stops counting for one two past a lowered limit', async () => {
+      const { owner, household } = await ownedHousehold();
+      const quota = await cap(QuotaScope.User, owner.user.id, 4);
+      const times: Date[] = [];
+      for (const hours of [20, 15, 10, 5]) {
+        times.push(await sentAgo((await invite(owner, household.id)).id, hours * HOUR_MS));
+      }
+
+      await db.client.quota.update({ where: { id: quota.id }, data: { limit: 2n } });
+
+      expect(await refusal(owner, household.id)).toMatchObject({
+        currentUsage: '4',
+        limit: '2',
+        nextPlaceAt: later(times[2], DAY_MS),
+      });
+    });
+
+    // The household's order is by when each invite counted: a direct one from
+    // its creation, one that waited from its approval, whenever it was sent.
+    it("orders a household's invites by when each counted, sent or approved", async () => {
+      const { owner, household } = await ownedHousehold();
+      const quota = await cap(QuotaScope.Household, household.id, 3);
+      const approved = await invite(owner, household.id);
+      const oldest = await invite(owner, household.id);
+      const newest = await invite(owner, household.id);
+      const oldestAt = await sentAgo(oldest.id, 20 * HOUR_MS);
+      const approvedAt = await approvedAgo(approved.id, 10 * HOUR_MS);
+      const newestAt = await sentAgo(newest.id, 5 * HOUR_MS);
+
+      const answers: string[] = [];
+      for (const limit of [3n, 2n, 1n]) {
+        await db.client.quota.update({ where: { id: quota.id }, data: { limit } });
+        answers.push((await refusal(owner, household.id)).nextPlaceAt);
+      }
+
+      expect(answers).toEqual([later(oldestAt, DAY_MS), later(approvedAt, DAY_MS), later(newestAt, DAY_MS)]);
+    });
+
+    it("names the later time when both the inviter's quota and the household's refuse", async () => {
+      const { owner, household } = await ownedHousehold();
+      await cap(QuotaScope.User, owner.user.id, 1, QuotaPeriod.Day);
+      await cap(QuotaScope.Household, household.id, 1, QuotaPeriod.Week);
+      const sentAt = await sentAgo((await invite(owner, household.id)).id, HOUR_MS);
+
+      expect(await refusal(owner, household.id)).toMatchObject({ nextPlaceAt: later(sentAt, 7 * DAY_MS) });
+    });
+
+    it('names no time under a limit of zero', async () => {
+      const { owner, household } = await ownedHousehold();
+      await cap(QuotaScope.User, owner.user.id, 0);
+
+      expect(await refusal(owner, household.id)).toMatchObject({ period: QuotaPeriod.Day, nextPlaceAt: null });
+    });
   });
 
   it('frees a slot once an invite is a day old', async () => {

@@ -1,4 +1,4 @@
-import { QuotaScope } from '@bge/database';
+import { QuotaPeriod, QuotaScope } from '@bge/database';
 import { ApiProperty } from '@nestjs/swagger';
 import type { QuotaResource } from '../constants/quota-resource';
 import { QUOTA_RESOURCES } from '../constants/quota-resource';
@@ -14,6 +14,7 @@ export interface QuotaView {
   readonly householdId: string | null;
   readonly id: string;
   readonly limit: string;
+  readonly period: QuotaPeriod | null;
   readonly resource: QuotaResource;
   readonly scope: QuotaScope;
   readonly scopeId: string | null;
@@ -57,6 +58,16 @@ export class QuotaResponseDto implements QuotaView {
     example: '5368709120',
   })
   limit!: string;
+
+  @ApiProperty({
+    enum: QuotaPeriod,
+    enumName: 'QuotaPeriod',
+    nullable: true,
+    description:
+      'How far back a rolling quota counts: `Day` is the last 24 hours, `Week` the last 7 days and `ThirtyDays` the ' +
+      'last 30 days. Null for a quota on a total, such as storage.',
+  })
+  period!: QuotaPeriod | null;
 
   @ApiProperty({ description: 'Whether going over the limit warns rather than blocks' })
   softOverage!: boolean;

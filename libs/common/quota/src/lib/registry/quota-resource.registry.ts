@@ -1,10 +1,13 @@
-import { DatabaseService, InviteType, QuotaScope, WebhookSubscriptionStatus } from '@bge/database';
+import { DatabaseService, InviteType, Prisma, QuotaScope, WebhookSubscriptionStatus } from '@bge/database';
 import { Injectable } from '@nestjs/common';
 import type { QuotaResource } from '../constants/quota-resource';
-import type { QuotaExecutor, QuotaResourceDefinition, QuotaUsageProvider } from '../interfaces';
-
-/** How far back `household_invite_daily_count` and `event_invite_daily_count` look. Fixed here, not set per row. */
-const INVITE_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { QUOTA_RESOURCE_TRAITS } from '../constants/quota-resource-traits';
+import type {
+  EnforceableQuotaResource,
+  QuotaExecutor,
+  QuotaResourceDefinition,
+  RollingUsageProvider,
+} from '../interfaces';
 
 /**
  * The webhook subscription statuses that take no place in
@@ -16,16 +19,20 @@ export const WEBHOOK_SUBSCRIPTION_OFF: readonly WebhookSubscriptionStatus[] = [
   WebhookSubscriptionStatus.Failed,
 ];
 
+/** The invites of one type a user sent after `since`. */
+const sentInvites = (type: InviteType, inviterId: string, since: Date) =>
+  ({ type, inviterId, createdAt: { gt: since } }) satisfies Prisma.InviteWhereInput;
+
 /**
  * Stateless catalogue of every quota-eligible resource. Mirrors
- * WebhookEventRegistry: a constant map, no DB. Declares per resource which
- * scopes it is measured in and how to compute current usage for a concrete
- * target.
+ * WebhookEventRegistry: a constant map, no DB. Pairs each resource's fixed
+ * facts, from `QUOTA_RESOURCE_TRAITS`, with how to measure its usage for a
+ * concrete target.
  *
- * Resources without a `usage` provider are registered but not yet enforceable
- * — the model needed to measure them doesn't exist. They can be addressed by
- * the admin API (so caps can be pre-provisioned), but `check()` against them
- * throws (fail loudly: no write path should be calling it yet).
+ * A resource without a `usage` provider is registered but not yet enforceable:
+ * the model needed to measure it doesn't exist. A quota on it can be set ahead
+ * through the admin API, but `check()` against it throws (fail loudly: no write
+ * path should be calling it yet).
  */
 @Injectable()
 export class QuotaResourceRegistry {
@@ -37,32 +44,26 @@ export class QuotaResourceRegistry {
       'household_member_count',
       {
         key: 'household_member_count',
-        applicableScopes: [QuotaScope.Household],
+        ...QUOTA_RESOURCE_TRAITS.household_member_count,
         usage: this.countHouseholdMembers.bind(this),
       },
     ],
     [
+      // Counts the subscriptions that are on: one disabled by its owner or by
+      // failed deliveries frees its place, and reactivating it takes one back
+      // (#1253).
       'webhook_subscription_count',
       {
         key: 'webhook_subscription_count',
-        // User-scoped: WebhookSubscription.householdId is optional, createdById is not.
-        // Counts the subscriptions that are on: one disabled by its owner or by
-        // failed deliveries frees its place, and reactivating it takes one
-        // back (#1253).
-        applicableScopes: [QuotaScope.User],
+        ...QUOTA_RESOURCE_TRAITS.webhook_subscription_count,
         usage: this.countWebhookSubscriptions.bind(this),
       },
     ],
     [
-      // Owner-anchored: storage is charged to MediaObject.ownerId (the controlling
-      // principal — the service account once media is contributed), summed per
-      // user and globally. Households are share *targets*, not owners, so storage
-      // is intentionally not measured at Household scope — charging share targets
-      // would double-count the same bytes.
       'storage_bytes',
       {
         key: 'storage_bytes',
-        applicableScopes: [QuotaScope.Server, QuotaScope.User],
+        ...QUOTA_RESOURCE_TRAITS.storage_bytes,
         usage: this.sumStorageBytes.bind(this),
       },
     ],
@@ -71,37 +72,41 @@ export class QuotaResourceRegistry {
       'plugin_install_count',
       {
         key: 'plugin_install_count',
-        applicableScopes: [QuotaScope.Server, QuotaScope.Household],
+        ...QUOTA_RESOURCE_TRAITS.plugin_install_count,
       },
     ],
     [
-      // A rate, measured as a count over a rolling window of 24 hours. At User
-      // scope, the invites the inviter sent in it. At Household scope, the
-      // invites the household made in it: one sent directly counts from when
-      // it was sent, and a member's invite that waited for approval (#166)
-      // counts from its approval, so the proposals an owner never approves
-      // take none of the household's. The window is fixed in code; a row sets
-      // only how many fit in it. A counted invite counts whatever its status
-      // since, so revoking one frees no slot, and a withheld invite (#278)
-      // counts like any other, so the cap cannot tell the inviter which it was.
-      'household_invite_daily_count',
+      // At User scope, the invites the inviter sent over the quota's period. At
+      // Household scope, the invites the household made over it: one sent
+      // directly counts from when it was sent, and a member's invite that waited
+      // for approval (#166) counts from its approval, so the proposals an owner
+      // never approves take none of the household's. A counted invite counts
+      // whatever its status since, so revoking one frees no place, and a
+      // withheld invite (#278) counts like any other, so the quota can't tell
+      // the inviter which it was.
+      'household_invite_count',
       {
-        key: 'household_invite_daily_count',
-        applicableScopes: [QuotaScope.User, QuotaScope.Household],
-        usage: this.countRecentHouseholdInvites.bind(this),
+        key: 'household_invite_count',
+        ...QUOTA_RESOURCE_TRAITS.household_invite_count,
+        usage: {
+          count: this.countHouseholdInvites.bind(this),
+          countedAt: this.householdInviteCountedAt.bind(this),
+        } satisfies RollingUsageProvider,
       },
     ],
     [
-      // The household daily invite quota's twin for events (#742): the event
-      // invites the inviter sent in the last 24 hours, whatever their status
-      // since, so revoking one frees no slot. User scope only: an event has no
-      // household-style allowance, and its invites are sent by id, so none is
-      // withheld.
-      'event_invite_daily_count',
+      // The household invite quota's twin for events (#742): the event invites
+      // the inviter sent over the quota's period, whatever their status since,
+      // so revoking one frees no place. Event invites are sent by id, so none
+      // is withheld.
+      'event_invite_count',
       {
-        key: 'event_invite_daily_count',
-        applicableScopes: [QuotaScope.User],
-        usage: this.countRecentEventInvites.bind(this),
+        key: 'event_invite_count',
+        ...QUOTA_RESOURCE_TRAITS.event_invite_count,
+        usage: {
+          count: this.countEventInvites.bind(this),
+          countedAt: this.eventInviteCountedAt.bind(this),
+        } satisfies RollingUsageProvider,
       },
     ],
   ]);
@@ -125,16 +130,21 @@ export class QuotaResourceRegistry {
   }
 
   /**
-   * Usage provider for an *enforceable* resource, throwing if the resource is
-   * registered but not yet measurable. Use at `check()` time.
+   * Definition of a resource that can be measured, throwing if it is
+   * registered but has no usage provider yet. What `check()` and `consume()`
+   * read.
    */
-  requireUsage(resource: QuotaResource): QuotaUsageProvider {
+  requireEnforceable(resource: QuotaResource): EnforceableQuotaResource {
     const definition = this.require(resource);
+    if (definition.kind === 'Rolling') {
+      return definition;
+    }
+
     if (!definition.usage) {
       throw new Error(`Quota resource "${resource}" is registered but not yet enforceable (no usage provider)`);
     }
 
-    return definition.usage;
+    return { ...definition, usage: definition.usage };
   }
 
   /** Every registered resource key. */
@@ -156,37 +166,108 @@ export class QuotaResourceRegistry {
     return BigInt(count);
   }
 
-  private async countRecentHouseholdInvites(scope: QuotaScope, scopeId: string, db?: QuotaExecutor) {
-    if (scope !== QuotaScope.User && scope !== QuotaScope.Household) {
-      throw new Error(`household_invite_daily_count usage is not defined for scope '${scope}'`);
-    }
+  private async countHouseholdInvites(scope: QuotaScope, scopeId: string, since: Date, db?: QuotaExecutor) {
+    this.assertHouseholdInviteScope(scope);
 
     const client = db ?? this.databaseService;
-    const since = new Date(Date.now() - INVITE_WINDOW_MS);
     const count = await client.invite.count({
       where:
         scope === QuotaScope.User
-          ? { type: InviteType.Household, inviterId: scopeId, createdAt: { gt: since } }
+          ? sentInvites(InviteType.Household, scopeId, since)
           : {
               type: InviteType.Household,
               householdId: scopeId,
-              OR: [{ needsApproval: false, createdAt: { gt: since } }, { approvedAt: { gt: since } }],
+              OR: [
+                { needsApproval: false, createdAt: { gt: since } },
+                { needsApproval: true, approvedAt: { gt: since } },
+              ],
             },
     });
     return BigInt(count);
   }
 
-  private async countRecentEventInvites(scope: QuotaScope, scopeId: string, db?: QuotaExecutor) {
-    if (scope !== QuotaScope.User) {
-      throw new Error(`event_invite_daily_count usage is not defined for scope '${scope}'`);
+  /**
+   * At Household scope an invite counts from its creation or, if it needed
+   * approval, from its approval. One Prisma `orderBy` can't put the two in one
+   * order, so this reads `countHouseholdInvites`' two arms as SQL. No invite
+   * is in both, or it would be listed twice.
+   */
+  private async householdInviteCountedAt(
+    scope: QuotaScope,
+    scopeId: string,
+    since: Date,
+    position: number,
+    db?: QuotaExecutor,
+  ): Promise<Date | null> {
+    this.assertHouseholdInviteScope(scope);
+
+    if (scope === QuotaScope.User) {
+      return this.sentAt(sentInvites(InviteType.Household, scopeId, since), position, db);
     }
 
     const client = db ?? this.databaseService;
-    const since = new Date(Date.now() - INVITE_WINDOW_MS);
-    const count = await client.invite.count({
-      where: { type: InviteType.Event, inviterId: scopeId, createdAt: { gt: since } },
-    });
+    const [row] = await client.$queryRaw<{ countedAt: Date }[]>(Prisma.sql`
+      SELECT created_at AS "countedAt"
+      FROM invites
+      WHERE type = 'Household'::invite_types AND household_id = ${scopeId}
+        AND needs_approval = false AND created_at > ${since}
+      UNION ALL
+      SELECT approved_at AS "countedAt"
+      FROM invites
+      WHERE type = 'Household'::invite_types AND household_id = ${scopeId}
+        AND needs_approval = true AND approved_at > ${since}
+      ORDER BY "countedAt"
+      OFFSET ${position - 1}
+      LIMIT 1
+    `);
+
+    return row?.countedAt ?? null;
+  }
+
+  private assertHouseholdInviteScope(scope: QuotaScope): void {
+    if (scope !== QuotaScope.User && scope !== QuotaScope.Household) {
+      throw new Error(`household_invite_count usage is not defined for scope '${scope}'`);
+    }
+  }
+
+  private async countEventInvites(scope: QuotaScope, scopeId: string, since: Date, db?: QuotaExecutor) {
+    this.assertEventInviteScope(scope);
+
+    const client = db ?? this.databaseService;
+    const count = await client.invite.count({ where: sentInvites(InviteType.Event, scopeId, since) });
     return BigInt(count);
+  }
+
+  private async eventInviteCountedAt(
+    scope: QuotaScope,
+    scopeId: string,
+    since: Date,
+    position: number,
+    db?: QuotaExecutor,
+  ): Promise<Date | null> {
+    this.assertEventInviteScope(scope);
+
+    return this.sentAt(sentInvites(InviteType.Event, scopeId, since), position, db);
+  }
+
+  private assertEventInviteScope(scope: QuotaScope): void {
+    if (scope !== QuotaScope.User) {
+      throw new Error(`event_invite_count usage is not defined for scope '${scope}'`);
+    }
+  }
+
+  /** When the invite at `position` was sent, from 1 for the oldest of those `where` matches. */
+  private async sentAt(where: Prisma.InviteWhereInput, position: number, db?: QuotaExecutor): Promise<Date | null> {
+    const client = db ?? this.databaseService;
+    const [invite] = await client.invite.findMany({
+      where,
+      orderBy: { createdAt: 'asc' },
+      skip: position - 1,
+      take: 1,
+      select: { createdAt: true },
+    });
+
+    return invite?.createdAt ?? null;
   }
 
   private async sumStorageBytes(scope: QuotaScope, scopeId: string, db?: QuotaExecutor): Promise<bigint> {

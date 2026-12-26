@@ -31,6 +31,13 @@ export interface KeyedCreateOptions<T> {
   readonly label: string;
 
   readonly logger: KeyedCreateLogger;
+
+  /**
+   * Whether `create` may have thrown this because a concurrent duplicate got
+   * there first (#1932), such as a refusal by a quota whose last place the
+   * duplicate took. The key is then looked up once more.
+   */
+  readonly mayHaveLostTo?: (error: unknown) => boolean;
 }
 
 export interface KeyedCreateResult<T> {
@@ -46,9 +53,11 @@ export interface KeyedCreateResult<T> {
  * 2. Otherwise run the create.
  * 3. On a unique violation, look up again. That is a concurrent duplicate: both
  *    requests missed step 1, and this insert waited on the other's uncommitted
- *    unique entry until it committed.
- * 4. A unique violation with no row under the key is logged at warn and the
- *    original error rethrown.
+ *    unique entry until it committed. An error `mayHaveLostTo` accepts gets the
+ *    same second look: the duplicate made this create fail before its insert.
+ * 4. With no row under the key, the original error is rethrown. A unique
+ *    violation is logged at warn first. An error `mayHaveLostTo` accepts isn't:
+ *    it is an ordinary refusal, which no duplicate caused.
  *
  * The lookup runs first, before any check the create makes. A replay exists
  * because the original's response was lost, so its answer must be the
@@ -78,7 +87,7 @@ export interface KeyedCreateResult<T> {
 export async function createOrReplay<T extends { readonly id: string }>(
   options: KeyedCreateOptions<T>,
 ): Promise<KeyedCreateResult<T>> {
-  const { clientRequestId, find, create, logger, label } = options;
+  const { clientRequestId, find, create, logger, label, mayHaveLostTo } = options;
 
   if (clientRequestId === undefined) {
     return { row: await create(), replayed: false };
@@ -95,16 +104,20 @@ export async function createOrReplay<T extends { readonly id: string }>(
   try {
     return { row: await create(), replayed: false };
   } catch (error) {
-    if (!isPrismaUniqueConstraintError(error)) {
+    const uniqueViolation = isPrismaUniqueConstraintError(error);
+
+    if (!uniqueViolation && !mayHaveLostTo?.(error)) {
       throw error;
     }
 
     const winner = await find(clientRequestId);
 
     if (!winner) {
-      logger.warn(
-        `Keyed ${label} raised P2002 with no row under the key; meta=${JSON.stringify(error.meta)}. Rethrowing.`,
-      );
+      if (uniqueViolation) {
+        logger.warn(
+          `Keyed ${label} raised P2002 with no row under the key; meta=${JSON.stringify(error.meta)}. Rethrowing.`,
+        );
+      }
 
       throw error;
     }

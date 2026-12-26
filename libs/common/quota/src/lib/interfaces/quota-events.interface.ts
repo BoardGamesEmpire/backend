@@ -1,8 +1,8 @@
-import type { QuotaScope } from '@bge/database';
+import type { QuotaPeriod, QuotaScope } from '@bge/database';
 import type { QuotaResource } from '../constants/quota-resource';
 
 /**
- * Emitted when an admin sets/changes a cap. `scopeId` is `null` for a
+ * Emitted when an admin sets or changes a quota. `scopeId` is `null` for a
  * type-level default (the sentinel is a storage detail, never surfaced).
  * `limit` is a decimal string — bigint does not survive JSON/structured
  * cloning across the listener boundary.
@@ -11,6 +11,10 @@ export interface QuotaUpdatedEvent {
   readonly enforced: boolean;
   readonly householdId: string | null;
   readonly limit: string;
+
+  /** The period it is enforced over, or null for a total (#1934). */
+  readonly period: QuotaPeriod | null;
+
   readonly resource: QuotaResource;
   readonly scope: QuotaScope;
   readonly scopeId: string | null;

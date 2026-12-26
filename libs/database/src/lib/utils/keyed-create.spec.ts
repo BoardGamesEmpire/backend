@@ -92,6 +92,53 @@ describe('createOrReplay (#252)', () => {
     expect(message).toContain('other_column');
   });
 
+  /**
+   * A refusal the caller says a concurrent duplicate can cause (#1932): two
+   * requests with one key and one place left in a quota. The first takes the
+   * place, and the second is refused by it before it reaches the unique index.
+   */
+  describe('a refusal a concurrent duplicate may have caused (#1932)', () => {
+    const refusal = new Error('the quota is full');
+    const mayHaveLostTo = (error: unknown) => error === refusal;
+
+    it('replays the row the duplicate made', async () => {
+      const existing: Row = { id: 'existing' };
+      const opts = { ...options(), mayHaveLostTo };
+      opts.find.mockResolvedValueOnce(null).mockResolvedValueOnce(existing);
+      opts.create.mockRejectedValue(refusal);
+
+      await expect(createOrReplay(opts)).resolves.toEqual({ row: existing, replayed: true });
+      expect(opts.find).toHaveBeenCalledTimes(2);
+    });
+
+    // The ordinary case: the quota is full, and nobody made this record.
+    it('rethrows it without a warning when nothing is under the key', async () => {
+      const opts = { ...options(), mayHaveLostTo };
+      opts.create.mockRejectedValue(refusal);
+
+      await expect(createOrReplay(opts)).rejects.toBe(refusal);
+      expect(opts.find).toHaveBeenCalledTimes(2);
+      expect(opts.logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('rethrows a failure it does not accept without a second lookup', async () => {
+      const failure = new Error('connection reset');
+      const opts = { ...options(), mayHaveLostTo };
+      opts.create.mockRejectedValue(failure);
+
+      await expect(createOrReplay(opts)).rejects.toBe(failure);
+      expect(opts.find).toHaveBeenCalledTimes(1);
+    });
+
+    it('never looks for an unkeyed create', async () => {
+      const opts = { ...options(), clientRequestId: undefined, mayHaveLostTo };
+      opts.create.mockRejectedValue(refusal);
+
+      await expect(createOrReplay(opts)).rejects.toBe(refusal);
+      expect(opts.find).not.toHaveBeenCalled();
+    });
+  });
+
   it('rethrows any other failure without a second lookup', async () => {
     const failure = new Error('connection reset');
     const opts = options();

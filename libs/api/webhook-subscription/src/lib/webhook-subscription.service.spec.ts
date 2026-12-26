@@ -3,7 +3,7 @@ import { Action, Prisma, QuotaScope, ResourceType, WebhookSubscriptionStatus } f
 import { CodedHttpException, t } from '@bge/i18n';
 import type { ApikeyWithScopes, AppAbility, UserWithRoles } from '@bge/permissions';
 import { AbilityFactory, AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaAllowance, QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { EncryptionService } from '@bge/services';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
@@ -27,7 +27,7 @@ type WebhookWithEvents = Prisma.WebhookSubscriptionGetPayload<{ include: { event
 
 const ACTING_USER_ID = 'user-1';
 
-const UNCONSTRAINED: QuotaCheckResult = {
+const UNCONSTRAINED: QuotaAllowance = {
   allowed: true,
   scope: null,
   currentUsage: null,
@@ -36,6 +36,23 @@ const UNCONSTRAINED: QuotaCheckResult = {
   constraints: [],
   softOverages: [],
 };
+
+/** What a check answers when the user's quota is full, down to what the 402 reads. */
+const refusal = (used: bigint, limit: bigint): QuotaRefusal => ({
+  allowed: false,
+  scope: QuotaScope.User,
+  currentUsage: used,
+  limit,
+  period: null,
+  nextPlaceAt: null,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+});
+
+/** The 402 a full `webhook_subscription_count` quota answers a write that takes one place. */
+const full = (used: bigint, limit: bigint) =>
+  new QuotaExceededException('webhook_subscription_count', refusal(used, limit), 1n);
 
 function makeEventType(overrides: Partial<WebhookSubscriptionEventType> = {}): WebhookSubscriptionEventType {
   return {
@@ -80,7 +97,7 @@ describe('WebhookSubscriptionService', () => {
     Pick<PermissionsService, 'loadApiKeyScopeGraphs' | 'getUserRoleGraph' | 'loadUserRoleGraphs'>
   >;
   let judge: WebhookDeliveryJudge;
-  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages' | 'take'>>;
   let compose: jest.SpyInstance;
 
   const allowAll = createPrismaAbility([{ action: Action.manage, subject: 'all' }]) as AppAbility;
@@ -191,7 +208,11 @@ describe('WebhookSubscriptionService', () => {
         ]),
       ),
     };
-    quotas = { consume: jest.fn().mockResolvedValue(UNCONSTRAINED), emitSoftOverages: jest.fn() };
+    quotas = {
+      consume: jest.fn().mockResolvedValue(UNCONSTRAINED),
+      emitSoftOverages: jest.fn(),
+      take: jest.fn().mockResolvedValue([]),
+    };
 
     const { module, db: mockDb } = await createTestingModuleWithDb({
       providers: [
@@ -532,7 +553,7 @@ describe('WebhookSubscriptionService', () => {
         limit: '3',
       };
 
-      // The advisory lock `consume` takes holds only for the life of the
+      // The advisory lock `take` takes holds only for the life of the
       // transaction it is handed. Handed the root client, it would serialize
       // nothing, and two concurrent creates could both take the last place. The
       // transaction gets its own client here, so a test that passed `db` to both
@@ -550,22 +571,16 @@ describe('WebhookSubscriptionService', () => {
 
         await service.create(baseDto());
 
-        expect(quotas.consume).toHaveBeenCalledWith('webhook_subscription_count', 1n, { userId: ACTING_USER_ID }, tx);
+        expect(quotas.take).toHaveBeenCalledWith('webhook_subscription_count', 1n, { userId: ACTING_USER_ID }, tx);
         expect(tx.webhookSubscription.create).toHaveBeenCalledTimes(1);
         expect(db.webhookSubscription.create).not.toHaveBeenCalled();
-        expect(quotas.consume.mock.invocationCallOrder[0]).toBeLessThan(
+        expect(quotas.take.mock.invocationCallOrder[0]).toBeLessThan(
           tx.webhookSubscription.create.mock.invocationCallOrder[0] as number,
         );
       });
 
       it('refuses with 402 past a hard quota, and writes nothing', async () => {
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.User,
-          currentUsage: 1n,
-          limit: 1n,
-        });
+        quotas.take.mockRejectedValue(full(1n, 1n));
 
         const error = await service.create(baseDto()).then(
           () => undefined,
@@ -586,7 +601,7 @@ describe('WebhookSubscriptionService', () => {
       });
 
       it('warns of a soft quota only after the transaction commits', async () => {
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         db.webhookSubscription.create.mockResolvedValue(makeWebhookSub());
         let warnedInside: boolean | undefined;
         db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
@@ -603,7 +618,7 @@ describe('WebhookSubscriptionService', () => {
       });
 
       it('warns of nothing when the insert fails', async () => {
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         db.webhookSubscription.create.mockRejectedValue(new Error('insert failed'));
 
         await expect(service.create(baseDto())).rejects.toThrow('insert failed');
@@ -621,7 +636,7 @@ describe('WebhookSubscriptionService', () => {
           'WEBHOOK_SUBSCRIPTION_HOUSEHOLD_FORBIDDEN',
         );
 
-        expect(quotas.consume).not.toHaveBeenCalled();
+        expect(quotas.take).not.toHaveBeenCalled();
       });
     });
   });
@@ -1269,8 +1284,6 @@ describe('WebhookSubscriptionService', () => {
         db.webhookSubscription.findUnique.mockResolvedValue(off(status));
       };
 
-      const placesTaken = () => quotas.consume.mock.calls.filter(([, amount]) => amount === 1n);
-
       beforeEach(() => {
         db.webhookSubscription.update.mockResolvedValue(makeWebhookSub());
       });
@@ -1295,10 +1308,10 @@ describe('WebhookSubscriptionService', () => {
 
           await service.reactivate('sub-1');
 
-          expect(quotas.consume).toHaveBeenCalledWith('webhook_subscription_count', 1n, { userId: 'creator-1' }, tx);
+          expect(quotas.take).toHaveBeenCalledWith('webhook_subscription_count', 1n, { userId: 'creator-1' }, tx);
           expect(tx.webhookSubscription.update).toHaveBeenCalledTimes(1);
           expect(db.webhookSubscription.update).not.toHaveBeenCalled();
-          expect(quotas.consume.mock.invocationCallOrder[1]).toBeLessThan(
+          expect(quotas.take.mock.invocationCallOrder[0]).toBeLessThan(
             tx.webhookSubscription.update.mock.invocationCallOrder[0] as number,
           );
         },
@@ -1340,18 +1353,14 @@ describe('WebhookSubscriptionService', () => {
 
           await service.reactivate('sub-1');
 
-          expect(placesTaken()).toHaveLength(1);
+          expect(quotas.take).toHaveBeenCalledTimes(1);
           expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
         },
       );
 
       it('refuses with 402 one read as on that is off by the time the lock is held and the quota is full (#1967)', async () => {
         readUnderLock(WebhookSubscriptionStatus.Disabled);
-        quotas.consume.mockImplementation(async (_resource, amount) =>
-          amount === 1n
-            ? { ...UNCONSTRAINED, allowed: false, scope: QuotaScope.User, currentUsage: 2n, limit: 2n }
-            : UNCONSTRAINED,
-        );
+        quotas.take.mockRejectedValue(full(2n, 2n));
 
         await expect(service.reactivate('sub-1')).rejects.toBeInstanceOf(QuotaExceededException);
         expect(db.webhookSubscription.update).not.toHaveBeenCalled();
@@ -1362,7 +1371,7 @@ describe('WebhookSubscriptionService', () => {
 
         await service.reactivate('sub-1');
 
-        expect(placesTaken()).toHaveLength(0);
+        expect(quotas.take).not.toHaveBeenCalled();
         expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
       });
 
@@ -1370,30 +1379,18 @@ describe('WebhookSubscriptionService', () => {
       // consumes nothing, and its refusal says only that usage is already over.
       it('turns on one that stays on even when usage is already past the limit (#1967)', async () => {
         readUnderLock(WebhookSubscriptionStatus.Active);
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.User,
-          currentUsage: 3n,
-          limit: 2n,
-        });
+        quotas.consume.mockResolvedValue(refusal(3n, 2n));
 
         await service.reactivate('sub-1');
 
-        expect(placesTaken()).toHaveLength(0);
+        expect(quotas.take).not.toHaveBeenCalled();
         expect(db.webhookSubscription.update).toHaveBeenCalledTimes(1);
       });
 
       it('refuses with 402 when the quota is already full, and writes nothing', async () => {
         db.webhookSubscription.findFirst.mockResolvedValue(off(WebhookSubscriptionStatus.Failed));
         db.webhookSubscription.findUnique.mockResolvedValue(off(WebhookSubscriptionStatus.Failed));
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.User,
-          currentUsage: 2n,
-          limit: 2n,
-        });
+        quotas.take.mockRejectedValue(full(2n, 2n));
 
         const error = await service.reactivate('sub-1').then(
           () => undefined,
@@ -1422,7 +1419,7 @@ describe('WebhookSubscriptionService', () => {
           limit: '3',
         };
         readUnderLock(WebhookSubscriptionStatus.Disabled);
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         let warnedInside: boolean | undefined;
         db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
           const result = await work(db);

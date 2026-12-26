@@ -1,3 +1,4 @@
+import { QuotaPeriod } from '@bge/database';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { SetQuotaDto } from './set-quota.dto';
@@ -41,6 +42,21 @@ describe('SetQuotaDto', () => {
 
     it('rejects a non-boolean', () => {
       expect(invalidProps({ [prop]: 'yes' })).toContain(prop);
+    });
+  });
+
+  describe('period (#1934)', () => {
+    it.each(Object.values(QuotaPeriod))('accepts %p', (period) => {
+      expect(invalidProps({ period })).toEqual([]);
+    });
+
+    it('is skipped when omitted', () => {
+      expect(invalidProps({})).not.toContain('period');
+    });
+
+    // Null would read as "no period", which a rolling quota can't have.
+    it.each([[null], ['day'], ['Month'], [''], [24]])('rejects %p', (period) => {
+      expect(invalidProps({ period })).toContain('period');
     });
   });
 

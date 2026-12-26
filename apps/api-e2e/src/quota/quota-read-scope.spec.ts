@@ -360,7 +360,7 @@ describe('quota read scope', () => {
       const { owner, household } = await underDefault(1n);
       const own = await ownQuota(household.id, 2n);
       const invites = await db.client.quota.create({
-        data: { scope: QuotaScope.Household, scopeId: '*', resource: 'household_invite_daily_count', limit: 5n },
+        data: { scope: QuotaScope.Household, scopeId: '*', resource: 'household_invite_count', limit: 5n },
       });
       const page = async (number: number) =>
         quotasEnvelope(

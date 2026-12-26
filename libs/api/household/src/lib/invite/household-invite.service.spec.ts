@@ -6,6 +6,7 @@ import {
   InviteType,
   MemberInvitePolicy,
   Prisma,
+  QuotaPeriod,
   QuotaScope,
   Reach,
   ResourceType,
@@ -21,7 +22,7 @@ import type {
 import { CONTEXT_INVITE_SELECT, InviteService } from '@bge/invites';
 import type { UserAbilityCheck } from '@bge/permissions';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { batchTransactionCall, createTestingModuleWithDb, paginationQuery, unwrapTransaction } from '@bge/testing';
@@ -90,12 +91,14 @@ const selected = (row: Readonly<Record<string, unknown>>, select: Readonly<Recor
 /** `invite-1`'s party columns as stored, of which a read gets what it selects. */
 const STORED_INVITE = { id: 'invite-1', inviteeEmail: 'sam@example.test', message: 'Join us' };
 
-/** What `consume` answers when no quota row applies. */
-const UNCONSTRAINED: QuotaCheckResult = {
-  allowed: true,
-  scope: null,
-  currentUsage: null,
-  limit: null,
+/** What a check answers when the household's quota is full, down to what the 402 reads. */
+const REFUSAL: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.Household,
+  currentUsage: 20n,
+  limit: 20n,
+  period: QuotaPeriod.Day,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -116,7 +119,7 @@ describe('HouseholdInviteService', () => {
   >;
   let senderCan: jest.Mock<boolean, Parameters<UserAbilityCheck>>;
   let invites: jest.Mocked<Pick<InviteService, 'createWithin' | 'revokeWithin' | 'approveWithin' | 'emit'>>;
-  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
   let creation: InviteCreation;
   let revocation: InviteRevocation;
   let approval: InviteApproval;
@@ -153,7 +156,7 @@ describe('HouseholdInviteService', () => {
       emit: jest.fn(),
     };
     quotas = {
-      consume: jest.fn().mockResolvedValue(UNCONSTRAINED),
+      take: jest.fn().mockResolvedValue([]),
       emitSoftOverages: jest.fn(),
     };
 
@@ -937,7 +940,7 @@ describe('HouseholdInviteService', () => {
             where: { householdId_userId: { householdId: 'hh-1', userId: 'user-2' } },
             select: { id: true },
           });
-          expect(quotas.consume).not.toHaveBeenCalled();
+          expect(quotas.take).not.toHaveBeenCalled();
           expect(invites.createWithin).not.toHaveBeenCalled();
         });
 
@@ -953,7 +956,7 @@ describe('HouseholdInviteService', () => {
             response: expect.objectContaining({ key: 'errors.household.invitee_refused' }),
           });
 
-          expect(quotas.consume).not.toHaveBeenCalled();
+          expect(quotas.take).not.toHaveBeenCalled();
           expect(invites.createWithin).not.toHaveBeenCalled();
         });
 
@@ -1001,11 +1004,11 @@ describe('HouseholdInviteService', () => {
       });
     });
 
-    describe('how many invites a day (#279)', () => {
+    describe('the household invite quota (#279)', () => {
       const overage: QuotaSoftOverageEvent = {
         scope: QuotaScope.User,
         scopeId: 'owner-1',
-        resource: 'household_invite_daily_count',
+        resource: 'household_invite_count',
         currentUsage: '5',
         attemptedAmount: '1',
         limit: '5',
@@ -1015,12 +1018,12 @@ describe('HouseholdInviteService', () => {
         userById();
       });
 
-      it("takes one of the inviter's and the household's daily invites, on the transaction, before the insert", async () => {
+      it("takes a place in the inviter's and the household's quota, on the transaction, before the insert", async () => {
         const steps: string[] = [];
-        quotas.consume.mockImplementation(() => {
+        quotas.take.mockImplementation(() => {
           steps.push('cap');
 
-          return Promise.resolve(UNCONSTRAINED);
+          return Promise.resolve([]);
         });
         invites.createWithin.mockImplementation(() => {
           steps.push('insert');
@@ -1030,8 +1033,8 @@ describe('HouseholdInviteService', () => {
 
         await service.createInvite('hh-1', byId());
 
-        expect(quotas.consume).toHaveBeenCalledWith(
-          'household_invite_daily_count',
+        expect(quotas.take).toHaveBeenCalledWith(
+          'household_invite_count',
           1n,
           { userId: 'owner-1', householdId: 'hh-1' },
           db,
@@ -1045,7 +1048,7 @@ describe('HouseholdInviteService', () => {
         await service.createInvite('hh-1', byId());
 
         expect(createdWith()?.needsApproval).toBe(true);
-        expect(quotas.consume).toHaveBeenCalledWith('household_invite_daily_count', 1n, { userId: 'owner-1' }, db);
+        expect(quotas.take).toHaveBeenCalledWith('household_invite_count', 1n, { userId: 'owner-1' }, db);
       });
 
       it('takes a slot for an invite by address as well', async () => {
@@ -1053,8 +1056,8 @@ describe('HouseholdInviteService', () => {
 
         await service.createInvite('hh-1', byAddress());
 
-        expect(quotas.consume).toHaveBeenCalledWith(
-          'household_invite_daily_count',
+        expect(quotas.take).toHaveBeenCalledWith(
+          'household_invite_count',
           1n,
           { userId: 'owner-1', householdId: 'hh-1' },
           db,
@@ -1062,13 +1065,7 @@ describe('HouseholdInviteService', () => {
       });
 
       it('refuses with 402 past the cap, naming the binding scope, and writes and announces nothing', async () => {
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.Household,
-          currentUsage: 20n,
-          limit: 20n,
-        });
+        quotas.take.mockRejectedValue(new QuotaExceededException('household_invite_count', REFUSAL, 1n));
 
         const error = await service.createInvite('hh-1', byId()).then(
           () => undefined,
@@ -1078,7 +1075,7 @@ describe('HouseholdInviteService', () => {
         expect(error).toBeInstanceOf(QuotaExceededException);
         expect((error as QuotaExceededException).getStatus()).toBe(402);
         expect((error as QuotaExceededException).getResponse()).toMatchObject({
-          resource: 'household_invite_daily_count',
+          resource: 'household_invite_count',
           scope: QuotaScope.Household,
           limit: '20',
           currentUsage: '20',
@@ -1094,11 +1091,11 @@ describe('HouseholdInviteService', () => {
 
         await expect(service.createInvite('hh-1', byId())).rejects.toBeInstanceOf(ForbiddenException);
 
-        expect(quotas.consume).not.toHaveBeenCalled();
+        expect(quotas.take).not.toHaveBeenCalled();
       });
 
       it("warns of a soft cap after the transaction, after the invite's own events", async () => {
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         let warnedInside: boolean | undefined;
         db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
           const result = await work(db);
@@ -1117,7 +1114,7 @@ describe('HouseholdInviteService', () => {
       });
 
       it('warns of nothing when the insert fails', async () => {
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         invites.createWithin.mockRejectedValue(new ConflictException());
 
         await expect(service.createInvite('hh-1', byId())).rejects.toBeInstanceOf(ConflictException);
@@ -1317,9 +1314,9 @@ describe('HouseholdInviteService', () => {
       abilityService.assertCurrentActorCan.mockImplementation(() => {
         steps.push('check');
       });
-      quotas.consume.mockImplementation(() => {
+      quotas.take.mockImplementation(() => {
         steps.push('cap');
-        return Promise.resolve(UNCONSTRAINED);
+        return Promise.resolve([]);
       });
       db.invite.findFirst.mockImplementation((() => {
         steps.push('offered role');
@@ -1365,21 +1362,15 @@ describe('HouseholdInviteService', () => {
       expect(expiresAt).toBeLessThanOrEqual(Date.now() + week);
     });
 
-    describe("the household's invites for the day (#279)", () => {
+    describe("the household's invite quota (#279)", () => {
       it("takes one of the household's, and none of the approver's or the inviter's", async () => {
         await service.approveInvite('hh-1', 'invite-1');
 
-        expect(quotas.consume).toHaveBeenCalledWith('household_invite_daily_count', 1n, { householdId: 'hh-1' }, db);
+        expect(quotas.take).toHaveBeenCalledWith('household_invite_count', 1n, { householdId: 'hh-1' }, db);
       });
 
       it('refuses with 402 past the cap, and approves and announces nothing', async () => {
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.Household,
-          currentUsage: 20n,
-          limit: 20n,
-        });
+        quotas.take.mockRejectedValue(new QuotaExceededException('household_invite_count', REFUSAL, 1n));
 
         const error = await service.approveInvite('hh-1', 'invite-1').then(
           () => undefined,
@@ -1388,7 +1379,7 @@ describe('HouseholdInviteService', () => {
 
         expect(error).toBeInstanceOf(QuotaExceededException);
         expect((error as QuotaExceededException).getResponse()).toMatchObject({
-          resource: 'household_invite_daily_count',
+          resource: 'household_invite_count',
           scope: QuotaScope.Household,
           limit: '20',
           currentUsage: '20',
@@ -1402,12 +1393,12 @@ describe('HouseholdInviteService', () => {
         const overage: QuotaSoftOverageEvent = {
           scope: QuotaScope.Household,
           scopeId: 'hh-1',
-          resource: 'household_invite_daily_count',
+          resource: 'household_invite_count',
           currentUsage: '5',
           attemptedAmount: '1',
           limit: '5',
         };
-        quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+        quotas.take.mockResolvedValue([overage]);
         let warnedInside: boolean | undefined;
         db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
           const result = await work(db);
@@ -1434,7 +1425,7 @@ describe('HouseholdInviteService', () => {
       await expect(service.approveInvite('hh-1', 'invite-1')).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(db.$queryRaw).not.toHaveBeenCalled();
-      expect(quotas.consume).not.toHaveBeenCalled();
+      expect(quotas.take).not.toHaveBeenCalled();
       expect(invites.approveWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
     });
@@ -1516,7 +1507,7 @@ describe('HouseholdInviteService', () => {
         expect(senderCan).toHaveBeenCalledWith(Action.create, ResourceType.Invite, senderInstance(false));
       });
 
-      it("refuses with 409 when they could send it neither way, and announces nothing, so the rollback undoes the approval and the day's invite", async () => {
+      it('refuses with 409 when they could send it neither way, and announces nothing, so the rollback undoes the approval and the place it took', async () => {
         senderCan.mockReturnValue(false);
 
         await expect(service.approveInvite('hh-1', 'invite-1')).rejects.toMatchObject({

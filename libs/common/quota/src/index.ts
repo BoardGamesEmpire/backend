@@ -1,5 +1,7 @@
 export * from './lib/constants/quota-events.constant';
+export * from './lib/constants/quota-period';
 export * from './lib/constants/quota-resource';
+export * from './lib/constants/quota-resource-traits';
 export * from './lib/dto/list-quotas.query.dto';
 export * from './lib/dto/quota-response.dto';
 export * from './lib/dto/set-quota.dto';

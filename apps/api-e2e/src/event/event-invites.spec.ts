@@ -5,11 +5,12 @@ import {
   InviteStatus,
   InviteType,
   NominationStatus,
+  QuotaPeriod,
   QuotaScope,
   SystemRole,
 } from '@bge/database';
 import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { arrangeFriendship, createActors } from '@bge/testing-e2e';
 import request from 'supertest';
 import { inviteEnvelope, inviteListEnvelope, revokeEnvelope } from '../household/household-invite-wire';
 import { mintApiKey } from '../support/api-key';
@@ -325,34 +326,107 @@ describe('event invites (#742)', () => {
     expect((await storedInvite(declined.id)).status).toBe(InviteStatus.Declined);
   });
 
-  it('a sixth invite past a daily invite quota of five is refused with 402, and writes nothing', async () => {
-    const host = await actors.user();
-    const invitees = await Promise.all(Array.from({ length: 6 }, () => actors.user()));
-    await db.client.quota.create({
+  /** A hard quota of `limit` event invites a day on one inviter. */
+  const inviteQuota = (inviter: SessionActor, limit: bigint) =>
+    db.client.quota.create({
       data: {
         scope: QuotaScope.User,
-        scopeId: host.user.id,
-        resource: 'event_invite_daily_count',
-        limit: 5n,
-        householdId: null,
+        scopeId: inviter.user.id,
+        resource: 'event_invite_count',
+        limit,
+        period: QuotaPeriod.Day,
       },
     });
+
+  it('a sixth invite past an invite quota of five is refused with 402, and writes nothing', async () => {
+    const host = await actors.user();
+    const invitees = await Promise.all(Array.from({ length: 6 }, () => actors.user()));
+    await inviteQuota(host, 5n);
     const eventId = await createdEventId(host);
 
     for (const invitee of invitees.slice(0, 5)) {
       await sentInvite(host, eventId, { userId: invitee.user.id });
     }
 
+    const oldest = await db.client.invite.findFirstOrThrow({ where: { eventId }, orderBy: { createdAt: 'asc' } });
     const refused = await invite(host, eventId, { userId: invitees[5].user.id }).expect(402);
 
     expect(refused.body).toMatchObject({
-      resource: 'event_invite_daily_count',
+      resource: 'event_invite_count',
       scope: QuotaScope.User,
       limit: '5',
       currentUsage: '5',
       attemptedAmount: '1',
+      period: QuotaPeriod.Day,
+      nextPlaceAt: new Date(oldest.createdAt.getTime() + 24 * 60 * 60 * 1000).toISOString(),
     });
     expect(await invitesTo(eventId)).toBe(5);
+  });
+
+  // The create takes a place for every invitee at once (#1934).
+  describe("a create's invites against the quota (#1934)", () => {
+    const create = (host: SessionActor, invitees: readonly SessionActor[]) =>
+      request(baseUrl)
+        .post(EVENTS_PATH)
+        .set(host.headers)
+        .send({ title: 'Quota night', inviteUserIds: invitees.map(({ user }) => user.id) });
+
+    const eventsOf = (host: SessionActor) => db.client.event.count({ where: { createdById: host.user.id } });
+
+    it('refuses more invitees than the whole limit, naming no time to try again, and writes no event', async () => {
+      const [host, ...invitees] = await Promise.all(Array.from({ length: 6 }, () => actors.user()));
+      await inviteQuota(host, 3n);
+
+      const refused = await create(host, invitees).expect(402);
+
+      expect(refused.body).toMatchObject({
+        code: 'QUOTA_EXCEEDED',
+        resource: 'event_invite_count',
+        limit: '3',
+        currentUsage: '0',
+        attemptedAmount: '5',
+        period: QuotaPeriod.Day,
+        nextPlaceAt: null,
+      });
+      expect(await eventsOf(host)).toBe(0);
+      expect(await db.client.invite.count({ where: { inviterId: host.user.id } })).toBe(0);
+    });
+
+    // The 402 would say when to try again, and that retry would be refused too.
+    it('refuses an invitee who cannot be invited ahead of a full quota, wherever they are listed', async () => {
+      const [host, invitee, blocker] = await Promise.all(Array.from({ length: 3 }, () => actors.user()));
+      await inviteQuota(host, 0n);
+      await arrangeFriendship(db.client, blocker, host, FriendshipStatus.Blocked);
+
+      await create(host, [invitee]).expect(402);
+      await create(host, [invitee, blocker]).expect(403);
+      await request(baseUrl)
+        .post(EVENTS_PATH)
+        .set(host.headers)
+        .send({ title: 'Quota night', inviteUserIds: [invitee.user.id, 'no-such-user'] })
+        .expect(404);
+
+      expect(await eventsOf(host)).toBe(0);
+    });
+
+    it('sends as many invites as exactly fit', async () => {
+      const [host, ...invitees] = await Promise.all(Array.from({ length: 4 }, () => actors.user()));
+      await inviteQuota(host, 3n);
+
+      await create(host, invitees).expect(201);
+
+      expect(await db.client.invite.count({ where: { inviterId: host.user.id } })).toBe(3);
+    });
+
+    it('creates an event with no invitees for a host already past a lowered limit', async () => {
+      const [host, invitee] = await Promise.all([actors.user(), actors.user()]);
+      await create(host, [invitee]).expect(201);
+      await inviteQuota(host, 0n);
+
+      await create(host, []).expect(201);
+
+      expect(await eventsOf(host)).toBe(2);
+    });
   });
 
   // The invitee answers at the party routes, which hand an event invite to the

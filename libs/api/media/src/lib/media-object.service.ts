@@ -15,7 +15,7 @@ import { CodedHttpException, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaExceededException, QuotaService } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import type { PaginatedRows } from '@bge/shared';
 import { PaginationQueryDto } from '@bge/shared';
 import type { MediaConfig } from '@bge/storage';
@@ -378,7 +378,7 @@ export class MediaObjectService {
 
   /**
    * In-transaction: atomically consume storage quota for the true stored size and create the owned (Private) row.
-   * Returns the created row plus any soft-overage warnings `consume()` collected — the caller MUST emit those via
+   * Returns the created row plus any soft-overage warnings `take()` collected — the caller MUST emit those via
    * `quota.emitSoftOverages(...)` only after this transaction commits, never inside it (a rollback would undo the write).
    */
   private async storeOwnedObjectWithin(
@@ -394,17 +394,7 @@ export class MediaObjectService {
   ): Promise<{ media: MediaObject; softOverages: readonly QuotaSoftOverageEvent[] }> {
     const { id, key, userId, stored, dimensions, originalName } = params;
 
-    const decision = await this.quota.consume('storage_bytes', stored.size, { userId }, tx);
-    if (!decision.allowed) {
-      throw new QuotaExceededException(
-        // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-        'storage_bytes',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
-        stored.size,
-      );
-    }
+    const softOverages = await this.quota.take('storage_bytes', stored.size, { userId }, tx);
 
     const media = await tx.mediaObject.create({
       data: {
@@ -424,7 +414,7 @@ export class MediaObjectService {
       },
     });
 
-    return { media, softOverages: decision.softOverages };
+    return { media, softOverages };
   }
 
   /**

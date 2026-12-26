@@ -3,16 +3,17 @@
  * string; this union is the source of truth for which keys are valid, validated
  * at the API boundary and resolved against the `QuotaResourceRegistry`.
  *
- * Adding a resource is two coordinated edits: a key here + a definition in the
- * registry (and, once a write path can compute usage, a `usage` provider).
+ * Adding a resource starts with a key here. The compiler then asks for its
+ * facts in `QUOTA_RESOURCE_TRAITS` and its message in `QuotaExceededException`;
+ * the registry's definition, which measures it, is checked by its spec.
  */
 export const QUOTA_RESOURCES = [
   'household_member_count',
   'webhook_subscription_count',
   'storage_bytes',
   'plugin_install_count',
-  'household_invite_daily_count',
-  'event_invite_daily_count',
+  'household_invite_count',
+  'event_invite_count',
 ] as const;
 
 export type QuotaResource = (typeof QUOTA_RESOURCES)[number];

@@ -1,6 +1,7 @@
 import type { Quota } from '@bge/database';
 import type { QuotaResource } from './constants/quota-resource';
 import { DEFAULT_SCOPE_ID } from './constants/quota-resource';
+import { periodOf } from './constants/quota-resource-traits';
 import type { QuotaView } from './dto/quota-response.dto';
 
 /**
@@ -18,7 +19,8 @@ export function toStorageScopeId(scopeId: string | null | undefined): string {
 }
 
 /**
- * DB row → wire view: bigint `limit` as string, sentinel `scopeId` as null.
+ * DB row → wire view: bigint `limit` as string, sentinel `scopeId` as null,
+ * and the period the quota is enforced over ({@link periodOf}).
  */
 export function toQuotaView(quota: Quota): QuotaView {
   return {
@@ -29,6 +31,7 @@ export function toQuotaView(quota: Quota): QuotaView {
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types `Quota.resource` as a plain string; quota writes accept only QuotaResource values (#1321)
     resource: quota.resource as QuotaResource,
     limit: quota.limit.toString(),
+    period: periodOf(quota.resource, quota.period),
     softOverage: quota.softOverage,
     enforced: quota.enforced,
     description: quota.description,

@@ -464,13 +464,14 @@
       "webhook_subscription_count": "The limit on webhook subscriptions has been reached.",
       "storage_bytes": "The storage limit has been reached.",
       "plugin_install_count": "The limit on installed plugins has been reached.",
-      "household_invite_daily_count": "The daily limit on household invites has been reached.",
-      "event_invite_daily_count": "The daily limit on event invites has been reached."
+      "household_invite_count": "The limit on household invites has been reached.",
+      "event_invite_count": "The limit on event invites has been reached."
     },
     "check_amount_negative": "check amount must be non-negative",
     "consume_amount_negative": "consume amount must be non-negative",
     "unknown_resource": "Unknown quota resource \"{resource}\"",
     "scope_not_applicable": "Quota resource \"{resource}\" is not measured at {scope} scope (applicable: {applicable})",
+    "period_not_applicable": "This quota is a total, so it doesn't take a period.",
     "forbidden_manage": "You don't have permission to manage this quota",
     "limit_required": "limit is required when creating a quota",
     "server_no_target": "Server-scope quotas have no instance target",

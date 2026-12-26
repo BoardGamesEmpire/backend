@@ -11,7 +11,7 @@ import {
 } from '@bge/invites';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaExceededException, QuotaService } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import type { PaginatedRows } from '@bge/shared';
 import {
   BadRequestException,
@@ -43,6 +43,13 @@ const REVOKE_FIELD = Prisma.InviteScalarFieldEnum.status;
 
 /** One invite to the event, as the route and the event's create both send one (#742). */
 export interface EventInviteInput {
+  /**
+   * The caller has already checked the invitee (`assertInvitable`) and taken
+   * the invite's place in the inviter's event invite quota, in this
+   * transaction. The event's create does both for all of its invites at once.
+   */
+  readonly cleared?: true;
+
   readonly eventId: string;
   readonly inviterId: string;
   readonly message?: string | null;
@@ -101,7 +108,7 @@ export class EventInviteService {
    *    of their grants as they stand now, as an accept asks
    *    ({@link senderCouldStillSend}): the grants the request loaded can be
    *    from before a role change this waited for.
-   * 5. {@link inviteWithin}: whom they may invite, the daily invite
+   * 5. {@link inviteWithin}: whom they may invite, the event invite
    *    quota, the insert.
    *
    * The domain events go out after commit, then any soft quota the invite went
@@ -144,12 +151,14 @@ export class EventInviteService {
    * 1. The inviter is refused as their own invitee.
    * 2. The invitee must be a person the inviter may invite
    *    (`assertInvitable`): 404 for an id that names no person, 403 when the
-   *    server's policy, a block or the invitee's preference refuses.
+   *    server's policy, a block or the invitee's preference refuses. Skipped
+   *    when the caller has asked it (`cleared`).
    * 3. Someone already attending answers 409: accepting would offer them
    *    nothing. A removed attendee may be invited back; accepting revives
    *    their row.
-   * 4. The invite takes one of the inviter's event invites for the day, under
-   *    the quota's advisory lock: 402 past a hard quota.
+   * 4. The invite takes a place in the inviter's event invite quota, under the
+   *    quota's advisory lock: 402 past a hard quota. Skipped when the caller
+   *    has taken it (`cleared`).
    * 5. The lib inserts, naming the invitee as the event's list shows them. A
    *    second outstanding invite to the same person is the database's 409,
    *    through the lib.
@@ -161,7 +170,9 @@ export class EventInviteService {
       throw new BadRequestException(t('errors.invite.self_invite'));
     }
 
-    await assertInvitable(tx, inviterId, [userId]);
+    if (!input.cleared) {
+      await assertInvitable(tx, inviterId, [userId]);
+    }
 
     const attending = await tx.eventAttendee.findFirst({
       where: { eventId, userId, ...NOT_REMOVED },
@@ -172,7 +183,9 @@ export class EventInviteService {
       throw new ConflictException(t('errors.attendee.already_attendee'));
     }
 
-    const softOverages = await this.takeDailyInvite(tx, inviterId);
+    const softOverages = input.cleared
+      ? []
+      : await this.quotas.take('event_invite_count', 1n, { userId: inviterId }, tx);
     const invitee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: SHOWN_NAME_SELECT });
 
     const { invite, event, expired } = await this.invites.createWithin(tx, {
@@ -255,7 +268,7 @@ export class EventInviteService {
    *    once expired or settled.
    *
    * The revoked invite is announced after commit. The row stays, so it still
-   * counts against its inviter's day.
+   * counts against its inviter's quota.
    */
   async revokeInvite(eventId: string, inviteId: string): Promise<InviteContextView> {
     const revokerId = this.abilityService.getActingUserId();
@@ -277,32 +290,6 @@ export class EventInviteService {
     this.invites.emit([event]);
 
     return invite;
-  }
-
-  /**
-   * Takes one invite from the inviter's day of event invites (#742), on the
-   * caller's transaction and under the quota's advisory lock, so the insert
-   * that follows cannot overshoot a hard quota: 402 past one. Hands back the
-   * soft quotas it went past, for the caller to warn of after commit.
-   */
-  private async takeDailyInvite(
-    tx: Prisma.TransactionClient,
-    inviterId: string,
-  ): Promise<readonly QuotaSoftOverageEvent[]> {
-    const decision = await this.quotas.consume('event_invite_daily_count', 1n, { userId: inviterId }, tx);
-
-    if (!decision.allowed) {
-      throw new QuotaExceededException(
-        // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-        'event_invite_daily_count',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
-        1n,
-      );
-    }
-
-    return decision.softOverages;
   }
 
   /** The id of the event role an invite offers. A role the server lacks is a provisioning fault, not the caller's. */

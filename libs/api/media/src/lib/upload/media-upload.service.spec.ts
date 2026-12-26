@@ -2,6 +2,7 @@ import type { MediaUpload } from '@bge/database';
 import { MediaUploadProtocol, QuotaScope, ResourceType } from '@bge/database';
 import { CodedHttpException } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
+import type { QuotaCheckResult } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -29,7 +30,7 @@ const limits: MediaUploadLimits = {
   maxUploadBytes: 1024n * MiB,
 };
 
-const allowed = {
+const allowed: QuotaCheckResult = {
   allowed: true,
   scope: null,
   currentUsage: null,
@@ -265,11 +266,15 @@ describe('MediaUploadService (#1251)', () => {
 
     it('refuses an upload over the hard storage quota with the quota exception (#1251)', async () => {
       quota.check.mockResolvedValue({
-        ...allowed,
         allowed: false,
         scope: QuotaScope.User,
         limit: 10_000n,
         currentUsage: 9_500n,
+        period: null,
+        nextPlaceAt: null,
+        softOverage: false,
+        constraints: [],
+        softOverages: [],
       });
 
       const error = await refusal(service.open(params));

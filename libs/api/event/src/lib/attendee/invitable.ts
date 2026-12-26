@@ -6,10 +6,10 @@ import { NotFoundException } from '@nestjs/common';
 
 /**
  * Asserts the inviter may invite each user to an event by id (#546, #742), in
- * the caller's transaction, before anything is written. Both ways of doing it
- * ask, through `inviteWithin`: the event's create, with its `inviteUserIds`,
- * and the invite route, so a refusal on one cannot be had on the other a
- * request later.
+ * the caller's transaction, before anything is written and before a quota is
+ * asked. Both ways of doing it ask: the event's create, for all of its
+ * `inviteUserIds` at once, and the invite route, through `inviteWithin`. So a
+ * refusal on one cannot be had on the other a request later.
  *
  * 1. The id names a person: an account that is neither the server's service
  *    account nor an anonymous user. Otherwise 404, as an invite by id

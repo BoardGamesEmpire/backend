@@ -11,7 +11,7 @@ import { I18nMessage, t } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaExceededException, QuotaService, WEBHOOK_SUBSCRIPTION_OFF } from '@bge/quota';
+import { QuotaService, WEBHOOK_SUBSCRIPTION_OFF } from '@bge/quota';
 import { EncryptionService } from '@bge/services';
 import type { WebhookEventType } from '@bge/webhooks';
 import { CreateWebhookSubscriptionDto, UpdateWebhookSubscriptionDto, WebhookEventRegistry } from '@bge/webhooks';
@@ -396,23 +396,8 @@ export class WebhookSubscriptionService {
    * both take the last place. Returns the soft quotas it passed, for the
    * caller to warn of once `tx` commits.
    */
-  private async takeQuotaPlace(
-    userId: string,
-    tx: Prisma.TransactionClient,
-  ): Promise<readonly QuotaSoftOverageEvent[]> {
-    const decision = await this.quotas.consume('webhook_subscription_count', 1n, { userId }, tx);
-    if (!decision.allowed) {
-      throw new QuotaExceededException(
-        // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-        'webhook_subscription_count',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
-        1n,
-      );
-    }
-
-    return decision.softOverages;
+  private takeQuotaPlace(userId: string, tx: Prisma.TransactionClient): Promise<readonly QuotaSoftOverageEvent[]> {
+    return this.quotas.take('webhook_subscription_count', 1n, { userId }, tx);
   }
 
   /**

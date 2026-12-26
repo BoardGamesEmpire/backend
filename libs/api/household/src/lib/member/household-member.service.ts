@@ -844,9 +844,7 @@ export class HouseholdMemberService {
       throw new QuotaExceededException(
         // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
         'household_member_count',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
+        decision,
         1n,
       );
     }

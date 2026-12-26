@@ -12,6 +12,8 @@ import {
   OccurrenceStatus,
   PlatformType,
   Prisma,
+  QuotaPeriod,
+  QuotaScope,
   Reach,
   ResourceType,
   VoteThresholdType,
@@ -21,7 +23,7 @@ import { t } from '@bge/i18n';
 import type { InviteCreation, OutstandingInviteRevocation } from '@bge/invites';
 import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { DefaultPaginationQueryDto } from '@bge/shared';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
@@ -64,12 +66,14 @@ import { upcomingDateWhere, upcomingEventWhere } from './utils/upcoming-events.u
 
 const COND = { id: 'sentinel-condition' };
 
-/** What the daily invite quota's `consume` answers when no quota row applies. */
-const UNCONSTRAINED: QuotaCheckResult = {
-  allowed: true,
-  scope: null,
-  currentUsage: null,
-  limit: null,
+/** What a check answers when the user's quota is full, down to what the 402 reads. */
+const REFUSAL: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  currentUsage: 1n,
+  limit: 1n,
+  period: QuotaPeriod.Day,
+  nextPlaceAt: null,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -135,7 +139,7 @@ describe('EventService', () => {
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUsers'>>;
   let emitter: { emit: jest.Mock };
   let invites: jest.Mocked<Pick<InviteService, 'revokeOutstandingWithin' | 'createWithin' | 'emit'>>;
-  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
   let chatStandings: jest.Mocked<Pick<ChatStandingService, 'read'>>;
   let compose: jest.SpyInstance;
 
@@ -153,7 +157,7 @@ describe('EventService', () => {
         ),
       emit: jest.fn(),
     };
-    quotas = { consume: jest.fn().mockResolvedValue(UNCONSTRAINED), emitSoftOverages: jest.fn() };
+    quotas = { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) };
     chatStandings = { read: jest.fn().mockResolvedValue(new Map()) };
 
     const ctx = await createTestingModuleWithDb({
@@ -1647,13 +1651,13 @@ describe('EventService', () => {
 
     /** That the create failed whole: no invite written, and nothing announced. */
     const expectNothingSent = () => {
+      expect(db.event.create).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     };
 
-    // The invites are written after the event, in its transaction, so a
-    // refusal rolls the event back with them (#742).
+    // The invitees are checked before the event is written (#1934).
     it('answers 404 for an invitee id that names no person, and the create fails whole', async () => {
       db.user.findUnique.mockImplementation(((args: { where: { id: string } }) =>
         Promise.resolve(args.where.id === 'ghost' ? null : { id: args.where.id })) as never);
@@ -1868,11 +1872,7 @@ describe('EventService', () => {
       }) as never);
       invites.emit.mockImplementation(() => void steps.push('emit'));
       const overage = { eventName: 'quota.soft-overage' } as unknown as QuotaSoftOverageEvent;
-      quotas.consume.mockResolvedValueOnce(UNCONSTRAINED).mockResolvedValueOnce({
-        ...UNCONSTRAINED,
-        softOverage: true,
-        softOverages: [overage],
-      });
+      quotas.take.mockResolvedValue([overage]);
 
       await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
 
@@ -1887,25 +1887,81 @@ describe('EventService', () => {
       expect(steps).toEqual(['commit', 'emit']);
     });
 
-    // Each invite takes one of the creator's event invites for the day, so a
-    // create with more invitees than the day has left is refused whole.
-    it('charges the daily invite quota once per invitee, and refuses the whole create past a hard quota (#742)', async () => {
-      quotas.consume.mockResolvedValueOnce(UNCONSTRAINED).mockResolvedValueOnce({
-        ...UNCONSTRAINED,
-        allowed: false,
-        scope: 'User',
-        limit: 1n,
-        currentUsage: 1n,
-      } as never);
+    // Taken one by one, a create with more invitees than the whole limit would
+    // be refused partway, with a time to try again that can never work (#1934).
+    it('takes a place for every invitee at once, after the event row and before the first invite', async () => {
+      const steps: string[] = [];
+      const created = withDates(makeEvent({ id: 'event-1', title: 'X', createdById: 'user-1' }));
+      db.event.create.mockImplementation((() => {
+        steps.push('event');
+
+        return Promise.resolve(created);
+      }) as never);
+      quotas.take.mockImplementation((_resource, amount) => {
+        steps.push(`take:${amount}`);
+
+        return Promise.resolve([]);
+      });
+      invites.createWithin.mockImplementation((_tx, { inviteeId }) => {
+        steps.push(`invite:${inviteeId}`);
+
+        return Promise.resolve(inviteCreationFor(String(inviteeId)));
+      });
+
+      await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3', 'user-2'] } as CreateEventDto);
+
+      expect(steps).toEqual(['event', 'take:2', 'invite:user-2', 'invite:user-3']);
+      expect(quotas.take).toHaveBeenCalledWith('event_invite_count', 2n, { userId: 'user-1' }, db);
+    });
+
+    // A 402 can say when to try again. Told that first, a creator whose invitee
+    // can't be invited would wait for a place and then be refused (#1934).
+    it.each([
+      ['no person', NotFoundException, () => db.user.findUnique.mockResolvedValue(null)],
+      [
+        'someone the event policy keeps out',
+        ForbiddenException,
+        () => db.systemSetting.findUnique.mockResolvedValue({ eventInviteePolicy: Reach.Friends } as never),
+      ],
+    ])('refuses an invitee who is %s before it asks the quota or writes the event', async (_name, refusal, arrange) => {
+      arrange();
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 2n));
+
+      await expect(
+        service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
+      ).rejects.toThrow(refusal);
+      expect(quotas.take).not.toHaveBeenCalled();
+      expect(db.event.create).not.toHaveBeenCalled();
+    });
+
+    it('checks each invitee once (#1934)', async () => {
+      await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
+
+      expect(db.systemSetting.findUnique).toHaveBeenCalledTimes(2);
+      expect(invites.createWithin).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses the whole create when the invites do not all fit in a hard quota (#742)', async () => {
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 2n));
 
       await expect(
         service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
       ).rejects.toThrow(QuotaExceededException);
-      expect(quotas.consume).toHaveBeenCalledTimes(2);
-      expect(quotas.consume).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'user-1' }, db);
+      expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
       expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    // Even taking none is refused for a creator past a lowered limit.
+    it.each([
+      ['no invitees', undefined],
+      ['only the creator invited', ['user-1']],
+    ])('asks the quota nothing for a create with %s (#1934)', async (_name, inviteUserIds) => {
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 0n));
+
+      await expect(service.createEvent({ title: 'X', inviteUserIds } as CreateEventDto)).resolves.toBeDefined();
+      expect(quotas.take).not.toHaveBeenCalled();
     });
 
     // The invitees gain no role until they accept, so only the creator's
