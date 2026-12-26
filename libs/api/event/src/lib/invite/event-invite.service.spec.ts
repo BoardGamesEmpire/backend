@@ -3,7 +3,7 @@ import { CodedHttpException, t } from '@bge/i18n';
 import type { InviteContextView, InviteCreation, InvitePartyView, InviteRevocation } from '@bge/invites';
 import { CONTEXT_INVITE_SELECT, InviteService } from '@bge/invites';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import {
@@ -57,12 +57,12 @@ const contextView = (overrides: Partial<InviteContextView> = {}): InviteContextV
 
 const partyView = (): InvitePartyView => ({ ...contextView(), inviteeEmail: null, message: null });
 
-/** What `consume` answers when no quota row applies. */
-const UNCONSTRAINED: QuotaCheckResult = {
-  allowed: true,
-  scope: null,
-  currentUsage: null,
-  limit: null,
+/** What a check answers when the user's quota is full, down to what the 402 reads. */
+const REFUSAL: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  currentUsage: 1n,
+  limit: 1n,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -82,7 +82,7 @@ describe('EventInviteService', () => {
     >
   >;
   let invites: jest.Mocked<Pick<InviteService, 'createWithin' | 'revokeWithin' | 'emit'>>;
-  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
   let creation: InviteCreation;
   let revocation: InviteRevocation;
 
@@ -125,7 +125,7 @@ describe('EventInviteService', () => {
       emit: jest.fn(),
     };
     quotas = {
-      consume: jest.fn().mockResolvedValue(UNCONSTRAINED),
+      take: jest.fn().mockResolvedValue([]),
       emitSoftOverages: jest.fn(),
     };
 
@@ -238,7 +238,7 @@ describe('EventInviteService', () => {
 
     it('emits the expired rivals and the created invite after commit, then any soft quota (#742)', async () => {
       const overage = { eventName: 'quota.soft_overage' } as unknown as QuotaSoftOverageEvent;
-      quotas.consume.mockResolvedValue({ ...UNCONSTRAINED, softOverages: [overage] });
+      quotas.take.mockResolvedValue([overage]);
       db.$transaction.mockImplementation((async (callback: (client: MockDatabaseService) => Promise<unknown>) => {
         const result = await callback(db);
         expect(invites.emit).not.toHaveBeenCalled();
@@ -261,7 +261,7 @@ describe('EventInviteService', () => {
       // over the event: not whether they exist, nor whether they attend.
       expect(db.user.findUnique).not.toHaveBeenCalled();
       expect(db.eventAttendee.findFirst).not.toHaveBeenCalled();
-      expect(quotas.consume).not.toHaveBeenCalled();
+      expect(quotas.take).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
     });
@@ -397,7 +397,7 @@ describe('EventInviteService', () => {
         where: { eventId: 'ev-1', userId: 'user-2', removedAt: null },
         select: { id: true },
       });
-      expect(quotas.consume).not.toHaveBeenCalled();
+      expect(quotas.take).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
     });
 
@@ -413,20 +413,12 @@ describe('EventInviteService', () => {
       it('charges the daily invite quota inside the transaction', async () => {
         await service.createInvite('ev-1', dto());
 
-        expect(quotas.consume).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'host-1' }, db);
-        expect(quotas.consume.mock.invocationCallOrder[0]).toBeLessThan(
-          invites.createWithin.mock.invocationCallOrder[0],
-        );
+        expect(quotas.take).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'host-1' }, db);
+        expect(quotas.take.mock.invocationCallOrder[0]).toBeLessThan(invites.createWithin.mock.invocationCallOrder[0]);
       });
 
       it('refuses past a hard quota with 402, and writes nothing', async () => {
-        quotas.consume.mockResolvedValue({
-          ...UNCONSTRAINED,
-          allowed: false,
-          scope: QuotaScope.User,
-          limit: 5n,
-          currentUsage: 5n,
-        });
+        quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_daily_count', REFUSAL, 1n));
 
         await expect(service.createInvite('ev-1', dto())).rejects.toBeInstanceOf(QuotaExceededException);
 

@@ -12,6 +12,7 @@ import {
   OccurrenceStatus,
   PlatformType,
   Prisma,
+  QuotaScope,
   Reach,
   ResourceType,
   VoteThresholdType,
@@ -21,7 +22,7 @@ import { t } from '@bge/i18n';
 import type { InviteCreation, OutstandingInviteRevocation } from '@bge/invites';
 import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { DefaultPaginationQueryDto } from '@bge/shared';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
@@ -64,12 +65,12 @@ import { upcomingDateWhere, upcomingEventWhere } from './utils/upcoming-events.u
 
 const COND = { id: 'sentinel-condition' };
 
-/** What the daily invite quota's `consume` answers when no quota row applies. */
-const UNCONSTRAINED: QuotaCheckResult = {
-  allowed: true,
-  scope: null,
-  currentUsage: null,
-  limit: null,
+/** What a check answers when the user's quota is full, down to what the 402 reads. */
+const REFUSAL: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  currentUsage: 1n,
+  limit: 1n,
   softOverage: false,
   constraints: [],
   softOverages: [],
@@ -135,7 +136,7 @@ describe('EventService', () => {
   let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUsers'>>;
   let emitter: { emit: jest.Mock };
   let invites: jest.Mocked<Pick<InviteService, 'revokeOutstandingWithin' | 'createWithin' | 'emit'>>;
-  let quotas: jest.Mocked<Pick<QuotaService, 'consume' | 'emitSoftOverages'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
   let chatStandings: jest.Mocked<Pick<ChatStandingService, 'read'>>;
   let compose: jest.SpyInstance;
 
@@ -153,7 +154,7 @@ describe('EventService', () => {
         ),
       emit: jest.fn(),
     };
-    quotas = { consume: jest.fn().mockResolvedValue(UNCONSTRAINED), emitSoftOverages: jest.fn() };
+    quotas = { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) };
     chatStandings = { read: jest.fn().mockResolvedValue(new Map()) };
 
     const ctx = await createTestingModuleWithDb({
@@ -1868,11 +1869,7 @@ describe('EventService', () => {
       }) as never);
       invites.emit.mockImplementation(() => void steps.push('emit'));
       const overage = { eventName: 'quota.soft-overage' } as unknown as QuotaSoftOverageEvent;
-      quotas.consume.mockResolvedValueOnce(UNCONSTRAINED).mockResolvedValueOnce({
-        ...UNCONSTRAINED,
-        softOverage: true,
-        softOverages: [overage],
-      });
+      quotas.take.mockResolvedValueOnce([]).mockResolvedValueOnce([overage]);
 
       await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
 
@@ -1890,19 +1887,15 @@ describe('EventService', () => {
     // Each invite takes one of the creator's event invites for the day, so a
     // create with more invitees than the day has left is refused whole.
     it('charges the daily invite quota once per invitee, and refuses the whole create past a hard quota (#742)', async () => {
-      quotas.consume.mockResolvedValueOnce(UNCONSTRAINED).mockResolvedValueOnce({
-        ...UNCONSTRAINED,
-        allowed: false,
-        scope: 'User',
-        limit: 1n,
-        currentUsage: 1n,
-      } as never);
+      quotas.take
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new QuotaExceededException('event_invite_daily_count', REFUSAL, 1n));
 
       await expect(
         service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
       ).rejects.toThrow(QuotaExceededException);
-      expect(quotas.consume).toHaveBeenCalledTimes(2);
-      expect(quotas.consume).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'user-1' }, db);
+      expect(quotas.take).toHaveBeenCalledTimes(2);
+      expect(quotas.take).toHaveBeenCalledWith('event_invite_daily_count', 1n, { userId: 'user-1' }, db);
       expect(invites.emit).not.toHaveBeenCalled();
       expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();

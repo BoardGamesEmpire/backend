@@ -16,8 +16,7 @@ export async function assertWithinStorageQuota(
 ): Promise<void> {
   const result = await quota.check('storage_bytes', amount, { userId: uploaderId }, executor);
   if (!result.allowed) {
-    // `allowed` is false only on a hard violation; the binding fields are then set.
     // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-    throw new QuotaExceededException('storage_bytes', result.scope!, result.limit!, result.currentUsage!, amount);
+    throw new QuotaExceededException('storage_bytes', result, amount);
   }
 }

@@ -12,6 +12,7 @@ import { DEFAULT_SCOPE_ID } from './constants/quota-resource';
 import type { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
 import type { QuotaView } from './dto/quota-response.dto';
 import type { SetQuotaDto } from './dto/set-quota.dto';
+import { QuotaExceededException } from './exceptions/quota-exceeded.exception';
 import type {
   QuotaCheckContext,
   QuotaCheckResult,
@@ -143,6 +144,26 @@ export class QuotaService {
     return this.evaluate(tx, resource, usage, applicable, amount);
   }
 
+  /**
+   * Takes `amount` of the resource in the caller's transaction, or refuses
+   * with 402 past a hard quota: `consume`, with its refusal thrown (#739). The
+   * caller makes the write it measured next, in the same transaction, and
+   * passes the soft quotas handed back to `emitSoftOverages` after commit.
+   */
+  async take(
+    resource: QuotaResource,
+    amount: bigint,
+    ctx: QuotaCheckContext,
+    tx: Prisma.TransactionClient,
+  ): Promise<readonly QuotaSoftOverageEvent[]> {
+    const result = await this.consume(resource, amount, ctx, tx);
+    if (!result.allowed) {
+      throw new QuotaExceededException(resource, result, amount);
+    }
+
+    return result.softOverages;
+  }
+
   /** Enforced quota rows that apply to the targets (instance row, else type-level default). */
   private async loadApplicable(
     executor: QuotaExecutor,
@@ -218,8 +239,7 @@ export class QuotaService {
     const hardViolations = constraints.filter((c) => c.exceeded && !c.softOverage);
     const binding = this.pickBinding(hardViolations.length > 0 ? hardViolations : constraints);
 
-    return {
-      allowed: hardViolations.length === 0,
+    const outcome = {
       scope: binding.scope,
       currentUsage: binding.currentUsage,
       limit: binding.limit,
@@ -227,6 +247,8 @@ export class QuotaService {
       constraints,
       softOverages,
     };
+
+    return hardViolations.length > 0 ? { ...outcome, allowed: false } : { ...outcome, allowed: true };
   }
 
   /**

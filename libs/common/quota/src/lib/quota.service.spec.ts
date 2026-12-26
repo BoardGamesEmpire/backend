@@ -15,6 +15,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { QuotaEvents } from './constants/quota-events.constant';
 import { ListQuotasQueryDto } from './dto/list-quotas.query.dto';
+import { QuotaExceededException } from './exceptions/quota-exceeded.exception';
 import type { QuotaResourceDefinition, QuotaUsageProvider } from './interfaces';
 import { QuotaService } from './quota.service';
 import { QuotaResourceRegistry } from './registry/quota-resource.registry';
@@ -370,6 +371,69 @@ describe('QuotaService', () => {
           limit: '5',
         },
       ]);
+    });
+  });
+
+  // The call a write path makes: it takes the place, or refuses with the 402
+  // the caller would otherwise build itself (#739).
+  describe('take', () => {
+    const txWith = (row: Partial<Quota> = {}) =>
+      ({
+        quota: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 5n, ...row })]),
+        },
+        $executeRaw: jest.fn().mockResolvedValue(1),
+      }) as unknown as Prisma.TransactionClient;
+
+    it('takes the place under the lock, and answers with no warnings when no soft quota was crossed', async () => {
+      defineResource([QuotaScope.User], { [QuotaScope.User]: 4n });
+      const tx = txWith();
+
+      await expect(service.take('storage_bytes', 1n, { userId: USER_ID }, tx)).resolves.toEqual([]);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers with the soft quotas it crossed, and emits nothing itself', async () => {
+      defineResource([QuotaScope.User], { [QuotaScope.User]: 5n });
+
+      await expect(
+        service.take('storage_bytes', 1n, { userId: USER_ID }, txWith({ softOverage: true })),
+      ).resolves.toEqual([
+        {
+          scope: QuotaScope.User,
+          scopeId: USER_ID,
+          resource: 'storage_bytes',
+          currentUsage: '5',
+          attemptedAmount: '1',
+          limit: '5',
+        },
+      ]);
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses past a hard quota with 402, naming the quota that refused it', async () => {
+      defineResource([QuotaScope.User], { [QuotaScope.User]: 4n });
+
+      const error = await service.take('storage_bytes', 2n, { userId: USER_ID }, txWith()).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+      expect(error).toBeInstanceOf(QuotaExceededException);
+      expect((error as QuotaExceededException).getResponse()).toEqual({
+        statusCode: 402,
+        error: 'Payment Required',
+        message: t('errors.quota.exceeded.storage_bytes'),
+        code: 'QUOTA_EXCEEDED',
+        resource: 'storage_bytes',
+        scope: QuotaScope.User,
+        limit: '5',
+        currentUsage: '4',
+        attemptedAmount: '2',
+      });
+      expect(emitter.emit).not.toHaveBeenCalled();
     });
   });
 

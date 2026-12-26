@@ -2,7 +2,7 @@ import { Action, HouseholdMembershipOrigin, Prisma, QuotaScope, ResourceType, Sy
 import { uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testing';
 import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckResult, QuotaSoftOverageEvent } from '@bge/quota';
+import type { QuotaAllowance, QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { DEFAULT_PAGE_SIZE } from '@bge/shared';
 import type { MockDatabaseService } from '@bge/testing';
@@ -176,7 +176,7 @@ describe('HouseholdMemberService', () => {
    * returns when no cap applies, which is what every test that is not about
    * quota wants.
    */
-  const quotaDecision = (overrides: Partial<QuotaCheckResult> = {}): QuotaCheckResult => ({
+  const quotaDecision = (overrides: Partial<QuotaAllowance> = {}): QuotaAllowance => ({
     allowed: true,
     scope: null,
     currentUsage: null,
@@ -186,6 +186,17 @@ describe('HouseholdMemberService', () => {
     softOverages: [],
     ...overrides,
   });
+
+  /** A `consume()` that a full household quota of 8 members refuses. */
+  const FULL_HOUSEHOLD: QuotaRefusal = {
+    allowed: false,
+    scope: QuotaScope.Household,
+    currentUsage: 8n,
+    limit: 8n,
+    softOverage: false,
+    constraints: [],
+    softOverages: [],
+  };
 
   /**
    * Stubs both raw statements this service issues, keyed on which one is being
@@ -2642,9 +2653,7 @@ describe('HouseholdMemberService', () => {
       // should survive whatever the status becomes.
       it('rejects with QuotaExceededException carrying the binding constraint, without writing', async () => {
         stubAdmissible();
-        quotas.consume.mockResolvedValue(
-          quotaDecision({ allowed: false, scope: QuotaScope.Household, limit: 8n, currentUsage: 8n }),
-        );
+        quotas.consume.mockResolvedValue(FULL_HOUSEHOLD);
 
         // One invocation, awaited twice, so the call-count assertion below stays
         // meaningful.
@@ -2675,9 +2684,7 @@ describe('HouseholdMemberService', () => {
         db.role.findUnique.mockResolvedValue({ id: 'role-member' } as never);
         // Absent at the pre-read, present once the quota lock is granted.
         db.householdMember.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(winner as never);
-        quotas.consume.mockResolvedValue(
-          quotaDecision({ allowed: false, scope: QuotaScope.Household, limit: 8n, currentUsage: 8n }),
-        );
+        quotas.consume.mockResolvedValue(FULL_HOUSEHOLD);
 
         const result = await service.addMemberWithin(asTx(db), PARAMS);
 

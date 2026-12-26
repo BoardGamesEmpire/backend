@@ -3,6 +3,7 @@ import type { I18nPath } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
 import { Http } from '@status/codes';
 import type { QuotaResource } from '../constants/quota-resource';
+import type { QuotaRefusal } from '../interfaces';
 
 /**
  * The refusal's message per quota resource: a whole sentence for each, rather
@@ -19,19 +20,22 @@ const QUOTA_EXCEEDED_MESSAGE = {
 } as const satisfies Record<QuotaResource, I18nPath>;
 
 /**
- * Thrown by a write path when `QuotaService.check(...)` returns `allowed:
- * false`. Carries the binding quota so the client knows which one refused it
+ * A write refused by a hard quota. `QuotaService.take(...)` throws it, and so
+ * does a caller of `check` or `consume` that has something to do before it
+ * refuses. Carries the binding quota so the client knows which one refused it
  * and by how much, beside the code `QUOTA_EXCEEDED` (#1260). Bigints are
  * serialized as strings in the response body.
  *
  * Whether 402 is the right status for a quota is #288's question.
  */
 export class QuotaExceededException extends CodedHttpException {
+  readonly currentUsage: bigint;
+  readonly limit: bigint;
+  readonly scope: QuotaScope;
+
   constructor(
     readonly resource: QuotaResource,
-    readonly scope: QuotaScope,
-    readonly limit: bigint,
-    readonly currentUsage: bigint,
+    { scope, limit, currentUsage }: QuotaRefusal,
     readonly attemptedAmount: bigint,
   ) {
     super(Http.PaymentRequired, 'QUOTA_EXCEEDED', t(QUOTA_EXCEEDED_MESSAGE[resource]), {
@@ -43,5 +47,9 @@ export class QuotaExceededException extends CodedHttpException {
         attemptedAmount: attemptedAmount.toString(),
       },
     });
+
+    this.scope = scope;
+    this.limit = limit;
+    this.currentUsage = currentUsage;
   }
 }

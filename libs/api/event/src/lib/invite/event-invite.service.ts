@@ -11,7 +11,7 @@ import {
 } from '@bge/invites';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaExceededException, QuotaService } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import type { PaginatedRows } from '@bge/shared';
 import {
   BadRequestException,
@@ -172,7 +172,7 @@ export class EventInviteService {
       throw new ConflictException(t('errors.attendee.already_attendee'));
     }
 
-    const softOverages = await this.takeDailyInvite(tx, inviterId);
+    const softOverages = await this.quotas.take('event_invite_daily_count', 1n, { userId: inviterId }, tx);
     const invitee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: SHOWN_NAME_SELECT });
 
     const { invite, event, expired } = await this.invites.createWithin(tx, {
@@ -277,32 +277,6 @@ export class EventInviteService {
     this.invites.emit([event]);
 
     return invite;
-  }
-
-  /**
-   * Takes one invite from the inviter's day of event invites (#742), on the
-   * caller's transaction and under the quota's advisory lock, so the insert
-   * that follows cannot overshoot a hard quota: 402 past one. Hands back the
-   * soft quotas it went past, for the caller to warn of after commit.
-   */
-  private async takeDailyInvite(
-    tx: Prisma.TransactionClient,
-    inviterId: string,
-  ): Promise<readonly QuotaSoftOverageEvent[]> {
-    const decision = await this.quotas.consume('event_invite_daily_count', 1n, { userId: inviterId }, tx);
-
-    if (!decision.allowed) {
-      throw new QuotaExceededException(
-        // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-        'event_invite_daily_count',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
-        1n,
-      );
-    }
-
-    return decision.softOverages;
   }
 
   /** The id of the event role an invite offers. A role the server lacks is a provisioning fault, not the caller's. */

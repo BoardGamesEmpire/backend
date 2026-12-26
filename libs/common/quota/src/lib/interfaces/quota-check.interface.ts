@@ -30,11 +30,9 @@ export interface QuotaConstraint {
 }
 
 /**
- * Outcome of a check. `allowed` is false only when a *hard* constraint is
- * exceeded. `scope`/`limit`/`currentUsage`/`softOverage` describe the *binding*
- * constraint (the exceeded hard one with least headroom, else the tightest
- * constraint overall); they are null when no quota applied. `constraints` is
- * the full per-scope breakdown for callers that want it.
+ * What both outcomes of a check carry. `softOverage` describes the *binding*
+ * constraint. `constraints` is the full per-scope breakdown for callers that
+ * want it.
  *
  * `softOverages` are the ready-to-emit warnings for every soft cap this call
  * crossed. `check()` emits them eagerly (read path — nothing to roll back) and
@@ -43,12 +41,35 @@ export interface QuotaConstraint {
  * that may still roll back. A `consume()` caller must forward these to
  * `QuotaService.emitSoftOverages(...)` AFTER its transaction commits.
  */
-export interface QuotaCheckResult {
-  readonly allowed: boolean;
+interface QuotaOutcome {
   readonly constraints: readonly QuotaConstraint[];
-  readonly currentUsage: bigint | null;
-  readonly limit: bigint | null;
-  readonly scope: QuotaScope | null;
   readonly softOverage: boolean;
   readonly softOverages: readonly QuotaSoftOverageEvent[];
 }
+
+/**
+ * A check that no *hard* constraint refused. `scope`, `limit` and
+ * `currentUsage` describe the binding constraint, the one with least headroom,
+ * and are null when no quota applied.
+ */
+export interface QuotaAllowance extends QuotaOutcome {
+  readonly allowed: true;
+  readonly currentUsage: bigint | null;
+  readonly limit: bigint | null;
+  readonly scope: QuotaScope | null;
+}
+
+/**
+ * A check a hard constraint refused. `scope`, `limit` and `currentUsage`
+ * describe the exceeded one with least headroom. A refusal always has one, so
+ * none of them is null (#739).
+ */
+export interface QuotaRefusal extends QuotaOutcome {
+  readonly allowed: false;
+  readonly currentUsage: bigint;
+  readonly limit: bigint;
+  readonly scope: QuotaScope;
+}
+
+/** Outcome of a check. Testing `allowed` tells the two apart. */
+export type QuotaCheckResult = QuotaAllowance | QuotaRefusal;

@@ -24,7 +24,7 @@ describe('WebhookSubscriptionController', () => {
         },
         { provide: AbilityService, useValue: createMockAbilityService() },
         { provide: PermissionsService, useValue: { loadApiKeyScopeGraphs: jest.fn() } },
-        { provide: QuotaService, useValue: { consume: jest.fn(), emitSoftOverages: jest.fn() } },
+        { provide: QuotaService, useValue: { consume: jest.fn(), emitSoftOverages: jest.fn(), take: jest.fn() } },
         AbilityFactory,
       ],
       controllers: [WebhookSubscriptionController],

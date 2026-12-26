@@ -3,6 +3,7 @@ import type { I18nPath } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
 import type { QuotaResource } from '../constants/quota-resource';
 import { QUOTA_RESOURCES } from '../constants/quota-resource';
+import type { QuotaRefusal } from '../interfaces';
 import { QuotaExceededException } from './quota-exceeded.exception';
 
 /**
@@ -18,9 +19,21 @@ const EXPECTED_MESSAGE: [QuotaResource, I18nPath][] = [
   ['event_invite_daily_count', 'errors.quota.exceeded.event_invite_daily_count'],
 ];
 
+/** What a check answers when a hard quota refuses it, down to what the exception reads. */
+const refusal = (overrides: Partial<QuotaRefusal> = {}): QuotaRefusal => ({
+  allowed: false,
+  scope: QuotaScope.User,
+  limit: 5n,
+  currentUsage: 5n,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+  ...overrides,
+});
+
 describe('QuotaExceededException', () => {
   it('names the binding quota in a coded envelope, with its bigints as strings (#1260)', () => {
-    const exceeded = new QuotaExceededException('storage_bytes', QuotaScope.User, 5n, 5n, 1n);
+    const exceeded = new QuotaExceededException('storage_bytes', refusal(), 1n);
 
     expect(exceeded).toBeInstanceOf(CodedHttpException);
     expect(exceeded.getStatus()).toBe(402);
@@ -44,7 +57,11 @@ describe('QuotaExceededException', () => {
   // Each quota resource gets a whole sentence of its own, with no raw resource
   // name or scope interpolated into it; the fields still name both (#1114).
   it.each(EXPECTED_MESSAGE)('refuses %s with its own sentence and the fields unchanged (#1114)', (resource, key) => {
-    const exceeded = new QuotaExceededException(resource, QuotaScope.Household, 10n, 9n, 2n);
+    const exceeded = new QuotaExceededException(
+      resource,
+      refusal({ scope: QuotaScope.Household, limit: 10n, currentUsage: 9n }),
+      2n,
+    );
 
     expect(exceeded.getStatus()).toBe(402);
     expect(exceeded.getResponse()).toEqual({
@@ -61,7 +78,7 @@ describe('QuotaExceededException', () => {
   });
 
   it('keeps the binding quota on the exception for a caller that reads it (#1260)', () => {
-    const exceeded = new QuotaExceededException('storage_bytes', QuotaScope.User, 5n, 5n, 1n);
+    const exceeded = new QuotaExceededException('storage_bytes', refusal(), 1n);
 
     expect(exceeded).toMatchObject({
       code: 'QUOTA_EXCEEDED',

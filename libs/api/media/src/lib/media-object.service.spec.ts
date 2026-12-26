@@ -10,6 +10,7 @@ import {
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
+import type { QuotaCheckResult, QuotaRefusal } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { MediaUrlSigner, StorageService } from '@bge/storage';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
@@ -66,6 +67,17 @@ const UPLOAD_ID = createId();
 
 const CLAIM: UploadClaim = { id: 'claim1', expiresAt: new Date('2026-12-19T12:00:00Z') };
 
+/** What a check answers when the user's quota is full, down to what the 402 reads. */
+const REFUSAL: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  currentUsage: 100n,
+  limit: 100n,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+};
+
 describe('MediaObjectService', () => {
   let service: MediaObjectService;
   let db: MockDatabaseService;
@@ -74,7 +86,7 @@ describe('MediaObjectService', () => {
     defaultWriteSlug: string;
   };
   let signer: jest.Mocked<Pick<MediaUrlSigner, 'verify'>>;
-  let quota: jest.Mocked<Pick<QuotaService, 'check' | 'consume' | 'emitSoftOverages'>>;
+  let quota: jest.Mocked<Pick<QuotaService, 'check' | 'emitSoftOverages' | 'take'>>;
   let contributions: jest.Mocked<Pick<MediaContributionService, 'createContributionWithin'>>;
   let mediaLink: jest.Mocked<Pick<MediaLinkService, 'assertSubjectReadable' | 'canLink'>>;
   let compose: jest.SpyInstance;
@@ -179,7 +191,7 @@ describe('MediaObjectService', () => {
     };
     signer = { verify: jest.fn() };
 
-    const allowed = {
+    const allowed: QuotaCheckResult = {
       allowed: true,
       scope: null,
       currentUsage: null,
@@ -191,8 +203,8 @@ describe('MediaObjectService', () => {
 
     quota = {
       check: jest.fn().mockResolvedValue(allowed),
-      consume: jest.fn().mockResolvedValue(allowed),
       emitSoftOverages: jest.fn(),
+      take: jest.fn().mockResolvedValue([]),
     };
     const config = { getOrThrow: jest.fn().mockReturnValue({ signedUrlTtlSeconds: 300 }) };
 
@@ -498,15 +510,7 @@ describe('MediaObjectService', () => {
     // The quota may have changed since the upload opened; a hard cap refuses
     // it before its bytes are copied into storage.
     it('refuses an upload over the hard storage quota before touching storage (#1251)', async () => {
-      quota.check.mockResolvedValue({
-        allowed: false,
-        scope: QuotaScope.User,
-        currentUsage: 100n,
-        limit: 100n,
-        softOverage: false,
-        constraints: [],
-        softOverages: [],
-      });
+      quota.check.mockResolvedValue(REFUSAL);
 
       const staged = await stage(ONE_PIXEL_PNG);
       await expect(service.finalizeUpload(upload(), staged)).rejects.toBeInstanceOf(QuotaExceededException);
@@ -520,19 +524,11 @@ describe('MediaObjectService', () => {
     it('consumes the authoritative stored size atomically, inside the transaction (#1251)', async () => {
       await service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG)); // stored.size = 1234n
 
-      expect(quota.consume).toHaveBeenCalledWith('storage_bytes', 1234n, { userId: MOCK_ACTING_USER_ID }, db);
+      expect(quota.take).toHaveBeenCalledWith('storage_bytes', 1234n, { userId: MOCK_ACTING_USER_ID }, db);
     });
 
     it('deletes the stored bytes and drops the upload when the stored size pushes over quota (#1251)', async () => {
-      quota.consume.mockResolvedValue({
-        allowed: false,
-        scope: QuotaScope.User,
-        currentUsage: 100n,
-        limit: 100n,
-        softOverage: false,
-        constraints: [],
-        softOverages: [],
-      });
+      quota.take.mockRejectedValue(new QuotaExceededException('storage_bytes', REFUSAL, 1234n));
 
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG))).rejects.toBeInstanceOf(
         QuotaExceededException,
@@ -732,15 +728,7 @@ describe('MediaObjectService', () => {
     });
 
     it('drops a tus upload the transaction refuses, such as over quota (#62)', async () => {
-      quota.consume.mockResolvedValue({
-        allowed: false,
-        scope: QuotaScope.User,
-        currentUsage: 100n,
-        limit: 100n,
-        softOverage: false,
-        constraints: [],
-        softOverages: [],
-      });
+      quota.take.mockRejectedValue(new QuotaExceededException('storage_bytes', REFUSAL, 1234n));
 
       await expect(
         service.finalizeUpload(upload({ protocol: MediaUploadProtocol.Tus }), await stage(ONE_PIXEL_PNG)),
@@ -855,15 +843,7 @@ describe('MediaObjectService', () => {
         attemptedAmount: '1234',
         limit: '1000',
       };
-      quota.consume.mockResolvedValue({
-        allowed: true,
-        scope: QuotaScope.User,
-        currentUsage: 900n,
-        limit: 1000n,
-        softOverage: true,
-        constraints: [],
-        softOverages: [warning],
-      });
+      quota.take.mockResolvedValue([warning]);
       quota.emitSoftOverages.mockImplementation(() => {
         order.push('emit');
       });
@@ -918,24 +898,16 @@ describe('MediaObjectService', () => {
     });
 
     it('compensates stored bytes, and never emits a soft overage, when the contribution rolls the transaction back', async () => {
-      quota.consume.mockResolvedValue({
-        allowed: true,
-        scope: QuotaScope.User,
-        currentUsage: 900n,
-        limit: 1000n,
-        softOverage: true,
-        constraints: [],
-        softOverages: [
-          {
-            scope: QuotaScope.User,
-            scopeId: MOCK_ACTING_USER_ID,
-            resource: 'storage_bytes',
-            currentUsage: '900',
-            attemptedAmount: '1234',
-            limit: '1000',
-          },
-        ],
-      });
+      quota.take.mockResolvedValue([
+        {
+          scope: QuotaScope.User,
+          scopeId: MOCK_ACTING_USER_ID,
+          resource: 'storage_bytes',
+          currentUsage: '900',
+          attemptedAmount: '1234',
+          limit: '1000',
+        },
+      ]);
       contributions.createContributionWithin.mockRejectedValueOnce(new ConflictException('dup'));
 
       await expect(service.finalizeUpload(upload(), await stage(ONE_PIXEL_PNG), contributeDto)).rejects.toBeInstanceOf(

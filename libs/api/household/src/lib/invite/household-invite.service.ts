@@ -13,8 +13,8 @@ import {
   withEffectiveInviteStatus,
 } from '@bge/invites';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
-import type { QuotaCheckContext, QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaExceededException, QuotaService } from '@bge/quota';
+import type { QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import { PaginatedRows } from '@bge/shared';
 import {
   BadRequestException,
@@ -168,9 +168,11 @@ export class HouseholdInviteService {
       const gate = await gateInvitee(tx, InviteType.Household, inviterId, invitee);
       const withheldByBan = await this.withheldByBan(tx, householdId, invitee, members, inviterId);
 
-      const softOverages = await this.takeDailyInvite(
-        tx,
+      const softOverages = await this.quotas.take(
+        'household_invite_daily_count',
+        1n,
         needsApproval ? { userId: inviterId } : { userId: inviterId, householdId },
+        tx,
       );
 
       const created = await this.invites.createWithin(tx, {
@@ -271,7 +273,7 @@ export class HouseholdInviteService {
     const approverId = this.abilityService.getActingUserId();
 
     return this.transitionAsAuthority(householdId, inviteId, approverId, APPROVE_FIELD, async (tx, scope) => {
-      const softOverages = await this.takeDailyInvite(tx, { householdId });
+      const softOverages = await this.quotas.take('household_invite_daily_count', 1n, { householdId }, tx);
       const approval = await this.invites.approveWithin(tx, {
         inviteId,
         approverId,
@@ -347,33 +349,6 @@ export class HouseholdInviteService {
     this.quotas.emitSoftOverages(softOverages ?? []);
 
     return invite;
-  }
-
-  /**
-   * Takes one invite from the day's allowance of each scope `charged` names
-   * (#279), on the caller's transaction and under the cap's advisory lock, so
-   * the write that follows in it cannot overshoot a hard cap: 402 past one.
-   * Hands back the soft caps it went past, for the caller to warn of after
-   * commit.
-   */
-  private async takeDailyInvite(
-    tx: Prisma.TransactionClient,
-    charged: QuotaCheckContext,
-  ): Promise<readonly QuotaSoftOverageEvent[]> {
-    const decision = await this.quotas.consume('household_invite_daily_count', 1n, charged, tx);
-
-    if (!decision.allowed) {
-      throw new QuotaExceededException(
-        // eslint-disable-next-line no-restricted-syntax -- quota metric key, not user copy; QuotaExceededException localizes its message in @bge/quota
-        'household_invite_daily_count',
-        decision.scope!,
-        decision.limit!,
-        decision.currentUsage!,
-        1n,
-      );
-    }
-
-    return decision.softOverages;
   }
 
   /**
