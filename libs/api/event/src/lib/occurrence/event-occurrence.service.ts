@@ -204,6 +204,11 @@ export class EventOccurrenceService {
         // write's lock, which a cancel also takes.
         await assertEventNotCancelled(tx, eventId);
 
+        // Before the Fixed rule: its refusal says to cancel the date the event
+        // has and add the new one, and at the limit that add is refused too
+        // (#1935).
+        await assertDateRoom(tx, eventId);
+
         // The mode read before the lock is only good for the 404 and the
         // permission check. A PATCH that switches the event to Fixed holds
         // the same lock, so the mode is read again here, or a date could be
@@ -225,8 +230,6 @@ export class EventOccurrenceService {
             );
           }
         }
-
-        await assertDateRoom(tx, eventId);
 
         const status =
           dto.status ??

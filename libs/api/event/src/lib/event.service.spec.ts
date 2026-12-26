@@ -2357,12 +2357,8 @@ describe('EventService', () => {
 
   describe('the dates createEvent takes (#1935)', () => {
     const dates = (count: number) => Array.from({ length: count }, () => ({}));
-    const create = (count: number) =>
-      service.createEvent({
-        title: 'X',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        occurrences: dates(count),
-      } as CreateEventDto);
+    const create = (count: number, schedulingMode: EventSchedulingMode = EventSchedulingMode.MultiDay) =>
+      service.createEvent({ title: 'X', schedulingMode, occurrences: dates(count) } as CreateEventDto);
 
     beforeEach(() => {
       unwrapTransaction(db);
@@ -2381,6 +2377,13 @@ describe('EventService', () => {
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(quotas.take).not.toHaveBeenCalled();
       expect(db.event.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses 101 with the limit for a Fixed event too, and 100 with its one date', async () => {
+      await expect(create(101, EventSchedulingMode.Fixed)).rejects.toMatchObject({ code: 'EVENT_DATE_LIMIT_REACHED' });
+      await expect(create(100, EventSchedulingMode.Fixed)).rejects.toMatchObject({
+        code: 'EVENT_FIXED_MODE_TOO_MANY_DATES',
+      });
     });
 
     it('answers a replay first', async () => {

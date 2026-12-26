@@ -1006,11 +1006,13 @@ describe('EventOccurrenceService', () => {
       expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.cancelled'));
     });
 
-    it("answers for a Fixed event's one date before the limit", async () => {
+    // The other refusal says to cancel the date it has and add the new one. At
+    // the limit that add is refused too, once the attendees have been told.
+    it("answers for the limit before a Fixed event's one date", async () => {
       db.event.findUniqueOrThrow.mockResolvedValue({ schedulingMode: EventSchedulingMode.Fixed } as never);
       db.eventOccurrence.count.mockResolvedValue(100);
 
-      await expect(add()).resolves.toMatchObject({ code: 'OCCURRENCE_FIXED_MODE_HAS_DATE' });
+      await expect(add()).resolves.toMatchObject({ code: 'EVENT_DATE_LIMIT_REACHED' });
     });
   });
 

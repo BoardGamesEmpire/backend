@@ -529,12 +529,13 @@ export class EventService {
         // soft-deleted or unknown household, so no household grant matches it.
         this.abilityService.assertCurrentActorCan(Action.create, ResourceType.Event, { householdId });
 
-        this.validateOccurrencesForMode(dto.schedulingMode ?? EventSchedulingMode.Fixed, occurrences);
-
-        // The DTO cuts a longer list to one past the limit (#1935).
+        // The DTO cuts a longer list to one past the limit (#1935). Asked before
+        // the mode's own rule, so the answer is the same whatever the mode.
         if (occurrences && occurrences.length > EVENT_DATE_LIMIT) {
           throw eventDateLimitReached();
         }
+
+        this.validateOccurrencesForMode(dto.schedulingMode ?? EventSchedulingMode.Fixed, occurrences);
 
         // Create judges the policy as the policy edit does (#1274, #1544). Its
         // dates start with empty policies, so only the event's own needs

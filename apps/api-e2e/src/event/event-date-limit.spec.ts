@@ -85,6 +85,17 @@ describe('event date limit (#1935)', () => {
     expect(await db.client.event.count({ where: { createdById: host.user.id } })).toBe(0);
   });
 
+  // Fixed is the default mode, and it takes one date (#966).
+  it('refuses 101 dates with the limit whatever the scheduling mode', async () => {
+    const host = await actors.user();
+
+    const refused = await createEvent(host, { occurrences: dates(101) }).expect(400);
+    const withinLimit = await createEvent(host, { occurrences: dates(100) }).expect(400);
+
+    expect(refused.body).toMatchObject(limitRefusal);
+    expect(withinLimit.body).toMatchObject({ code: 'EVENT_FIXED_MODE_TOO_MANY_DATES' });
+  });
+
   it('counts cancelled dates, so an event holding 100 of them takes no other', async () => {
     const host = await actors.user();
     const eventId = await eventHolding(host, 100, OccurrenceStatus.Cancelled);
@@ -109,6 +120,19 @@ describe('event date limit (#1935)', () => {
 
     expect(refused.body).toMatchObject(limitRefusal);
     expect(await datesOf(eventId)).toBe(101);
+  });
+
+  // Told only that it already has its date, a host would cancel that one, which
+  // tells the attendees, and then find the event takes no other.
+  it('answers for the limit first on a Fixed event that still has its date', async () => {
+    const host = await actors.user();
+    const eventId = await eventHolding(host, 99, OccurrenceStatus.Cancelled);
+    await db.client.eventOccurrence.create({ data: { eventId, status: OccurrenceStatus.Confirmed } });
+    await db.client.event.update({ where: { id: eventId }, data: { schedulingMode: EventSchedulingMode.Fixed } });
+
+    const refused = await addDate(host, eventId).expect(400);
+
+    expect(refused.body).toMatchObject(limitRefusal);
   });
 
   it('gives the hundredth date to one of two adds in flight at once', async () => {
