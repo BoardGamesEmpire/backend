@@ -468,7 +468,8 @@
       "household_invite_count": "The limit on household invites has been reached.",
       "event_invite_count": "The limit on event invites has been reached.",
       "event_count": "The limit on new events has been reached.",
-      "household_count": "The limit on households has been reached."
+      "household_count": "The limit on households has been reached.",
+      "collection_entry_count": "The limit on games in this collection has been reached."
     },
     "check_amount_negative": "check amount must be non-negative",
     "consume_amount_negative": "consume amount must be non-negative",

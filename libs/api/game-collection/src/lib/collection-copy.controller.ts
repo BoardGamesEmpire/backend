@@ -22,6 +22,11 @@ const ENTRY_NOT_FOUND = 'The collection entry was not found, or is not yours (co
 const COPY_NOT_FOUND = 'the copy was not found on it (code COLLECTION_COPY_NOT_FOUND)';
 const LIVE_COPY_NOT_FOUND = 'the copy was not found on it, or is taken back (code COLLECTION_COPY_NOT_FOUND)';
 
+// The three writes that can bring a removed entry back (#1933).
+const COLLECTION_FULL =
+  'It would bring a removed game back into a collection that holds as many as the quota allows; nothing is written ' +
+  '(code QUOTA_EXCEEDED)';
+
 /**
  * The copies of a collection entry, on the entry owner's routes (#1231). Every
  * route, the writes included, answers only the entry's owner: anyone else
@@ -81,6 +86,7 @@ export class CollectionCopyController {
       '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), or a malformed body',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.PaymentRequired, description: COLLECTION_FULL })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
     status: Http.NotFound,
@@ -232,6 +238,7 @@ export class CollectionCopyController {
     description: 'The copy, no longer taken back, or as it stands when it wasn’t taken back',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.PaymentRequired, description: COLLECTION_FULL })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: `${ENTRY_NOT_FOUND}; or ${COPY_NOT_FOUND}` })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.GameCollection))
@@ -285,6 +292,7 @@ export class CollectionCopyController {
       '4217 code (code COLLECTION_CURRENCY_UNKNOWN)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.PaymentRequired, description: COLLECTION_FULL })
   @ApiResponse({
     status: Http.Forbidden,
     description: 'Insufficient permissions, including no permission to remove the entry with its last copy',

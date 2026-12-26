@@ -12,6 +12,7 @@ import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService } from '@bge/permissions';
+import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
@@ -118,6 +119,8 @@ describe('CollectionCopyService (#1231)', () => {
         CollectionWriteService,
         { provide: AbilityService, useValue: abilityService },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        // No quota is set, unless a spec says otherwise (#1933).
+        { provide: QuotaService, useValue: { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) } },
       ],
     });
 

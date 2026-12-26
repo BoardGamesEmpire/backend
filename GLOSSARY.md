@@ -433,7 +433,7 @@ What a quota applies to: the whole server, one household, one membership or one 
 _Avoid_: level, tier
 
 **Quota resource**:
-The thing a quota counts, such as household members, webhook subscriptions, storage used, invites sent or events created. Some are defined before anything can measure them.
+The thing a quota counts, such as household members, households a user created, entries in a collection, storage used, invites sent or events created. Some are defined before anything can measure them.
 _Avoid_: metric, quota key
 
 **Rolling quota**:

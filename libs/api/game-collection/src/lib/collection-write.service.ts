@@ -12,6 +12,8 @@ import {
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService, resolveActingUserIdOrNull } from '@bge/permissions';
+import type { QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OWNED_COPY, REMOVED_COPY } from './collection-row';
@@ -56,6 +58,18 @@ export interface EntryWrite<T> extends WriteMoment {
   removeReason?: GameRemovalReason | null;
 
   result: T;
+
+  /** The soft quotas the write went past, warned of once it commits (#1933). */
+  softOverages?: readonly QuotaSoftOverageEvent[];
+}
+
+/** What {@link CollectionWriteService.reconcileOwnership} did to an entry. */
+export interface OwnershipReconcile {
+  /** The entry's new state when it was removed or owned again, else null. */
+  flipped: Pick<GameCollection, 'deletedAt' | 'id'> | null;
+
+  /** The soft quotas an entry owned again went past (#1933). */
+  softOverages: readonly QuotaSoftOverageEvent[];
 }
 
 /**
@@ -158,8 +172,16 @@ export async function retryKeyedAdd<T>(
  * default isolation, READ COMMITTED: the sync relies on each of its statements
  * reading what had committed when it started.
  *
- * The lock order is the user's row, the entry's, then the rows the supply sync
- * locks.
+ * An entry that is new or owned again takes a place in its user's
+ * `collection_entry_count` quota (#1933), in the write's transaction, and past
+ * a hard quota the write is refused with 402 and changes nothing. No other
+ * write asks the quota, so a user over a lowered limit still edits, rates and
+ * adds copies to what they own.
+ *
+ * The lock order is the user's row, the entry's, then the quota's advisory
+ * lock, then the rows the supply sync locks. A new entry has no row to lock,
+ * so the user's keeps its insert from waiting on an account's deletion while
+ * it holds the quota's lock.
  *
  * A write's moment is read under that lock or, for a new entry, from the
  * clock. Every write stamps the entry's `lastUpdated` with its moment's stamp,
@@ -173,6 +195,7 @@ export class CollectionWriteService {
     private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly quotas: QuotaService,
   ) {}
 
   /**
@@ -323,7 +346,8 @@ export class CollectionWriteService {
 
   /**
    * Brings the entry's removal into line with its copies (#1231), and
-   * answers the entry's new state when it flipped, else null:
+   * answers the entry's new state when it flipped, else null, with the soft
+   * quotas an entry owned again went past:
    *
    * - **No owned copy, the entry live:** the entry is removed at `stamp`, the
    *   write's own, which no other write of the entry shares, as its stamps
@@ -332,7 +356,10 @@ export class CollectionWriteService {
    *   included: the entry's removal is that request's. Otherwise it is the
    *   reason of the copy that removed it ({@link entryRemovalReason}). A copy
    *   taken back is no removal, so its reason never names the entry's.
-   * - **An owned copy, the entry removed:** its removal clears.
+   * - **An owned copy, the entry removed:** its removal clears, once it has
+   *   taken a place in the quota of the entry's user (#1933). Every way back
+   *   into a collection ends here: the game added again, a copy added, a copy
+   *   restored, or a take-back undone.
    * - **No owned copy, the entry removed already:** it stays removed. A write
    *   that gives a `removeReason`, as a correction of the reason of a copy
    *   removed with the entry does, gives the entry that reason, whichever of
@@ -349,10 +376,15 @@ export class CollectionWriteService {
     entryId: string,
     stamp: Date,
     removeReason?: GameRemovalReason | null,
-  ): Promise<Pick<GameCollection, 'id' | 'deletedAt'> | null> {
+  ): Promise<OwnershipReconcile> {
     const entry = await tx.gameCollection.findUniqueOrThrow({
       where: { id: entryId },
-      select: { deleteReason: true, deletedAt: true, _count: { select: { copies: { where: OWNED_COPY } } } },
+      select: {
+        deleteReason: true,
+        deletedAt: true,
+        userId: true,
+        _count: { select: { copies: { where: OWNED_COPY } } },
+      },
     });
     const owned = entry._count.copies;
 
@@ -363,13 +395,14 @@ export class CollectionWriteService {
         lastUpdated: stamp,
       });
 
-      return { id: entryId, deletedAt: stamp };
+      return { flipped: { id: entryId, deletedAt: stamp }, softOverages: [] };
     }
 
     if (owned > 0 && entry.deletedAt !== null) {
+      const softOverages = await this.quotas.take('collection_entry_count', 1n, { userId: entry.userId }, tx);
       await this.writeEntry(tx, entryId, { deletedAt: null, deleteReason: null, lastUpdated: stamp });
 
-      return { id: entryId, deletedAt: null };
+      return { flipped: { id: entryId, deletedAt: null }, softOverages };
     }
 
     if (owned === 0 && entry.deletedAt !== null) {
@@ -381,12 +414,12 @@ export class CollectionWriteService {
         lastUpdated: stamp,
       });
 
-      return null;
+      return { flipped: null, softOverages: [] };
     }
 
     await this.writeEntry(tx, entryId, { lastUpdated: stamp });
 
-    return null;
+    return { flipped: null, softOverages: [] };
   }
 
   /**
@@ -437,8 +470,9 @@ export class CollectionWriteService {
 
   /**
    * The transaction every write runs in: `write`, the reconcile, the sync on
-   * a flip, then `answer`. The emit waits for the commit, so no listener
-   * hears of a change that rolled back, and is given `initiatedAt`, when the
+   * a flip, then `answer`. The emits wait for the commit, so no listener
+   * hears of a change that rolled back, the warnings of soft quotas included
+   * (#1933). The supply changes' emit is given `initiatedAt`, when the
    * request began: the audit measures a write from there, not from the write's
    * moment (#1592). The sync judges which lineups are still ahead by the
    * moment's clock, as a stamp ahead of it would keep a game on the lineup of
@@ -451,9 +485,9 @@ export class CollectionWriteService {
     initiatedAt: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<T> {
-    const { answered, supplyChanges } = await this.db.$transaction(async (tx) => {
+    const { answered, softOverages, supplyChanges } = await this.db.$transaction(async (tx) => {
       const written = await write(tx);
-      const flipped = await this.reconcileOwnership(
+      const { flipped, softOverages: returned } = await this.reconcileOwnership(
         tx,
         written.entryId,
         written.stamp,
@@ -462,12 +496,18 @@ export class CollectionWriteService {
       const synced: CollectionSupplyChange[] | null =
         flipped === null ? null : await syncCollectionEntrySupply(tx, flipped, written.now);
 
-      return { answered: await answer(tx, written), supplyChanges: synced };
+      return {
+        answered: await answer(tx, written),
+        softOverages: [...(written.softOverages ?? []), ...returned],
+        supplyChanges: synced,
+      };
     });
 
     if (supplyChanges !== null) {
       emitCollectionSupplyChanges(this.eventEmitter, supplyChanges, actingUserId, initiatedAt);
     }
+
+    this.quotas.emitSoftOverages(softOverages);
 
     return answered;
   }

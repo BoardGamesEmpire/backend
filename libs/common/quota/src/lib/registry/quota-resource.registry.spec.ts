@@ -68,6 +68,7 @@ describe('QuotaResourceRegistry', () => {
         ['event_invite_count', 'Rolling', 'Count', QuotaPeriod.Day],
         ['event_count', 'Rolling', 'Count', QuotaPeriod.ThirtyDays],
         ['household_count', 'Total', 'Count', null],
+        ['collection_entry_count', 'Total', 'Count', null],
       ]);
     });
 
@@ -75,6 +76,7 @@ describe('QuotaResourceRegistry', () => {
       expect(registry.require('webhook_subscription_count').applicableScopes).toEqual([QuotaScope.User]);
       expect(registry.require('storage_bytes').applicableScopes).toEqual([QuotaScope.Server, QuotaScope.User]);
       expect(registry.require('household_count').applicableScopes).toEqual([QuotaScope.User]);
+      expect(registry.require('collection_entry_count').applicableScopes).toEqual([QuotaScope.User]);
     });
 
     it('measures household invites per inviter and per household, and event invites per inviter', () => {
@@ -163,6 +165,15 @@ describe('QuotaResourceRegistry', () => {
 
       expect(db.household.count).toHaveBeenCalledWith({ where: { createdById: 'user_1', deletedAt: null } });
       expect(usage).toBe(3n);
+    });
+
+    it("counts the entries in a user's collection that are not removed (#1933)", async () => {
+      db.gameCollection.count.mockResolvedValue(12);
+
+      const usage = await total('collection_entry_count')(QuotaScope.User, 'user_1');
+
+      expect(db.gameCollection.count).toHaveBeenCalledWith({ where: { userId: 'user_1', deletedAt: null } });
+      expect(usage).toBe(12n);
     });
 
     it('throws for an unsupported storage scope', async () => {

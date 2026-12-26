@@ -105,6 +105,13 @@ export const QUOTA_RESOURCE_TRAITS = {
     applicableScopes: [QuotaScope.User],
     defaultPeriod: null,
   },
+
+  collection_entry_count: {
+    kind: 'Total',
+    unit: 'Count',
+    applicableScopes: [QuotaScope.User],
+    defaultPeriod: null,
+  },
 } as const satisfies Record<QuotaResource, QuotaResourceTraits>;
 
 /** The period a rolling quota counts over: the one set on it, else its resource's default. */

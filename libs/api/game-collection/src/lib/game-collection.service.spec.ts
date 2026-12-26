@@ -8,6 +8,7 @@ import {
   GameRemovalReason,
   ListKind,
   Prisma,
+  QuotaScope,
   Reach,
   ResourceType,
   lockUserKeyShare,
@@ -17,6 +18,8 @@ import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, paginationQuery, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
@@ -58,6 +61,21 @@ const platformGameGone = () => foreignKeyViolation({ index: 'game_collections_pl
 
 /** What a copy's insert raises when the release it names went first: its trigger names itself (#1231). */
 const releaseGone = () => foreignKeyViolation({ index: 'collection_copies_release_match' });
+
+/** What `collection_entry_count` answers a user whose collection is full (#1933). */
+const FULL_QUOTA: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  limit: 5n,
+  currentUsage: 5n,
+  period: null,
+  nextPlaceAt: null,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+};
+
+const collectionFull = () => new QuotaExceededException('collection_entry_count', FULL_QUOTA, 1n);
 
 /** A copy with nothing known about it: what an add with no `copy` records (#1231). */
 const UNKNOWN_COPY = {
@@ -166,9 +184,12 @@ describe('GameCollectionService', () => {
   >;
   let compose: jest.SpyInstance;
   let eventEmitter: { emit: jest.Mock };
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
 
   beforeEach(async () => {
     eventEmitter = { emit: jest.fn() };
+    // No quota is set, unless a spec says otherwise (#1933).
+    quotas = { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) };
 
     abilityService = {
       // Allows, unless a spec says otherwise (#1288).
@@ -191,6 +212,7 @@ describe('GameCollectionService', () => {
         ScopeComposer,
         { provide: AbilityService, useValue: abilityService },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: QuotaService, useValue: quotas },
       ],
     });
 
@@ -281,6 +303,7 @@ describe('GameCollectionService', () => {
             deleteReason: state.deleteReason ?? null,
             deletedAt: state.deletedAt,
             rating: state.rating ?? null,
+            userId: ME,
             _count: { copies: state.owned },
           }
         : row) as never);
@@ -1496,6 +1519,98 @@ describe('GameCollectionService', () => {
 
         const after = new Date('2026-11-26T12:00:00.001Z');
         expect(stamps()).toEqual([after, after]);
+      });
+    });
+
+    /**
+     * #1933. A new entry takes a place in its user's `collection_entry_count`
+     * quota right before its insert. An entry they already have takes one only
+     * when it was removed, which the write runner's reconcile does.
+     */
+    describe('its place in the collection quota (#1933)', () => {
+      const ADD = { platformGameId: 'pg-1', medium: GameMedium.Physical };
+      const PLACE = ['collection_entry_count', 1n, { userId: ME }] as const;
+
+      it('takes one place for a new entry before its insert, and warns of a soft quota once it commits', async () => {
+        const overage: QuotaSoftOverageEvent = {
+          scope: QuotaScope.User,
+          scopeId: ME,
+          resource: 'collection_entry_count',
+          currentUsage: '5',
+          attemptedAmount: '1',
+          limit: '5',
+        };
+        const order: string[] = [];
+        recordTransaction(order);
+        quotas.take.mockImplementation(async () => (order.push('take'), [overage]));
+        quotas.emitSoftOverages.mockImplementation(() => void order.push('warn'));
+        db.gameCollection.create.mockImplementation((async () => (order.push('insert'), { id: 'gc-1' })) as never);
+
+        await service.addToCollection(ADD);
+
+        expect(quotas.take.mock.calls).toEqual([[...PLACE, db]]);
+        expect(quotas.emitSoftOverages).toHaveBeenCalledWith([overage]);
+        expect(order).toEqual(['begin', 'take', 'insert', 'commit', 'warn']);
+      });
+
+      it('takes nothing for an entry still owned', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: null });
+
+        await service.addToCollection({ ...ADD, favorite: true });
+
+        expect(quotas.take).not.toHaveBeenCalled();
+      });
+
+      it('takes one place for a removed entry acquired again', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: REMOVED_AT });
+        entryReads({ deletedAt: REMOVED_AT, owned: 1 });
+
+        await service.addToCollection(ADD);
+
+        expect(quotas.take.mock.calls).toEqual([[...PLACE, db]]);
+      });
+
+      it('refuses a new entry at the limit after one run, and writes nothing', async () => {
+        quotas.take.mockRejectedValue(collectionFull());
+        db.gameCollection.findUnique.mockResolvedValue(null);
+
+        await expect(service.addToCollection(ADD)).rejects.toMatchObject({ status: 402, code: 'QUOTA_EXCEEDED' });
+
+        expect(db.gameCollection.findUnique).toHaveBeenCalledWith({
+          where: { userId_platformGameId_medium: { userId: ME, ...ADD } },
+          select: { id: true },
+        });
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.gameCollection.create).not.toHaveBeenCalled();
+      });
+
+      // The other add took the last place for the very entry this one wants,
+      // so the refusal is no answer to it: the second run finds that entry.
+      it('runs once more when an add of the same game took the last place, and updates its entry', async () => {
+        db.$queryRaw
+          .mockResolvedValueOnce([] as never)
+          .mockResolvedValueOnce([{ id: 'gc-1', deletedAt: null, lastUpdated: null, rating: null }] as never);
+        quotas.take.mockRejectedValueOnce(collectionFull());
+        db.gameCollection.findUnique.mockResolvedValue({ id: 'gc-1' } as GameCollection);
+
+        await service.addToCollection({ ...ADD, favorite: true });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
+        expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toMatchObject({ favorite: true });
+        expect(db.gameCollection.create).not.toHaveBeenCalled();
+      });
+
+      // It found the entry, so no other add of the game can have beaten it.
+      it('refuses a removed entry acquired again at the limit after one run', async () => {
+        lockedAs({ id: 'gc-1', deletedAt: REMOVED_AT });
+        entryReads({ deletedAt: REMOVED_AT, owned: 1 });
+        quotas.take.mockRejectedValue(collectionFull());
+
+        await expect(service.addToCollection(ADD)).rejects.toMatchObject({ status: 402 });
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.gameCollection.findUnique).not.toHaveBeenCalled();
+        expect(syncSupply).not.toHaveBeenCalled();
       });
     });
 

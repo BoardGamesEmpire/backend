@@ -19,6 +19,7 @@ const EXPECTED_MESSAGE: [QuotaResource, I18nPath][] = [
   ['event_invite_count', 'errors.quota.exceeded.event_invite_count'],
   ['event_count', 'errors.quota.exceeded.event_count'],
   ['household_count', 'errors.quota.exceeded.household_count'],
+  ['collection_entry_count', 'errors.quota.exceeded.collection_entry_count'],
 ];
 
 /** What a check answers when a hard quota refuses it, down to what the exception reads. */

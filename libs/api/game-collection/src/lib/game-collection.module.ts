@@ -1,4 +1,5 @@
 import { DatabaseModule } from '@bge/database';
+import { QuotaModule } from '@bge/quota';
 import { Module } from '@nestjs/common';
 import { CollectionCopyController } from './collection-copy.controller';
 import { CollectionCopyService } from './collection-copy.service';
@@ -10,7 +11,9 @@ import { GameCollectionService } from './game-collection.service';
 import { UserGameCollectionsController } from './user-game-collections.controller';
 
 @Module({
-  imports: [DatabaseModule],
+  // QuotaModule supplies QuotaService to the writes that add an entry or bring
+  // one back, which gate `collection_entry_count` in their transaction (#1933).
+  imports: [DatabaseModule, QuotaModule],
   controllers: [
     GameCollectionController,
     UserGameCollectionsController,
