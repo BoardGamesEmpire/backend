@@ -260,7 +260,7 @@ export class BatchedFetchService {
     meta: JobActorMeta,
     token: string | undefined,
   ): Promise<CallOutcome> {
-    const { games, correlationId, locale } = job.data;
+    const { games, correlationId, searchLanguage } = job.data;
     const settled = new Set<string>();
     const throttledWaits: (number | undefined)[] = [];
     let failure: unknown;
@@ -272,7 +272,7 @@ export class BatchedFetchService {
         .fetchGames({
           correlationId,
           externalIds: [...new Set(games.map(({ externalId }) => externalId))],
-          locale,
+          searchLanguage,
           // Every import is background, even one a user started: the queue's
           // priority, not the traffic class, puts user-started imports first
           // (#925, #928).
@@ -474,7 +474,7 @@ export class BatchedFetchService {
    * is one its import batch asked for, with the expansions chosen with it.
    */
   private importPayload(job: Job<BatchedFetchJobPayload>, game: BatchedFetchGame): GameImportJobPayload {
-    const { background, correlationId, gatewayId, initiatorType, locale, userId } = job.data;
+    const { background, correlationId, gatewayId, initiatorType, searchLanguage, userId } = job.data;
 
     return {
       jobId: game.jobId,
@@ -486,7 +486,7 @@ export class BatchedFetchService {
       initiatorType,
       userId,
       expansionExternalIds: game.expansionExternalIds,
-      locale,
+      searchLanguage,
       origin: ImportJobOrigin.Requested,
     };
   }

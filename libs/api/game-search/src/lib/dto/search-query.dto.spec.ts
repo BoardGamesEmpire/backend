@@ -1,9 +1,11 @@
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { DECORATORS } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { toProtoSearchFilter } from '../search-filter';
+import { SEARCH_QUERY_MAX_LENGTH } from './search-fields.dto';
 import { SearchQueryDto } from './search-query.dto';
 
 describe('SearchQueryDto', () => {
@@ -33,6 +35,15 @@ describe('SearchQueryDto', () => {
       const dto = toDto({ query: 123 });
       const errors = await validate(dto);
       expect(errors.some((e) => e.property === 'query')).toBe(true);
+    });
+
+    it('takes a query of 200 characters and refuses one of 201 (#1969)', async () => {
+      expect(SEARCH_QUERY_MAX_LENGTH).toBe(200);
+      await expect(validate(toDto({ query: 'a'.repeat(200) }))).resolves.toEqual([]);
+
+      const errors = await validate(toDto({ query: 'a'.repeat(201) }));
+
+      expect(errors.map((e) => [e.property, Object.keys(e.constraints ?? {})])).toEqual([['query', ['maxLength']]]);
     });
   });
 
@@ -452,13 +463,14 @@ describe('SearchQueryDto', () => {
         gatewayIds: 42,
         includeLocal: 'yes',
         includeExternal: 'yes',
-        locale: 42,
+        searchLanguage: 42,
         platformTypes: 42,
         contentTypes: 42,
       });
 
       expect(validationCatalogKeys(await validate(dto))).toEqual({
         'query.isString': 'validation.isString',
+        'query.maxLength': 'validation.maxLength',
         'gatewayIds.isArray': 'validation.isArray',
         'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
         'gatewayIds.isString': 'validation.each.isString',
@@ -469,23 +481,36 @@ describe('SearchQueryDto', () => {
         'contentTypes.isIn': 'validation.each.isIn',
         'includeLocal.isBoolean': 'validation.isBoolean',
         'includeExternal.isBoolean': 'validation.isBoolean',
-        'locale.isString': 'validation.isString',
+        'searchLanguage.isString': 'validation.isString',
+        'searchLanguage.maxLength': 'validation.maxLength',
       });
     });
   });
 
-  describe('locale', () => {
+  describe('searchLanguage', () => {
     it('is optional', async () => {
       const dto = toDto({ query: 'test' });
       const errors = await validate(dto);
-      expect(errors.filter((e) => e.property === 'locale')).toHaveLength(0);
+      expect(errors.filter((e) => e.property === 'searchLanguage')).toHaveLength(0);
     });
 
-    it('accepts a valid locale string', async () => {
-      const dto = toDto({ query: 'test', locale: 'de' });
+    it('accepts a valid searchLanguage string', async () => {
+      const dto = toDto({ query: 'test', searchLanguage: 'de' });
       const errors = await validate(dto);
-      expect(errors.filter((e) => e.property === 'locale')).toHaveLength(0);
-      expect(dto.locale).toBe('de');
+      expect(errors.filter((e) => e.property === 'searchLanguage')).toHaveLength(0);
+      expect(dto.searchLanguage).toBe('de');
+    });
+
+    it('takes a language tag of the longest length and refuses one longer (#1969)', async () => {
+      const longest = 'en-u-'.padEnd(LANGUAGE_TAG_MAX_LENGTH, 'a');
+
+      await expect(validate(toDto({ query: 'test', searchLanguage: longest }))).resolves.toEqual([]);
+
+      const errors = await validate(toDto({ query: 'test', searchLanguage: `${longest}a` }));
+
+      expect(errors.map((e) => [e.property, Object.keys(e.constraints ?? {})])).toEqual([
+        ['searchLanguage', ['maxLength']],
+      ]);
     });
   });
 });

@@ -93,7 +93,7 @@ export class GameImportController {
           externalId,
           expansionExternalIds,
         })),
-        locale: dto.locale,
+        searchLanguage: dto.searchLanguage,
         userId,
       })
       .pipe(

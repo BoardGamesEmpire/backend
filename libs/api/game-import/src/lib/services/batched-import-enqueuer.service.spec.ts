@@ -26,7 +26,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
   const input: BatchedImportInput = {
     gatewayId: 'bgg',
     externalIds: ['a', 'b', 'c', 'd', 'e'],
-    locale: 'en',
+    searchLanguage: 'en',
     userId: 'user-7',
     correlationId: 'corr-1',
     background: false,
@@ -157,7 +157,7 @@ describe('BatchedImportEnqueuerService (#928)', () => {
       ['c', 'd'],
       ['e'],
     ]);
-    expect(bulkJobs()[0].data).toMatchObject({ background: true, locale: 'en' });
+    expect(bulkJobs()[0].data).toMatchObject({ background: true, searchLanguage: 'en' });
     expect(bulkJobs()[0].data.games[0]).toEqual({
       batchId: expect.any(String),
       expansionExternalIds: [],

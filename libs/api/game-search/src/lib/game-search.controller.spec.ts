@@ -99,12 +99,14 @@ describe('GameSearchController', () => {
   });
 
   it('passes through optional DTO fields when present', async () => {
-    const dto = makeDto({ locale: 'de', limit: 10, offset: 5 });
+    const dto = makeDto({ searchLanguage: 'de', limit: 10, offset: 5 });
     searchService.search.mockReturnValue(of(makeResponse()));
 
     await firstValueFrom(controller.search(dto));
 
-    expect(searchService.search).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de', limit: 10, offset: 5 }));
+    expect(searchService.search).toHaveBeenCalledWith(
+      expect.objectContaining({ searchLanguage: 'de', limit: 10, offset: 5 }),
+    );
   });
 
   /** #1067. A base game's expansions at its DataGateways, at `GET /games/search/expansions`. */

@@ -61,12 +61,12 @@ const collect = <T>(stream: Observable<T>) => lastValueFrom(stream.pipe(toArray(
  * that throttled it (#925).
  */
 describe('fetchEachGame', () => {
-  it('answers each distinct id once, in order, asking with the batch’s locale and traffic class', async () => {
+  it('answers each distinct id once, in order, asking with the batch’s search language and traffic class', async () => {
     const fetchGame = fakeFetchGame({ found: ['1', '2'] });
 
     const answers = await collect(
       fetchEachGame(
-        request(['1', '2', '1'], { locale: 'de', trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND }),
+        request(['1', '2', '1'], { searchLanguage: 'de', trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND }),
         fetchGame,
         50,
       ),
@@ -81,7 +81,7 @@ describe('fetchEachGame', () => {
     expect(fetchGame).toHaveBeenCalledWith({
       correlationId: 'batch-1',
       externalId: '1',
-      locale: 'de',
+      searchLanguage: 'de',
       trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
     });
   });

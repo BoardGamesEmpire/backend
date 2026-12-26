@@ -1,7 +1,7 @@
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { BggLinkType } from '../constants';
 import type { BggLink } from '../types';
-import { resolveLocaleLanguageNames, toLanguageData, toLanguageDataList } from './language.mapper';
+import { toLanguageData, toLanguageDataList } from './language.mapper';
 
 describe('toLanguageData', () => {
   it('maps a recognized language link to LanguageData with iso codes', () => {
@@ -104,36 +104,5 @@ describe('toLanguageDataList', () => {
     ];
 
     expect(toLanguageDataList(links).map((l) => l.iso6393)).toEqual(['deu', 'eng', 'fra']);
-  });
-});
-
-describe('resolveLocaleLanguageNames', () => {
-  it('resolves a 2-char tag to the matching BGG language name', () => {
-    expect(resolveLocaleLanguageNames('en')).toEqual(['English']);
-    expect(resolveLocaleLanguageNames('de')).toEqual(['German']);
-    expect(resolveLocaleLanguageNames('fr')).toEqual(['French']);
-  });
-
-  it('strips region subtag from BCP 47 locales', () => {
-    expect(resolveLocaleLanguageNames('en-US')).toEqual(['English']);
-    expect(resolveLocaleLanguageNames('de-DE')).toEqual(['German']);
-  });
-
-  it('is case-insensitive on the language subtag', () => {
-    expect(resolveLocaleLanguageNames('EN')).toEqual(['English']);
-    expect(resolveLocaleLanguageNames('De-de')).toEqual(['German']);
-  });
-
-  it('returns an empty array for an unknown language tag', () => {
-    expect(resolveLocaleLanguageNames('xx')).toEqual([]);
-  });
-
-  it('returns an empty array for undefined locale', () => {
-    expect(resolveLocaleLanguageNames(undefined)).toEqual([]);
-  });
-
-  it('returns an empty array for empty / whitespace-only locale', () => {
-    expect(resolveLocaleLanguageNames('')).toEqual([]);
-    expect(resolveLocaleLanguageNames('   ')).toEqual([]);
   });
 });

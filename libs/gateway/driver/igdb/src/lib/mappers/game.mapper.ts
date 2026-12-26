@@ -19,7 +19,7 @@ import type {
   IgdbReleaseDate,
   IgdbSearchNarrowing,
 } from '../types';
-import { resolveLanguageIds, toLanguageData } from './language.mapper';
+import { toLanguageData } from './language.mapper';
 
 /**
  * IGDB returns protocol-relative URLs (//images.igdb.com/...).
@@ -577,7 +577,7 @@ function franchisesOf(game: IgdbGame): IgdbNamedEntity[] {
  * - `bayesRating`, `minPlayers`, `maxPlayers`, `minPlaytime`, `maxPlaytime`,
  *   `minAge`, `complexityWeight` are board-game fields with no IGDB equivalent.
  */
-export function toGameData(game: IgdbGame, locale?: string): proto.GameData {
+export function toGameData(game: IgdbGame): proto.GameData {
   const designers: proto.PersonData[] = (game.involved_companies ?? [])
     .filter((ic) => ic.developer)
     .map((ic) => ({ externalId: String(ic.company.id), name: ic.company.name }));
@@ -599,11 +599,8 @@ export function toGameData(game: IgdbGame, locale?: string): proto.GameData {
     ),
   ];
 
-  const allowedLanguageIds = resolveLanguageIds(locale);
   const categories: proto.CategoryData[] = (game.genres ?? []).map(toCategoryData);
-  const languages = toLanguageDataList(
-    (game.language_supports ?? []).map((ls) => ls.language).filter((lang) => filterLocale(lang, allowedLanguageIds)),
-  );
+  const languages = toLanguageDataList((game.language_supports ?? []).map((ls) => ls.language));
 
   const platforms = (game.platforms ?? []).map(toPlatformData);
   const releases = toGameReleaseDataList(game.release_dates ?? [], game.game_status, languages);
@@ -651,14 +648,6 @@ export function toGameData(game: IgdbGame, locale?: string): proto.GameData {
 
     yearPublished: toYearPublished(game.first_release_date),
   };
-}
-
-function filterLocale(lang: IgdbLanguageEntry, languageIds: number[]): boolean {
-  if (languageIds.length === 0) {
-    return true;
-  }
-
-  return languageIds.includes(lang.id);
 }
 
 /**

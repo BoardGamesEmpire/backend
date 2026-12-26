@@ -108,7 +108,7 @@ export class PlatformUpsertService {
    * Resolves proto LanguageData to a canonical LanguageTag id through this
    * gateway's LanguageGatewayLink rows (hybrid unknown-language policy).
    * Returns null when the value is pending review, unresolved, or ignored —
-   * the association is skipped and a re-sync attaches it once curated.
+   * the association is skipped and a re-sync attaches it once reviewed.
    */
   async resolveLanguageTag(data: LanguageData, gatewayId: string): Promise<string | null> {
     return this.languageLinks.resolveLanguageData(gatewayId, {

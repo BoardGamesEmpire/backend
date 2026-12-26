@@ -179,9 +179,9 @@ enum SearchFilterAxis {
 }
 
 // How a DataGateway writes language codes. Search and fetch requests carry
-// the search language in their `locale` field: the server translates it into
-// the first of `accepted_request_formats` it can produce, and reads the
-// language codes the DataGateway sends as `response_format`.
+// the search language in their `search_language` field: the server translates
+// it into the first of `accepted_request_formats` it can produce, and reads
+// the language codes the DataGateway sends as `response_format`.
 //
 // The server doesn't translate yet. Declare accurate formats anyway, so that
 // nothing changes for the DataGateway when it does.
@@ -279,7 +279,7 @@ message ListMechanicsResponse {
 message GatewaySearchRequest {
   string correlation_id = 1;
   string query = 2;
-  optional string locale = 3;
+  optional string search_language = 3;
   optional int32 limit = 4;
   optional int32 offset = 5;
 
@@ -312,7 +312,7 @@ message GatewaySearchResult {
 message FetchGameRequest {
   string correlation_id = 1;
   string external_id = 2;
-  optional string locale = 3;
+  optional string search_language = 3;
 
   // Whether a user is waiting on this fetch. Unset means live (#925).
   optional TrafficClass traffic_class = 4;
@@ -344,7 +344,7 @@ message FetchGamesRequest {
 
   // The games to fetch. A repeated ID answers once.
   repeated string external_ids = 2;
-  optional string locale = 3;
+  optional string search_language = 3;
 
   // Whether a user is waiting on this fetch. Unset means live (#925).
   optional TrafficClass traffic_class = 4;
@@ -403,7 +403,7 @@ message FindUpstreamAccountResponse {
 message FetchExpansionsRequest {
   string correlation_id = 1;
   string base_external_id = 2;
-  optional string locale = 3;
+  optional string search_language = 3;
 
   // Whether a user is waiting on this fetch. Unset means live (#925).
   optional TrafficClass traffic_class = 4;
@@ -414,7 +414,7 @@ message FetchFamilyGamesRequest {
 
   // The family's external ID, as the DataGateway sent it in GameData.families.
   string family_external_id = 2;
-  optional string locale = 3;
+  optional string search_language = 3;
 
   // The page: at most limit games, from offset. The server sends a limit of
   // 1 to 50 and an offset of 0 to 100000 (#1450).

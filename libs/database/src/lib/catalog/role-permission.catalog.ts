@@ -48,7 +48,7 @@ import { PERMISSION_CATALOG } from './permission.catalog';
  * reaches a HARD delete (`game.service.ts`), guarded only by a count of live
  * collection rows; that is the creator's own row to destroy, but it is a real
  * capability and not bookkeeping. `Admin` keeps the unconditioned pair that
- * curating an install needs.
+ * looking after an install needs.
  *
  * Every other change is a removal, and none of them costs authority. The four
  * attendee-scoped event grants (`create:event_availability_vote`,
@@ -295,7 +295,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:household:restore:administer',
     'delete:game_play_session:moderate',
 
-    // The games catalogue. Unconditioned, which is what curating an install
+    // The games catalogue. Unconditioned, which is what looking after an install
     // requires: an imported game belongs to the server, and a user-created one
     // may be private without being beyond moderation. The `createdById`-scoped
     // pair lives on `User` and would add nothing here anyway.

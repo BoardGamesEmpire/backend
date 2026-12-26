@@ -165,11 +165,11 @@ enum ReleaseStatus {
 }
 
 // Format a DataGateway uses when emitting language codes in LanguageData and
-// when reading the search language from a request's `locale` field. Reflects
-// the canonical language models: ISO 639-1 (`Language.iso6391`), ISO 639-3
-// (`Language.iso6393`), and IETF BCP 47 (`LanguageTag.tag` — the server's
-// preferred identifier). NAME and NATIVE_NAME are display-oriented fallbacks
-// for upstreams that publish only display strings (BGG).
+// when reading the search language from a request's `search_language` field.
+// Reflects the canonical language models: ISO 639-1 (`Language.iso6391`),
+// ISO 639-3 (`Language.iso6393`), and IETF BCP 47 (`LanguageTag.tag` — the
+// server's preferred identifier). NAME and NATIVE_NAME are display-oriented
+// fallbacks for upstreams that publish only display strings (BGG).
 enum LanguageCodeFormat {
   LANGUAGE_CODE_FORMAT_UNSPECIFIED = 0;
 

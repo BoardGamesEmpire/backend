@@ -50,7 +50,7 @@ export function fetchEachGame(
         return fetchGame({
           correlationId: request.correlationId,
           externalId,
-          locale: request.locale,
+          searchLanguage: request.searchLanguage,
           trafficClass: request.trafficClass,
         }).pipe(
           take(1),

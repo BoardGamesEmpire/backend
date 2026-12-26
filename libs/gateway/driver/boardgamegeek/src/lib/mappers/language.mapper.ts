@@ -10,8 +10,7 @@ import { decodeText } from './decode-text';
  *
  * Coverage: the ~40 languages most commonly tagged on BGG releases.
  *
- * This map is gateway-internal: it powers request-side locale translation
- * (resolveLocaleLanguageNames) and seeds the host's LanguageGatewayLink
+ * This map is gateway-internal: it seeds the host's LanguageGatewayLink
  * rows via the ListLanguages capabilities interview. A name the map lacks
  * still goes on, as a name with no ISO codes, and the server holds it as an
  * Unresolved link for review (#717).
@@ -61,16 +60,6 @@ const BGG_LANGUAGE_MAP: Readonly<Record<string, BggLanguage>> = {
   Ukrainian: { iso6393: 'ukr', iso6391: 'uk', name: 'Ukrainian' },
   Vietnamese: { iso6393: 'vie', iso6391: 'vi', name: 'Vietnamese' },
 };
-
-/**
- * Reverse lookup by 2-char tag — used by `resolveLocaleLanguageNames`
- * to pick BGG language names from a request locale.
- */
-const BY_ISO_639_1: ReadonlyMap<string, BggLanguage> = new Map(
-  Object.values(BGG_LANGUAGE_MAP)
-    .filter((lang): lang is BggLanguage & { iso6391: string } => lang.iso6391 !== undefined)
-    .map((lang) => [lang.iso6391, lang]),
-);
 
 /**
  * Resolve a single BGG language link to proto LanguageData. A name the map
@@ -134,25 +123,4 @@ export function toGatewayLanguageEntries(): proto.GatewayLanguageEntry[] {
     iso6391: lang.iso6391,
     name: lang.name,
   }));
-}
-
-/**
- * Resolve a request locale (BCP 47-style "en", "en-US", "de-DE") to the
- * BGG language display name(s) it should match. Used by the
- * resolver to pick a locale-appropriate edition.
- *
- * Returns an empty array when the locale's language subtag is unknown.
- */
-export function resolveLocaleLanguageNames(locale: string | undefined): string[] {
-  if (!locale?.trim()) {
-    return [];
-  }
-
-  const tag = locale.split('-')[0]?.toLowerCase();
-  if (!tag) {
-    return [];
-  }
-
-  const known = BY_ISO_639_1.get(tag);
-  return known ? [known.name] : [];
 }

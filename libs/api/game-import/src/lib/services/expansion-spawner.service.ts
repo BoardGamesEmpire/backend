@@ -19,11 +19,11 @@ export interface SpawnExpansionsInput {
   expansionExternalIds: string[];
   gatewayId: string;
   initiatorType: InitiatorType;
-  locale?: string;
 
   /** The requested game's Job row id — becomes each expansion row's parentJobId. */
   parentJobId: string;
 
+  searchLanguage?: string;
   userId: string | null;
 }
 
@@ -39,11 +39,11 @@ export interface SpawnBaseGameInput {
 
   gatewayId: string;
   initiatorType: InitiatorType;
-  locale?: string;
 
   /** The Job row id of the game that needs the base game — becomes its parentJobId. */
   parentJobId: string;
 
+  searchLanguage?: string;
   userId: string | null;
 }
 
@@ -139,7 +139,7 @@ export class ExpansionSpawnerService {
             externalId,
             initiatorType: input.initiatorType,
             userId: input.userId,
-            locale: input.locale,
+            searchLanguage: input.searchLanguage,
             origin: ImportJobOrigin.ChosenExpansion,
           } satisfies GameImportJobPayload,
           meta,
@@ -235,7 +235,7 @@ export class ExpansionSpawnerService {
           externalId: input.externalId,
           initiatorType: input.initiatorType,
           userId: input.userId,
-          locale: input.locale,
+          searchLanguage: input.searchLanguage,
           origin: ImportJobOrigin.AddedBaseGame,
         } satisfies GameImportJobPayload,
         meta,

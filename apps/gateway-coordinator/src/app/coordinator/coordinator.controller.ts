@@ -82,7 +82,7 @@ export class CoordinatorController implements CoordinatorServiceController {
           externalId,
           expansionExternalIds: expansionExternalIds ?? [],
         })),
-        locale: request.locale ?? undefined,
+        searchLanguage: request.searchLanguage ?? undefined,
         userId: request.userId ?? null,
       }),
     ).pipe(

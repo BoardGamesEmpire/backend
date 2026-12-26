@@ -5,7 +5,7 @@ import type { PrismaClient } from '../client';
 // TODO: Expand i18n support
 const systemSupportedTags = ['en'];
 
-interface CuratedLanguage {
+interface CoreLanguage {
   iso6391: string;
   iso6393: string;
 
@@ -16,15 +16,15 @@ interface CuratedLanguage {
 }
 
 /**
- * Curated core vocabulary — the union of the IGDB and BGG gateway language
+ * The core languages — the union of the IGDB and BGG gateway language
  * registries (~40 languages board/video games actually ship in), replacing
  * the old 7,000-row ISO 639-3 sweep. Display names, native names, and
  * script/region decomposition come from ICU at seed time.
  *
- * Gateways can extend this vocabulary at runtime through the capabilities
- * interview (see LanguageGatewayLink and its auto-add policy).
+ * Gateways can add languages at runtime through the capabilities interview
+ * (see LanguageGatewayLink and its auto-add policy).
  */
-const curatedLanguages: CuratedLanguage[] = [
+const coreLanguages: CoreLanguage[] = [
   { iso6393: 'afr', iso6391: 'af', tags: ['af'] },
   { iso6393: 'ara', iso6391: 'ar', tags: ['ar'] },
   { iso6393: 'bul', iso6391: 'bg', tags: ['bg'] },
@@ -65,7 +65,7 @@ const curatedLanguages: CuratedLanguage[] = [
 ];
 
 /**
- * Guard the systemSupported set against the curated vocabulary: every entry
+ * Guard the systemSupported set against the core languages: every entry
  * must be a canonical BCP 47 tag (else the `systemSupportedTags.includes(...)`
  * comparison below silently never matches) and must be a tag we actually seed
  * (else the app would advertise a catalog locale with no backing LanguageTag
@@ -73,8 +73,8 @@ const curatedLanguages: CuratedLanguage[] = [
  * tag," on the LanguageTag model. Whether a message catalog folder physically
  * exists for each supported tag is asserted later, at loader time (#138).
  */
-function assertSystemSupportedTags(curated: readonly CuratedLanguage[]) {
-  const seededTags = new Set(curated.flatMap((language) => language.tags));
+function assertSystemSupportedTags(core: readonly CoreLanguage[]) {
+  const seededTags = new Set(core.flatMap((language) => language.tags));
 
   for (const tag of systemSupportedTags) {
     const canonical = canonicalizeTag(tag);
@@ -87,7 +87,7 @@ function assertSystemSupportedTags(curated: readonly CuratedLanguage[]) {
     }
 
     if (!seededTags.has(tag)) {
-      throw new Error(`languagesSeed: systemSupported tag '${tag}' is not in the curated vocabulary`);
+      throw new Error(`languagesSeed: systemSupported tag '${tag}' is not a core language tag`);
     }
   }
 }
@@ -95,35 +95,35 @@ function assertSystemSupportedTags(curated: readonly CuratedLanguage[]) {
 export async function languagesSeed(prisma: PrismaClient, logger: Logger) {
   logger.log('Starting languages seed...');
 
-  assertSystemSupportedTags(curatedLanguages);
+  assertSystemSupportedTags(coreLanguages);
 
   let tagCount = 0;
 
-  for (const curated of curatedLanguages) {
-    const bareTag = curated.tags[0];
+  for (const core of coreLanguages) {
+    const bareTag = core.tags[0];
     const name = displayName(bareTag);
     if (!name) {
-      throw new Error(`languagesSeed: ICU has no display name for curated tag '${bareTag}'`);
+      throw new Error(`languagesSeed: ICU has no display name for core tag '${bareTag}'`);
     }
 
     const nativeName = nativeDisplayName(bareTag);
     const language = await prisma.language.upsert({
-      where: { iso6393: curated.iso6393 },
+      where: { iso6393: core.iso6393 },
       create: {
-        iso6393: curated.iso6393,
-        iso6391: curated.iso6391,
+        iso6393: core.iso6393,
+        iso6391: core.iso6391,
         name,
         nativeName,
       },
-      update: { iso6391: curated.iso6391, name, nativeName },
+      update: { iso6391: core.iso6391, name, nativeName },
       select: { id: true },
     });
 
-    for (const tag of curated.tags) {
+    for (const tag of core.tags) {
       const parsed = parseTag(tag);
       const tagName = displayName(tag);
       if (!parsed || !tagName) {
-        throw new Error(`languagesSeed: curated tag '${tag}' is not a valid BCP 47 tag`);
+        throw new Error(`languagesSeed: core tag '${tag}' is not a valid BCP 47 tag`);
       }
 
       const tagData = {
@@ -136,17 +136,17 @@ export async function languagesSeed(prisma: PrismaClient, logger: Logger) {
       };
 
       // source is written on update too: a tag first auto-added by a gateway
-      // (source = Gateway) that later enters the curated list is authoritative
-      // Curated vocabulary and must be reclassified on re-seed.
+      // (source = Gateway) that later becomes a core language's tag is the
+      // seed's and must be reclassified on re-seed.
       await prisma.languageTag.upsert({
         where: { tag: parsed.tag },
-        create: { tag: parsed.tag, source: 'Curated', ...tagData },
-        update: { source: 'Curated', ...tagData },
+        create: { tag: parsed.tag, source: 'Core', ...tagData },
+        update: { source: 'Core', ...tagData },
       });
 
       tagCount++;
     }
   }
 
-  logger.log(`Seeded ${curatedLanguages.length} languages with ${tagCount} tags.`);
+  logger.log(`Seeded ${coreLanguages.length} languages with ${tagCount} tags.`);
 }

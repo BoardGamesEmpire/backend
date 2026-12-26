@@ -227,7 +227,7 @@ describe('GameImportProcessor', () => {
     const withExpansions: GameImportJobPayload = {
       ...basePayload,
       expansionExternalIds: ['exp-a', 'exp-b'],
-      locale: 'en',
+      searchLanguage: 'en',
     };
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
@@ -246,7 +246,7 @@ describe('GameImportProcessor', () => {
         batchId: 'batch-1',
         gatewayId: 'bgg',
         expansionExternalIds: ['exp-a', 'exp-b'],
-        locale: 'en',
+        searchLanguage: 'en',
         userId: 'user-7',
       }),
       meta,
@@ -277,7 +277,7 @@ describe('GameImportProcessor', () => {
     await processor.process(
       makeJob(
         JobNames.GameImport,
-        { ...basePayload, expansionExternalIds: ['exp-a'], locale: 'en' },
+        { ...basePayload, expansionExternalIds: ['exp-a'], searchLanguage: 'en' },
         { meta: apiKeyMeta },
       ),
     );
@@ -663,7 +663,7 @@ describe('GameImportProcessor', () => {
     });
 
     it('adds the base game a requested expansion needs before marking it Completed', async () => {
-      await processor.process(makeJob(JobNames.GameImport, { ...basePayload, locale: 'en' }));
+      await processor.process(makeJob(JobNames.GameImport, { ...basePayload, searchLanguage: 'en' }));
 
       expect(expansionSpawner.spawnBaseGame).toHaveBeenCalledWith(
         {
@@ -672,7 +672,7 @@ describe('GameImportProcessor', () => {
           correlationId: 'corr-1',
           gatewayId: 'bgg',
           externalId: '13',
-          locale: 'en',
+          searchLanguage: 'en',
           initiatorType: InitiatorType.User,
           userId: 'user-7',
         },

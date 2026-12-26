@@ -1,4 +1,4 @@
-import { IGDB_LANGUAGES, resolveLanguageIdList, resolveLanguageIds } from './language.mapper';
+import { IGDB_LANGUAGES, resolveLanguageIds } from './language.mapper';
 
 describe('resolveLanguageIds', () => {
   describe('exact match', () => {
@@ -77,35 +77,6 @@ describe('resolveLanguageIds', () => {
       expect(resolveLanguageIds('  en-US  ')).toEqual([7]);
       expect(resolveLanguageIds('  en  ')).toEqual(expect.arrayContaining([7, 8]));
     });
-  });
-});
-
-describe('resolveLanguageIdList', () => {
-  it('resolves a list of full locales to their ids', () => {
-    expect(resolveLanguageIdList(['en-US', 'fr-FR'])).toEqual(expect.arrayContaining([7, 12]));
-    expect(resolveLanguageIdList(['en-US', 'fr-FR'])).toHaveLength(2);
-  });
-
-  it('resolves a mix of 2-char tags and full locales', () => {
-    // 'en' expands to [7, 8]; 'fr-FR' adds 12
-    const result = resolveLanguageIdList(['en', 'fr-FR']);
-    expect(result).toEqual(expect.arrayContaining([7, 8, 12]));
-    expect(result).toHaveLength(3);
-  });
-
-  it('deduplicates ids when a 2-char tag and its specific variant are both provided', () => {
-    // 'en' → [7, 8]; 'en-US' → [7]; union should still be [7, 8]
-    const result = resolveLanguageIdList(['en', 'en-US']);
-    expect(result).toEqual(expect.arrayContaining([7, 8]));
-    expect(result).toHaveLength(2);
-  });
-
-  it('returns [] for an empty list', () => {
-    expect(resolveLanguageIdList([])).toEqual([]);
-  });
-
-  it('silently drops unknown locales', () => {
-    expect(resolveLanguageIdList(['en-US', 'xx-XX'])).toEqual([7]);
   });
 });
 

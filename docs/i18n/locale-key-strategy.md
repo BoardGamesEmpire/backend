@@ -48,8 +48,8 @@ the tags whose `LanguageTag.systemSupported` flag is `true`. Today that set is `
 - The supported-locale set is seeded from `systemSupportedTags` in
   `libs/database/src/lib/seeds/languages.seed.ts` (`['en']`, pending i18n expansion).
 - `assertSystemSupportedTags` runs at seed time and throws unless every entry is a canonical
-  BCP 47 tag **and** present in the curated vocabulary — catching typos (`en-us`, `english`)
-  or un-curated tags that would otherwise silently yield zero supported locales.
+  BCP 47 tag **and** a core language's tag — catching typos (`en-us`, `english`) or tags
+  outside the core languages that would otherwise silently yield zero supported locales.
 
 ## Fallback default
 
@@ -68,7 +68,7 @@ only yield locales that truly have catalogs. A missing catalog for the fallback 
 **fails the boot**: that is broken asset wiring (#139), not drift. This
 is the runtime counterpart to the seed-time `assertSystemSupportedTags` guard, closing the
 "guard asserting a catalog folder physically exists" gap deferred from #138. The set changes
-only via seed/curation, so a redeploy picks up changes; revisit if #149 grows an admin
+only via the seed, so a redeploy picks up changes; revisit if #149 grows an admin
 mutation path.
 
 Resolution itself (`LocaleResolutionService`) happens once per request in HTTP middleware —

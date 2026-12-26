@@ -1,6 +1,6 @@
-// A language in the curated core vocabulary (seeded) or auto-added from a
-// gateway capabilities interview. Groups its BCP 47 tags — all content and
-// preference associations live at the tag level (LanguageTag), not here.
+// A core language (seeded) or one auto-added from a gateway capabilities
+// interview. Groups its BCP 47 tags — all content and preference associations
+// live at the tag level (LanguageTag), not here.
 model Language {
   id String @id @default(cuid(2))
 
@@ -43,9 +43,9 @@ model LanguageTag {
   // Whether the application has i18n support for this locale.
   systemSupported Boolean @default(false) @map("system_supported")
 
-  // Curated rows come from the seed; Gateway rows were auto-added from a
+  // Core rows come from the seed; Gateway rows were auto-added from a
   // gateway that supplied a valid BCP 47 tag.
-  source LanguageTagSource @default(Curated)
+  source LanguageTagSource @default(Core)
 
   language   Language @relation(fields: [languageId], references: [id], onDelete: Cascade)
   languageId String   @map("language_id")
@@ -65,7 +65,7 @@ model LanguageTag {
 }
 
 enum LanguageTagSource {
-  Curated
+  Core
   Gateway
 
   @@map("language_tag_sources")

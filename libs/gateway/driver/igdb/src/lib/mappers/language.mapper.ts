@@ -222,15 +222,3 @@ export function resolveLanguageIds(locale: string | undefined): number[] {
 
   return (PREFIX_MAP.get(normalized) ?? []).map((l) => l.id);
 }
-
-/**
- * Resolve multiple locales, returning a deduplicated union of IGDB language IDs.
- * Useful when a caller supplies a priority list (e.g. ['en-US', 'en-GB']).
- *
- * @example
- * resolveLanguageIdList(['en-US', 'fr-FR']) // → [7, 12]
- * resolveLanguageIdList(['en', 'fr'])        // → [7, 8, 12]
- */
-export function resolveLanguageIdList(locales: string[]): number[] {
-  return [...new Set(locales.flatMap(resolveLanguageIds))];
-}

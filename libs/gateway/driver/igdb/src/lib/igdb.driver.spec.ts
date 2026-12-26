@@ -839,41 +839,50 @@ describe('IgdbDriver', () => {
     });
   });
 
-  // The request's language is a preference, never a filter: a game that doesn't
+  // The search language is a preference, never a filter: a game that doesn't
   // list it is still fetched, and a list holds the same games with it as without
   // it (#1991, #39).
-  describe("the request's language (#1991)", () => {
-    const asks: [string, (locale?: string) => Promise<unknown>][] = [
-      ['searchGames', (locale) => firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'Hades', locale }))],
-      ['fetchGame', (locale) => firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '1942', locale }))],
+  describe('the search language (#1991)', () => {
+    const asks: [string, (searchLanguage?: string) => Promise<unknown>][] = [
+      [
+        'searchGames',
+        (searchLanguage) => firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'Hades', searchLanguage })),
+      ],
+      [
+        'fetchGame',
+        (searchLanguage) =>
+          firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '1942', searchLanguage })),
+      ],
       [
         'fetchGames',
-        (locale) => firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['1942', '9001'], locale })),
+        (searchLanguage) =>
+          firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['1942', '9001'], searchLanguage })),
       ],
       [
         'fetchExpansions',
-        (locale) => firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942', locale })),
+        (searchLanguage) =>
+          firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '1942', searchLanguage })),
       ],
       [
         'fetchFamilyGames, its page and its count',
-        (locale) =>
+        (searchLanguage) =>
           firstValueFrom(
             driver.fetchFamilyGames({
               correlationId: 'c',
               familyExternalId: 'franchise:7',
               limit: 20,
               offset: 0,
-              locale,
+              searchLanguage,
             }),
           ),
       ],
     ];
 
     /** The `where` clauses of every request the driver asked IGDB, in the order it asked. */
-    const whereClausesAsked = async (ask: (locale?: string) => Promise<unknown>, locale?: string) => {
+    const whereClausesAsked = async (ask: (searchLanguage?: string) => Promise<unknown>, searchLanguage?: string) => {
       igdbService.call.mockReset();
       igdbService.call.mockReturnValueOnce(of([])).mockReturnValueOnce(of(0));
-      await ask(locale);
+      await ask(searchLanguage);
 
       const clauses: unknown[][][] = [];
       for (const [request] of igdbService.call.mock.calls) {

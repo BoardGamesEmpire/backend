@@ -1,3 +1,4 @@
+import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { EXPANSIONS_ID_MAX_LENGTH } from './expansions-query.dto';
@@ -57,6 +58,13 @@ describe('FamiliesQueryDto', () => {
       expect(await failingFields({ [field]: 'a'.repeat(EXPANSIONS_ID_MAX_LENGTH + 1) })).toEqual([field]);
     },
   );
+
+  it('takes a search language of the longest tag length and refuses one longer (#1969)', async () => {
+    expect(await failingFields({ searchLanguage: 'a'.repeat(LANGUAGE_TAG_MAX_LENGTH) })).toEqual([]);
+    expect(await failingFields({ searchLanguage: 'a'.repeat(LANGUAGE_TAG_MAX_LENGTH + 1) })).toEqual([
+      'searchLanguage',
+    ]);
+  });
 
   it('refuses a request with no DataGateway', async () => {
     const errors = await validate(plainToInstance(FamiliesQueryDto, { externalId: '13' }));

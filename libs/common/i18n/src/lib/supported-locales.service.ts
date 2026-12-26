@@ -19,7 +19,7 @@ import { FALLBACK_LOCALE } from './locale.constants';
  * boot — that is broken asset wiring (#139), and every degraded path here
  * depends on the fallback being renderable.
  *
- * The set changes only via seed/curation, so there is no request-time DB
+ * The set changes only via the seed, so there is no request-time DB
  * cost and no invalidation — a redeploy (which re-runs boot) picks up
  * changes. Revisit if #149 grows an admin mutation path.
  */
