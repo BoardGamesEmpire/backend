@@ -10,7 +10,7 @@ import {
   SystemRole,
 } from '@bge/database';
 import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { arrangeFriendship, createActors } from '@bge/testing-e2e';
 import request from 'supertest';
 import { inviteEnvelope, inviteListEnvelope, revokeEnvelope } from '../household/household-invite-wire';
 import { mintApiKey } from '../support/api-key';
@@ -390,6 +390,23 @@ describe('event invites (#742)', () => {
       });
       expect(await eventsOf(host)).toBe(0);
       expect(await db.client.invite.count({ where: { inviterId: host.user.id } })).toBe(0);
+    });
+
+    // The 402 would say when to try again, and that retry would be refused too.
+    it('refuses an invitee who cannot be invited ahead of a full quota, wherever they are listed', async () => {
+      const [host, invitee, blocker] = await Promise.all(Array.from({ length: 3 }, () => actors.user()));
+      await inviteQuota(host, 0n);
+      await arrangeFriendship(db.client, blocker, host, FriendshipStatus.Blocked);
+
+      await create(host, [invitee]).expect(402);
+      await create(host, [invitee, blocker]).expect(403);
+      await request(baseUrl)
+        .post(EVENTS_PATH)
+        .set(host.headers)
+        .send({ title: 'Quota night', inviteUserIds: [invitee.user.id, 'no-such-user'] })
+        .expect(404);
+
+      expect(await eventsOf(host)).toBe(0);
     });
 
     it('sends as many invites as exactly fit', async () => {

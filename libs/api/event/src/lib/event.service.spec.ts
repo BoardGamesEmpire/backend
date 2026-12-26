@@ -1651,13 +1651,13 @@ describe('EventService', () => {
 
     /** That the create failed whole: no invite written, and nothing announced. */
     const expectNothingSent = () => {
+      expect(db.event.create).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     };
 
-    // The invites are written after the event, in its transaction, so a
-    // refusal rolls the event back with them (#742).
+    // The invitees are checked before the event is written (#1934).
     it('answers 404 for an invitee id that names no person, and the create fails whole', async () => {
       db.user.findUnique.mockImplementation(((args: { where: { id: string } }) =>
         Promise.resolve(args.where.id === 'ghost' ? null : { id: args.where.id })) as never);
@@ -1912,6 +1912,33 @@ describe('EventService', () => {
 
       expect(steps).toEqual(['event', 'take:2', 'invite:user-2', 'invite:user-3']);
       expect(quotas.take).toHaveBeenCalledWith('event_invite_count', 2n, { userId: 'user-1' }, db);
+    });
+
+    // A 402 can say when to try again. Told that first, a creator whose invitee
+    // can't be invited would wait for a place and then be refused (#1934).
+    it.each([
+      ['no person', NotFoundException, () => db.user.findUnique.mockResolvedValue(null)],
+      [
+        'someone the event policy keeps out',
+        ForbiddenException,
+        () => db.systemSetting.findUnique.mockResolvedValue({ eventInviteePolicy: Reach.Friends } as never),
+      ],
+    ])('refuses an invitee who is %s before it asks the quota or writes the event', async (_name, refusal, arrange) => {
+      arrange();
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 2n));
+
+      await expect(
+        service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
+      ).rejects.toThrow(refusal);
+      expect(quotas.take).not.toHaveBeenCalled();
+      expect(db.event.create).not.toHaveBeenCalled();
+    });
+
+    it('checks each invitee once (#1934)', async () => {
+      await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
+
+      expect(db.systemSetting.findUnique).toHaveBeenCalledTimes(2);
+      expect(invites.createWithin).toHaveBeenCalledTimes(2);
     });
 
     it('refuses the whole create when the invites do not all fit in a hard quota (#742)', async () => {

@@ -43,16 +43,16 @@ const REVOKE_FIELD = Prisma.InviteScalarFieldEnum.status;
 
 /** One invite to the event, as the route and the event's create both send one (#742). */
 export interface EventInviteInput {
+  /**
+   * The caller has already checked the invitee (`assertInvitable`) and taken
+   * the invite's place in the inviter's event invite quota, in this
+   * transaction. The event's create does both for all of its invites at once.
+   */
+  readonly cleared?: true;
+
   readonly eventId: string;
   readonly inviterId: string;
   readonly message?: string | null;
-
-  /**
-   * The caller has already taken this invite's place in the inviter's event
-   * invite quota, as the event's create does for all of its invites at once.
-   */
-  readonly quotaTaken?: true;
-
   readonly role: AssignableAttendeeRole;
   readonly userId: string;
 }
@@ -151,13 +151,14 @@ export class EventInviteService {
    * 1. The inviter is refused as their own invitee.
    * 2. The invitee must be a person the inviter may invite
    *    (`assertInvitable`): 404 for an id that names no person, 403 when the
-   *    server's policy, a block or the invitee's preference refuses.
+   *    server's policy, a block or the invitee's preference refuses. Skipped
+   *    when the caller has asked it (`cleared`).
    * 3. Someone already attending answers 409: accepting would offer them
    *    nothing. A removed attendee may be invited back; accepting revives
    *    their row.
    * 4. The invite takes a place in the inviter's event invite quota, under the
    *    quota's advisory lock: 402 past a hard quota. Skipped when the caller
-   *    has taken it (`quotaTaken`).
+   *    has taken it (`cleared`).
    * 5. The lib inserts, naming the invitee as the event's list shows them. A
    *    second outstanding invite to the same person is the database's 409,
    *    through the lib.
@@ -169,7 +170,9 @@ export class EventInviteService {
       throw new BadRequestException(t('errors.invite.self_invite'));
     }
 
-    await assertInvitable(tx, inviterId, [userId]);
+    if (!input.cleared) {
+      await assertInvitable(tx, inviterId, [userId]);
+    }
 
     const attending = await tx.eventAttendee.findFirst({
       where: { eventId, userId, ...NOT_REMOVED },
@@ -180,7 +183,7 @@ export class EventInviteService {
       throw new ConflictException(t('errors.attendee.already_attendee'));
     }
 
-    const softOverages = input.quotaTaken
+    const softOverages = input.cleared
       ? []
       : await this.quotas.take('event_invite_count', 1n, { userId: inviterId }, tx);
     const invitee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: SHOWN_NAME_SELECT });
