@@ -125,6 +125,17 @@ export class QuotaResourceRegistry {
         } satisfies RollingUsageProvider,
       },
     ],
+    [
+      // The households a user created that aren't deleted (#1931). Counted by
+      // who created them, so an ownership transfer changes nobody's count, and
+      // a restore brings a household back into its founder's.
+      'household_count',
+      {
+        key: 'household_count',
+        ...QUOTA_RESOURCE_TRAITS.household_count,
+        usage: this.countHouseholds.bind(this),
+      },
+    ],
   ]);
 
   constructor(private readonly databaseService: DatabaseService) {}
@@ -322,6 +333,12 @@ export class QuotaResourceRegistry {
     });
 
     return invite?.createdAt ?? null;
+  }
+
+  private async countHouseholds(_scope: QuotaScope, scopeId: string, db?: QuotaExecutor) {
+    const client = db ?? this.databaseService;
+    const count = await client.household.count({ where: { createdById: scopeId, deletedAt: null } });
+    return BigInt(count);
   }
 
   private async sumStorageBytes(scope: QuotaScope, scopeId: string, db?: QuotaExecutor): Promise<bigint> {

@@ -18,6 +18,7 @@ const QUOTA_EXCEEDED_MESSAGE = {
   household_invite_count: 'errors.quota.exceeded.household_invite_count',
   event_invite_count: 'errors.quota.exceeded.event_invite_count',
   event_count: 'errors.quota.exceeded.event_count',
+  household_count: 'errors.quota.exceeded.household_count',
 } as const satisfies Record<QuotaResource, I18nPath>;
 
 /**

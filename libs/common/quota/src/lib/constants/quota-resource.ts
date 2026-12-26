@@ -15,6 +15,7 @@ export const QUOTA_RESOURCES = [
   'household_invite_count',
   'event_invite_count',
   'event_count',
+  'household_count',
 ] as const;
 
 export type QuotaResource = (typeof QUOTA_RESOURCES)[number];

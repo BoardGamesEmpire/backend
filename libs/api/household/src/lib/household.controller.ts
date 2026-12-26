@@ -220,9 +220,14 @@ export class HouseholdController {
     description:
       'Idempotent when `clientRequestId` is supplied: a repeat submission with the same key (per user) ' +
       'returns the original household — same id, same 201 envelope — instead of creating a duplicate. ' +
-      'The repeat payload is ignored (first writer wins). See #210.',
+      'The repeat payload is ignored (first writer wins). See #210. ' +
+      'The household counts in the caller\u2019s quota on households they created, until it is deleted (#1931).',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({
+    status: Http.PaymentRequired,
+    description: 'The caller has created as many households as their quota allows (code QUOTA_EXCEEDED)',
+  })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.Household))
   @Post()
@@ -308,10 +313,18 @@ export class HouseholdController {
       'were deleted. Invites the delete revoked stay revoked. Allowed for its owners until the `restorableUntil` ' +
       'the delete returned, and for server staff at any time. Answers 404 when there is nothing this caller may ' +
       'restore (an unknown id, a lapsed window, a caller who is not an owner), and 409 when the household is not ' +
-      'deleted and the caller can read it, for instance a retry of a restore that already succeeded. See #175.',
+      'deleted and the caller can read it, for instance a retry of a restore that already succeeded. See #175. ' +
+      'A restored household counts again in its founder\u2019s quota on households: its founder can\u2019t restore it ' +
+      'past that limit, and anyone else can (#1931).',
   })
   @ApiResponse({ status: Http.Ok, description: 'Household restored' })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({
+    status: Http.PaymentRequired,
+    description:
+      'The caller created the household, and is at or over their quota; it stays deleted, and can still be ' +
+      'restored (code QUOTA_EXCEEDED)',
+  })
   @ApiResponse({ status: Http.NotFound, description: 'Nothing this caller may restore' })
   @ApiResponse({ status: Http.Conflict, description: 'The household is not deleted' })
   // `read`, not `update`, and not because restore is a read. The guard can

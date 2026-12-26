@@ -117,6 +117,7 @@ describe('quota periods and resources', () => {
     expect(body.resources.map(({ resource }: { resource: string }) => resource).sort()).toEqual([
       'event_count',
       'event_invite_count',
+      'household_count',
       'household_invite_count',
       'household_member_count',
       'plugin_install_count',
