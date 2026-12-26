@@ -158,6 +158,7 @@
   },
   "occurrence": {
     "not_found": "Occurrence {occurrenceId} not found for event {eventId}",
+    "date_limit_reached": "An event can have at most {max} dates. Start another event for more.",
     "confirmed_remove": "This date is confirmed. Cancel it first, then remove it.",
     "fixed_mode_single": "This event takes one date, and it already has one. Cancel that date if it's confirmed, or decline it if it's proposed, then add the new one. You can also change the event's scheduling mode.",
     "state": {

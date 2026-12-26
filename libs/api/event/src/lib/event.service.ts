@@ -60,9 +60,11 @@ import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import type { EventInviteCreation } from './invite/event-invite.service';
 import { EventInviteService } from './invite/event-invite.service';
+import { EVENT_DATE_LIMIT } from './occurrence/constants';
 import { countDatesInPlay } from './occurrence/dates-in-play.util';
 import type { LiveFields } from './occurrence/live-state';
 import { LIVE_CLOCK_SETTING_SELECT, readLiveClock, toLiveClock, withLiveState } from './occurrence/live-state';
+import { eventDateLimitReached } from './occurrence/occurrence-refusals';
 import { assertValidCreatedVotingPolicy } from './policy/effective-policy';
 import {
   eventPolicyReadArgs,
@@ -197,9 +199,10 @@ export class EventService {
 
         const clock = await readLiveClock(tx, now);
 
-        // Unbounded: every date of every event on the page, which is a larger
-        // read than the one `GET /events/:eventId/occurrences` was paginated to
-        // avoid. Capping it is #404's.
+        // Unpaged: every date of every event on the page, up to 100 an event
+        // (#1935), which is still a larger read than the one
+        // `GET /events/:eventId/occurrences` was paginated to avoid. Paging it
+        // is #404's.
         const rows = await withListRowParts(tx, events, this.listPartsWhere(), clock);
 
         return { rows: withEventAttendance(rows, attendance), total };
@@ -403,8 +406,9 @@ export class EventService {
    * event first would cost every 200 an interactive transaction, or the shared
    * snapshot.
    *
-   * The occurrences and attendees are unbounded, as the embed was. Capping
-   * them is #404's.
+   * Neither is paged, as the embed wasn't. An event has at most 100
+   * occurrences (#1935); its attendees are unbounded, and limiting them is
+   * #404's.
    */
   async getEventById(id: string): Promise<EventDetail> {
     const now = new Date();
@@ -526,6 +530,11 @@ export class EventService {
         this.abilityService.assertCurrentActorCan(Action.create, ResourceType.Event, { householdId });
 
         this.validateOccurrencesForMode(dto.schedulingMode ?? EventSchedulingMode.Fixed, occurrences);
+
+        // The DTO cuts a longer list to one past the limit (#1935).
+        if (occurrences && occurrences.length > EVENT_DATE_LIMIT) {
+          throw eventDateLimitReached();
+        }
 
         // Create judges the policy as the policy edit does (#1274, #1544). Its
         // dates start with empty policies, so only the event's own needs

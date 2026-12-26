@@ -228,4 +228,41 @@ describe('CreateEventDto', () => {
       propertiesWithErrors({ title: 'Game night', policy: { voteThresholdType: VoteThresholdType.Supermajority } }),
     ).resolves.toEqual([]);
   });
+
+  // Cut before validation, so a huge list is never walked entry by entry. One
+  // entry past the limit is left, so the service still refuses with its code,
+  // which `ArrayMaxSize` would replace with a validation message (#1935).
+  describe('occurrences past the date limit (#1935)', () => {
+    const transformed = (occurrences: unknown) =>
+      plainToInstance(CreateEventDto, { title: 'Game night', occurrences }, { enableImplicitConversion: true });
+
+    const dates = (count: number) => Array.from({ length: count }, (_, index) => ({ label: `Day ${index}` }));
+
+    it.each([101, 102, 1000])('cuts a list of %d to 101', async (count) => {
+      const dto = transformed(dates(count));
+
+      expect(dto.occurrences).toHaveLength(101);
+      expect(dto.occurrences?.at(-1)).toEqual({ label: 'Day 100' });
+      await expect(validate(dto, { whitelist: true, forbidNonWhitelisted: true })).resolves.toEqual([]);
+    });
+
+    it('leaves a list of 100 as it is', () => {
+      const dto = transformed(dates(100));
+
+      expect(dto.occurrences?.map(({ label }) => label)).toEqual(dates(100).map(({ label }) => label));
+    });
+
+    it('never validates an entry past the cut', async () => {
+      const occurrences = [...dates(101), { sortOrder: -1 }];
+
+      await expect(propertiesWithErrors({ title: 'Game night', occurrences })).resolves.toEqual([]);
+    });
+
+    it.each([['soon'], [{ label: 'Day 1' }], [7]])('still refuses %p, which is no list', async (occurrences) => {
+      const errors = await validate(transformed(occurrences), { whitelist: true, forbidNonWhitelisted: true });
+
+      expect(errors.map((error) => error.property)).toEqual(['occurrences']);
+      expect(errors[0].constraints).toHaveProperty('isArray');
+    });
+  });
 });

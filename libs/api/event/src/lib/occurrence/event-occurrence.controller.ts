@@ -72,8 +72,9 @@ export class EventOccurrenceController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The event is cancelled, or it takes one date and already has one that is proposed or confirmed ' +
-      '(code OCCURRENCE_FIXED_MODE_HAS_DATE)',
+      'The event is cancelled; it takes one date and already has one that is proposed or confirmed ' +
+      '(code OCCURRENCE_FIXED_MODE_HAS_DATE); or it already has 100 dates, cancelled and declined ones counted ' +
+      '(code EVENT_DATE_LIMIT_REACHED)',
   })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.EventOccurrence))
   @Post()

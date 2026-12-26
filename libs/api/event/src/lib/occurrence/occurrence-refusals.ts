@@ -2,6 +2,7 @@ import { OccurrenceStatus } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { CodedHttpException, t } from '@bge/i18n';
 import { Http } from '@status/codes';
+import { EVENT_DATE_LIMIT } from './constants';
 
 /**
  * One whole sentence per status, so a refusal never splices the enum's name
@@ -33,5 +34,15 @@ export function occurrenceTransitionRefused(from: OccurrenceStatus, to: Occurren
     'OCCURRENCE_TRANSITION_NOT_ALLOWED',
     t(OCCURRENCE_STATE_MESSAGE[from]),
     { fields: { state: from, to } },
+  );
+}
+
+/** 400 for a date past the most an event can have (#1935). `limit` says how many that is (#1114). */
+export function eventDateLimitReached(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'EVENT_DATE_LIMIT_REACHED',
+    t('errors.occurrence.date_limit_reached', { max: EVENT_DATE_LIMIT }),
+    { fields: { limit: EVENT_DATE_LIMIT } },
   );
 }

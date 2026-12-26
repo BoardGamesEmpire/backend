@@ -167,6 +167,7 @@ Both lists answer one page as `{ rows, total }`, clipped to what the current act
 | `plugin_install_count`       | Total   | Count | `Server`, `Household` |                | not yet  |
 | `household_invite_count`     | Rolling | Count | `User`, `Household`   | `Day`          | yes      |
 | `event_invite_count`         | Rolling | Count | `User`                | `Day`          | yes      |
+| `event_count`                | Rolling | Count | `User`, `Household`   | `ThirtyDays`   | yes      |
 
 `GET /api/quotas/resources` serves this table to anyone who may read quotas, so a client needs no copy of it (#1922).
 
@@ -175,6 +176,8 @@ Both lists answer one page as `{ rows, total }`, clipped to what the current act
 `household_invite_count` counts, at `User` scope, the invites the inviter sent. At `Household` scope it counts the invites the household made: one sent directly counts from when it was sent, and a member's invite that waits for approval (#166) counts from its approval. So proposals an owner never approves take none of the household's places, and an approval past a hard quota is refused. A counted invite counts whatever its status since, so revoking one frees no place. A withheld invite (#278) counts too: leave it out, and the room the inviter has left would show which of their invites were withheld.
 
 `event_invite_count` counts the event invites a user sent (#742), whatever their status since. Creating an event with invitees takes a place for each of them at once.
+
+`event_count` counts, at `User` scope, the events a user created and, at `Household` scope, the events created in the household, whoever created them (#1932). Every one counts, so cancelling, archiving or deleting an event frees no place.
 
 A resource that isn't enforced yet has no way to be measured. A quota on it can be set ahead, and limits nothing until the model it would measure exists.
 

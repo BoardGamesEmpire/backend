@@ -2,7 +2,7 @@ import { OccurrenceStatus } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { Http } from '@status/codes';
-import { occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
+import { eventDateLimitReached, occurrenceNotProposed, occurrenceTransitionRefused } from './occurrence-refusals';
 
 // Literal on purpose: reading the expected key from the map under test would
 // let two swapped entries pass (#1114).
@@ -45,4 +45,18 @@ describe('occurrence refusals (#1114)', () => {
       });
     },
   );
+});
+
+describe('the date limit refusal (#1935)', () => {
+  it('is a 400 with its code, naming the limit', () => {
+    const refusal = eventDateLimitReached();
+
+    expect(refusal.getStatus()).toBe(Http.BadRequest);
+    expect(refusal.getResponse()).toMatchObject({
+      statusCode: Http.BadRequest,
+      code: 'EVENT_DATE_LIMIT_REACHED',
+      limit: 100,
+      message: t('errors.occurrence.date_limit_reached', { max: 100 }),
+    });
+  });
 });

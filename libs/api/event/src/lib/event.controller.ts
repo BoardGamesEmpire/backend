@@ -144,7 +144,8 @@ export class EventController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Invalid body; a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES); or an event ' +
+      'Invalid body; a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES); more than ' +
+      '100 dates (code EVENT_DATE_LIMIT_REACHED); or an event ' +
       'chat whose post access is wider than its read access, each `AllAttendees` when left out (code ' +
       'EVENT_POLICY_CHAT_POST_WIDER)',
   })

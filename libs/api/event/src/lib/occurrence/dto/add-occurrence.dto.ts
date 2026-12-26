@@ -3,11 +3,16 @@ import { INT32_MAX } from '@bge/game-search';
 import { i18nValidationMessage } from '@bge/i18n';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDate, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsDate, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { OCCURRENCE_LABEL_MAX_LENGTH, OCCURRENCE_LOCATION_MAX_LENGTH } from '../constants';
 
 export class AddOccurrenceDto {
-  @ApiPropertyOptional({ description: 'Label e.g. "Day 1", "Saturday Evening"' })
+  @ApiPropertyOptional({
+    description: 'Label e.g. "Day 1", "Saturday Evening"',
+    maxLength: OCCURRENCE_LABEL_MAX_LENGTH,
+  })
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(OCCURRENCE_LABEL_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   @IsOptional()
   label?: string;
 
@@ -23,8 +28,9 @@ export class AddOccurrenceDto {
   @IsOptional()
   endDate?: Date;
 
-  @ApiPropertyOptional({ description: 'Overrides event-level location' })
+  @ApiPropertyOptional({ description: 'Overrides event-level location', maxLength: OCCURRENCE_LOCATION_MAX_LENGTH })
   @IsString({ message: i18nValidationMessage('validation.isString') })
+  @MaxLength(OCCURRENCE_LOCATION_MAX_LENGTH, { message: i18nValidationMessage('validation.maxLength') })
   @IsOptional()
   location?: string;
 

@@ -969,6 +969,51 @@ describe('EventOccurrenceService', () => {
     });
   });
 
+  // Counted inside the date write, under its row lock, so two adds can't both
+  // take the last place (#1935).
+  describe("addOccurrence against the event's date limit (#1935)", () => {
+    const add = () => service.addOccurrence('event-1', { label: 'Day 101' }).catch((error: unknown) => error);
+
+    beforeEach(() => {
+      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as never);
+      db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+    });
+
+    it('refuses a date past the limit, writing nothing', async () => {
+      db.eventOccurrence.count.mockResolvedValue(100);
+
+      await expect(add()).resolves.toMatchObject({ code: 'EVENT_DATE_LIMIT_REACHED' });
+      expect(db.eventOccurrence.create).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('counts after the lock and before the create', async () => {
+      db.eventOccurrence.count.mockResolvedValue(99);
+
+      await add();
+
+      const counted = db.eventOccurrence.count.mock.invocationCallOrder[0];
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(counted);
+      expect(counted).toBeLessThan(db.eventOccurrence.create.mock.invocationCallOrder[0]);
+    });
+
+    it('answers for a cancelled event before the limit', async () => {
+      db.eventOccurrence.count.mockResolvedValue(100);
+      eventIsCancelled();
+
+      const rejection = await add();
+
+      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.cancelled'));
+    });
+
+    it("answers for a Fixed event's one date before the limit", async () => {
+      db.event.findUniqueOrThrow.mockResolvedValue({ schedulingMode: EventSchedulingMode.Fixed } as never);
+      db.eventOccurrence.count.mockResolvedValue(100);
+
+      await expect(add()).resolves.toMatchObject({ code: 'OCCURRENCE_FIXED_MODE_HAS_DATE' });
+    });
+  });
+
   describe('updateOccurrence', () => {
     const recordNotFound = () =>
       new Prisma.PrismaClientKnownRequestError('No record was found', { code: 'P2025', clientVersion: 'test' });

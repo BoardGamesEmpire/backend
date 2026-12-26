@@ -2355,6 +2355,44 @@ describe('EventService', () => {
     });
   });
 
+  describe('the dates createEvent takes (#1935)', () => {
+    const dates = (count: number) => Array.from({ length: count }, () => ({}));
+    const create = (count: number) =>
+      service.createEvent({
+        title: 'X',
+        schedulingMode: EventSchedulingMode.MultiDay,
+        occurrences: dates(count),
+      } as CreateEventDto);
+
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', createdById: 'user-1' })));
+      abilityService.getActingUserId.mockReturnValue('user-1');
+    });
+
+    it('takes 100', async () => {
+      await create(100);
+
+      expect(db.event.create).toHaveBeenCalled();
+    });
+
+    it('refuses 101 before its transaction, taking no place in a quota', async () => {
+      await expect(create(101)).rejects.toMatchObject({ code: 'EVENT_DATE_LIMIT_REACHED' });
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(quotas.take).not.toHaveBeenCalled();
+      expect(db.event.create).not.toHaveBeenCalled();
+    });
+
+    it('answers a replay first', async () => {
+      db.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1' }));
+      db.eventAttendee.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.createEvent({ title: 'X', clientRequestId: 'k', occurrences: dates(101) } as CreateEventDto),
+      ).resolves.toMatchObject({ id: 'event-1' });
+    });
+  });
+
   describe('createEvent with a client request id (#252)', () => {
     // The event a first attempt made, as the replay lookup reads it.
     const original = makeEvent({ id: 'event-1', title: 'Original', createdById: 'user-1' });
