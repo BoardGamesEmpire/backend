@@ -29,7 +29,7 @@ import {
   ScopeComposer,
 } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
-import { QuotaService } from '@bge/quota';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import {
@@ -87,6 +87,16 @@ import { withListRowParts } from './utils/list-row-parts.util';
 import { lockLiveEvent, shareLiveEvent } from './utils/lock-live-event.util';
 import { rsvpDateFor } from './utils/rsvp-date.util';
 import { pageUpcomingEvents } from './utils/upcoming-events.util';
+
+/**
+ * How long a create's transaction may stay open, the wait for the event
+ * quota's lock included (#1932). A create holds a household's lock until it
+ * commits, up to 50 invites later, and every other create in that household
+ * waits its turn. Each invite is several queries, so on a slow database a few
+ * creates at once can pass Prisma's default of five seconds, and one with room
+ * in the quota would fail.
+ */
+const EVENT_CREATE_TRANSACTION_TIMEOUT_MS = 30_000;
 
 @Injectable()
 export class EventService {
@@ -481,8 +491,9 @@ export class EventService {
     } = dto;
     const clientRequestId = normalizeClientRequestId(rawClientRequestId);
     const uniqueInviteIds = Array.from(new Set(inviteUserIds.filter((id) => id !== userId)));
-    // What the create's invites announce once it commits (#742). A replay
-    // sends none, so it leaves these empty.
+    // What the create's invites announce once it commits (#742), and the soft
+    // quotas the event and its invites went past (#1932). A replay sends
+    // neither, so it leaves these empty.
     const sent: { events: InviteDomainEvent[]; softOverages: QuotaSoftOverageEvent[] } = {
       events: [],
       softOverages: [],
@@ -501,6 +512,9 @@ export class EventService {
       find: (key) => this.findReplayedEvent(userId, key),
       logger: this.logger,
       label: 'event create',
+      // A concurrent duplicate can take a quota's last place, so this create is
+      // refused before it ever reaches the unique index (#1932).
+      mayHaveLostTo: (error) => error instanceof QuotaExceededException,
       create: async () => {
         // The route's type-level check passes every user, since `create:event`
         // exists for all of them. What decides it is the household the event
@@ -519,7 +533,7 @@ export class EventService {
         assertValidCreatedVotingPolicy(policy);
         assertCreatedChatPolicy(policy);
 
-        const created = await this.db.$transaction(async (tx) => {
+        const write = async (tx: Prisma.TransactionClient) => {
           // The check above cannot settle whether the household is still live.
           // It read a graph that may predate a soft-delete, since the graph is
           // cached and eviction is best-effort, and a delete can commit after the
@@ -542,6 +556,16 @@ export class EventService {
           // 402 can say when to try again, and a creator who waited until then
           // would only be refused for the invitee (#1934).
           await assertInvitable(tx, userId, uniqueInviteIds);
+
+          // The event takes a place in its creator's event quota and, when it
+          // joins one, in the household's (#1932). The lock it takes is held
+          // until the event commits, so two creates can't share the last place.
+          const eventOverages = await this.quotas.take(
+            'event_count',
+            1n,
+            { userId, householdId: householdId ?? undefined },
+            tx,
+          );
 
           const row = await tx.event.create({
             data: {
@@ -636,10 +660,15 @@ export class EventService {
           //
           // The event's share is taken after the household's, as every invite
           // write takes it before the invite rows (`shareLiveEvent`).
-          let softOverages: readonly QuotaSoftOverageEvent[] = [];
+          let inviteOverages: readonly QuotaSoftOverageEvent[] = [];
           if (uniqueInviteIds.length > 0) {
             await shareLiveEvent(tx, row.id);
-            softOverages = await this.quotas.take('event_invite_count', BigInt(uniqueInviteIds.length), { userId }, tx);
+            inviteOverages = await this.quotas.take(
+              'event_invite_count',
+              BigInt(uniqueInviteIds.length),
+              { userId },
+              tx,
+            );
           }
 
           const invited: EventInviteCreation[] = [];
@@ -656,11 +685,13 @@ export class EventService {
             );
           }
 
-          return { row, invited, softOverages };
-        });
+          return { row, invited, softOverages: [...eventOverages, ...inviteOverages] };
+        };
+
+        const created = await this.db.$transaction(write, { timeout: EVENT_CREATE_TRANSACTION_TIMEOUT_MS });
 
         sent.events = created.invited.flatMap(({ events }) => events);
-        sent.softOverages = [...created.softOverages];
+        sent.softOverages = created.softOverages;
 
         // The creator's graph was cached by this request, before the host row
         // existed. Without the eviction they hold no role on the event until the
@@ -704,9 +735,9 @@ export class EventService {
 
   /**
    * What a fresh create announces once it has committed: the created event
-   * and its webhook, then its invites and the soft quotas they went past
-   * (#742). Read from the committed row, so it doesn't wait on the answer's
-   * read (#1026).
+   * and its webhook, then its invites (#742) and the soft quotas the event and
+   * its invites went past. Read from the committed row, so it doesn't wait on
+   * the answer's read (#1026).
    */
   private emitCreated(
     event: Event,
@@ -741,7 +772,7 @@ export class EventService {
     );
 
     // The invites, after the event they invite to: any expired rivals the
-    // lib stamped, then each invite, then the soft quotas they went past.
+    // lib stamped, then each invite. Last, the soft quotas the create went past.
     this.invites.emit(sent.events);
     this.quotas.emitSoftOverages(sent.softOverages);
 

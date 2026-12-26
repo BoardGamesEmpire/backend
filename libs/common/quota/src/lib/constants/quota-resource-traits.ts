@@ -89,6 +89,14 @@ export const QUOTA_RESOURCE_TRAITS = {
     applicableScopes: [QuotaScope.User],
     defaultPeriod: QuotaPeriod.Day,
   },
+
+  // Events created, by their creator and in their household (#1932).
+  event_count: {
+    kind: 'Rolling',
+    unit: 'Count',
+    applicableScopes: [QuotaScope.User, QuotaScope.Household],
+    defaultPeriod: QuotaPeriod.ThirtyDays,
+  },
 } as const satisfies Record<QuotaResource, QuotaResourceTraits>;
 
 /** The period a rolling quota counts over: the one set on it, else its resource's default. */

@@ -1,6 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { expectBlocked, expectNotBlocked, withBarrier } from '../support/lock-barrier';
-import { bindTemplate, readShippedSource, readShippedSql, readShippedValue } from '../support/shipped-sql';
+import {
+  QUOTA_SERVICE,
+  quotaAdvisoryKey as advisoryKey,
+  quotaLockStatement as lockStatement,
+} from '../support/quota-lock';
+import { readShippedSource } from '../support/shipped-sql';
 
 /**
  * `QuotaService.consume`'s advisory lock (#98), the fourth site with the same
@@ -18,36 +23,6 @@ import { bindTemplate, readShippedSource, readShippedSql, readShippedValue } fro
  * and a fixture would only suggest the rows were part of what serializes.
  */
 describe('quota advisory lock (pg_advisory_xact_lock)', () => {
-  const QUOTA_SERVICE = 'libs/common/quota/src/lib/quota.service.ts';
-
-  /**
-   * The statement `consume()` ships. No `after` anchor: the file holds exactly
-   * one raw statement, and the extractor refuses loudly if it grows a second.
-   */
-  const lockStatement = readShippedSql(QUOTA_SERVICE, ['key'], { matching: /pg_advisory_xact_lock/ });
-
-  /** The string the key is hashed from, lifted rather than retyped (D-360-1). */
-  const keyFormat = readShippedValue(QUOTA_SERVICE, ['resource', 'scope', 'scopeId'], {
-    after: 'private advisoryLockKey',
-  });
-
-  /**
-   * The rest of `advisoryLockKey`: sha1, first eight bytes, big-endian, which
-   * is the int8 keyspace `pg_advisory_xact_lock(bigint)` requires.
-   *
-   * Recomputed here rather than lifted, because it is ordinary TypeScript and
-   * not a template. {@link pinsTheDigestRecipe} is what keeps the recomputation
-   * honest — without it a changed recipe would leave both sides of every
-   * barrier below agreeing on a key production no longer takes, blocking
-   * perfectly and proving nothing.
-   */
-  const advisoryKey = (resource: string, scope: string, scopeId: string): string =>
-    createHash('sha1')
-      .update(bindTemplate(keyFormat, [resource, scope, scopeId]))
-      .digest()
-      .readBigInt64BE(0)
-      .toString();
-
   // Literals rather than imports: the suite is black-box and never loads
   // application code. `household_member_count` and `Household` are real values
   // from the resource taxonomy and the `QuotaScope` enum.
@@ -55,7 +30,7 @@ describe('quota advisory lock (pg_advisory_xact_lock)', () => {
   const SCOPE = 'Household';
 
   it('pins the digest recipe the key derivation depends on', () => {
-    // Named in the doc above as the guard on every recomputed key here.
+    // Named in `quota-lock.ts` as the guard on every recomputed key.
     const source = readShippedSource(QUOTA_SERVICE);
 
     expect(source).toMatch(/createHash\('sha1'\)[\s\S]{0,160}readBigInt64BE\(0\)/);

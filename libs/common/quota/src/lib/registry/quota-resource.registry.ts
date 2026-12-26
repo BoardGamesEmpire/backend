@@ -109,6 +109,22 @@ export class QuotaResourceRegistry {
         } satisfies RollingUsageProvider,
       },
     ],
+    [
+      // The events a user created over the quota's period and, at Household
+      // scope, those made in the household, whoever created them (#1932).
+      // Unlike most counts it has no `deletedAt` filter, and none on cancel or
+      // archive: every event created counts, so creating and deleting can't
+      // get past the quota.
+      'event_count',
+      {
+        key: 'event_count',
+        ...QUOTA_RESOURCE_TRAITS.event_count,
+        usage: {
+          count: this.countEvents.bind(this),
+          countedAt: this.eventCountedAt.bind(this),
+        } satisfies RollingUsageProvider,
+      },
+    ],
   ]);
 
   constructor(private readonly databaseService: DatabaseService) {}
@@ -254,6 +270,44 @@ export class QuotaResourceRegistry {
     if (scope !== QuotaScope.User) {
       throw new Error(`event_invite_count usage is not defined for scope '${scope}'`);
     }
+  }
+
+  private async countEvents(scope: QuotaScope, scopeId: string, since: Date, db?: QuotaExecutor) {
+    const client = db ?? this.databaseService;
+    const count = await client.event.count({ where: this.createdEvents(scope, scopeId, since) });
+    return BigInt(count);
+  }
+
+  private async eventCountedAt(
+    scope: QuotaScope,
+    scopeId: string,
+    since: Date,
+    position: number,
+    db?: QuotaExecutor,
+  ): Promise<Date | null> {
+    const client = db ?? this.databaseService;
+    const [event] = await client.event.findMany({
+      where: this.createdEvents(scope, scopeId, since),
+      orderBy: { createdAt: 'asc' },
+      skip: position - 1,
+      take: 1,
+      select: { createdAt: true },
+    });
+
+    return event?.createdAt ?? null;
+  }
+
+  /** The events `event_count` counts for one target: those created after `since`. */
+  private createdEvents(scope: QuotaScope, scopeId: string, since: Date): Prisma.EventWhereInput {
+    if (scope === QuotaScope.User) {
+      return { createdById: scopeId, createdAt: { gt: since } };
+    }
+
+    if (scope === QuotaScope.Household) {
+      return { householdId: scopeId, createdAt: { gt: since } };
+    }
+
+    throw new Error(`event_count usage is not defined for scope '${scope}'`);
   }
 
   /** When the invite at `position` was sent, from 1 for the oldest of those `where` matches. */

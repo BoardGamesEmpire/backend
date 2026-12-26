@@ -151,7 +151,10 @@ export class EventController {
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({
     status: Http.PaymentRequired,
-    description: 'The invites do not all fit in the event invite quota; nothing is written',
+    description:
+      'A quota refused the create, and nothing is written. `resource` names which: `event_count`, the events ' +
+      'created over a period by you or in the household (#1932), or `event_invite_count`, when the invites do ' +
+      'not all fit in your event invite quota. Code QUOTA_EXCEEDED, with `period` and `nextPlaceAt`',
   })
   @ApiResponse({
     status: Http.Forbidden,

@@ -1872,7 +1872,7 @@ describe('EventService', () => {
       }) as never);
       invites.emit.mockImplementation(() => void steps.push('emit'));
       const overage = { eventName: 'quota.soft-overage' } as unknown as QuotaSoftOverageEvent;
-      quotas.take.mockResolvedValue([overage]);
+      quotas.take.mockImplementation(async (resource) => (resource === 'event_invite_count' ? [overage] : []));
 
       await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto);
 
@@ -1910,7 +1910,7 @@ describe('EventService', () => {
 
       await service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3', 'user-2'] } as CreateEventDto);
 
-      expect(steps).toEqual(['event', 'take:2', 'invite:user-2', 'invite:user-3']);
+      expect(steps).toEqual(['take:1', 'event', 'take:2', 'invite:user-2', 'invite:user-3']);
       expect(quotas.take).toHaveBeenCalledWith('event_invite_count', 2n, { userId: 'user-1' }, db);
     });
 
@@ -1942,7 +1942,11 @@ describe('EventService', () => {
     });
 
     it('refuses the whole create when the invites do not all fit in a hard quota (#742)', async () => {
-      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 2n));
+      quotas.take.mockImplementation((resource) =>
+        resource === 'event_invite_count'
+          ? Promise.reject(new QuotaExceededException(resource, REFUSAL, 2n))
+          : Promise.resolve([]),
+      );
 
       await expect(
         service.createEvent({ title: 'X', inviteUserIds: ['user-2', 'user-3'] } as CreateEventDto),
@@ -1957,11 +1961,14 @@ describe('EventService', () => {
     it.each([
       ['no invitees', undefined],
       ['only the creator invited', ['user-1']],
-    ])('asks the quota nothing for a create with %s (#1934)', async (_name, inviteUserIds) => {
-      quotas.take.mockRejectedValue(new QuotaExceededException('event_invite_count', REFUSAL, 0n));
-
+    ])('asks the invite quota nothing for a create with %s (#1934)', async (_name, inviteUserIds) => {
       await expect(service.createEvent({ title: 'X', inviteUserIds } as CreateEventDto)).resolves.toBeDefined();
-      expect(quotas.take).not.toHaveBeenCalled();
+      expect(quotas.take).not.toHaveBeenCalledWith(
+        'event_invite_count',
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+      );
     });
 
     // The invitees gain no role until they accept, so only the creator's
@@ -2250,6 +2257,101 @@ describe('EventService', () => {
       expect(written(0)).not.toHaveProperty('policy.create.allowedCategories');
       expect(written(1)).not.toHaveProperty('policy.create.allowedCategories');
       expect(written(1)).toHaveProperty('policy.create.maxAttendees', 6);
+    });
+  });
+
+  describe("createEvent's place in the event quota (#1932)", () => {
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.event.create.mockResolvedValue(withDates(makeEvent({ id: 'event-1', createdById: 'user-1' })));
+      db.event.count.mockResolvedValue(1);
+      db.$queryRaw.mockResolvedValue([{ id: 'hh-1' }] as never);
+      abilityService.getActingUserId.mockReturnValue('user-1');
+    });
+
+    it.each([
+      ['a household event', 'hh-1', 'hh-1'],
+      ['an event outside any household', null, undefined],
+      ['an event with no household named', undefined, undefined],
+    ])('takes a place for %s in the transaction', async (_name, householdId, counted) => {
+      await service.createEvent({ title: 'X', householdId } as CreateEventDto);
+
+      expect(quotas.take).toHaveBeenCalledWith('event_count', 1n, { userId: 'user-1', householdId: counted }, db);
+    });
+
+    // The household lock answers a dead household 404 first, and the insert is
+    // the write the quota measures.
+    it('takes the place after the household lock and before the insert', async () => {
+      const steps: string[] = [];
+      db.$queryRaw.mockImplementation((async () => {
+        steps.push('lock');
+
+        return [{ id: 'hh-1' }];
+      }) as never);
+      quotas.take.mockImplementation(async (resource) => {
+        steps.push(`take:${resource}`);
+
+        return [];
+      });
+      db.event.create.mockImplementation((() => {
+        steps.push('insert');
+
+        return Promise.resolve(withDates(makeEvent({ id: 'event-1', householdId: 'hh-1' })));
+      }) as never);
+
+      await service.createEvent({ title: 'X', householdId: 'hh-1' } as CreateEventDto);
+
+      expect(steps).toEqual(['lock', 'take:event_count', 'insert']);
+    });
+
+    // Creates in one household wait for each other at its quota's lock, on
+    // their own transactions' time.
+    it("gives the transaction longer than Prisma's five seconds", async () => {
+      await service.createEvent({ title: 'X', householdId: 'hh-1' } as CreateEventDto);
+
+      expect(db.$transaction).toHaveBeenNthCalledWith(1, expect.any(Function), { timeout: 30_000 });
+    });
+
+    it('writes nothing and announces nothing when a hard quota refuses the event', async () => {
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_count', REFUSAL, 1n));
+
+      await expect(service.createEvent({ title: 'X' } as CreateEventDto)).rejects.toThrow(QuotaExceededException);
+      expect(db.event.create).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
+    });
+
+    it('warns of the soft quotas the event and its invites went past, after the commit', async () => {
+      const event = { eventName: 'event' } as unknown as QuotaSoftOverageEvent;
+      const invite = { eventName: 'invite' } as unknown as QuotaSoftOverageEvent;
+      quotas.take.mockImplementation(async (resource) => (resource === 'event_count' ? [event] : [invite]));
+
+      await service.createEvent({ title: 'X', inviteUserIds: ['user-2'] } as CreateEventDto);
+
+      expect(quotas.emitSoftOverages).toHaveBeenCalledWith([event, invite]);
+    });
+
+    // A duplicate that took the last place refuses this create before its
+    // insert, so no unique violation would ever send it to the lookup.
+    it('replays the event a concurrent duplicate made when the quota refuses the create', async () => {
+      db.event.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(makeEvent({ id: 'event-1' }));
+      db.eventAttendee.findMany.mockResolvedValue([]);
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_count', REFUSAL, 1n));
+
+      await expect(service.createEvent({ title: 'X', clientRequestId: 'k' } as CreateEventDto)).resolves.toMatchObject({
+        id: 'event-1',
+      });
+      expect(db.event.create).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a keyed create no duplicate made', async () => {
+      db.event.findUnique.mockResolvedValue(null);
+      quotas.take.mockRejectedValue(new QuotaExceededException('event_count', REFUSAL, 1n));
+
+      await expect(service.createEvent({ title: 'X', clientRequestId: 'k' } as CreateEventDto)).rejects.toThrow(
+        QuotaExceededException,
+      );
     });
   });
 

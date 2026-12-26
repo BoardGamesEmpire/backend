@@ -72,8 +72,10 @@ model Event {
   // Per creator, never global, as on households and feedback reports. NULLs
   // are distinct, so unkeyed creates are unaffected.
   @@unique([createdById, clientRequestId], map: "event_created_by_client_request_id_unique")
-  @@index([householdId])
-  @@index([createdById])
+  // `createdAt` after each id serves the event quota, which counts a user's or
+  // a household's events created since a time (#1932).
+  @@index([householdId, createdAt])
+  @@index([createdById, createdAt])
   @@map("events")
 }
 

@@ -104,9 +104,10 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   take that row before the invites too. The user's row comes first for the
  *   reason a chat write's does: the invite's foreign key takes it, and deleting
  *   the account locks it before it reaches the attendee's row.
- * - An event created with invitees (#742): the household's row as a share
- *   (`lockExistingHousehold`), then the new event's as a share, then the
- *   invite rows.
+ * - An event created (#742, #1932): the household's row as a share
+ *   (`lockExistingHousehold`), then the event quota's advisory locks. With
+ *   invitees, then the new event's row as a share, the invite quota's advisory
+ *   lock and the invite rows.
  * - A chat write (`lockChatReader`, #1545): the caller's user row
  *   `FOR KEY SHARE`, then this as a share, then the caller's attendee row as a
  *   share. Then a send takes the event's chat counter, then the message's row,
