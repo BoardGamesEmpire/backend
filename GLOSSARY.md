@@ -246,7 +246,7 @@ _Avoid_: visibility
 
 **Role**:
 A named set of permissions held on a server, in a household or at an event.
-_Avoid_: role for the part of a server a process runs (say process role), or for a database login (say database role)
+_Avoid_: role for the part of a server a process runs (say process role), for a database login (say database role), or for what a product does for a game (say product role)
 
 **Role scope**:
 Where a role applies: the whole server, one household or one event.
@@ -692,7 +692,7 @@ _Avoid_: side game
 ### Games
 
 **Game**:
-A title the server knows about, apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions, accessories and bundles are games too, told apart by their content type.
+A title a group can pick when deciding what to play, with facts of its own about how it plays, such as its player count and play time. It stands apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions and bundles are games too, told apart by their content type. An accessory is planned to be a product, not a game: until #1580, the server still stores one as a game and links it as an add-on.
 _Avoid_: game record, title (that is only its name)
 
 **Game catalog**:
@@ -704,7 +704,7 @@ A game that stands on its own and that expansions, DLC and other add-ons attach 
 _Avoid_: parent game, main game
 
 **Add-on**:
-A game that attaches to a base game: an expansion, standalone expansion, DLC, mod or accessory, as its content type says.
+A game that attaches to a base game: an expansion, standalone expansion, DLC or mod, as its content type says.
 _Avoid_: expansion (one kind of add-on), extension, child game
 
 **Expansion**:
@@ -719,12 +719,12 @@ A video game add-on delivered as downloadable content, such as Skyrim: Dawnguard
 _Avoid_: DLC for a DLC item
 
 **DLC item**:
-Planned: a minor pack, such as a cosmetic pack, that its upstream marks as one. It is listed under its game without being a game itself.
+Planned: a minor pack, such as a cosmetic pack, that its upstream marks as one. It is listed under its game without being a game, or a product, itself.
 _Avoid_: DLC (a full game), pack on its own
 
 **Bundle**:
-A game made up of other games and sold as one product, such as Catan: Big Box or Mass Effect Trilogy.
-_Avoid_: compilation, big box (for bundles in general), collection (a user's owned games)
+A game made up of other games and sold as one, such as Catan: Big Box or Mass Effect Trilogy.
+_Avoid_: compilation, big box (for bundles in general), collection (what a user owns)
 
 **Add-on link**:
 The link from an add-on to a base game it attaches to. An add-on can have several. A link holds only on the platforms where both games have a platform game. Only an add-on has one: a remake, remaster, port, expanded edition or bundle that names its original is not linked to it.
@@ -755,13 +755,14 @@ _Avoid_: locked, pinned
 
 **Edition**:
 A distinct published form of a game, such as a deluxe or game-of-the-year edition.
+_Avoid_: edition for a tabletop RPG's rules edition (that is an RPG line, and a game of its own) or for a printing of a product (say product version)
 
 **Release**:
 An edition's availability in one region.
 _Avoid_: version, for games
 
 **Platform**:
-What a game is played on: tabletop, or hardware such as PC, PlayStation 5 or Xbox Series X.
+What a game is played on: tabletop, hardware such as PC, PlayStation 5 or Xbox Series X, or, planned, a virtual tabletop such as Board Game Arena.
 _Avoid_: platform for a store
 
 **Store**:
@@ -773,14 +774,19 @@ One game on one platform, such as Catan on PC. It is what users collect, bring t
 _Avoid_: platform incarnation, PG
 
 **Platform type**:
-The broad class of platform a game is played on, such as tabletop, console, PC or mobile.
+The broad class of platform a game is played on, such as tabletop, console, PC or mobile. Virtual tabletop is planned, for the sites and apps that stand in for a table, such as Board Game Arena, Tabletopia, Tabletop Simulator, Roll20 and Foundry.
+_Avoid_: tabletop for a virtual tabletop; VTT
 
 **Game type**:
 Planned: the kind of game something is: a board game, video game, tabletop RPG, trading card game or traditional card game. A game has one, or none when its DataGateway can't classify it. Game search leaves out tabletop RPGs and trading card games unless asked. The game type says what a game is, and the platform type says where it's played.
 _Avoid_: game kind; not to be confused with content type, platform type or category
 
+**RPG line**:
+Planned: the one game that stands for a whole tabletop RPG, such as the Dungeon Crawler Carl RPG or D&D 5th Edition. Its books, adventures and accessories are products linked to it. A rules edition that its DataGateway lists separately is an RPG line of its own, so "5th Edition" there is part of the game's name, not an edition.
+_Avoid_: RPG system (one system can run many lines), series, core rulebook (a product); line on its own
+
 **Content type**:
-What a game is in relation to other games, such as a base game, expansion, DLC, accessory or bundle. A platform game can have its own, which overrides the game's on that platform, since Jagged Earth is an expansion on tabletop and DLC on PC.
+What a game is in relation to other games, such as a base game, expansion, DLC or bundle. A platform game can have its own, which overrides the game's on that platform, since Jagged Earth is an expansion on tabletop and DLC on PC. The accessory content type goes away once accessories are stored as products (#1580).
 _Avoid_: expansion type; not to be confused with content format or game type
 
 **Override**:
@@ -793,7 +799,7 @@ _Avoid_: person (publishers are companies), contributor, creator
 
 **Required component**:
 Planned: equipment a game needs to be played but does not include, such as a standard deck of cards, dice, or pencil and paper.
-_Avoid_: component on its own (it also names a kind of artwork credit)
+_Avoid_: component on its own (it also names a product role and a kind of artwork credit)
 
 **Play mode**:
 A way a game can be played on a platform, such as solo, local, online, asynchronous or real-time.
@@ -825,7 +831,7 @@ _Avoid_: genre; category on its own for anything else (say plugin category, feed
 
 **Family**:
 A named group of related games: a series or a universe.
-_Avoid_: collection (a user's owned games); family for a topic such as a theme or a component
+_Avoid_: collection (what a user owns); family for a topic such as a theme or a component
 
 **Series**:
 A family of games released as one line, such as Mario Kart or Uwe Rosenberg's Harvest games.
@@ -846,18 +852,32 @@ _Avoid_: weight
 How highly a game's wider community rates it, as reported by the DataGateway it came from, together with how many ratings that rests on.
 _Avoid_: average rating, Bayes rating, geek rating (forms of the same idea); rating on its own (see Personal rating)
 
+### Products
+
+**Product**:
+Planned: something a user can own that is neither a game nor an edition of one, such as an RPG book, a dice tower or a deck of cards. It is linked to each game it belongs to, and can belong to none.
+_Avoid_: item, accessory (one kind of product); product for a game, an edition or a bundle
+
+**Product version**:
+Planned: one printing or format of a product, such as a rulebook's first printing or its PDF. A copy of a product can name one, as a copy of a game can name an edition.
+_Avoid_: edition or release, for a product
+
+**Product role**:
+Planned: what a product does for a game it is linked to, which decides what owning the product lets a user do. It **Plays** a game when owning it is enough to play, as with a starter set. It **Adds** to a game it extends, as an adventure does. It **Supports** a game it only makes better to play, as a dice tower does. It is a **Component** when it is one piece of a game, such as a single Magic card.
+_Avoid_: role on its own, link type; component on its own for the Component role
+
 ### Owning games
 
 **Collection**:
-A user's whole set of owned games.
+A user's whole set of owned games and, planned, owned products.
 _Avoid_: library, shelf
 
 **Collection entry**:
-One game in a user's collection, with its copies.
+One game or, planned, one product in a user's collection, with its copies.
 _Avoid_: game collection
 
 **Copy**:
-One physical or digital copy of a game in a collection entry, with its own acquisition, condition, edition and removal. A game sold and bought again is two copies.
+One physical or digital copy of a game or, planned, a product in a collection entry, with its own acquisition, condition, edition (for a product, its product version) and removal. A game sold and bought again is two copies.
 _Avoid_: item, unit, instance
 
 **Acquisition**:
