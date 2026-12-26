@@ -943,23 +943,50 @@ _Avoid_: loaned game, borrow (as the noun)
 ### Playing games
 
 **Play**:
-One recorded playing of a game.
+One recorded playing of a game, from its start to its end. A game that is paused and finished another day is still one play.
 _Avoid_: play session, game session, session
+
+**Sitting**:
+Planned: one stretch of a play, on one date and in one place. Most plays have one; a paused play gains another each time it resumes.
+_Avoid_: session, continuation
 
 **Player**:
 Planned: someone who took part in a play: a user, or a person without an account recorded by name.
 _Avoid_: session player; guest on its own
+
+**Side**:
+Planned: the players who win or lose together in one play. In a game where each plays for themselves, every player is a side; in a cooperative game, everyone is on one. A side lasts for that play only, whatever it is called.
+_Avoid_: team (for the players on one side of a play)
+
+**Outcome**:
+Planned: how a play ended for a side: won, lost, drew or not recorded. A player shares their side's outcome unless they are given their own.
+
+**Score**:
+Planned: the number a side finished a play with, in whatever the game counts.
+_Avoid_: points (as something other than the score)
+
+**Play log**:
+Planned: the shared, ordered account of what happened in a play, such as an elimination or a hard round. It explains a result and never decides it.
+_Avoid_: audit log (what happened on the server), play notes
+
+**Play note**:
+Planned: what one person writes about a play they took part in or watched. It is private unless its author shares it.
+_Avoid_: comment; play log (for one person's own words)
+
+**Play audience**:
+Planned: who can see a play: the people on it, everyone at its event, or the household it was recorded for.
+_Avoid_: reach (how far an item can be seen from its owner), visibility
 
 **Play context**:
 Planned: the setting a play happened in, such as casual, competitive, a tournament, a league, a convention, a demo or part of a campaign.
 _Avoid_: organized event (when the play belongs to an event on the server)
 
 **Duration**:
-How long a play actually lasted.
+How long a play actually lasted, across all its sittings.
 _Avoid_: playtime, for a play
 
 **Campaign**:
-A planned long-running play-through of one game by a fixed group across many plays, such as a D&D campaign. It has its own chapters, characters and house rules, and may be run by a game master.
+A planned long-running play-through of one game by a fixed group across many plays, such as a D&D campaign. A single play finished over several sittings is not one. It has its own chapters, characters and house rules, and may be run by a game master.
 
 **House rule**:
 A planned change to how a game is played that a group agrees to, which may apply only on some platforms. A change to a house rule makes a new revision.
