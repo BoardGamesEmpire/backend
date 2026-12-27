@@ -95,8 +95,8 @@ import { PERMISSION_CATALOG } from './permission.catalog';
  * of the per-membership planning cost measured on #417. An anonymous guest's
  * ability is the exception — it carries `AnonymousUser`, not `User` — so an
  * event role given to a guest does not bring back what that role left to
- * `User`, such as `read:game_play_session` and `create:session_player:join`.
- * Which of those a guest's event role needs is #488's to decide.
+ * `User`, such as `read:play` and `create:play_player:join`. Which of those a
+ * guest's event role needs is #488's to decide.
  *
  * `AnonymousUser` is the one global role that repeats a `User` slug, and does
  * so on purpose. It is not an elevation: an anonymous user — a temporary,
@@ -116,10 +116,9 @@ const HOUSEHOLD_OWNER: readonly PermissionSlug[] = [
   'create:event_invite:household',
   'create:event_occurrence:household',
   'create:event:household',
-  'create:game_play_session:household',
+  'create:play:household',
   'create:game_share:household',
   'create:household_invite',
-  'create:play_record:household',
   'delete:event_game:household',
   'manage:quota:household_member',
   'delete:household_member:leave',
@@ -132,7 +131,7 @@ const HOUSEHOLD_OWNER: readonly PermissionSlug[] = [
   'read:household_ban',
   'update:household_ban',
   'read:quota:household',
-  'delete:game_play_session:household',
+  'delete:play:household',
   'delete:game_share:household',
   'delete:household',
   'manage:attendee_game_list:household',
@@ -171,7 +170,7 @@ const HOUSEHOLD_OWNER: readonly PermissionSlug[] = [
   'update:event_policy:household',
   'update:event:cancel:household',
   'update:event:household',
-  'update:game_play_session:household',
+  'update:play:household',
   'update:game_share:approve',
   'update:household',
   'update:household_invite:approve',
@@ -198,10 +197,9 @@ const HOUSEHOLD_ADMIN_ONLY: readonly PermissionSlug[] = [
 
 const EVENT_HOST: readonly PermissionSlug[] = [
   'create:event_invite',
-  'create:game_play_session',
-  'create:play_record',
+  'create:play',
   'delete:event',
-  'delete:game_play_session',
+  'delete:play',
   'manage:event_attendee',
   'read:event_attendee',
   'read:event:participant',
@@ -209,7 +207,7 @@ const EVENT_HOST: readonly PermissionSlug[] = [
   'update:event:archive',
   'update:event:cancel',
   'update:event',
-  'update:game_play_session',
+  'update:play',
 
   // Occurrences
   'create:event_occurrence',
@@ -293,7 +291,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'manage:household_member:administer',
     'delete:household:administer',
     'update:household:restore:administer',
-    'delete:game_play_session:moderate',
+    'delete:play:moderate',
 
     // The games catalogue. Unconditioned, which is what looking after an install
     // requires: an imported game belongs to the server, and a user-created one
@@ -369,7 +367,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
 
     // game
     'update:game',
-    'delete:game_play_session:moderate',
+    'delete:play:moderate',
 
     'read:safe_http_policy',
 
@@ -458,9 +456,9 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:household',
     'read:households',
 
-    // game session
-    'read:game_play_session',
-    'create:session_player:join',
+    // plays
+    'read:play',
+    'create:play_player:join',
 
     // media
     'create:media_contribution',
@@ -523,7 +521,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // host the events they create; guests do neither (#168). What each
     // household role can do is the table in `libs/api/household/README.md`.
     'create:event:household',
-    'create:game_play_session:household',
+    'create:play:household',
     // Members invite under the household's member invite policy (#166);
     // guests never invite.
     'create:household_invite:member-approval',
@@ -532,7 +530,6 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // policy (#810); guests never share with the household.
     'create:game_share:household:member-approval',
     'create:game_share:household:member-direct',
-    'create:play_record:household',
     'read:attendee_game_list:household',
     'read:event_attendee:household',
     // Check-ins are read as widely as the attendee list (#1748).
@@ -604,7 +601,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'delete:event_chat_message:own',
     'delete:event_chat_message',
     'delete:event_game',
-    'delete:game_play_session',
+    'delete:play',
     'manage:attendee_game_list',
     'read:attendee_game_list',
     'read:event_attendee',
@@ -632,9 +629,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'create:event_game_nomination',
     'create:event_game_vote',
     'create:event_invite',
-    'create:game_play_session',
+    'create:play',
     'create:media:upload',
-    'create:play_record',
     'delete:attendee_game_list',
     'delete:event_chat_message:own',
     'read:attendee_game_list',
@@ -651,7 +647,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:event_attendee:status:self',
     'update:event_chat_message:own',
     'update:event_game_nomination:withdraw',
-    'update:game_play_session',
+    'update:play',
   ],
   [SystemRole.EventGuest]: [
     'create:attendee_game_list',
@@ -680,7 +676,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // reads it (#1543, #1544).
     'create:event_chat_message',
     'create:event_check_in:self',
-    'create:session_player:observer:join',
+    'create:play_player:observer:join',
     'delete:event_chat_message:own',
     'read:attendee_game_list',
     'read:event_attendee',

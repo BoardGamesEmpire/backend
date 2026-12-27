@@ -29,11 +29,11 @@ model Household {
   events               Event[]
   gameLocations        GameLocation[]
   gameShares           GameShare[]
-  gamePlaySessions     GamePlaySession[]
   invites              Invite[]
   members              HouseholdMember[]
   mediaShares          MediaShare[]
   pluginActivity       PluginActivityBucket[]
+  plays                Play[]
   /// The plugin secrets held for this household's consent unit (#581); deleted with the household.
   pluginSecrets        PluginSecret[]
   ruleVariants         RuleVariant[]

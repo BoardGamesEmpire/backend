@@ -141,8 +141,8 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['manage:household_member:administer', SystemRole.Admin, Action.manage, ResourceType.HouseholdMember],
   ['delete:household:administer', SystemRole.Admin, Action.delete, ResourceType.Household],
   ['update:household:restore:administer', SystemRole.Admin, Action.update, ResourceType.Household],
-  ['delete:game_play_session:moderate', SystemRole.Admin, Action.delete, ResourceType.GamePlaySession],
-  ['delete:game_play_session:moderate', SystemRole.Moderator, Action.delete, ResourceType.GamePlaySession],
+  ['delete:play:moderate', SystemRole.Admin, Action.delete, ResourceType.Play],
+  ['delete:play:moderate', SystemRole.Moderator, Action.delete, ResourceType.Play],
 
   // Server-wide reference data: platforms, the stores digital copies are
   // bought from (#933), the games catalog and the gateways games are

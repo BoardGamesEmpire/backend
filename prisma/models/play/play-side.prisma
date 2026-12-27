@@ -1,0 +1,36 @@
+/**
+ * Whoever wins or loses together in one play, and the one home of a result
+ * (#666). A side lasts for its play, and its name is only a label.
+ */
+model PlaySide {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  name      String?
+  score     Float?
+  // 1 is first place. Sides may share a placement.
+  placement Int?
+  // Only what someone stated. Null is "not recorded", and an outcome worked out
+  // from placements is never stored, so correcting a placement corrects the
+  // winner (#2007).
+  outcome   PlayOutcome?
+
+  players PlayPlayer[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // What a player's key to their side references, so both are on one play.
+  @@unique([playId, id])
+  @@map("play_sides")
+}
+
+enum PlayOutcome {
+  Won
+  Lost
+  Drew
+
+  @@map("play_outcomes")
+}

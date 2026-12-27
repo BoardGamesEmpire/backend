@@ -53,7 +53,7 @@ model RuleVariant {
   previousVersionId String?      @unique @map("previous_version_id")
   nextVersion       RuleVariant? @relation("RuleVersions")
 
-  sessionsUsed RuleVariantUsage[]
+  playsUsed RuleVariantUsage[]
 
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)

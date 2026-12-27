@@ -58,6 +58,9 @@
       "path": "../../libs/api/vocabulary"
     },
     {
+      "path": "../../libs/api/play"
+    },
+    {
       "path": "../../libs/queue/actor-context"
     },
     {

@@ -57,7 +57,6 @@ The server decides what each request may do, and this table is what it grants. A
 | Delete a household event they don't host                                                    | No              | No              | No           | No              | Household role |
 | Record a household play                                                                     | Yes             | Yes             | Yes          | No              | Household role |
 | Edit or delete a household play                                                             | Yes             | Yes             | No           | No              | Household role |
-| Record results for a household play                                                         | Yes             | Yes             | Yes          | No              | Household role |
 | Manage the household's plugins                                                              | Yes             | Yes             | No           | No              | Household role |
 | See the household's quotas                                                                  | Yes             | Yes             | No           | No              | Household role |
 | Set quotas for each membership                                                              | Yes             | Yes             | No           | No              | Household role |

@@ -423,18 +423,18 @@ export const PERMISSION_CATALOG = [
   }),
   // The one floor entry with no route behind it YET, and the distinction from
   // the transfer-ownership slug above matters: nothing in the tree references
-  // `ResourceType.GamePlaySession`, so this grant is unreachable rather than
-  // refused. Its eight siblings (`delete:game_play_session`,
-  // `:household`, and the create/read/update family) are unreachable for the
-  // same reason and predate #244 — the sessions feature is unbuilt, not
-  // broken. Seeded now so the moderation half exists when it lands; if that
-  // feature is cut, this line goes with the rest of the family.
+  // `ResourceType.Play`, so this grant is unreachable rather than refused. Its
+  // seven siblings (`delete:play`, `:household`, and the create/read/update
+  // family) are unreachable for the same reason and predate #244: the play
+  // routes (#478) are unbuilt, not broken. Seeded now so the moderation half
+  // exists when they land; if they are cut, this line goes with the rest of the
+  // family.
   permission({
     action: Action.delete,
-    subject: ResourceType.GamePlaySession,
-    slug: 'delete:game_play_session:moderate',
+    subject: ResourceType.Play,
+    slug: 'delete:play:moderate',
     riskLevel: RiskLevel.Critical,
-    reason: 'Delete any game session as moderator',
+    reason: 'Delete any play as moderator',
   }),
 
   // --- App Level / User ---
@@ -2788,98 +2788,88 @@ export const PERMISSION_CATALOG = [
     reason: 'Remove a participant, guest or spectator from an event',
   }),
 
-  // --- Game Sessions ---
-  // A session reaches an event only through its optional occurrence, so a
-  // session outside any occurrence is out of every event role's reach; the
-  // `:household` variants bind on the session's own `householdId`.
-  // `read:game_play_session` and `create:session_player:join` stay
-  // unconditioned on purpose: plain `User` holds them, so global reach is
-  // intended, not an oversight.
-  permission({
-    action: Action.create,
-    subject: ResourceType.GamePlayResult,
-    conditions: { gamePlaySession: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
-    slug: 'create:play_record',
-    riskLevel: RiskLevel.Low,
-    reason: 'Create a play record',
-  }),
-  permission({
-    action: Action.create,
-    subject: ResourceType.GamePlayResult,
-    conditions: { gamePlaySession: { is: { householdId: '{{ householdId }}' } } },
-    slug: 'create:play_record:household',
-    riskLevel: RiskLevel.Low,
-    reason: "Create a play record for your household's sessions",
-  }),
+  // --- Plays ---
+  // A play reaches an event only through its current sitting, which may be at a
+  // date of the event, so a play whose current sitting is at no event is out of
+  // every event role's reach; the `:household` variants bind on the play's own
+  // `householdId`. `read:play` and `create:play_player:join` stay unconditioned
+  // on purpose: plain `User` holds them, so global reach is intended, not an
+  // oversight, until #2008 narrows both.
   permission({
     action: Action.read,
-    subject: ResourceType.GamePlaySession,
-    slug: 'read:game_play_session',
+    subject: ResourceType.Play,
+    slug: 'read:play',
     riskLevel: RiskLevel.Medium,
-    reason: 'View a game session',
+    reason: 'View a play',
   }),
   permission({
     action: Action.create,
-    subject: ResourceType.GamePlaySession,
-    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
-    slug: 'create:game_play_session',
+    subject: ResourceType.Play,
+    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    slug: 'create:play',
     riskLevel: RiskLevel.Low,
-    reason: 'Create a game session',
+    reason: 'Create a play',
   }),
   permission({
     action: Action.create,
-    subject: ResourceType.GamePlaySession,
+    subject: ResourceType.Play,
     conditions: { householdId: '{{ householdId }}' },
-    slug: 'create:game_play_session:household',
+    slug: 'create:play:household',
     riskLevel: RiskLevel.Low,
-    reason: 'Create a game session for your household',
+    reason: 'Create a play for your household',
   }),
   permission({
     action: Action.update,
-    subject: ResourceType.GamePlaySession,
-    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
-    slug: 'update:game_play_session',
+    subject: ResourceType.Play,
+    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    slug: 'update:play',
     riskLevel: RiskLevel.Medium,
-    reason: 'Update a game session',
+    reason: 'Update a play',
   }),
   permission({
     action: Action.update,
-    subject: ResourceType.GamePlaySession,
+    subject: ResourceType.Play,
     conditions: { householdId: '{{ householdId }}' },
-    slug: 'update:game_play_session:household',
+    slug: 'update:play:household',
     riskLevel: RiskLevel.Medium,
-    reason: "Update your household's game sessions",
+    reason: "Update your household's plays",
   }),
   permission({
     action: Action.delete,
-    subject: ResourceType.GamePlaySession,
-    conditions: { occurrence: { is: { eventId: '{{ eventId }}' } } },
-    slug: 'delete:game_play_session',
+    subject: ResourceType.Play,
+    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    slug: 'delete:play',
     riskLevel: RiskLevel.Medium,
-    reason: 'Delete a game session',
+    reason: 'Delete a play',
   }),
   permission({
     action: Action.delete,
-    subject: ResourceType.GamePlaySession,
+    subject: ResourceType.Play,
     conditions: { householdId: '{{ householdId }}' },
-    slug: 'delete:game_play_session:household',
+    slug: 'delete:play:household',
     riskLevel: RiskLevel.Medium,
-    reason: "Delete your household's game sessions",
+    reason: "Delete your household's plays",
   }),
   permission({
     action: Action.create,
-    subject: ResourceType.SessionPlayer,
-    slug: 'create:session_player:join',
+    subject: ResourceType.PlayPlayer,
+    slug: 'create:play_player:join',
     riskLevel: RiskLevel.Low,
-    reason: 'Join a game session',
+    reason: 'Join a play',
   }),
+  // Only the actor's own place, and only as someone who watched: a spectator who
+  // could take a side would change the play's result.
   permission({
     action: Action.create,
-    subject: ResourceType.SessionPlayer,
-    conditions: { gamePlaySession: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
-    slug: 'create:session_player:observer:join',
+    subject: ResourceType.PlayPlayer,
+    conditions: {
+      play: { is: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } } },
+      role: 'Spectator',
+      userId: '{{ user.id }}',
+    },
+    slug: 'create:play_player:observer:join',
     riskLevel: RiskLevel.Low,
-    reason: 'Join a game session as observer',
+    reason: 'Join a play as a spectator',
   }),
 
   // --- Rule Variants ---

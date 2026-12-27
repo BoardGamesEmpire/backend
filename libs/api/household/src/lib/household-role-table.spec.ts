@@ -178,7 +178,7 @@ const householdEventAttendee = (role: SystemRole) =>
     role: { role: { name: role } },
   });
 /** One of `hh-1`'s plays. */
-const householdPlay = () => subject(ResourceType.GamePlaySession, { id: 'play-1', householdId: HOUSEHOLD });
+const householdPlay = () => subject(ResourceType.Play, { id: 'play-1', householdId: HOUSEHOLD });
 
 const invitesAs = (policy: MemberInvitePolicy) => (ability: AppAbility, actor: HouseholdRoleName) =>
   same(
@@ -511,8 +511,7 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
     action: 'Record a household play',
     grantedBy: 'Household role',
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'No' },
-    ask: (ability) =>
-      yesNo(ability.can(Action.create, subject(ResourceType.GamePlaySession, { householdId: HOUSEHOLD }))),
+    ask: (ability) => yesNo(ability.can(Action.create, subject(ResourceType.Play, { householdId: HOUSEHOLD }))),
   },
   {
     action: 'Edit or delete a household play',
@@ -520,18 +519,6 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'No', HouseholdGuest: 'No' },
     ask: (ability) =>
       same(yesNo(ability.can(Action.update, householdPlay())), yesNo(ability.can(Action.delete, householdPlay()))),
-  },
-  {
-    action: 'Record results for a household play',
-    grantedBy: 'Household role',
-    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'No' },
-    ask: (ability) =>
-      yesNo(
-        ability.can(
-          Action.create,
-          subject(ResourceType.GamePlayResult, { gamePlaySession: { householdId: HOUSEHOLD } }),
-        ),
-      ),
   },
   {
     action: "Manage the household's plugins",
@@ -584,7 +571,7 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
     action: 'Join a play as a player',
     grantedBy: 'User',
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'Yes' },
-    ask: (ability) => yesNo(ability.can(Action.create, subject(ResourceType.SessionPlayer, { userId: ACTOR }))),
+    ask: (ability) => yesNo(ability.can(Action.create, subject(ResourceType.PlayPlayer, { userId: ACTOR }))),
   },
   {
     action: 'Create and edit house rules',

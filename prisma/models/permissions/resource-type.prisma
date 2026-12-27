@@ -47,14 +47,13 @@ enum ResourceType {
   /// Asking the DataGateways, during a game search (#1076) or for a base game's
   /// expansions (#1067). No table behind it.
   DataGatewaySearch
-  GamePlayResult
-  GamePlaySession
   GameShare
   List
   Platform
   PlatformGame
+  Play
+  PlayPlayer
   RuleVariant
-  SessionPlayer
   Store
 
   // ─── Household ──────────────────────────────────────────

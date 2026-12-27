@@ -83,8 +83,6 @@ export type SubjectWhereInput = ForEverySubject<{
   GameCollection: Prisma.GameCollectionWhereInput;
   GameCreationRequest: never; // no model
   GameCustomization: never; // no model
-  GamePlayResult: Prisma.GamePlayResultWhereInput;
-  GamePlaySession: Prisma.GamePlaySessionWhereInput;
   GameShare: Prisma.GameShareWhereInput;
 
   // Household
@@ -107,6 +105,8 @@ export type SubjectWhereInput = ForEverySubject<{
 
   Platform: Prisma.PlatformWhereInput;
   PlatformGame: Prisma.PlatformGameWhereInput;
+  Play: Prisma.PlayWhereInput;
+  PlayPlayer: Prisma.PlayPlayerWhereInput;
 
   // Plugin
   Plugin: Prisma.PluginWhereInput;
@@ -121,7 +121,6 @@ export type SubjectWhereInput = ForEverySubject<{
   RuleVariant: Prisma.RuleVariantWhereInput;
   SafeHttpPolicy: Prisma.SafeHttpPolicyWhereInput;
   ServerLog: never; // no model (#876)
-  SessionPlayer: Prisma.SessionPlayerWhereInput;
   Store: Prisma.StoreWhereInput;
 
   // System
@@ -174,8 +173,6 @@ export type SubjectScalarField = ForEverySubject<{
   GameCollection: Prisma.GameCollectionScalarFieldEnum;
   GameCreationRequest: never; // no model
   GameCustomization: never; // no model
-  GamePlayResult: Prisma.GamePlayResultScalarFieldEnum;
-  GamePlaySession: Prisma.GamePlaySessionScalarFieldEnum;
   GameShare: Prisma.GameShareScalarFieldEnum;
 
   // Household
@@ -198,6 +195,8 @@ export type SubjectScalarField = ForEverySubject<{
 
   Platform: Prisma.PlatformScalarFieldEnum;
   PlatformGame: Prisma.PlatformGameScalarFieldEnum;
+  Play: Prisma.PlayScalarFieldEnum;
+  PlayPlayer: Prisma.PlayPlayerScalarFieldEnum;
 
   // Plugin
   Plugin: Prisma.PluginScalarFieldEnum;
@@ -212,7 +211,6 @@ export type SubjectScalarField = ForEverySubject<{
   RuleVariant: Prisma.RuleVariantScalarFieldEnum;
   SafeHttpPolicy: Prisma.SafeHttpPolicyScalarFieldEnum;
   ServerLog: never; // no model (#876)
-  SessionPlayer: Prisma.SessionPlayerScalarFieldEnum;
   Store: Prisma.StoreScalarFieldEnum;
 
   // System

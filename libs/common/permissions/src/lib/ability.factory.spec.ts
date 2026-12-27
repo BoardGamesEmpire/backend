@@ -2985,7 +2985,7 @@ describe('AbilityFactory', () => {
     it('gives a Moderator content removal without household administration', () => {
       const ability = staff(SystemRole.Moderator);
 
-      expect(accessibleBy(ability, Action.delete).ofType('GamePlaySession')).toEqual({});
+      expect(accessibleBy(ability, Action.delete).ofType('Play')).toEqual({});
       expect(accessibleBy(ability, Action.delete).ofType('Household')).toEqual({ OR: [] });
       expect(accessibleBy(ability, Action.manage).ofType('HouseholdMember')).toEqual({ OR: [] });
     });

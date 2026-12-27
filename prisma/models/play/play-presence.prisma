@@ -1,0 +1,25 @@
+/**
+ * Someone on a play was there for one of its sittings (#2007). There is a row
+ * for each person present, on a play with one sitting too, so who was there is
+ * read in one place. Both keys carry the play, so the person and the sitting
+ * are always on the same one.
+ */
+model PlayPresence {
+  id String @id @default(cuid(2))
+
+  playId String @map("play_id")
+
+  sitting   PlaySitting @relation(fields: [playId, sittingId], references: [playId, id], onDelete: Cascade)
+  sittingId String      @map("sitting_id")
+
+  player   PlayPlayer @relation(fields: [playId, playerId], references: [playId, id], onDelete: Cascade)
+  playerId String     @map("player_id")
+
+  // Null when nobody recorded it, which is usual for a play recorded later.
+  joinedAt DateTime? @map("joined_at") @db.Timestamptz(3)
+  leftAt   DateTime? @map("left_at") @db.Timestamptz(3)
+
+  @@unique([sittingId, playerId])
+  @@index([playerId])
+  @@map("play_presence")
+}

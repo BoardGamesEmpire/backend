@@ -1,0 +1,12 @@
+model PlayExpansion {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  platformGame   PlatformGame @relation(fields: [platformGameId], references: [id])
+  platformGameId String       @map("platform_game_id")
+
+  @@unique([playId, platformGameId])
+  @@map("play_expansions")
+}
