@@ -1,6 +1,6 @@
 import type { EventAttendee, EventCheckIn, EventOccurrence } from '@bge/database';
 import { Action, EventParticipationStatus, OccurrenceStatus, Prisma, ResourceType } from '@bge/database';
-import { CodedHttpException, t } from '@bge/i18n';
+import { AccountDeletedError, CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import {
@@ -15,6 +15,7 @@ import {
 } from '@bge/testing';
 import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Http } from '@status/codes';
 import { ATTENDEE_SUMMARY_SELECT } from '../attendee/attendee-summary';
 import { OccurrenceEvents } from '../occurrence/constants';
 import { OccurrenceLiveChangedEvent } from '../occurrence/events/occurrence.events';
@@ -650,11 +651,13 @@ describe('EventCheckInService (#1748)', () => {
       ['an attendee checking themselves in', () => service.checkIn('event-1', 'occ-1', {})],
       ['a host checking someone else in', () => service.checkIn('event-1', 'occ-1', { attendeeId: 'att-other' })],
     ])(
-      "refuses with 403 in a create's words when the acting user's account was deleted before its row was held, for %s (#1748)",
+      "answers 401 ACCOUNT_DELETED when the acting user's account was deleted before its row was held, for %s (#1748, #1824)",
       async (_, run) => {
         accounts.clear();
 
-        await expect(run()).rejects.toThrow(new ForbiddenException(t('common.forbidden.create')));
+        const refusal = await run().catch((error: unknown) => error);
+        expect(refusal).toBeInstanceOf(AccountDeletedError);
+        expect((refusal as AccountDeletedError).getStatus()).toBe(Http.Unauthorized);
 
         expect(order.filter((step) => /^SELECT .+ FOR /.test(step))).toEqual([
           'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
