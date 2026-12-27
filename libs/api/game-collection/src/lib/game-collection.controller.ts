@@ -86,6 +86,12 @@ export class GameCollectionController {
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({
+    status: Http.PaymentRequired,
+    description:
+      'The collection holds as many games as the quota allows, and the add would make a new entry or bring a removed ' +
+      'one back; nothing is written (code QUOTA_EXCEEDED)',
+  })
+  @ApiResponse({
     status: Http.Forbidden,
     description:
       'Insufficient permissions: no permission to create an entry, which every add needs, or to update the ' +

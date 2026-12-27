@@ -3,6 +3,7 @@ import { Action, DatePrecision, GameMedium, Prisma, ResourceType } from '@bge/da
 import { uniqueViolation } from '@bge/database/testing';
 import { syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService } from '@bge/permissions';
+import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
@@ -16,6 +17,10 @@ import {
 import type { RatingRevisionValues } from './collection-revisions';
 import { RATING_REVISION_SELECT, ratingRevisionValues } from './collection-revisions';
 import { CollectionWriteService } from './collection-write.service';
+
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
 
 // The supply sync has its own spec in `@bge/event`; a rating change never reaches it (#1231).
 jest.mock('@bge/event', () => ({
@@ -121,6 +126,8 @@ describe('CollectionRatingService (#1231)', () => {
         CollectionWriteService,
         { provide: AbilityService, useValue: abilityService },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        // No quota is set, unless a spec says otherwise (#1933).
+        { provide: QuotaService, useValue: { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) } },
       ],
     });
 

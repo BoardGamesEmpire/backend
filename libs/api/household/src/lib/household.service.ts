@@ -24,6 +24,8 @@ import {
   resolveScopeSubjectId,
   ScopeComposer,
 } from '@bge/permissions';
+import type { QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { PaginatedRows, PaginationQueryDto, pickDefined, sampleWithoutReplacement } from '@bge/shared';
 import { WebhookEventType } from '@bge/webhooks';
 import {
@@ -204,6 +206,7 @@ export class HouseholdService {
     private readonly scopeComposer: ScopeComposer,
     private readonly invites: InviteService,
     private readonly publisher: HouseholdEventPublisher,
+    private readonly quotas: QuotaService,
   ) {}
 
   /**
@@ -390,6 +393,11 @@ export class HouseholdService {
    * runs before the language tag resolves, so a tag the server has stopped
    * supporting can't refuse the retry of a create that succeeded.
    *
+   * The household takes a place in its founder's `household_count` quota
+   * (#1931), in the transaction that inserts it: 402 past a hard quota, and
+   * nothing is written. A create refused because a concurrent duplicate under
+   * its key took the last place is a replay of that duplicate, not a refusal.
+   *
    * A fresh create is published after it commits (#245): the household
    * created domain event, which its audit entry records. No webhook, since no
    * subscription can name a household before it exists.
@@ -399,6 +407,7 @@ export class HouseholdService {
     const userId = this.abilityService.getActingUserId();
     const { language, clientRequestId: rawClientRequestId, ...rest } = createHouseholdDto;
     const clientRequestId = normalizeClientRequestId(rawClientRequestId);
+    let softOverages: readonly QuotaSoftOverageEvent[] = [];
 
     const { row: household, replayed } = await createOrReplay({
       clientRequestId,
@@ -411,64 +420,65 @@ export class HouseholdService {
         }),
       logger: this.logger,
       label: 'household create',
+      mayHaveLostTo: (error) => error instanceof QuotaExceededException,
       create: async () => {
         const languageTagId = await this.resolveLanguageTagId(language);
 
-        return this.db.household.create({
-          data: {
-            ...rest,
-            clientRequestId,
-            languageTag: languageTagId
-              ? {
-                  connect: {
-                    id: languageTagId,
-                  },
-                }
-              : undefined,
+        return this.db.$transaction(async (tx) => {
+          softOverages = await this.quotas.take('household_count', 1n, { userId }, tx);
 
-            createdBy: {
-              connect: {
-                id: userId,
+          return tx.household.create({
+            data: {
+              ...rest,
+              clientRequestId,
+              languageTag: languageTagId
+                ? {
+                    connect: {
+                      id: languageTagId,
+                    },
+                  }
+                : undefined,
+
+              createdBy: {
+                connect: {
+                  id: userId,
+                },
               },
-            },
 
-            // Every household has its settings row, with each setting at its
-            // default (#166). In the same statement, so no household is ever
-            // without one.
-            settings: { create: {} },
+              // Every household has its settings row, with each setting at its
+              // default (#166). In the same statement, so no household is ever
+              // without one.
+              settings: { create: {} },
 
-            members: {
-              create: {
-                userId,
-                // Provenance (#276). The founder is the one membership that is not
-                // produced by `addMemberWithin`: this create is deliberately NOT
-                // inside a transaction of ours, which is what lets `createOrReplay`
-                // re-read after a P2002 (Postgres aborts a transaction on
-                // constraint violation, so a recovery inside one cannot re-read).
-                // Routing it through the seam would force a transaction it does
-                // not need and break that. It is also the only case where
-                // `HouseholdOwner` is legitimate.
-                //
-                // Quota (#159): this row is not CHARGED — creation never consumes,
-                // so a household can always be created regardless of the cap — but
-                // it IS COUNTED. `countHouseholdMembers` counts every row in the
-                // household, so a cap of N is a roster cap of N with the founder
-                // inside it, and the first admission through the seam already sees
-                // usage of 1.
-                origin: HouseholdMembershipOrigin.Founder,
-                addedById: userId,
-                role: {
-                  create: {
-                    role: {
-                      connect: {
-                        name: SystemRole.HouseholdOwner,
+              members: {
+                create: {
+                  userId,
+                  // Provenance (#276). The founder is the one membership not
+                  // produced by `addMemberWithin`: that admits a user to a
+                  // household that exists, under its row lock, and this one is
+                  // made in the same statement as its household, so no household
+                  // is ever without an owner. It is also the only case where
+                  // `HouseholdOwner` is legitimate.
+                  //
+                  // Quota (#159): `household_member_count` isn't asked here, so
+                  // it never refuses a new household its founder. The founder is
+                  // still counted, as every member is, so the first admission
+                  // through `addMemberWithin` already sees usage of 1.
+                  origin: HouseholdMembershipOrigin.Founder,
+                  addedById: userId,
+                  role: {
+                    create: {
+                      role: {
+                        connect: {
+                          name: SystemRole.HouseholdOwner,
+                        },
                       },
                     },
                   },
                 },
               },
             },
-          },
+          });
         });
       },
     });
@@ -491,6 +501,7 @@ export class HouseholdService {
       this.publisher.publish(
         new HouseholdCreatedEvent({ id, name, description, image, reach, languageTagId }, initiatedAt),
       );
+      this.quotas.emitSoftOverages(softOverages);
     }
 
     return household;
@@ -1151,7 +1162,15 @@ export class HouseholdService {
    * evicted, since all of their household grants come back, not only the
    * restorer's.
    *
-   * A household that is not deleted, and a miss (P2025), are resolved by
+   * The restored household counts again in its founder's `household_count`
+   * quota (#1931). Its founder restoring it takes that place, and is refused
+   * with 402 past a hard quota: the household stays deleted and keeps its
+   * restore windows. Anyone else restoring it takes nothing, and may leave the
+   * founder over their limit. A co-owner or staff shouldn't lose a household
+   * to a limit that isn't theirs. Whether the actor may restore it is asked
+   * first, so one who may not gets the 404 below, whatever their quota.
+   *
+   * A household that is not deleted, and a miss, are resolved by
    * {@link restoreRefusal}: 409 when the household is live and the actor may
    * read it, otherwise 404.
    */
@@ -1171,15 +1190,29 @@ export class HouseholdService {
           return null;
         }
 
-        const household = await tx.household.update({
-          where: {
-            id,
-            deletedAt: { not: null },
-            // eslint-disable-next-line no-restricted-syntax -- single-row restore by id, not a collection read
-            AND: this.abilityService.getCurrentResourceConditions(ResourceType.Household, Action.update),
-          },
-          data: { deletedAt: null },
-        });
+        const restorable = {
+          id,
+          deletedAt: { not: null },
+          // eslint-disable-next-line no-restricted-syntax -- single-row restore by id, not a collection read
+          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Household, Action.update),
+        } satisfies Prisma.HouseholdWhereInput;
+
+        // Before the quota, so an actor who may not restore the household is
+        // told so rather than that they are at their limit (#1931).
+        const permitted = await tx.household.findFirst({ where: restorable, select: { createdById: true } });
+        if (permitted === null) {
+          this.logger.debug(`Restoring household with id ${id}: the scoped write matched no row`);
+
+          return null;
+        }
+
+        const actingUserId = resolveActingUserIdOrNull(this.abilityService);
+        const softOverages =
+          actingUserId !== null && actingUserId === permitted.createdById
+            ? await this.quotas.take('household_count', 1n, { userId: actingUserId }, tx)
+            : [];
+
+        const household = await tx.household.update({ where: restorable, data: { deletedAt: null } });
 
         // Grants only. An operator's denial on the same key outlives the
         // restore, as it outlived the delete (`grantRecovery`). `inverted` is
@@ -1219,6 +1252,7 @@ export class HouseholdService {
           household,
           memberUserIds: members.map((member) => member.userId),
           deletedAt,
+          softOverages,
           windowUserIds: windows.map((grant) => grant.userId),
         };
       });
@@ -1227,7 +1261,7 @@ export class HouseholdService {
         throw await this.restoreRefusal(id);
       }
 
-      const { household, memberUserIds, deletedAt, windowUserIds } = restored;
+      const { household, memberUserIds, deletedAt, softOverages, windowUserIds } = restored;
 
       await this.permissions.invalidateUsers(memberUserIds);
 
@@ -1239,11 +1273,12 @@ export class HouseholdService {
         ),
         householdWebhook(WebhookEventType.HouseholdRestored, { householdId: id }),
       );
+      this.quotas.emitSoftOverages(softOverages);
 
       return household;
     } catch (error) {
-      // The refusal for a household that is not deleted, thrown above: an
-      // outcome the route is specified to produce, not a failure to log.
+      // Nothing this actor may restore, or a founder at their limit (#1931):
+      // outcomes the route is specified to produce, not failures to log.
       if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }

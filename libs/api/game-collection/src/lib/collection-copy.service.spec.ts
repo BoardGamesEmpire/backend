@@ -12,6 +12,7 @@ import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService } from '@bge/permissions';
+import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
@@ -21,6 +22,10 @@ import type { CopyRevisionValues } from './collection-revisions';
 import { COPY_REVISION_SELECT, copyRevisionValues } from './collection-revisions';
 import { OWNER_COPY_SELECT } from './collection-row';
 import { CollectionWriteService } from './collection-write.service';
+
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
 
 // The supply sync has its own spec in `@bge/event`; here it is a seam (#1221).
 jest.mock('@bge/event', () => ({
@@ -114,6 +119,8 @@ describe('CollectionCopyService (#1231)', () => {
         CollectionWriteService,
         { provide: AbilityService, useValue: abilityService },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        // No quota is set, unless a spec says otherwise (#1933).
+        { provide: QuotaService, useValue: { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) } },
       ],
     });
 

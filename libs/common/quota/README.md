@@ -168,6 +168,8 @@ Both lists answer one page as `{ rows, total }`, clipped to what the current act
 | `household_invite_count`     | Rolling | Count | `User`, `Household`   | `Day`          | yes      |
 | `event_invite_count`         | Rolling | Count | `User`                | `Day`          | yes      |
 | `event_count`                | Rolling | Count | `User`, `Household`   | `ThirtyDays`   | yes      |
+| `household_count`            | Total   | Count | `User`                |                | yes      |
+| `collection_entry_count`     | Total   | Count | `User`                |                | yes      |
 
 `GET /api/quotas/resources` serves this table to anyone who may read quotas, so a client needs no copy of it (#1922).
 
@@ -178,6 +180,10 @@ Both lists answer one page as `{ rows, total }`, clipped to what the current act
 `event_invite_count` counts the event invites a user sent (#742), whatever their status since. Creating an event with invitees takes a place for each of them at once.
 
 `event_count` counts, at `User` scope, the events a user created and, at `Household` scope, the events created in the household, whoever created them (#1932). Every one counts, so cancelling, archiving or deleting an event frees no place.
+
+`household_count` counts the households a user created that aren't deleted (#1931). Who owns one now doesn't matter, so an ownership transfer changes nobody's count. Restoring a deleted household counts it again: its founder is refused past a hard quota, and the household stays deleted. Another owner or server staff can restore it all the same, which may leave the founder over their limit.
+
+`collection_entry_count` counts the entries in a user's collection that aren't removed (#1933), however many copies each has. One game on two platforms is two entries. A new entry takes a place, and so does a removed one that comes back, whether the game is added again, a copy is added or restored, or a take-back is undone. Nothing else asks it, so a user over a lowered limit can still edit, rate and add copies to the games they own.
 
 A resource that isn't enforced yet has no way to be measured. A quota on it can be set ahead, and limits nothing until the model it would measure exists.
 

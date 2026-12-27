@@ -5,12 +5,15 @@ import {
   DatabaseService,
   identifiesConstraint,
   isPrismaDependentRecordNotFoundError,
+  lockUserKeyShare,
   Prisma,
   ResourceType,
 } from '@bge/database';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService, resolveActingUserIdOrNull } from '@bge/permissions';
+import type { QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OWNED_COPY, REMOVED_COPY } from './collection-row';
@@ -55,6 +58,18 @@ export interface EntryWrite<T> extends WriteMoment {
   removeReason?: GameRemovalReason | null;
 
   result: T;
+
+  /** The soft quotas the write went past, warned of once it commits (#1933). */
+  softOverages?: readonly QuotaSoftOverageEvent[];
+}
+
+/** What {@link CollectionWriteService.reconcileOwnership} did to an entry. */
+export interface OwnershipReconcile {
+  /** The entry's new state when it was removed or owned again, else null. */
+  flipped: Pick<GameCollection, 'deletedAt' | 'id'> | null;
+
+  /** The soft quotas an entry owned again went past (#1933). */
+  softOverages: readonly QuotaSoftOverageEvent[];
 }
 
 /**
@@ -143,12 +158,30 @@ export async function retryKeyedAdd<T>(
  * what the removal paused. The changes are emitted once the transaction
  * commits.
  *
- * A write's first lock must be the entry's row: {@link lockEntry}, or the
- * add's lock on the entry's identity. The sync then takes turns with every
- * other write that changes what the entry supplies, since each holds the
- * entry's row first (`syncCollectionEntrySupply`). The transaction keeps the
+ * A write's first locks must be the row of the entry's user, `FOR KEY SHARE`,
+ * then the entry's: {@link lockEntry}, or the add's own two, on the user and
+ * the entry's identity. The user's comes first because deleting their account
+ * locks it, then reaches the entry through its foreign key. A write would take
+ * the two in the opposite order without it: Postgres checks a foreign key
+ * again when one transaction updates a row twice, as the write and the
+ * reconcile do, and the check locks the user's row.
+ *
+ * The sync then takes turns with every other write that changes what the entry
+ * supplies, since each holds the entry's row before it reaches the events
+ * (`syncCollectionEntrySupply`). The transaction keeps the
  * default isolation, READ COMMITTED: the sync relies on each of its statements
  * reading what had committed when it started.
+ *
+ * An entry that is new or owned again takes a place in its user's
+ * `collection_entry_count` quota (#1933), in the write's transaction, and past
+ * a hard quota the write is refused with 402 and changes nothing. No other
+ * write asks the quota, so a user over a lowered limit still edits, rates and
+ * adds copies to what they own.
+ *
+ * The lock order is the user's row, the entry's, then the quota's advisory
+ * lock, then the rows the supply sync locks. A new entry has no row to lock,
+ * so the user's keeps its insert from waiting on an account's deletion while
+ * it holds the quota's lock.
  *
  * A write's moment is read under that lock or, for a new entry, from the
  * clock. Every write stamps the entry's `lastUpdated` with its moment's stamp,
@@ -162,6 +195,7 @@ export class CollectionWriteService {
     private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly quotas: QuotaService,
   ) {}
 
   /**
@@ -216,19 +250,22 @@ export class CollectionWriteService {
   }
 
   /**
-   * Locks the entry's row `FOR UPDATE`, and answers what a write checks it
-   * against: the entry's owner, platform game and medium, and whether it is removed.
+   * Locks the row of `ownerId`, the entry's user, `FOR KEY SHARE`, then the
+   * entry's `FOR UPDATE`, and answers what a write checks it against: the
+   * entry's owner, platform game and medium, and whether it is removed.
    * With it comes the write's moment, read once the lock is held, so a write
    * that waited is dated after the wait, and its stamp later than the entry's
-   * last one (#1592). Null when no entry has the id, or, given `ownerId`, none of
-   * that user's has it: another user's entry is then never locked (#1231).
-   * Make it the transaction's first lock (#1221).
+   * last one (#1592). Null when no entry of that user's has the id: another
+   * user's entry is never locked (#1231). Make these the transaction's first
+   * locks (#1221).
    */
-  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId?: string): Promise<EntryLock | null> {
+  async lockEntry(tx: Prisma.TransactionClient, entryId: string, ownerId: string): Promise<EntryLock | null> {
+    await lockUserKeyShare(tx, ownerId);
+
     const [locked] = await tx.$queryRaw<Array<LockedEntry & { lastUpdated: Date | null }>>(Prisma.sql`
       SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId"
       FROM game_collections
-      WHERE id = ${entryId}${ownerId === undefined ? Prisma.empty : Prisma.sql` AND user_id = ${ownerId}`}
+      WHERE id = ${entryId} AND user_id = ${ownerId}
       FOR UPDATE
     `);
 
@@ -244,7 +281,7 @@ export class CollectionWriteService {
   }
 
   /**
-   * Locks the entry's row, as the transaction's first lock (#1221), only when
+   * Locks the entry's row, before any lock but its user's (#1221), only when
    * it belongs to the acting user (#1231), so a request for another user's
    * entry never makes its owner's writes wait, and stamps its `lastUpdated`
    * with the write's own stamp (#1592), under the actor's `update` conditions
@@ -280,8 +317,8 @@ export class CollectionWriteService {
    * conditions (#1231). An entry the actor may not write answers
    * `COLLECTION_ENTRY_NOT_FOUND` before anything is locked, so a request for
    * another user's entry never makes its owner's writes wait. The read takes
-   * no lock, so the entry's is still the transaction's first (#1221); the
-   * write's own `where` still holds the entry to the conditions
+   * no lock, so {@link lockEntry}'s are still the transaction's first (#1221);
+   * the write's own `where` still holds the entry to the conditions
    * ({@link writeEntryUnder}).
    */
   async lockEntryUnder(
@@ -296,9 +333,9 @@ export class CollectionWriteService {
         // eslint-disable-next-line no-restricted-syntax -- single-row pre-read for a write by id, not a collection read
         AND: abilityService.getCurrentResourceConditions(ResourceType.GameCollection, action),
       },
-      select: { id: true },
+      select: { userId: true },
     });
-    const locked = writable === null ? null : await this.lockEntry(tx, entryId);
+    const locked = writable === null ? null : await this.lockEntry(tx, entryId, writable.userId);
 
     if (locked === null) {
       throw collectionEntryNotFound(entryId);
@@ -309,7 +346,8 @@ export class CollectionWriteService {
 
   /**
    * Brings the entry's removal into line with its copies (#1231), and
-   * answers the entry's new state when it flipped, else null:
+   * answers the entry's new state when it flipped, else null, with the soft
+   * quotas an entry owned again went past:
    *
    * - **No owned copy, the entry live:** the entry is removed at `stamp`, the
    *   write's own, which no other write of the entry shares, as its stamps
@@ -318,7 +356,10 @@ export class CollectionWriteService {
    *   included: the entry's removal is that request's. Otherwise it is the
    *   reason of the copy that removed it ({@link entryRemovalReason}). A copy
    *   taken back is no removal, so its reason never names the entry's.
-   * - **An owned copy, the entry removed:** its removal clears.
+   * - **An owned copy, the entry removed:** its removal clears, once it has
+   *   taken a place in the quota of the entry's user (#1933). Every way back
+   *   into a collection ends here: the game added again, a copy added, a copy
+   *   restored, or a take-back undone.
    * - **No owned copy, the entry removed already:** it stays removed. A write
    *   that gives a `removeReason`, as a correction of the reason of a copy
    *   removed with the entry does, gives the entry that reason, whichever of
@@ -335,10 +376,15 @@ export class CollectionWriteService {
     entryId: string,
     stamp: Date,
     removeReason?: GameRemovalReason | null,
-  ): Promise<Pick<GameCollection, 'id' | 'deletedAt'> | null> {
+  ): Promise<OwnershipReconcile> {
     const entry = await tx.gameCollection.findUniqueOrThrow({
       where: { id: entryId },
-      select: { deleteReason: true, deletedAt: true, _count: { select: { copies: { where: OWNED_COPY } } } },
+      select: {
+        deleteReason: true,
+        deletedAt: true,
+        userId: true,
+        _count: { select: { copies: { where: OWNED_COPY } } },
+      },
     });
     const owned = entry._count.copies;
 
@@ -349,13 +395,14 @@ export class CollectionWriteService {
         lastUpdated: stamp,
       });
 
-      return { id: entryId, deletedAt: stamp };
+      return { flipped: { id: entryId, deletedAt: stamp }, softOverages: [] };
     }
 
     if (owned > 0 && entry.deletedAt !== null) {
+      const softOverages = await this.quotas.take('collection_entry_count', 1n, { userId: entry.userId }, tx);
       await this.writeEntry(tx, entryId, { deletedAt: null, deleteReason: null, lastUpdated: stamp });
 
-      return { id: entryId, deletedAt: null };
+      return { flipped: { id: entryId, deletedAt: null }, softOverages };
     }
 
     if (owned === 0 && entry.deletedAt !== null) {
@@ -367,12 +414,12 @@ export class CollectionWriteService {
         lastUpdated: stamp,
       });
 
-      return null;
+      return { flipped: null, softOverages: [] };
     }
 
     await this.writeEntry(tx, entryId, { lastUpdated: stamp });
 
-    return null;
+    return { flipped: null, softOverages: [] };
   }
 
   /**
@@ -423,8 +470,9 @@ export class CollectionWriteService {
 
   /**
    * The transaction every write runs in: `write`, the reconcile, the sync on
-   * a flip, then `answer`. The emit waits for the commit, so no listener
-   * hears of a change that rolled back, and is given `initiatedAt`, when the
+   * a flip, then `answer`. The emits wait for the commit, so no listener
+   * hears of a change that rolled back, the warnings of soft quotas included
+   * (#1933). The supply changes' emit is given `initiatedAt`, when the
    * request began: the audit measures a write from there, not from the write's
    * moment (#1592). The sync judges which lineups are still ahead by the
    * moment's clock, as a stamp ahead of it would keep a game on the lineup of
@@ -437,9 +485,9 @@ export class CollectionWriteService {
     initiatedAt: Date,
     removeReason?: GameRemovalReason | null,
   ): Promise<T> {
-    const { answered, supplyChanges } = await this.db.$transaction(async (tx) => {
+    const { answered, softOverages, supplyChanges } = await this.db.$transaction(async (tx) => {
       const written = await write(tx);
-      const flipped = await this.reconcileOwnership(
+      const { flipped, softOverages: returned } = await this.reconcileOwnership(
         tx,
         written.entryId,
         written.stamp,
@@ -448,12 +496,18 @@ export class CollectionWriteService {
       const synced: CollectionSupplyChange[] | null =
         flipped === null ? null : await syncCollectionEntrySupply(tx, flipped, written.now);
 
-      return { answered: await answer(tx, written), supplyChanges: synced };
+      return {
+        answered: await answer(tx, written),
+        softOverages: [...(written.softOverages ?? []), ...returned],
+        supplyChanges: synced,
+      };
     });
 
     if (supplyChanges !== null) {
       emitCollectionSupplyChanges(this.eventEmitter, supplyChanges, actingUserId, initiatedAt);
     }
+
+    this.quotas.emitSoftOverages(softOverages);
 
     return answered;
   }

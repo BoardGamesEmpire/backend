@@ -1,13 +1,19 @@
 import type { GameCollection, Prisma } from '@bge/database';
-import { Action, GameMedium, GameRemovalReason, ResourceType } from '@bge/database';
+import { Action, GameMedium, GameRemovalReason, lockUserKeyShare, QuotaScope, ResourceType } from '@bge/database';
 import { uniqueViolation } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
 import { AbilityService } from '@bge/permissions';
+import type { QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CollectionWriteService, retryKeyedAdd } from './collection-write.service';
+
+// The user's lock has specs of its own, so `$queryRaw` here stands for the
+// entry's lock alone.
+jest.mock('@bge/database', () => ({ ...jest.requireActual('@bge/database'), lockUserKeyShare: jest.fn() }));
 
 // The supply sync has its own spec in `@bge/event`; here it is a seam, so the
 // tests below pin when a write runs it and what they pass (#1221).
@@ -35,16 +41,32 @@ const REMOVED_AT = new Date('2026-11-01T00:00:00Z');
 const entryState = (deletedAt: Date | null, owned: number, deleteReason: GameRemovalReason | null = null) => ({
   deleteReason,
   deletedAt,
+  userId: 'owner-1',
   _count: { copies: owned },
 });
+
+/** What the reconcile answers when the entry's ownership did not flip. */
+const UNFLIPPED = { flipped: null, softOverages: [] };
+
+/** The warning of an entry past a soft quota (#1933). */
+const OVERAGE: QuotaSoftOverageEvent = {
+  scope: QuotaScope.User,
+  scopeId: 'owner-1',
+  resource: 'collection_entry_count',
+  currentUsage: '5',
+  attemptedAmount: '1',
+  limit: '5',
+};
 
 describe('CollectionWriteService', () => {
   let service: CollectionWriteService;
   let db: MockDatabaseService;
   let eventEmitter: { emit: jest.Mock };
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
 
   beforeEach(async () => {
     eventEmitter = { emit: jest.fn() };
+    quotas = { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) };
 
     const ctx = await createTestingModuleWithDb({
       providers: [
@@ -53,6 +75,7 @@ describe('CollectionWriteService', () => {
         // rating specs drive that, with the real runner (#1231).
         { provide: AbilityService, useValue: {} },
         { provide: EventEmitter2, useValue: eventEmitter },
+        { provide: QuotaService, useValue: quotas },
       ],
     });
 
@@ -85,13 +108,17 @@ describe('CollectionWriteService', () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(null, 0) as never);
       db.collectionCopy.findFirst.mockResolvedValue({ removeReason: GameRemovalReason.Traded } as never);
 
-      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual({ id: 'gc-1', deletedAt: NOW });
+      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual({
+        flipped: { id: 'gc-1', deletedAt: NOW },
+        softOverages: [],
+      });
 
       expect(db.gameCollection.findUniqueOrThrow).toHaveBeenCalledWith({
         where: { id: 'gc-1' },
         select: {
           deleteReason: true,
           deletedAt: true,
+          userId: true,
           _count: { select: { copies: { where: { removedAt: null, retractedAt: null } } } },
         },
       });
@@ -142,7 +169,10 @@ describe('CollectionWriteService', () => {
     it('clears the removal of an entry that owns a copy again, and answers it live', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
 
-      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual({ id: 'gc-1', deletedAt: null });
+      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual({
+        flipped: { id: 'gc-1', deletedAt: null },
+        softOverages: [],
+      });
 
       expect(db.gameCollection.update).toHaveBeenCalledWith({
         where: { id: 'gc-1' },
@@ -152,13 +182,57 @@ describe('CollectionWriteService', () => {
       expect(db.collectionCopy.findFirst).not.toHaveBeenCalled();
     });
 
+    /**
+     * #1933. An entry owned again counts again in its user's
+     * `collection_entry_count` quota, whichever write brought it back, so the
+     * place is taken here, where they all meet. No other outcome adds an entry.
+     */
+    describe('its place in the collection quota (#1933)', () => {
+      it("takes a place for the entry's user before an entry owned again is written, and hands back its warnings", async () => {
+        const order: string[] = [];
+        db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
+        quotas.take.mockImplementation(async () => (order.push('take'), [OVERAGE]));
+        db.gameCollection.update.mockImplementation((async () => (order.push('write'), { id: 'gc-1' })) as never);
+
+        await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual({
+          flipped: { id: 'gc-1', deletedAt: null },
+          softOverages: [OVERAGE],
+        });
+
+        expect(quotas.take).toHaveBeenCalledWith('collection_entry_count', 1n, { userId: 'owner-1' }, db);
+        expect(order).toEqual(['take', 'write']);
+      });
+
+      it('writes nothing when the quota refuses the entry its place', async () => {
+        const refused = new Error('refused');
+        db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
+        quotas.take.mockRejectedValue(refused);
+
+        await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).rejects.toBe(refused);
+
+        expect(db.gameCollection.update).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a live entry that owns a copy', null, 2],
+        ['an entry removed with its last copy', null, 0],
+        ['an entry that stays removed', REMOVED_AT, 0],
+      ])('takes nothing for %s', async (_, deletedAt, owned) => {
+        db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(deletedAt, owned) as never);
+
+        await service.reconcileOwnership(asTx(db), 'gc-1', NOW);
+
+        expect(quotas.take).not.toHaveBeenCalled();
+      });
+    });
+
     // Every write through the runner bumps the entry's `lastUpdated`, and so
     // its `updatedAt`, so the `updatedSince` catch-up resends the row when a
     // copy changes, though ownership did not flip.
     it('answers null for a live entry that owns a copy, and still bumps lastUpdated', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(null, 2) as never);
 
-      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toBeNull();
+      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual(UNFLIPPED);
 
       expect(db.gameCollection.update).toHaveBeenCalledWith({
         where: { id: 'gc-1' },
@@ -173,7 +247,7 @@ describe('CollectionWriteService', () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 0) as never);
       db.collectionCopy.findFirst.mockResolvedValue({ removeReason: GameRemovalReason.Stolen } as never);
 
-      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toBeNull();
+      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW)).resolves.toEqual(UNFLIPPED);
 
       expect(db.gameCollection.update).toHaveBeenCalledWith({
         where: { id: 'gc-1' },
@@ -187,7 +261,9 @@ describe('CollectionWriteService', () => {
     it('gives a removed entry the reason the write gives, and reads no copy', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 0, GameRemovalReason.Sold) as never);
 
-      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW, GameRemovalReason.Gifted)).resolves.toBeNull();
+      await expect(service.reconcileOwnership(asTx(db), 'gc-1', NOW, GameRemovalReason.Gifted)).resolves.toEqual(
+        UNFLIPPED,
+      );
 
       expect(db.gameCollection.update.mock.calls[0]?.[0]?.data).toEqual({
         deleteReason: GameRemovalReason.Gifted,
@@ -295,18 +371,29 @@ describe('CollectionWriteService', () => {
       jest.useRealTimers();
     });
 
-    it("locks the entry's row FOR UPDATE by id, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
+    it("locks the owner's row, then the entry's FOR UPDATE by id and owner, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
       jest.useFakeTimers().setSystemTime(NOW);
       const locked = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
-      db.$queryRaw.mockResolvedValue([{ ...locked, lastUpdated: null }] as never);
+      const order: string[] = [];
+      jest.mocked(lockUserKeyShare).mockImplementationOnce(async () => void order.push('user'));
+      db.$queryRaw.mockImplementationOnce((async () => {
+        order.push('entry');
+        return [{ ...locked, lastUpdated: null }];
+      }) as never);
 
-      await expect(service.lockEntry(asTx(db), 'gc-1')).resolves.toEqual({ entry: locked, now: NOW, stamp: NOW });
+      await expect(service.lockEntry(asTx(db), 'gc-1', 'user-1')).resolves.toEqual({
+        entry: locked,
+        now: NOW,
+        stamp: NOW,
+      });
+      expect(lockUserKeyShare).toHaveBeenCalledWith(db, 'user-1');
+      expect(order).toEqual(['user', 'entry']);
 
       const [query] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
       expect(rawQueryText(query)).toBe(
-        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? FOR UPDATE',
+        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? AND user_id = ? FOR UPDATE',
       );
-      expect(query.values).toEqual(['gc-1']);
+      expect(query.values).toEqual(['gc-1', 'user-1']);
     });
 
     // The moment is read once the lock is held, so a write that waited for
@@ -321,7 +408,7 @@ describe('CollectionWriteService', () => {
         ];
       }) as never);
 
-      const locked = await service.lockEntry(asTx(db), 'gc-1');
+      const locked = await service.lockEntry(asTx(db), 'gc-1', 'user-1');
 
       expect(locked).toMatchObject({ now: LATER, stamp: LATER });
     });
@@ -335,7 +422,7 @@ describe('CollectionWriteService', () => {
         { deletedAt: null, lastUpdated: ahead, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
       ] as never);
 
-      const locked = await service.lockEntry(asTx(db), 'gc-1');
+      const locked = await service.lockEntry(asTx(db), 'gc-1', 'user-1');
 
       expect(locked).toMatchObject({ now: NOW, stamp: new Date('2026-11-26T12:00:05.001Z') });
     });
@@ -343,7 +430,7 @@ describe('CollectionWriteService', () => {
     it('answers null for an entry that does not exist', async () => {
       db.$queryRaw.mockResolvedValue([] as never);
 
-      await expect(service.lockEntry(asTx(db), 'gc-404')).resolves.toBeNull();
+      await expect(service.lockEntry(asTx(db), 'gc-404', 'user-1')).resolves.toBeNull();
     });
 
     // Given its owner, the lock names them, so another user's entry is never
@@ -370,7 +457,7 @@ describe('CollectionWriteService', () => {
 
     it("reads the entry under the action's conditions, then locks it", async () => {
       jest.useFakeTimers().setSystemTime(NOW);
-      db.gameCollection.findFirst.mockResolvedValue({ id: 'gc-1' } as never);
+      db.gameCollection.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.$queryRaw.mockResolvedValue([{ ...ENTRY, lastUpdated: null }] as never);
 
       await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.delete)).resolves.toEqual({
@@ -385,8 +472,9 @@ describe('CollectionWriteService', () => {
       );
       expect(db.gameCollection.findFirst).toHaveBeenCalledWith({
         where: { id: 'gc-1', AND: [COND] },
-        select: { id: true },
+        select: { userId: true },
       });
+      expect(lockUserKeyShare).toHaveBeenCalledWith(db, 'user-1');
       expect(db.gameCollection.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
         db.$queryRaw.mock.invocationCallOrder[0] ?? 0,
       );
@@ -405,7 +493,7 @@ describe('CollectionWriteService', () => {
     });
 
     it('answers COLLECTION_ENTRY_NOT_FOUND for an entry gone before the lock', async () => {
-      db.gameCollection.findFirst.mockResolvedValue({ id: 'gc-1' } as never);
+      db.gameCollection.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.$queryRaw.mockResolvedValue([] as never);
 
       await expect(service.lockEntryUnder(asTx(db), abilityService, 'gc-1', Action.update)).rejects.toMatchObject({
@@ -471,6 +559,39 @@ describe('CollectionWriteService', () => {
       expect(emitSupply).not.toHaveBeenCalled();
     });
 
+    // The write's own warnings, for a new entry, and the reconcile's, for one
+    // owned again: both describe a place a rollback would give back (#1933).
+    it('warns of the soft quotas the write and the reconcile went past, once it commits (#1933)', async () => {
+      const order: string[] = [];
+      recordTransaction(order);
+      db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
+      const returned = { ...OVERAGE, currentUsage: '6' };
+      quotas.take.mockResolvedValue([returned]);
+      quotas.emitSoftOverages.mockImplementation(() => void order.push('warn'));
+
+      await service.run(
+        async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, result: null, softOverages: [OVERAGE] }),
+        'user-1',
+        STARTED_AT,
+      );
+
+      expect(order).toEqual(['begin', 'commit', 'warn']);
+      expect(quotas.emitSoftOverages).toHaveBeenCalledWith([OVERAGE, returned]);
+    });
+
+    it('warns of nothing when the transaction fails after the write (#1933)', async () => {
+      const failed = new Error('the sync failed');
+      db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
+      quotas.take.mockResolvedValue([OVERAGE]);
+      syncSupply.mockRejectedValue(failed);
+
+      await expect(
+        service.run(async () => ({ entryId: 'gc-1', now: NOW, stamp: NOW, result: null }), 'user-1', STARTED_AT),
+      ).rejects.toBe(failed);
+
+      expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
+    });
+
     it('emits the changes as nobody’s for an actor with no user (#1221)', async () => {
       db.gameCollection.findUniqueOrThrow.mockResolvedValue(entryState(REMOVED_AT, 1) as never);
       syncSupply.mockResolvedValue(SUPPLY_CHANGES);
@@ -494,7 +615,7 @@ describe('CollectionWriteService', () => {
 
     /** A write that locks the entry: its moment is the lock's. */
     const lockingWrite = async (tx: Prisma.TransactionClient) => {
-      const locked = await service.lockEntry(tx, 'gc-1');
+      const locked = await service.lockEntry(tx, 'gc-1', 'user-1');
 
       if (locked === null) {
         throw new Error('the entry was not locked');

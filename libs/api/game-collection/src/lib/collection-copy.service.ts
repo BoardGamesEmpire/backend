@@ -74,9 +74,9 @@ const COPY_KEY_SPELLINGS = [
  * Each write runs through `CollectionWriteService`, whose reconcile removes
  * the entry with its last owned copy and acquires it again with a new one,
  * and whose sync then pauses or resumes the entry's offers in events (#1221).
- * Its first statement locks the entry's row, so it takes turns with every
- * other write that changes what the entry supplies. The entry must then be
- * the acting user's own, and is held to the actor's `update` conditions, as
+ * Its first locks are the user's row and then the entry's, so it takes turns
+ * with every other write that changes what the entry supplies. The entry must
+ * then be the acting user's own, and is held to the actor's `update` conditions, as
  * `PATCH /game-collections/:id` is: each copy write is an update of the entry
  * (#1288). A miss answers `COLLECTION_ENTRY_NOT_FOUND`, as an entry that
  * doesn't exist does (#634).

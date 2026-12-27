@@ -5,6 +5,7 @@ import {
   identifiesConstraint,
   isPrismaForeignKeyConstraintError,
   ListKind,
+  lockUserKeyShare,
   normalizeClientRequestId,
   Prisma,
   readBaseGameLinksOnPlatform,
@@ -14,6 +15,7 @@ import {
 import type { CodedHttpException } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { AbilityService, resolveActingUserIdOrNull, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
 import {
@@ -100,6 +102,7 @@ export class GameCollectionService {
     private readonly abilityService: AbilityService,
     private readonly scopeComposer: ScopeComposer,
     private readonly writes: CollectionWriteService,
+    private readonly quotas: QuotaService,
   ) {}
 
   /**
@@ -343,15 +346,25 @@ export class GameCollectionService {
    * the locked row and inside its write's `where`, as `PATCH` is. A key whose
    * grants are pinned to one entry therefore adds no other.
    *
-   * The identity is locked `FOR UPDATE` first, as the transaction's first
-   * lock, so the add takes turns with a nomination naming the entry, or with
-   * its attendee coming back (#1221). When no entry exists the lock holds
+   * The identity is locked `FOR UPDATE` right after the user's own row
+   * ({@link CollectionWriteService}), before any other lock, so the add takes
+   * turns with a nomination naming the entry, or with its attendee coming back
+   * (#1221). When no entry exists the lock holds
    * nothing, and a concurrent first add of the same game may insert it too.
    * The second insert waits for the first to commit, then fails on the
    * entry's unique key, and the whole transaction runs once more, finding the
    * entry the other made, and its copy under the key when both sent one. A
    * copy's key needs no second run of its own: it is written under the
    * entry's lock, or with a new entry, whose identity trips first (#1613).
+   *
+   * A new entry takes a place in the user's `collection_entry_count` quota
+   * right before its insert, and a removed one acquired again takes its place
+   * when the write runner clears its removal (#1933): 402 past a hard quota,
+   * and nothing is written. An entry still owned takes none. Of two first adds
+   * of one game with one place left, the second waits for the first at the
+   * quota's lock and is then refused, though the game is in the collection. So
+   * a refused add that had found no entry looks for one again, and runs once
+   * more only when there is one ({@link lostToSameAdd}).
    *
    * A rating the add carries is a change of the entry's rating, kept in the
    * history dated today: the first one for a new entry, and one for an
@@ -380,10 +393,12 @@ export class GameCollectionService {
     const clientRequestId = normalizeClientRequestId(sentKey);
     const provided = pickDefined(attributes);
     const initiatedAt = new Date();
+    let foundEntry = false;
 
     const acquire = () =>
       this.writes.runForRow(
         async (tx) => {
+          await lockUserKeyShare(tx, userId);
           const [locked] = await tx.$queryRaw<
             { deletedAt: Date | null; id: string; lastUpdated: Date | null; rating: number | null }[]
           >(Prisma.sql`
@@ -392,6 +407,7 @@ export class GameCollectionService {
             WHERE user_id = ${userId} AND platform_game_id = ${platformGameId} AND medium = ${medium}::game_mediums
             FOR UPDATE
           `);
+          foundEntry = locked !== undefined;
 
           // Read once the lock is held, and again by a second run, so an add
           // that waited is stamped after the write it waited for. A new entry
@@ -405,6 +421,7 @@ export class GameCollectionService {
               ...(await copyCreateData(tx, described, identity, now)),
               ...(clientRequestId === undefined ? {} : { clientRequestId }),
             };
+            const softOverages = await this.quotas.take('collection_entry_count', 1n, { userId }, tx);
             let createdId: string;
             try {
               const created = await tx.gameCollection.create({
@@ -424,7 +441,7 @@ export class GameCollectionService {
             // its history starts empty (#1231).
             await appendRatingChangeIfChanged(tx, createdId, provided.rating, null, now);
 
-            return { entryId: createdId, now, stamp };
+            return { entryId: createdId, now, softOverages, stamp };
           }
 
           this.abilityService.assertCurrentActorCan(Action.update, ResourceType.GameCollection, {
@@ -461,7 +478,7 @@ export class GameCollectionService {
       );
 
     return this.writtenRow(
-      () => this.onceMoreOnIdentityViolation(acquire),
+      () => this.onceMoreIf(acquire, (error) => this.lostToSameAdd(error, identity, foundEntry)),
       (error) =>
         this.unexpected(error, `Error adding platform game ${platformGameId} to collection for user ${userId}`),
     );
@@ -476,8 +493,8 @@ export class GameCollectionService {
    *
    * A rating that differs from the entry's current one is a change of the
    * rating, kept in its history dated today, clearing it included. The
-   * current rating is read under the entry's lock, the transaction's first
-   * lock, so two patches can't both compare against the old rating and
+   * current rating is read under the entry's lock, taken before any but
+   * its user's, so two patches can't both compare against the old rating and
    * append twice (#1231). The lock is taken only on an entry inside the
    * update conditions (`lockEntryUnder`), and the entry is then written
    * under them, as ever; a miss answers `COLLECTION_ENTRY_NOT_FOUND` and the
@@ -525,8 +542,7 @@ export class GameCollectionService {
    * reason. The entry stays, so play history and the rows that name it
    * (locations, offers) survive, and adding the game again brings it back.
    *
-   * The entry's row is locked first, as the transaction's first lock
-   * (#1221), and only when it is inside the `delete` conditions
+   * The entry's row is locked before any other but its user's (#1221), and only when it is inside the `delete` conditions
    * (`lockEntryUnder`), then held to them and to being live, inside
    * the check's `where`, so a key that may only update entries removes none
    * (#1288). A missing, foreign or already-removed entry answers
@@ -615,17 +631,45 @@ export class GameCollectionService {
   }
 
   /**
-   * Runs `attempt`, and once more when it fails on the entry's identity
-   * (#1231). Postgres aborts a transaction on the violation, so nothing
-   * inside it can recover; the second run is a transaction of its own, and
-   * reads what the other committed. A violation of any other unique would
-   * only happen again, so it is thrown as it is, and so is a second one.
+   * Whether an add failed because another add of the same game got there first
+   * (#1231, #1933): its insert tripped the entry's identity, or, having found
+   * no entry, it was refused by a quota and there is one now. An add refused
+   * at the limit with no such entry lost to nobody, and running it again would
+   * only refuse it again.
    */
-  private async onceMoreOnIdentityViolation<T>(attempt: () => Promise<T>): Promise<T> {
+  private async lostToSameAdd(
+    error: unknown,
+    identity: Prisma.GameCollectionUserIdPlatformGameIdMediumCompoundUniqueInput,
+    foundEntry: boolean,
+  ): Promise<boolean> {
+    if (isEntryIdentityViolation(error)) {
+      return true;
+    }
+
+    if (foundEntry || !(error instanceof QuotaExceededException)) {
+      return false;
+    }
+
+    const entry = await this.db.gameCollection.findUnique({
+      where: { userId_platformGameId_medium: identity },
+      select: { id: true },
+    });
+
+    return entry !== null;
+  }
+
+  /**
+   * Runs `attempt`, and once more when `worthwhile` says its failure is one a
+   * second run gets past (#1231). The failure ended the first run's
+   * transaction, so nothing inside it could recover; the second run is a
+   * transaction of its own, and reads what has committed since. Any other
+   * failure is thrown as it is, and so is a second one.
+   */
+  private async onceMoreIf<T>(attempt: () => Promise<T>, worthwhile: (error: unknown) => Promise<boolean>): Promise<T> {
     try {
       return await attempt();
     } catch (error) {
-      if (!isEntryIdentityViolation(error)) {
+      if (!(await worthwhile(error))) {
         throw error;
       }
 

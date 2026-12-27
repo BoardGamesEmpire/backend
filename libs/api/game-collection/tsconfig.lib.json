@@ -18,6 +18,12 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../../common/shared/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/quota/tsconfig.lib.json"
+    },
+    {
       "path": "../event/tsconfig.lib.json"
     },
     {
@@ -25,9 +31,6 @@
     },
     {
       "path": "../../common/testing/tsconfig.lib.json"
-    },
-    {
-      "path": "../../common/shared/tsconfig.lib.json"
     },
     {
       "path": "../../common/i18n/tsconfig.lib.json"

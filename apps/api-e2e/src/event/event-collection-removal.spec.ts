@@ -601,7 +601,7 @@ describe('removing an offered game from the collection (#1221)', () => {
       const { host, owner, eventId } = await arrangeEvent();
 
       // The removal first: the barrier's UPDATE of the entry's row holds it
-      // as the removal's first lock does, and the nomination's supply check
+      // as the removal's own lock does, and the nomination's supply check
       // waits on it.
       const first = await offerOf(eventId, owner);
       const refused = await withBarrier(async (barrier) => {
@@ -646,9 +646,9 @@ describe('removing an offered game from the collection (#1221)', () => {
 
       // The nomination first. The barrier holds the event's row, so the
       // nomination stops between its supply check, which holds the entry's
-      // row as a share, and its share of the event. The removal's first
-      // lock, its FOR UPDATE of the entry's row (#1231), then waits on the
-      // nomination itself, not on the barrier.
+      // row as a share, and its share of the event. The removal's lock on
+      // the entry's row, its FOR UPDATE (#1231), then waits on the nomination
+      // itself, not on the barrier.
       const second = await offerOf(eventId, owner);
       const { created, removal } = await withBarrier(async (barrier) => {
         const { holder } = barrier;
@@ -681,7 +681,7 @@ describe('removing an offered game from the collection (#1221)', () => {
           exclude: barrierPids(barrier),
           settledEarly: removing.settledEarly,
         });
-        expect(waiting.query).toMatch(/FROM game_collections\s+WHERE id = \$1\s+FOR UPDATE/);
+        expect(waiting.query).toMatch(/FROM game_collections\s+WHERE id = \$1 AND user_id = \$2\s+FOR UPDATE/);
 
         // Released before anything else is asked of the database, as above.
         await holder.rollback();
@@ -707,7 +707,7 @@ describe('removing an offered game from the collection (#1221)', () => {
       expect((await readNomination(host, eventId, nomination.id)).status).toBe(NominationStatus.Paused);
 
       // The barrier's UPDATE of the entry's row holds it as the removal's
-      // first lock does. Coming back resumes the supplier's nominations only
+      // own lock does. Coming back resumes the supplier's nominations only
       // after holding their offers' collection entries as shares, so it
       // waits, then reads the game removed.
       const back = await withBarrier(async (barrier) => {

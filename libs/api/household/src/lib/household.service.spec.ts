@@ -5,6 +5,7 @@ import {
   MemberInvitePolicy,
   MemberSharePolicy,
   Prisma,
+  QuotaScope,
   Reach,
   ResourceType,
   SystemRole,
@@ -14,6 +15,8 @@ import { t } from '@bge/i18n';
 import type { InviteRevokedEvent } from '@bge/invites';
 import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
+import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
+import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import {
   createMockDatabaseService,
@@ -61,6 +64,31 @@ const STORED = {
   },
 };
 
+/** What `household_count` answers a user who has created as many households as they may (#1931). */
+const FULL_QUOTA: QuotaRefusal = {
+  allowed: false,
+  scope: QuotaScope.User,
+  limit: 1n,
+  currentUsage: 1n,
+  period: null,
+  nextPlaceAt: null,
+  softOverage: false,
+  constraints: [],
+  softOverages: [],
+};
+
+const quotaExceeded = () => new QuotaExceededException('household_count', FULL_QUOTA, 1n);
+
+/** The warning of a create past a soft quota (#1931). */
+const OVERAGE: QuotaSoftOverageEvent = {
+  scope: QuotaScope.User,
+  scopeId: 'user-1',
+  resource: 'household_count',
+  currentUsage: '1',
+  attemptedAmount: '1',
+  limit: '1',
+};
+
 /** The household row lock a role transition takes, which an edit takes too (#239, #245). */
 const isRoleTransitionLockSql = (value: unknown): boolean => /FOR NO KEY UPDATE/.test(rawQueryText(value));
 
@@ -78,6 +106,7 @@ describe('HouseholdService', () => {
     Pick<InviteService, 'revokeOutstandingWithin' | 'revokeOutstandingToHouseholdEventsWithin' | 'emit'>
   >;
   let events: jest.Mocked<Pick<EventEmitter2, 'emit'>>;
+  let quotas: jest.Mocked<Pick<QuotaService, 'emitSoftOverages' | 'take'>>;
   let compose: jest.SpyInstance;
 
   beforeEach(async () => {
@@ -97,6 +126,7 @@ describe('HouseholdService', () => {
       emit: jest.fn(),
     };
     events = { emit: jest.fn().mockReturnValue(true) };
+    quotas = { emitSoftOverages: jest.fn(), take: jest.fn().mockResolvedValue([]) };
 
     const ctx = await createTestingModuleWithDb({
       providers: [
@@ -112,6 +142,7 @@ describe('HouseholdService', () => {
         { provide: AbilityService, useValue: abilityService },
         { provide: PermissionsService, useValue: permissions },
         { provide: InviteService, useValue: invites },
+        { provide: QuotaService, useValue: quotas },
       ],
     });
 
@@ -585,6 +616,72 @@ describe('HouseholdService', () => {
 
       expect(events.emit).not.toHaveBeenCalled();
       expect(permissions.invalidateUser).toHaveBeenCalledWith('user-1');
+    });
+  });
+
+  /**
+   * #1931. A create takes a place in its founder's `household_count` quota, in
+   * the transaction that inserts the household, so two creates can't both take
+   * the last one.
+   */
+  describe('create, its place in the household quota (#1931)', () => {
+    const created = { id: 'hh-1', createdById: 'user-1', name: 'Home' } as Household;
+
+    it('takes one place for the founder before the insert, in its transaction, and warns after the commit', async () => {
+      const order: string[] = [];
+      commitInto(order);
+      quotas.take.mockImplementation(async () => (order.push('take'), [OVERAGE]));
+      quotas.emitSoftOverages.mockImplementation(() => void order.push('warn'));
+      db.household.create.mockImplementation((async () => (order.push('insert'), created)) as never);
+
+      await expect(service.create({ name: 'Home' })).resolves.toBe(created);
+
+      expect(quotas.take).toHaveBeenCalledWith('household_count', 1n, { userId: 'user-1' }, db);
+      expect(quotas.emitSoftOverages).toHaveBeenCalledWith([OVERAGE]);
+      expect(order).toEqual(['take', 'insert', 'commit', 'warn']);
+    });
+
+    it('refuses a create at the limit, writing and publishing nothing', async () => {
+      quotas.take.mockRejectedValue(quotaExceeded());
+
+      await expect(service.create({ name: 'Home', clientRequestId: 'key-1' })).rejects.toMatchObject({
+        status: Http.PaymentRequired,
+        code: 'QUOTA_EXCEEDED',
+      });
+
+      expect(db.household.create).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+      expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
+    });
+
+    // The concurrent duplicate took the last place, so this one is refused
+    // before its insert could trip the unique.
+    it('replays the household a concurrent duplicate took the last place for', async () => {
+      db.household.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(created);
+      quotas.take.mockRejectedValue(quotaExceeded());
+
+      await expect(service.create({ name: 'Home', clientRequestId: 'key-1' })).resolves.toBe(created);
+
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('takes no place for a replay', async () => {
+      db.household.findUnique.mockResolvedValue(created);
+
+      await service.create({ name: 'Home', clientRequestId: 'key-1' });
+
+      expect(quotas.take).not.toHaveBeenCalled();
+      expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
+    });
+
+    it('warns of nothing when it took a place and lost the insert to a concurrent duplicate', async () => {
+      db.household.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(created);
+      quotas.take.mockResolvedValue([OVERAGE]);
+      db.household.create.mockRejectedValue(uniqueViolationWithoutMeta());
+
+      await expect(service.create({ name: 'Home', clientRequestId: 'key-1' })).resolves.toBe(created);
+
+      expect(quotas.emitSoftOverages).not.toHaveBeenCalled();
     });
   });
 
@@ -1381,17 +1478,13 @@ describe('HouseholdService', () => {
     beforeEach(() => {
       unwrapTransaction(db);
       db.$queryRaw.mockResolvedValue([{ deleted_at: DELETED_AT }] as never);
+      // The actor may restore it, and somebody else created it.
+      db.household.findFirst.mockResolvedValue({ createdById: 'founder-1' } as Household);
       db.household.update.mockResolvedValue({ id: 'hh-1', deletedAt: null } as Household);
       db.userPermission.findMany.mockResolvedValue([{ userId: 'user-1' }, { userId: 'user-2' }] as never);
       db.userPermission.deleteMany.mockResolvedValue({ count: 2 } as never);
       db.householdMember.findMany.mockResolvedValue([{ userId: 'user-1' }, { userId: 'user-2' }] as never);
     });
-
-    const missed = () =>
-      new Prisma.PrismaClientKnownRequestError('no rows', {
-        code: PrismaError.DependentRecordNotFound,
-        clientVersion: 'test',
-      });
 
     // A lapsed grant, or one of a retired permission, is no restore window, so
     // the audit entry does not list it as one, though the revocation still
@@ -1498,7 +1591,7 @@ describe('HouseholdService', () => {
     );
 
     it('emits nothing on a miss', async () => {
-      db.household.update.mockRejectedValue(missed());
+      db.household.findFirst.mockResolvedValue(null);
       db.household.count.mockResolvedValue(0);
 
       await expect(service.restoreHousehold('hh-1')).rejects.toThrow(NotFoundException);
@@ -1511,7 +1604,7 @@ describe('HouseholdService', () => {
     it('logs a miss at debug, not as an error', async () => {
       const debugLog = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
       const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      db.household.update.mockRejectedValue(missed());
+      db.household.findFirst.mockResolvedValue(null);
       db.household.count.mockResolvedValue(0);
 
       await expect(service.restoreHousehold('hh-1')).rejects.toThrow(NotFoundException);
@@ -1552,7 +1645,7 @@ describe('HouseholdService', () => {
     it('answers 404 when there is nothing this actor may restore and nothing live it may read', async () => {
       // An unknown id, a lapsed or absent grant, a plain member, a stranger:
       // all the same answer, so none of them learns more than another.
-      db.household.update.mockRejectedValue(missed());
+      db.household.findFirst.mockResolvedValue(null);
       db.household.count.mockResolvedValue(0);
 
       await expect(service.restoreHousehold('hh-1')).rejects.toMatchObject({
@@ -1571,7 +1664,7 @@ describe('HouseholdService', () => {
     it('answers 409 when the household is live and the actor can read it', async () => {
       // An offline retry of a restore that already landed, or a co-owner who
       // got there first. Read-scoped, so a stranger gets the 404 above.
-      db.household.update.mockRejectedValue(missed());
+      db.household.findFirst.mockResolvedValue(null);
       db.household.count.mockResolvedValue(1);
 
       await expect(service.restoreHousehold('hh-1')).rejects.toMatchObject({
@@ -1579,6 +1672,107 @@ describe('HouseholdService', () => {
         response: expect.objectContaining({ key: 'errors.household.not_deleted' }),
       });
       expect(permissions.invalidateUsers).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    /**
+     * #1931. A restore brings a household back into its founder's count. The
+     * founder's own restore takes the place, so a user can't delete, create
+     * and restore their way past the limit. Anyone else's goes through: the
+     * founder's limit is no reason to keep a household from its other owners.
+     */
+    describe('its place in the household quota (#1931)', () => {
+      const createdBy = (createdById: string) => db.household.findFirst.mockResolvedValue({ createdById } as Household);
+
+      it("takes a place for the founder's own restore, after the lock and before the write, and warns after the commit", async () => {
+        createdBy('user-1');
+        const order: string[] = [];
+        commitInto(order);
+        db.$queryRaw.mockImplementation((async () => (order.push('lock'), [{ deleted_at: DELETED_AT }])) as never);
+        quotas.take.mockImplementation(async () => (order.push('take'), [OVERAGE]));
+        quotas.emitSoftOverages.mockImplementation(() => void order.push('warn'));
+        db.household.update.mockImplementation((async () => (order.push('restore'), { id: 'hh-1' })) as never);
+
+        await service.restoreHousehold('hh-1');
+
+        expect(quotas.take).toHaveBeenCalledWith('household_count', 1n, { userId: 'user-1' }, db);
+        expect(quotas.emitSoftOverages).toHaveBeenCalledWith([OVERAGE]);
+        expect(order).toEqual(['lock', 'take', 'restore', 'commit', 'warn']);
+      });
+
+      it("refuses the founder's restore at the limit, keeping the household deleted and its windows", async () => {
+        const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        createdBy('user-1');
+        quotas.take.mockRejectedValue(quotaExceeded());
+
+        await expect(service.restoreHousehold('hh-1')).rejects.toMatchObject({
+          status: Http.PaymentRequired,
+          code: 'QUOTA_EXCEEDED',
+        });
+
+        expect(db.household.update).not.toHaveBeenCalled();
+        expect(db.userPermission.deleteMany).not.toHaveBeenCalled();
+        expect(events.emit).not.toHaveBeenCalled();
+        expect(logged).not.toHaveBeenCalled();
+        logged.mockRestore();
+      });
+
+      it("takes nothing for another user's restore", async () => {
+        createdBy('founder-1');
+
+        await service.restoreHousehold('hh-1');
+
+        expect(quotas.take).not.toHaveBeenCalled();
+        expect(db.household.update).toHaveBeenCalledTimes(1);
+      });
+
+      it('takes nothing for an actor with no user behind it, and still restores', async () => {
+        createdBy('founder-1');
+        abilityService.getActingUserId.mockImplementation(() => {
+          throw new ForbiddenException();
+        });
+
+        await service.restoreHousehold('hh-1');
+
+        expect(quotas.take).not.toHaveBeenCalled();
+        expect(db.household.update).toHaveBeenCalledTimes(1);
+      });
+
+      // Asked under the write's own conditions, so a founder who may no longer
+      // restore the household learns that, not that they are at their limit.
+      it('answers 404, asking no quota, when the actor may not restore it', async () => {
+        db.household.findFirst.mockResolvedValue(null);
+        db.household.count.mockResolvedValue(0);
+        quotas.take.mockRejectedValue(quotaExceeded());
+
+        await expect(service.restoreHousehold('hh-1')).rejects.toMatchObject({
+          status: Http.NotFound,
+          response: expect.objectContaining({ key: 'errors.household.not_found' }),
+        });
+
+        expect(db.household.findFirst).toHaveBeenCalledWith({
+          where: { id: 'hh-1', deletedAt: { not: null }, AND: [COND] },
+          select: { createdById: true },
+        });
+        expect(quotas.take).not.toHaveBeenCalled();
+        expect(db.household.update).not.toHaveBeenCalled();
+        expect(events.emit).not.toHaveBeenCalled();
+      });
+    });
+
+    // The read that admits the actor and the write are two statements, so what
+    // the conditions reach can change between them.
+    it('answers a write that matches nothing after the read did as it answers a miss', async () => {
+      db.household.update.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('no rows', {
+          code: PrismaError.DependentRecordNotFound,
+          clientVersion: 'test',
+        }),
+      );
+      db.household.count.mockResolvedValue(0);
+
+      await expect(service.restoreHousehold('hh-1')).rejects.toThrow(NotFoundException);
+
       expect(events.emit).not.toHaveBeenCalled();
     });
 
