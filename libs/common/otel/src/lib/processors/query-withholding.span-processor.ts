@@ -27,25 +27,29 @@ const LAST_SEGMENT_ATTRIBUTES = [...PATH_ATTRIBUTES, 'http.route'] as const;
 /** `address` up to its query string. */
 const withoutQuery = (address: string): string => address.split('?', 1)[0] ?? address;
 
+/**
+ * The path of a request's address as it was sent, dot segments included, with
+ * no origin, query or fragment. A URL parser would resolve the dot segments.
+ */
+const sentPath = (address: string): string =>
+  (address.split(/[?#]/, 1)[0] ?? '').replace(/^[a-z][a-z\d+.-]*:\/\/[^/\\]*/i, '');
+
 /** The Span API sets attributes but has no way to remove one. */
 function removeQuery(span: Span): void {
   Reflect.deleteProperty(span.attributes, QUERY_ATTRIBUTE);
 }
 
 /**
- * The request path a span records, from an absolute address or a path, or
- * undefined for a span that records no request.
+ * The address a span records its request by, a path or an absolute URL, or
+ * undefined for a span that records no request. It is left unparsed: a URL
+ * parser resolves dot segments, which Express routes as they are sent.
  */
-function requestPath(span: Span): string | undefined {
+function requestAddress(span: Span): string | undefined {
   for (const key of PATH_ATTRIBUTES) {
     const value = span.attributes[key];
-    if (typeof value !== 'string') {
-      continue;
+    if (typeof value === 'string') {
+      return value;
     }
-
-    const address = withoutQuery(value);
-
-    return URL.canParse(address) ? new URL(address).pathname : address;
   }
 
   return undefined;
@@ -100,14 +104,19 @@ export class QueryWithholdingSpanProcessor implements SpanProcessor {
 
   /**
    * The attributes the HTTP instrumentation's server span starts with in place
-   * of its own, for a request whose last segment is withheld. It reads
-   * `url.path` through a URL parser, which resolves dot segments, so an id of
-   * `%2E%2E` would leave no route for `onStart` to match.
+   * of its own, for a request whose last segment or query is withheld. It
+   * reads `url.path` through a URL parser, which resolves dot segments, so an
+   * id of `%2E%2E` would leave no route for `onStart` to match. `onStart`
+   * removes the query, by the path answered here.
    */
   incomingRequestAttributes(url: string | undefined): Attributes {
-    const withheld = url === undefined ? undefined : this.withholdLastSegment(url);
+    if (url === undefined) {
+      return {};
+    }
 
-    return withheld === undefined ? {} : { 'url.path': withheld };
+    const path = this.withholdLastSegment(url) ?? (this.withholdsQuery(url) ? sentPath(url) : undefined);
+
+    return path === undefined ? {} : { 'url.path': path };
   }
 
   onStart(span: Span): void {
@@ -152,8 +161,8 @@ export class QueryWithholdingSpanProcessor implements SpanProcessor {
       return;
     }
 
-    const path = requestPath(span);
-    if (path === undefined || !this.withholdsQuery(path)) {
+    const address = requestAddress(span);
+    if (address === undefined || !this.withholdsQuery(address)) {
       return;
     }
 
