@@ -1,4 +1,4 @@
-import { AvailabilityResponse, OccurrenceStatus, Reach, SystemRole } from '@bge/database';
+import { AvailabilityResponse, GameAdditionMode, OccurrenceStatus, Reach, SystemRole } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
@@ -8,6 +8,7 @@ import { requireBaseUrl } from '../support/e2e-env';
 import type { BarrierConnection } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import { arrangeOfferedGame } from './event-fixtures';
 import { createEventInviteClient, inviteAndAccept } from './event-join';
 import { attendeesPath, createEventClient, EVENTS_PATH } from './event-request';
 
@@ -114,6 +115,31 @@ describe("an event write beside an account's deletion (#1655)", () => {
     expect([removal.status, written.status]).toEqual([200, 404]);
     await expectRemoved(invitee);
     expect(await db.client.invite.count({ where: { eventId } })).toBe(1);
+  });
+
+  it('someone nominates a game they offered', async () => {
+    const remove = await accountRemover(baseUrl, actors);
+    const [host, owner] = [await actors.user(), await actors.user()];
+    const eventId = await createdEventId(host, { policy: { gameAdditionMode: GameAdditionMode.RequiresVote } });
+    await inviteAndAccept(baseUrl, host, owner, eventId);
+    const { collectionId, entryId, platformGameId } = await arrangeOfferedGame(db.client, {
+      eventId,
+      ownerId: owner.user.id,
+    });
+
+    const { removal, written } = await raceAccountDeletion({
+      hold: holdCollectionEntry(collectionId),
+      remove: () => remove(owner.user.id),
+      write: () =>
+        request(baseUrl)
+          .post(`${EVENTS_PATH}/${eventId}/nominations`)
+          .set(host.headers)
+          .send({ platformGameId, suppliedFromId: entryId }),
+    });
+
+    expect([removal.status, written.status]).toEqual([200, 404]);
+    await expectRemoved(owner);
+    expect(await db.client.eventGameNomination.count({ where: { eventId } })).toBe(0);
   });
 
   it('they vote on a date they opened', async () => {

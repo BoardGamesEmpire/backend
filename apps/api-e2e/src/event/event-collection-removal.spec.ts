@@ -624,7 +624,7 @@ describe('removing an offered game from the collection (#1221)', () => {
           exclude: barrierPids(barrier),
           settledEarly: nomination.settledEarly,
         });
-        expect(nominating.query).toMatch(/FOR SHARE OF l, a, c/);
+        expect(nominating.query).toMatch(/FOR SHARE OF a, l, c/);
 
         // Committed before anything else is asked of the database: the
         // nomination is inside an interactive transaction on the default 5s
