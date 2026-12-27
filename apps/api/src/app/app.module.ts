@@ -76,6 +76,7 @@ import { WsTranslator } from './gateways/base/ws-translator';
 import { GameSearchGateway } from './gateways/game/search.gateway';
 import { LiveModule } from './gateways/live/live.module';
 import { UnreadablePathMiddleware } from './http/unreadable-path.middleware';
+import { AccountDeletedInterceptor } from './interceptors/account-deleted.interceptor';
 import { TransactionDeadlockInterceptor } from './interceptors/transaction-deadlock.interceptor';
 import { UserAwareCacheInterceptor } from './interceptors/user-aware-cache.interceptor';
 import { baseLogger } from './lib/logger';
@@ -340,6 +341,12 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     // throws is still translated at the edge, and outside everything below so a
     // deadlock raised by any service on any route is converted exactly once.
     { provide: APP_INTERCEPTOR, useClass: TransactionDeadlockInterceptor },
+
+    // Answers a write whose own actor's account was deleted while it ran with
+    // 401 ACCOUNT_DELETED rather than a bare 500 (#1824). Beside the deadlock's,
+    // for the same reasons; the two answer different errors, so their order
+    // doesn't matter.
+    { provide: APP_INTERCEPTOR, useClass: AccountDeletedInterceptor },
 
     // Caches only the routes marked `@CacheResponse()` (#530).
     {

@@ -8,6 +8,7 @@ import { chmod, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import request from 'supertest';
+import { answerOnceActorIsDeleted } from '../support/actor-deleted';
 import { mintApiKey } from '../support/api-key';
 import { E2E_MEDIA_ROOT_VAR, requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
@@ -34,6 +35,16 @@ const ROUTE = '/api/media-uploads';
 
 const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
 const PNG_METADATA = `filename ${b64('big.png')},filetype ${b64('image/png')}`;
+
+/**
+ * The uploader's lock, as `MediaUploadService.lockUploaderWithin` takes it.
+ * Were the key to change there, the finish wouldn't wait for this one, and the
+ * test that holds it would say so.
+ */
+const uploaderLock = (uploaderId: string) => ({
+  sql: 'SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
+  params: [`media-upload:${uploaderId}`],
+});
 
 /**
  * Resumable uploads over tus 1.0, through the real route with raw HTTP (#62).
@@ -166,6 +177,27 @@ describe('media upload over tus (#62)', () => {
 
     expectErrorEnvelope(response, { status: 401, code: 'UNAUTHORIZED' });
     expect((await head(user, location)).headers['upload-offset']).toBe('0');
+  });
+
+  // The finish stores the bytes, then waits here for the uploader's lock, and
+  // the media it saves next names an uploader who has gone (#1824).
+  it("answers 401 ACCOUNT_DELETED when the uploader's account is deleted while the upload finishes, and keeps nothing (#1824)", async () => {
+    const user = await actors.user();
+    const location = await started(user);
+    const storedPath = resolve(mediaRoot, `users/${user.user.id}/${idOf(location)}`);
+
+    const response = await answerOnceActorIsDeleted({
+      lock: uploaderLock(user.user.id),
+      send: () => patch(user, location, 0, LARGE_PNG),
+      userId: user.user.id,
+    });
+
+    expectErrorEnvelope(response, { status: 401, code: 'ACCOUNT_DELETED' });
+    await expect(
+      Promise.all([db.client.mediaObject.count({ where: { id: idOf(location) } }), openUploads(user.user.id)]),
+    ).resolves.toEqual([0, 0]);
+    await expect(staged()).resolves.toEqual([]);
+    await expect(stat(storedPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   // A key acts as its owner, so the upload is its own too. Only the key's own

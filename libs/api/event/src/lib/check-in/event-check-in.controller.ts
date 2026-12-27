@@ -85,6 +85,10 @@ export class EventCheckInController {
       'non-empty string, or the body has a property it doesn’t take (a validation error)',
   })
   @ApiResponse({
+    status: Http.Unauthorized,
+    description: 'The actor’s account was deleted during the request (code ACCOUNT_DELETED)',
+  })
+  @ApiResponse({
     status: Http.Forbidden,
     description:
       'The actor isn’t an attendee of the event, or may not check this attendee in. This is answered before ' +

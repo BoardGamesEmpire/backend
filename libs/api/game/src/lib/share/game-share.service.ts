@@ -3,9 +3,11 @@ import {
   Action,
   blockWith,
   DatabaseService,
+  foreignKeyIdentity,
   gameShareSnapshot,
   householdGameShareSubject,
   HUMAN_USER_WHERE,
+  identifiesConstraint,
   isPrismaDependentRecordNotFoundError,
   isPrismaForeignKeyConstraintError,
   isPrismaUniqueConstraintError,
@@ -56,6 +58,16 @@ type ShareAuthority = Prisma.HouseholdGetPayload<{ select: typeof SHARE_AUTHORIT
 
 /** The game a share is made of, as the share grants read it. */
 const SHARED_GAME_SELECT = { id: true, deletedAt: true, createdById: true } as const satisfies Prisma.GameSelect;
+
+/** Whether a share's insert failed because the sharer's own account was deleted meanwhile (#1824). */
+function isSharerViolation(error: unknown): boolean {
+  return identifiesConstraint(
+    foreignKeyIdentity(error),
+    ['game_shares_shared_by_id_fkey'],
+    ['shared_by_id'],
+    ['sharedById'],
+  );
+}
 
 type SharedGame = Prisma.GameGetPayload<{ select: typeof SHARED_GAME_SELECT }>;
 
@@ -168,8 +180,10 @@ export class GameShareService {
         }
 
         // The recipient is read without a lock too, and staff can delete an
-        // account. It is the same not found an id no account has answers.
-        if (recipient.kind === 'user') {
+        // account. It is the same not found an id no account has answers. The
+        // sharer's own account can go as well, which the api answers for every
+        // write (#1824).
+        if (recipient.kind === 'user' && !isSharerViolation(error)) {
           throw new NotFoundException(t('errors.user.not_found', { id: recipient.userId }));
         }
       }

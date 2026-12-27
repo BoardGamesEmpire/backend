@@ -1,6 +1,7 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
-import { MediaUploadProtocol, Prisma } from '@bge/database';
+import { DatabaseService, MediaUploadProtocol, Prisma } from '@bge/database';
+import { foreignKeyViolation } from '@bge/database/testing';
 import { CodedHttpException, t } from '@bge/i18n';
 import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { InsufficientStorageError, StorageUnavailableError } from '@boardgamesempire/storage-contract';
@@ -94,6 +95,7 @@ describe('TusUploadServer (#62)', () => {
   let store: TestTusStore;
   const openParts: (() => void)[] = [];
   let media: { finalizeUpload: jest.Mock };
+  let findUser: jest.Mock;
   let staging: { dir: string; pathFor: (id: string) => string; remove: jest.Mock };
 
   beforeEach(async () => {
@@ -103,6 +105,7 @@ describe('TusUploadServer (#62)', () => {
     uploads = { touch: jest.fn().mockResolvedValue(RENEWED), abandon: jest.fn().mockResolvedValue(undefined) };
     store = new TestTusStore();
     media = { finalizeUpload: jest.fn() };
+    findUser = jest.fn().mockResolvedValue({ id: 'user1' });
     staging = {
       dir,
       pathFor: (id: string) => join(dir, id),
@@ -119,7 +122,11 @@ describe('TusUploadServer (#62)', () => {
         { provide: MediaObjectService, useValue: media },
         // Echoes the key, so a test can tell which catalog entry was chosen.
         { provide: I18nService, useValue: { translate: (key: string) => `t:${key}` } },
-        { provide: AuditContextService, useValue: { getLocale: () => 'en' } },
+        {
+          provide: AuditContextService,
+          useValue: { getActor: () => ({ kind: 'user', userId: 'user1' }), getLocale: () => 'en' },
+        },
+        { provide: DatabaseService, useValue: { user: { findUnique: findUser } } },
       ],
     }).compile();
     await module.init();
@@ -641,6 +648,34 @@ describe('TusUploadServer (#62)', () => {
         message: 't:errors.database.deadlock',
         retryable: true,
       });
+    });
+
+    // The media names its uploader, so it can't be saved once their account is
+    // gone. The api's interceptor never sees what tus answers (#1824).
+    it("answers 401 ACCOUNT_DELETED at finalize once the uploader's account is gone, as the interceptor would (#1824)", async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockRejectedValue(foreignKeyViolation());
+      findUser.mockResolvedValue(null);
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.from('abcde'));
+
+      expect(response.status).toBe(Http.Unauthorized);
+      await expect(response.json()).resolves.toMatchObject({
+        code: 'ACCOUNT_DELETED',
+        message: 't:errors.auth.account_deleted',
+      });
+    });
+
+    it('answers another foreign-key failure at finalize with 500 while the uploader exists (#1824)', async () => {
+      const row = uploadRow();
+      media.finalizeUpload.mockRejectedValue(foreignKeyViolation());
+      await create(row);
+
+      const response = await patch(row, 0, Buffer.from('abcde'));
+
+      expect(response.status).toBe(Http.InternalServerError);
+      await expect(response.json()).resolves.toMatchObject({ message: 't:errors.request.failed' });
     });
 
     // finalizeUpload keeps a tus upload that a storage outage stopped, so an

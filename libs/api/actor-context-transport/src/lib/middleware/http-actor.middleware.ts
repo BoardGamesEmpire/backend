@@ -61,8 +61,8 @@ interface ResolvedActor {
  * working with the owner's roles. The owner's row is therefore read on every
  * key request: an owner under a ban that has not expired gets a 403, and an
  * expired ban lets the key work again. A key whose owner no longer exists is
- * refused as invalid, since deleting a user leaves their keys behind (see the
- * TODO in `authFactory`).
+ * refused as invalid: deleting a user deletes their keys, so only a request
+ * that read the key first gets this far.
  *
  * Nothing sets `request.session` or `request.user`, which better-auth's
  * guard used to and its `@Session()` decorator reads. A handler that needs
