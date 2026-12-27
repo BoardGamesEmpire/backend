@@ -8,3 +8,4 @@ export { EventInviteResponder } from './lib/invite/event-invite-responder';
 export type { EventInviteAcceptance } from './lib/invite/event-invite-responder';
 export { receivedEventInviteWhere } from './lib/invite/received-event-invites';
 export { sentEventInviteWhere } from './lib/invite/sent-event-invites';
+export { OFFERED_GAMES_PATH } from './lib/offered-game/offered-game.controller';

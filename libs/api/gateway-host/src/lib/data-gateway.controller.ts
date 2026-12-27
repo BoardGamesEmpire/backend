@@ -36,7 +36,7 @@ export class DataGatewayController implements proto.GatewayServiceController, On
   }
 
   searchGames(request: proto.GatewaySearchRequest): Observable<proto.GatewaySearchResult> {
-    this.logger.log(`SearchGames request received with query: '${request.query}'`);
+    this.logger.log(`SearchGames request received: correlationId=${request.correlationId}`);
     return relayDriverAnswer(this.driver.searchGames(request));
   }
 

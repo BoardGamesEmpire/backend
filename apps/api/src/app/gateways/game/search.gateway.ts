@@ -97,9 +97,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
   @SubscribeMessage(SearchEvents.SearchStart)
   async handleSearchStart(@ConnectedSocket() client: Socket, @MessageBody() dto: SearchStartDto): Promise<void> {
     this.logger.log(
-      `Search start: socketId=${client.id} correlationId=${dto.correlationId} query="${
-        dto.query
-      }" gateways=[${dto.gatewayIds?.join(',')}]`,
+      `Search start: socketId=${client.id} correlationId=${dto.correlationId} gateways=[${dto.gatewayIds?.join(',')}]`,
     );
 
     // Both refusals are thrown for WsErrorFilter to answer on the socket

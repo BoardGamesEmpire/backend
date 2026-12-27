@@ -9,7 +9,7 @@ import { ClsServiceManager } from 'nestjs-cls';
 import 'reflect-metadata';
 import { firstValueFrom } from 'rxjs';
 import { AdminHouseholdListQueryDto } from './admin-household-list.query.dto';
-import { AdminHouseholdController } from './admin-household.controller';
+import { ADMIN_HOUSEHOLDS_PATH, AdminHouseholdController } from './admin-household.controller';
 import type { AdminHouseholdService } from './admin-household.service';
 
 const queryOf = (plain: Record<string, unknown> = {}) => plainToInstance(AdminHouseholdListQueryDto, plain);
@@ -24,6 +24,15 @@ describe('AdminHouseholdController (#419)', () => {
   });
 
   afterEach(() => jest.clearAllMocks());
+
+  // The api withholds this path's query, the name or slug searched for among
+  // it, from logs and traces, so it must be the address the list is served at.
+  it('serves the list at the path whose query the api withholds (#876)', () => {
+    const base = Reflect.getMetadata(PATH_METADATA, AdminHouseholdController);
+    const route = Reflect.getMetadata(PATH_METADATA, AdminHouseholdController.prototype.listHouseholds);
+
+    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(ADMIN_HOUSEHOLDS_PATH);
+  });
 
   // `read` on `all` is what staff and the Owner hold, and a user with only the
   // base role never does. A gate on `read Household` would let every user in,

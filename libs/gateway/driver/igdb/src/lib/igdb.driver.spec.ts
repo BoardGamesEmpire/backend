@@ -433,6 +433,21 @@ describe('IgdbDriver', () => {
   });
 
   describe('searchGames', () => {
+    // An Admin can follow the coordinator's logs, which hold what a plugin's
+    // driver logs, and what someone searches for is theirs.
+    it.each([
+      ['answers', () => of([BASE_GAME])],
+      ['fails', () => throwError(() => new Error('API down'))],
+    ])('names a search that %s by its correlationId, without its text (#876)', async (_, answered) => {
+      igdbService.call.mockReturnValueOnce(answered());
+
+      await firstValueFrom(driver.searchGames({ correlationId: 'corr-1', query: 'sekret-text' }).pipe(toArray()));
+
+      const lines = [logger.info, logger.warn, logger.error].flatMap((level) => level.mock.calls.map(String));
+      expect(lines).toContainEqual(expect.stringMatching(/^searchGames .*correlationId=corr-1/));
+      expect(lines.join('\n')).not.toContain('sekret-text');
+    });
+
     it('narrows the IGDB query by the request’s filter', async () => {
       igdbService.call.mockReturnValue(of([]));
       await firstValueFrom(

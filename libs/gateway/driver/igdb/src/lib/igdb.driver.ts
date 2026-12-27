@@ -243,7 +243,9 @@ export class IgdbDriver implements DataGatewayDriver {
     return this.caller
       .call(searchGamesRequest(request.query, request.limit ?? 20, request.offset ?? 0, narrowing))
       .pipe(
-        tap((games) => this.logger.info(`searchGames found ${games.length} results for query '${request.query}'`)),
+        tap((games) =>
+          this.logger.info(`searchGames found ${games.length} results for correlationId=${request.correlationId}`),
+        ),
 
         mergeMap((games) => games),
         map((game) => ({
@@ -260,7 +262,7 @@ export class IgdbDriver implements DataGatewayDriver {
         catchError((err) => {
           // A 429 the caller's retry couldn't absorb ends the search throttled (#1770).
           if (isRateLimit(err)) {
-            this.logger.warn(`searchGames was throttled by IGDB for query '${request.query}'`);
+            this.logger.warn(`searchGames was throttled by IGDB for correlationId=${request.correlationId}`);
 
             return [
               {
@@ -273,7 +275,7 @@ export class IgdbDriver implements DataGatewayDriver {
           }
 
           const message = err instanceof Error ? err.message : String(err);
-          this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
+          this.logger.error(`searchGames failed for correlationId=${request.correlationId}: ${message}`);
 
           return [
             {

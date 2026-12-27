@@ -1,5 +1,5 @@
-import type { LastSegmentWithholder } from '@bge/logger';
-import { buildLastSegmentWithholder, normalizeRequestPath } from '@bge/logger';
+import type { LastSegmentWithholder, RouteMatcher } from '@bge/logger';
+import { buildLastSegmentWithholder, buildRouteMatcher } from '@bge/logger';
 import type { Attributes } from '@opentelemetry/api';
 import type { Span, SpanProcessor } from '@opentelemetry/sdk-trace';
 
@@ -73,18 +73,19 @@ function requestPath(span: Span): string | undefined {
  * uninstrumented. No request is served before the app adds them.
  */
 export class QueryWithholdingSpanProcessor implements SpanProcessor {
-  private readonly paths = new Set<string>();
+  private readonly paths: string[] = [];
   private readonly patterns: string[] = [];
   private withholdLastSegment: LastSegmentWithholder = buildLastSegmentWithholder([]);
+  private withholdsQuery: RouteMatcher = buildRouteMatcher([]);
 
   /**
    * Withholds the query of a request to any of `paths`, global prefix
-   * included (`/api/...`), from every span that starts from now on.
+   * included (`/api/...`), from every span that starts from now on. A path may
+   * be a route pattern. See {@link buildRouteMatcher}.
    */
   withholdQueryFor(paths: readonly string[]): void {
-    for (const path of paths) {
-      this.paths.add(normalizeRequestPath(path));
-    }
+    this.paths.push(...paths);
+    this.withholdsQuery = buildRouteMatcher(this.paths);
   }
 
   /**
@@ -147,12 +148,12 @@ export class QueryWithholdingSpanProcessor implements SpanProcessor {
   }
 
   private withholdQueryOf(span: Span): void {
-    if (this.paths.size === 0) {
+    if (this.paths.length === 0) {
       return;
     }
 
     const path = requestPath(span);
-    if (path === undefined || !this.paths.has(normalizeRequestPath(path))) {
+    if (path === undefined || !this.withholdsQuery(path)) {
       return;
     }
 

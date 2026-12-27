@@ -1,3 +1,4 @@
+export { ADMIN_HOUSEHOLDS_PATH } from './lib/admin/admin-household.controller';
 export * from './lib/constants/household-events.constant';
 export * from './lib/constants/household.constants';
 export * from './lib/events/household.events';

@@ -66,6 +66,17 @@ describe('QueryWithholdingSpanProcessor (#935)', () => {
     expect(attributes).toEqual({ 'http.target': `${RETURN_PATH.toUpperCase()}/` });
   });
 
+  it("drops the query for a route that holds a parameter, and keeps its neighbours' (#876)", () => {
+    processor.withholdQueryFor(['/api/events/:eventId/offered-games']);
+
+    expect(exported({ 'url.path': '/api/events/e1/offered-games', 'url.query': 'q=catan' })).toEqual({
+      'url.path': '/api/events/e1/offered-games',
+    });
+    exporter.reset();
+    const neighbour = { 'url.path': '/api/events/e1/lineup', 'url.query': 'page=2' };
+    expect(exported(neighbour)).toEqual(neighbour);
+  });
+
   it("keeps another path's query", () => {
     processor.withholdQueryFor([RETURN_PATH]);
 

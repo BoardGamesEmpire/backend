@@ -283,9 +283,11 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     const thingsDeadline = new Date(Date.now() + this.searchThingsDeadlineMs);
 
     return this.caller.call(search).pipe(
-      tap((items) => this.logger.info(`searchGames found ${items.length} results for query '${request.query}'`)),
+      tap((items) =>
+        this.logger.info(`searchGames found ${items.length} results for correlationId=${request.correlationId}`),
+      ),
 
-      mergeMap((items) => this.withThings(items, request.query, thingsDeadline)),
+      mergeMap((items) => this.withThings(items, request.correlationId, thingsDeadline)),
       map(
         (game) =>
           ({
@@ -303,7 +305,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       catchError((err) => {
         // A 429 the caller's retry couldn't absorb ends the search throttled (#1770).
         if (isRateLimit(err)) {
-          this.logger.warn(`searchGames was throttled by BGG for query '${request.query}'`);
+          this.logger.warn(`searchGames was throttled by BGG for correlationId=${request.correlationId}`);
 
           return [
             {
@@ -316,7 +318,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         }
 
         const message = err instanceof Error ? err.message : String(err);
-        this.logger.error(`searchGames failed for query '${request.query}': ${message}`);
+        this.logger.error(`searchGames failed for correlationId=${request.correlationId}: ${message}`);
 
         return of({
           correlationId: request.correlationId,
@@ -337,11 +339,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * result whose thing BGG's answer leaves out or that can't be read. An empty
    * page asks BGG nothing, and neither does a search that used up the time.
    */
-  private withThings(
-    items: BggSearchItem[],
-    queryForLogging: string,
-    deadline: Date,
-  ): Observable<proto.GameSearchData> {
+  private withThings(items: BggSearchItem[], correlationId: string, deadline: Date): Observable<proto.GameSearchData> {
     const batches = chunk(
       items.map((item) => item.id),
       MAX_THINGS_PER_BATCH,
@@ -356,14 +354,14 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
 
             if (missing.length > 0) {
               this.logger.warn(
-                `searchGames sent results without details for query '${queryForLogging}': BGG left out ${missing.join(', ')}`,
+                `searchGames sent results without details for correlationId=${correlationId}: BGG left out ${missing.join(', ')}`,
               );
             }
           }),
 
           catchError((err) => {
             const message = err instanceof Error ? err.message : String(err);
-            this.logger.warn(`searchGames sent results without details for query '${queryForLogging}': ${message}`);
+            this.logger.warn(`searchGames sent results without details for correlationId=${correlationId}: ${message}`);
 
             return of<BggThing[]>([]);
           }),
@@ -372,7 +370,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       toArray(),
       mergeMap((answers) => {
         const thingsById = new Map(answers.flat().map((thing) => [thing.id, thing]));
-        return items.map((item) => this.fillIn(item, thingsById.get(item.id), queryForLogging));
+        return items.map((item) => this.fillIn(item, thingsById.get(item.id), correlationId));
       }),
     );
   }
@@ -391,13 +389,13 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * can't be read: one game's details shouldn't fail a search that succeeded
    * (#880).
    */
-  private fillIn(item: BggSearchItem, thing: BggThing | undefined, queryForLogging: string): proto.GameSearchData {
+  private fillIn(item: BggSearchItem, thing: BggThing | undefined, correlationId: string): proto.GameSearchData {
     try {
       return searchItemToGameSearchData(item, thing);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(
-        `searchGames sent results without details for query '${queryForLogging}': couldn't read ${item.id}: ${message}`,
+        `searchGames sent results without details for correlationId=${correlationId}: couldn't read ${item.id}: ${message}`,
       );
 
       return searchItemToGameSearchData(item);

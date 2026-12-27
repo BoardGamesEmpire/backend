@@ -2,6 +2,7 @@ import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contrac
 import { unsupportedOperation } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { status } from '@grpc/grpc-js';
+import { Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { Test } from '@nestjs/testing';
 import type { Observable } from 'rxjs';
@@ -112,6 +113,16 @@ describe('DataGatewayController', () => {
       expect(driver[rpc]).toHaveBeenCalledWith(request);
     },
   );
+
+  it('logs a search by its correlationId, without its text (#876)', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    driver.searchGames.mockReturnValue(of());
+
+    await lastValueFrom(answer('searchGames', { correlationId: 'corr-1', query: 'sekret-text' }).pipe(toArray()));
+
+    expect(log.mock.calls).toEqual([['SearchGames request received: correlationId=corr-1']]);
+    log.mockRestore();
+  });
 
   // A driver can't depend on Nest, so it says which gRPC status a failure is
   // with a code on the error, and the controller passes it on as that status

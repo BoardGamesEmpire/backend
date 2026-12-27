@@ -91,6 +91,8 @@ describe('PATHS_WITHOUT_QUERY', () => {
   describe.each([
     ['a game search', '/api/games/search', { query: 'sekret-text' }],
     ['a user search', '/api/users/search', { q: 'sekret-text' }],
+    ["a search of an event's offered games", '/api/events/event-1/offered-games', { q: 'sekret-text' }],
+    ['a search of the households', '/api/admin/households', { q: 'sekret-text' }],
   ])('the text of %s (#876)', (_, path, query) => {
     const target = `${path}?${new URLSearchParams(query)}`;
 
