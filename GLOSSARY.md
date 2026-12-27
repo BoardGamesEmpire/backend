@@ -774,7 +774,7 @@ An edition's availability in one region.
 _Avoid_: version, for games
 
 **Platform**:
-What a game is played on: tabletop, hardware such as PC, PlayStation 5 or Xbox Series X, or, planned, a virtual tabletop such as Board Game Arena.
+What a game is played on: tabletop, hardware such as PC, PlayStation 5 or Xbox Series X, or a virtual tabletop such as Board Game Arena.
 _Avoid_: platform for a store
 
 **Store**:
@@ -786,11 +786,11 @@ One game on one platform, such as Catan on PC. It is what users collect, bring t
 _Avoid_: platform incarnation, PG
 
 **Platform type**:
-The broad class of platform a game is played on, such as tabletop, console, PC or mobile. Virtual tabletop is planned, for the sites and apps that stand in for a table, such as Board Game Arena, Tabletopia, Tabletop Simulator, Roll20 and Foundry.
+The broad class of platform a game is played on, such as tabletop, console, PC or mobile. Virtual tabletop covers the sites and apps that stand in for a table, such as Board Game Arena, Tabletopia, Tabletop Simulator, Roll20 and Foundry.
 _Avoid_: tabletop for a virtual tabletop; VTT
 
 **Game type**:
-Planned: the kind of game something is: a board game, video game, tabletop RPG, trading card game or traditional card game. A game has one, or none when its DataGateway can't classify it. Game search leaves out tabletop RPGs and trading card games unless asked. The game type says what a game is, and the platform type says where it's played.
+The kind of game something is: a board game, video game, tabletop RPG, trading card game or traditional card game. A game has one, or none when its DataGateway can't classify it. Game search leaves out tabletop RPGs and trading card games unless asked for. The game type says what a game is, and the platform type says where it's played.
 _Avoid_: game kind; not to be confused with content type, platform type or category
 
 **RPG line**:
@@ -1054,7 +1054,7 @@ Something a DataGateway can do that the server routes requests by: an operation 
 _Avoid_: feature (a plugin's consent grouping)
 
 **Coverage**:
-The platform types and content types a DataGateway can return.
+The platform types, content types and game types a DataGateway can return.
 _Avoid_: game kind
 
 **DataGateway link**:
@@ -1105,7 +1105,7 @@ _Avoid_: inbound event, webhook (that is outbound), feed or subscription on thei
 ### Getting games in
 
 **Game search**:
-One search that looks in the game catalog and asks DataGateways at the same time, returning each DataGateway's results as they arrive. Each result says whether that game is already in the catalog.
+One search that looks in the game catalog and asks DataGateways at the same time, returning each DataGateway's results as they arrive. Each result says whether that game is already in the catalog. Unless asked, it leaves out tabletop RPGs and trading card games, and says which game types it left out.
 _Avoid_: fan-out search, gateway search, search session; source (for one DataGateway's results); local, in system (say in the catalog)
 
 **Import**:

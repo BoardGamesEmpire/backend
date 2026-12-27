@@ -3,23 +3,29 @@ import type { PrismaClient } from '../client';
 import { PlatformType } from '../client';
 
 /**
+ * The platforms the server ships: the tabletop, and the sites and apps that
+ * stand in for one (#1569).
+ */
+export const SEEDED_PLATFORMS = [
+  { slug: 'tabletop', name: 'Tabletop', platformType: PlatformType.Tabletop },
+  { slug: 'board-game-arena', name: 'Board Game Arena', platformType: PlatformType.VirtualTabletop },
+  { slug: 'tabletopia', name: 'Tabletopia', platformType: PlatformType.VirtualTabletop },
+  { slug: 'tabletop-simulator', name: 'Tabletop Simulator', platformType: PlatformType.VirtualTabletop },
+  { slug: 'roll20', name: 'Roll20', platformType: PlatformType.VirtualTabletop },
+  { slug: 'foundry-vtt', name: 'Foundry VTT', platformType: PlatformType.VirtualTabletop },
+] as const;
+
+/**
  * Seeds system-owned Platform records.
  */
 export async function platformsSeed(prisma: PrismaClient, logger: Logger) {
-  const tabletop = await prisma.platform.upsert({
-    where: { slug: 'tabletop' },
-    create: {
-      name: 'Tabletop',
-      slug: 'tabletop',
-      platformType: PlatformType.Tabletop,
-      isSystem: true,
-    },
-    update: {
-      name: 'Tabletop',
-      platformType: PlatformType.Tabletop,
-      isSystem: true,
-    },
-  });
+  for (const { slug, name, platformType } of SEEDED_PLATFORMS) {
+    const platform = await prisma.platform.upsert({
+      where: { slug },
+      create: { name, slug, platformType, isSystem: true },
+      update: { name, platformType, isSystem: true },
+    });
 
-  logger.log(`Seeded system platform: ${tabletop.name} (id=${tabletop.id})`);
+    logger.log(`Seeded system platform: ${platform.name} (id=${platform.id})`);
+  }
 }
