@@ -1,5 +1,5 @@
 {
   "correlationId": "golden",
   "status": "RESULT_STATUS_NOT_FOUND",
-  "message": "No game found for externalId '999999999'"
+  "message": "No game found for externalId 'thing:999999999'"
 }

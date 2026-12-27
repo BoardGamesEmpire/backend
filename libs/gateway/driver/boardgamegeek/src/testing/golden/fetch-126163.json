@@ -2,7 +2,7 @@
   "correlationId": "golden",
   "status": "RESULT_STATUS_RESULT",
   "game": {
-    "externalId": "126163",
+    "externalId": "thing:126163",
     "title": "Tzolk'in: The Mayan Calendar",
     "contentType": "CONTENT_TYPE_BASE_GAME",
     "description": "Tzolkin: The Mayan Calendar presents a new game mechanism: dynamic worker placement. Players representing different Mayan tribes place their workers on giant connected gears, and as the gears rotate they take the workers to different action spots.\n\nDuring a turn, players can either (a) place one or more workers on the lowest visible spot of the gears or (b) pick up one or more workers. When placing workers, they must pay corn, which is used as a currency in the game. When they pick up a worker, they perform certain actions depending on the position of the worker. Actions located \"later\" on the gears are more valuable, so it's wise to let the time work for you – but players cannot skip their turn; if they have all their workers on the gears, they have to pick some up. \n\nThe game ends after one full revolution of the central Tzolkin gear. There are many paths to victory. Pleasing the gods by placing crystal skulls in deep caves or building many temples are just two of those many paths...",
@@ -146,12 +146,12 @@
     ],
     "families": [
       {
-        "externalId": "60542",
+        "externalId": "family:60542",
         "kind": "FAMILY_KIND_UNIVERSE",
         "name": "Tzolk'in – The Mayan Calendar"
       },
       {
-        "externalId": "111632",
+        "externalId": "family:111632",
         "kind": "FAMILY_KIND_SERIES",
         "name": "T games (Daniele Tascini)"
       }
@@ -180,7 +180,7 @@
     ],
     "releases": [
       {
-        "externalId": "250967",
+        "externalId": "version:250967",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -201,7 +201,7 @@
         "localizations": []
       },
       {
-        "externalId": "408947",
+        "externalId": "version:408947",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -222,7 +222,7 @@
         "localizations": []
       },
       {
-        "externalId": "261341",
+        "externalId": "version:261341",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -243,7 +243,7 @@
         "localizations": []
       },
       {
-        "externalId": "192836",
+        "externalId": "version:192836",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -264,7 +264,7 @@
         "localizations": []
       },
       {
-        "externalId": "513820",
+        "externalId": "version:513820",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -285,7 +285,7 @@
         "localizations": []
       },
       {
-        "externalId": "183846",
+        "externalId": "version:183846",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -306,7 +306,7 @@
         "localizations": []
       },
       {
-        "externalId": "182429",
+        "externalId": "version:182429",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -327,7 +327,7 @@
         "localizations": []
       },
       {
-        "externalId": "390004",
+        "externalId": "version:390004",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -348,7 +348,7 @@
         "localizations": []
       },
       {
-        "externalId": "560716",
+        "externalId": "version:560716",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -369,7 +369,7 @@
         "localizations": []
       },
       {
-        "externalId": "185724",
+        "externalId": "version:185724",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -390,7 +390,7 @@
         "localizations": []
       },
       {
-        "externalId": "569405",
+        "externalId": "version:569405",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -411,7 +411,7 @@
         "localizations": []
       },
       {
-        "externalId": "251272",
+        "externalId": "version:251272",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -432,7 +432,7 @@
         "localizations": []
       },
       {
-        "externalId": "380904",
+        "externalId": "version:380904",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -453,7 +453,7 @@
         "localizations": []
       },
       {
-        "externalId": "183538",
+        "externalId": "version:183538",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -474,7 +474,7 @@
         "localizations": []
       },
       {
-        "externalId": "747035",
+        "externalId": "version:747035",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -495,7 +495,7 @@
         "localizations": []
       },
       {
-        "externalId": "393676",
+        "externalId": "version:393676",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -521,7 +521,7 @@
         "localizations": []
       },
       {
-        "externalId": "168683",
+        "externalId": "version:168683",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -542,7 +542,7 @@
         "localizations": []
       },
       {
-        "externalId": "511473",
+        "externalId": "version:511473",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -563,7 +563,7 @@
         "localizations": []
       },
       {
-        "externalId": "209563",
+        "externalId": "version:209563",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -584,7 +584,7 @@
         "localizations": []
       },
       {
-        "externalId": "340167",
+        "externalId": "version:340167",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -605,7 +605,7 @@
         "localizations": []
       },
       {
-        "externalId": "605838",
+        "externalId": "version:605838",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -626,7 +626,7 @@
         "localizations": []
       },
       {
-        "externalId": "245254",
+        "externalId": "version:245254",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",
@@ -647,7 +647,7 @@
         "localizations": []
       },
       {
-        "externalId": "666890",
+        "externalId": "version:666890",
         "platform": {
           "externalId": "bgg-tabletop",
           "name": "Tabletop",

@@ -47,10 +47,10 @@ runDataGatewayDriverContract('BoardGameGeekDriver', () => ({
     proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR,
   ],
   upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
-  knownExternalId: '126163',
+  knownExternalId: 'thing:126163',
   // Tzolk'in's "Game:" family, which lists its base game and four expansions (#1450).
-  knownFamilyExternalId: '60542',
-  unknownExternalId: '999999999',
+  knownFamilyExternalId: 'family:60542',
+  unknownExternalId: 'thing:999999999',
   searchQuery: "Tzolk'in",
   knownUsername: 'bgfan',
   unknownUsername: 'nobody-by-this-name',
@@ -72,7 +72,7 @@ describe('BoardGameGeekDriver when it is unsubscribed from', () => {
   it('aborts the fetch of a game', async () => {
     const { fetch, driver } = hung();
 
-    const subscription = driver.fetchGame({ externalId: '1', correlationId: 'x' }).subscribe();
+    const subscription = driver.fetchGame({ externalId: 'thing:1', correlationId: 'x' }).subscribe();
     await settle();
     subscription.unsubscribe();
 

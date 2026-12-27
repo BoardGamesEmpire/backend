@@ -1,15 +1,19 @@
 import { XMLParser } from 'fast-xml-parser';
-import { BggLinkType, BggNameType } from '../constants';
+import { formatBggId } from '../bgg-id';
+import { BGG_RPG_LINE_TYPE, BggLinkType, BggNameType } from '../constants';
 import { decodeText } from '../mappers/decode-text';
 import { toFamilyData } from '../mappers/game.mapper';
 import type {
   BggFamily,
+  BggId,
+  BggIdScheme,
   BggLink,
   BggName,
   BggRatings,
   BggSearchItem,
   BggSearchResult,
   BggThing,
+  BggThingId,
   BggUser,
   BggVersion,
 } from '../types';
@@ -49,6 +53,10 @@ const attribute = (element: XmlElement | undefined, name: string): string | unde
 };
 
 const toNumber = (value: string | undefined): number | undefined => (value === undefined ? undefined : Number(value));
+
+/** An item's id in the scheme that numbers it, or undefined when it has none BGG could have given (#1567). */
+const idOf = <Scheme extends BggIdScheme>(item: XmlElement, scheme: Scheme): BggId<Scheme> | undefined =>
+  formatBggId(scheme, Number(attribute(item, 'id')));
 
 /** A child that carries its value in an attribute, such as `<yearpublished value="2012"/>`. */
 const valueOf = (parent: XmlElement, tag: string): string | undefined => {
@@ -103,26 +111,42 @@ const toRatings = (ratings: XmlElement): BggRatings => ({
   numweights: toNumber(valueOf(ratings, 'numweights')),
 });
 
-const toVersion = (version: XmlElement): BggVersion => ({
-  type: attribute(version, 'type') ?? '',
-  id: Number(attribute(version, 'id')),
-  links: linksOf(version) ?? [],
-  name: primaryNameOf(version) ?? '',
-  yearpublished: Number(valueOf(version, 'yearpublished')),
-  productcode: valueOf(version, 'productcode') ?? '',
-  width: Number(valueOf(version, 'width')),
-  length: Number(valueOf(version, 'length')),
-  depth: Number(valueOf(version, 'depth')),
-  weight: Number(valueOf(version, 'weight')),
-});
+/** A version, or undefined for one with no valid id, which no import could tell from another (#1567). */
+const toVersion = (version: XmlElement): BggVersion | undefined => {
+  const id = idOf(version, 'version');
 
-const toThing = (item: XmlElement): BggThing => {
+  if (id === undefined) {
+    return undefined;
+  }
+
+  return {
+    type: attribute(version, 'type') ?? '',
+    id,
+    links: linksOf(version) ?? [],
+    name: primaryNameOf(version) ?? '',
+    yearpublished: Number(valueOf(version, 'yearpublished')),
+    productcode: valueOf(version, 'productcode') ?? '',
+    width: Number(valueOf(version, 'width')),
+    length: Number(valueOf(version, 'length')),
+    depth: Number(valueOf(version, 'depth')),
+    weight: Number(valueOf(version, 'weight')),
+  };
+};
+
+/** A thing, or undefined for one with no valid id, which nothing could ask for again (#1567). */
+const toThing = (item: XmlElement): BggThing | undefined => {
+  const id = idOf(item, 'thing');
+
+  if (id === undefined) {
+    return undefined;
+  }
+
   const statistics = asElement(item['statistics']);
   const ratings = statistics && asElement(statistics['ratings']);
   const versions = asElement(item['versions'])?.['item'];
 
   return {
-    id: Number(attribute(item, 'id')),
+    id,
     type: attribute(item, 'type') ?? '',
     thumbnail: textOf(item, 'thumbnail'),
     image: textOf(item, 'image'),
@@ -137,16 +161,25 @@ const toThing = (item: XmlElement): BggThing => {
     names: namesOf(item),
     links: linksOf(item),
     statistics: statistics && { ratings: ratings && toRatings(ratings) },
-    versions: versions === undefined ? undefined : elements(versions).map(toVersion),
+    versions: versions === undefined ? undefined : elements(versions).flatMap((version) => toVersion(version) ?? []),
   };
 };
 
-const toSearchItem = (item: XmlElement): BggSearchItem => ({
-  id: Number(attribute(item, 'id')),
-  type: attribute(item, 'type') ?? '',
-  name: primaryNameOf(item),
-  yearpublished: toNumber(valueOf(item, 'yearpublished')),
-});
+/**
+ * A search item, or undefined for one with no valid id. BGG numbers an RPG
+ * line as a family and every other item as a thing, so the two can share a
+ * number (#1567).
+ */
+const toSearchItem = (item: XmlElement): BggSearchItem | undefined => {
+  const type = attribute(item, 'type') ?? '';
+  const id = type === BGG_RPG_LINE_TYPE ? idOf(item, 'family') : idOf(item, 'thing');
+
+  if (id === undefined) {
+    return undefined;
+  }
+
+  return { id, type, name: primaryNameOf(item), yearpublished: toNumber(valueOf(item, 'yearpublished')) };
+};
 
 /**
  * The `<items>` element of a BGG answer. An answer without one, such as a
@@ -177,19 +210,19 @@ const itemsOf = (xml: string): XmlElement => {
  * keeps its type, so the mappers pick the primary one by its type (#1082).
  */
 export function parseThings(xml: string): BggThing[] {
-  return elements(itemsOf(xml)['item']).map(toThing);
+  return elements(itemsOf(xml)['item']).flatMap((item) => toThing(item) ?? []);
 }
 
 /**
  * The ids of the games a family item lists: its links marked `inbound="true"`
- * and typed `boardgamefamily`, in BGG's order, each once. An id that isn't a
+ * and typed `boardgamefamily`, in BGG's order, each once. The type names the
+ * relation, not the member: the members are things (#1567). An id that isn't a
  * positive whole number is left out.
  */
-const memberIdsOf = (item: XmlElement): number[] => {
+const memberIdsOf = (item: XmlElement): BggThingId[] => {
   const ids = (linksOf(item) ?? [])
     .filter((link) => link.type === BggLinkType.BoardGameFamily && link.inbound === 'true')
-    .map((link) => link.id)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
+    .flatMap((link) => formatBggId('thing', link.id) ?? []);
 
   return [...new Set(ids)];
 };
@@ -201,11 +234,17 @@ const memberIdsOf = (item: XmlElement): number[] => {
  * games, and a refused family costs one call and no member list (#1395, #1450).
  */
 export function parseFamilies(xml: string): BggFamily[] {
-  return elements(itemsOf(xml)['item']).map((item) => {
-    const name = primaryNameOf(item) ?? '';
-    const listable = toFamilyData({ externalId: '', name: decodeText(name) }) !== undefined;
+  return elements(itemsOf(xml)['item']).flatMap((item) => {
+    const id = idOf(item, 'family');
 
-    return { id: Number(attribute(item, 'id')), name, memberIds: listable ? memberIdsOf(item) : [] };
+    if (id === undefined) {
+      return [];
+    }
+
+    const name = primaryNameOf(item) ?? '';
+    const listable = toFamilyData({ externalId: id, name: decodeText(name) }) !== undefined;
+
+    return [{ id, name, memberIds: listable ? memberIdsOf(item) : [] }];
   });
 }
 
@@ -216,7 +255,7 @@ export function parseSearch(xml: string): BggSearchResult {
 
   return {
     total: toNumber(attribute(items, 'total')) ?? 0,
-    items: found === undefined ? undefined : elements(found).map(toSearchItem),
+    items: found === undefined ? undefined : elements(found).flatMap((item) => toSearchItem(item) ?? []),
   };
 }
 

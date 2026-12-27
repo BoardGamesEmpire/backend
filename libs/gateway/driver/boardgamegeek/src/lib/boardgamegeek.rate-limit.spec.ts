@@ -34,18 +34,22 @@ const search = (driver: BoardGameGeekDriver) =>
   firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'catan' }).pipe(toArray()));
 
 const fetchGame = (driver: BoardGameGeekDriver) =>
-  firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
+  firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'thing:13' }));
 
 const fetchFamilyGames = (driver: BoardGameGeekDriver) =>
   firstValueFrom(
-    driver.fetchFamilyGames({ correlationId: 'c', familyExternalId: '60542', limit: 20, offset: 0 }).pipe(toArray()),
+    driver
+      .fetchFamilyGames({ correlationId: 'c', familyExternalId: 'family:60542', limit: 20, offset: 0 })
+      .pipe(toArray()),
   );
 
 const fetchGames = (driver: BoardGameGeekDriver) =>
-  firstValueFrom(driver.fetchGames({ correlationId: 'c', externalIds: ['13', '14', 'not-a-number'] }).pipe(toArray()));
+  firstValueFrom(
+    driver.fetchGames({ correlationId: 'c', externalIds: ['thing:13', 'thing:14', 'not-a-number'] }).pipe(toArray()),
+  );
 
 const fetchExpansions = (driver: BoardGameGeekDriver) =>
-  firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()));
+  firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()));
 
 // A 429 the caller's one retry can't absorb is throttled, not an error, so
 // the server waits and asks again rather than read it as a failure (#1770).
@@ -88,13 +92,13 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
         expect.objectContaining({ externalId: 'not-a-number', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND }),
         {
           correlationId: 'c',
-          externalId: '13',
+          externalId: 'thing:13',
           status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
           retryAfterMs: 1,
         },
         {
           correlationId: 'c',
-          externalId: '14',
+          externalId: 'thing:14',
           status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
           retryAfterMs: 1,
         },
@@ -138,8 +142,8 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       const answers = await fetchGames(driverOver(throttledPastTheCap()));
 
       expect(answers.filter(({ status }) => status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED)).toEqual([
-        expect.objectContaining({ externalId: '13', retryAfterMs: 120_000 }),
-        expect.objectContaining({ externalId: '14', retryAfterMs: 120_000 }),
+        expect.objectContaining({ externalId: 'thing:13', retryAfterMs: 120_000 }),
+        expect.objectContaining({ externalId: 'thing:14', retryAfterMs: 120_000 }),
       ]);
     });
 
