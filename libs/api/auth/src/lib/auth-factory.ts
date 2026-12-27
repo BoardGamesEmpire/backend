@@ -416,18 +416,11 @@ export function authFactory(
             return settingGates.beforeUserUpdate(data, context);
           },
         },
-        // remove-user runs this before deleting any of the user's rows, so a
-        // refusal comes before the first one goes (#1054).
+        // Runs before better-auth deletes any of the user's rows, and deletes
+        // the user itself: its own deletes share no transaction, so one that
+        // failed part way left a user who couldn't sign in (#1054, #1655).
         delete: {
-          before: (user, context) => userRemovalGate.beforeUserDelete(user, context),
-        },
-      },
-      // remove-user deletes a user's sign-in methods (better-auth's account
-      // rows) before the user row, with no transaction, so this refuses for
-      // shared data made after the user hook's check (#1054).
-      account: {
-        delete: {
-          before: (account, context) => userRemovalGate.beforeAccountDelete(account, context),
+          before: (user, context) => notingDatabaseOutage(() => userRemovalGate.beforeUserDelete(user, context)),
         },
       },
       // A reset token lives as long as the mail settings say (#654). The

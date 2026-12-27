@@ -15,7 +15,7 @@ const COLLECTIONS_PATH = '/api/game-collections';
  * A collection write beside the deletion of its user's account (#1933). The
  * deletion locks the user's row, then reaches their entries through the
  * foreign key. A write that held the entry and then waited for the user would
- * deadlock with it, and a deletion that loses leaves the account half removed.
+ * deadlock with it.
  *
  * The barrier stands in for the deletion, and takes its two locks one at a
  * time, with the write under way between them.
