@@ -44,6 +44,8 @@ model Game {
   gameDocuments GameDocument[]
 
   contentType ContentType     @default(BaseGame) @map("content_type")
+  // What the game is, or null when its DataGateway couldn't say (#1568).
+  gameType    GameType?       @map("game_type")
   expansions  GameExpansion[] @relation("BaseGame")
 
   // keeping many to many to allow for expansions that are compatible with multiple base games

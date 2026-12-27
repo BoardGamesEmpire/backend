@@ -1,5 +1,13 @@
 import type { GameCollection } from '@bge/database';
-import { ContentType, GameCondition, GameMedium, GameRemovalReason, PlatformType, Reach } from '@bge/database';
+import {
+  ContentType,
+  GameCondition,
+  GameMedium,
+  GameRemovalReason,
+  GameType,
+  PlatformType,
+  Reach,
+} from '@bge/database';
 import { ExpansionLinkDto } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { GameCollectionRow, PublicCopyRow } from '../collection-row';
@@ -39,6 +47,14 @@ export class CollectionGameSummaryDto implements CollectionGame {
     description: 'Content classification (base game, expansion, etc.)',
   })
   contentType!: ContentType;
+
+  @ApiProperty({
+    enum: GameType,
+    enumName: 'GameType',
+    nullable: true,
+    description: 'What the game is, such as a board game or a video game. Null when it isn’t classified.',
+  })
+  gameType!: GameType | null;
 
   @ApiProperty({ type: Number, nullable: true, description: 'Year the game was published' })
   publishYear!: number | null;

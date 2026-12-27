@@ -1,12 +1,21 @@
-import { ContentType, DataGatewayCapability, FamilyType, PlatformType, SearchFilterAxis } from '@bge/database';
+import {
+  ContentType,
+  DataGatewayCapability,
+  FamilyType,
+  GameType,
+  PlatformType,
+  SearchFilterAxis,
+} from '@bge/database';
 import * as proto from '@boardgamesempire/proto-gateway';
 import {
   toProtoContentType,
   toProtoFamilyKind,
+  toProtoGameType,
   toProtoPlatformType,
   toStoredCapability,
   toStoredContentType,
   toStoredFamilyType,
+  toStoredGameType,
   toStoredPlatformType,
   toStoredSearchFilterAxis,
   toStoredUpstream,
@@ -54,6 +63,20 @@ describe('stored enums', () => {
     expect(new Set(stored).size).toBe(sent.length);
   });
 
+  it('sends every stored game type as a proto value that is stored as it again (#1568)', () => {
+    for (const stored of Object.values(GameType)) {
+      expect(toStoredGameType(toProtoGameType(stored))).toBe(stored);
+    }
+  });
+
+  it.each([
+    ['unspecified', proto.GameType.GAME_TYPE_UNSPECIFIED],
+    ['unknown to this server', 42],
+    ['absent', undefined],
+  ])('stores no game type for one that is %s (#1568)', (_label, sent) => {
+    expect(toStoredGameType(sent)).toBeUndefined();
+  });
+
   it('has no proto value for an unknown content type', () => {
     expect(toProtoContentType(ContentType.Unknown)).toBeUndefined();
   });
@@ -74,6 +97,11 @@ describe('stored enums', () => {
     expect(toStoredSearchFilterAxis(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR)).toBe(
       SearchFilterAxis.PublishYear,
     );
+  });
+
+  it('stores game type as a filterable axis (#1570)', () => {
+    expect(toStoredSearchFilterAxis(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE)).toBe('GameType');
+    expect(SearchFilterAxis.GameType).toBe('GameType');
   });
 
   it('stores player count and play time as filterable axes (#869)', () => {

@@ -156,6 +156,11 @@ enum Capability {
 message Coverage {
   repeated PlatformType platform_types = 1;
   repeated ContentType content_types = 2;
+
+  // Declared apart from the two lists above: not every combination with them
+  // need exist. None declared skips the DataGateway only when a search names
+  // game types (#1568).
+  repeated GameType game_types = 3;
 }
 
 // A search filter a DataGateway's search can narrow by. Platform type and
@@ -176,6 +181,8 @@ enum SearchFilterAxis {
   SEARCH_FILTER_AXIS_PUBLISH_YEAR = 3;
   SEARCH_FILTER_AXIS_PLAYER_COUNT = 4;
   SEARCH_FILTER_AXIS_PLAY_TIME = 5;
+  // Both of the filter's game type lists. A coverage axis too (#1570).
+  SEARCH_FILTER_AXIS_GAME_TYPE = 6;
 }
 
 // How a DataGateway writes language codes. Search and fetch requests carry

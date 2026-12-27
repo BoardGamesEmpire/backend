@@ -36,6 +36,7 @@ export function makeOfferedGameEntry(
           thumbnail: null,
           image: null,
           contentType,
+          gameType: null,
           publishYear: null,
           complexity: null,
           minPlayers: 2,

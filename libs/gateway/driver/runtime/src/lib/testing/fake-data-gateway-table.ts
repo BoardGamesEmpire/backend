@@ -121,6 +121,7 @@ export class FakeDataGatewayTable {
       capabilities: [],
       coveragePlatformTypes: [],
       coverageContentTypes: [],
+      coverageGameTypes: [],
       filterableAxes: [],
       acceptedLanguageCodeFormats: [],
       responseLanguageCodeFormat: null,

@@ -1,10 +1,17 @@
-import { ContentFormat, FamilyType, Prisma, Reach, ContentType as StoredContentType } from '@bge/database';
+import {
+  ContentFormat,
+  FamilyType,
+  Prisma,
+  Reach,
+  ContentType as StoredContentType,
+  GameType as StoredGameType,
+} from '@bge/database';
 import { ServiceAccountService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
-import { ContentType, FamilyKind, PlatformType as ProtoPlatformType } from '@boardgamesempire/proto-gateway';
+import { ContentType, FamilyKind, GameType, PlatformType as ProtoPlatformType } from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import { BaseGameLinkService } from './base-game-link.service';
 import type { StoredLinkIds } from './game.service';
@@ -520,6 +527,65 @@ describe('GameUpsertService', () => {
 
       await expect(service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText)).rejects.toBe(boom);
       expect(db.gameSource.findUnique).toHaveBeenCalledTimes(1); // no recovery re-fetch
+    });
+  });
+
+  describe('game type (#1568)', () => {
+    const rpg = bggGameData({ gameType: GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME });
+
+    beforeEach(() => platformService.upsertPlatformGames.mockResolvedValue(new Map()));
+
+    function stubStoredType(gameType: StoredGameType | null, frozen = false): void {
+      db.gameSource.findUnique.mockResolvedValue({
+        ...NO_STORED_IDS,
+        game: { id: 'game-1', gameType, frozenAt: frozen ? new Date() : null },
+      } as never);
+    }
+
+    it.each([
+      ['the type sent', GameType.GAME_TYPE_BOARD_GAME, StoredGameType.BoardGame],
+      ['none when unspecified', GameType.GAME_TYPE_UNSPECIFIED, null],
+    ])('creates a game with %s', async (_label, gameType, stored) => {
+      db.gameSource.findUnique.mockResolvedValue(null);
+      db.game.create.mockResolvedValue({ id: 'game-1' } as never);
+
+      await service.upsert(bggGameData({ gameType }), GATEWAY_ID, null);
+
+      expect(db.game.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ gameType: stored }) }),
+      );
+    });
+
+    it('fills a missing type on a re-import', async () => {
+      stubStoredType(null);
+
+      await service.upsert(rpg, GATEWAY_ID, null);
+
+      expect(db.game.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ gameType: StoredGameType.TabletopRolePlayingGame }),
+        }),
+      );
+    });
+
+    it.each([
+      ['a different type', rpg],
+      ['no type', bggGameData()],
+    ])('keeps the stored type when a re-import sends %s', async (_label, gameData) => {
+      stubStoredType(StoredGameType.BoardGame);
+
+      await service.upsert(gameData, GATEWAY_ID, null);
+
+      expect(db.game.update).toHaveBeenCalled();
+      expect(db.game.update.mock.calls[0][0].data).not.toHaveProperty('gameType');
+    });
+
+    it('leaves a frozen game without a type as it is', async () => {
+      stubStoredType(null, true);
+
+      await service.upsert(rpg, GATEWAY_ID, null);
+
+      expect(db.game.update).not.toHaveBeenCalled();
     });
   });
 

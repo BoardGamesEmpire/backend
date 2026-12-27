@@ -1,6 +1,6 @@
 import type { PlatformType, Prisma } from '@bge/database';
-import { ContentType } from '@bge/database';
-import { toProtoContentType, toProtoPlatformType } from '@bge/gateway-registry';
+import { ContentType, GameType } from '@bge/database';
+import { toProtoContentType, toProtoGameType, toProtoPlatformType } from '@bge/gateway-registry';
 import * as proto from '@boardgamesempire/proto-gateway';
 
 /** A content type a search can be filtered by. Unknown names no kind of game, so it's never one. */
@@ -15,6 +15,8 @@ export const SEARCHABLE_CONTENT_TYPES: readonly SearchableContentType[] = Object
  * a list when it has any value the list names, and the filter when it
  * matches every list that names one. An empty, missing or null list doesn't
  * narrow: a WebSocket frame can send null, and validation lets it through.
+ * The game type lists are the exception, resolved by
+ * {@link resolveGameTypeFilter}.
  *
  * The publish year (#719), the player count and the play time in minutes
  * (#869) are inclusive ranges, either bound optional, and each narrows only
@@ -24,6 +26,8 @@ export const SEARCHABLE_CONTENT_TYPES: readonly SearchableContentType[] = Object
  */
 export interface GameSearchFilter {
   contentTypes?: SearchableContentType[] | null;
+  excludedGameTypes?: GameType[] | null;
+  gameTypes?: GameType[] | null;
   platformTypes?: PlatformType[] | null;
   playerCountIncludeUnknown?: boolean | null;
   playerCountMax?: number | null;
@@ -34,6 +38,33 @@ export interface GameSearchFilter {
   publishYearIncludeUnknown?: boolean | null;
   publishYearMax?: number | null;
   publishYearMin?: number | null;
+}
+
+/** What a search leaves out when it names neither game type list (#1570). */
+export const DEFAULT_EXCLUDED_GAME_TYPES: readonly GameType[] = [
+  GameType.TabletopRolePlayingGame,
+  GameType.TradingCardGame,
+];
+
+/** The game type lists a search runs with, each value once. */
+export interface ResolvedGameTypeFilter {
+  excludedGameTypes: GameType[];
+  gameTypes: GameType[];
+}
+
+/**
+ * The game type lists a search runs with (#1570). A request that names
+ * neither gets the server's default; an empty list names it, so
+ * `excludedGameTypes: []` searches everything. A null or missing list isn't
+ * named. Both named both apply.
+ */
+export function resolveGameTypeFilter({ gameTypes, excludedGameTypes }: GameSearchFilter): ResolvedGameTypeFilter {
+  const named = Array.isArray(gameTypes) || Array.isArray(excludedGameTypes);
+
+  return {
+    gameTypes: [...new Set(gameTypes ?? [])],
+    excludedGameTypes: [...new Set(named ? (excludedGameTypes ?? []) : DEFAULT_EXCLUDED_GAME_TYPES)],
+  };
 }
 
 /** A range's bounds as a proto range, or undefined when it gives neither. */
@@ -107,6 +138,9 @@ function fitsPlayTime(range: proto.IntRange): Prisma.GameWhereInput {
   return orUnknown(range, match, { minPlayTime: null, maxPlayTime: null });
 }
 
+const toSentGameType = (type: GameType): proto.GameType =>
+  toProtoGameType(type) ?? proto.GameType.GAME_TYPE_UNSPECIFIED;
+
 /**
  * The filter as the coordinator is sent it, or undefined when it names
  * nothing. A value with no proto equivalent is sent as unspecified, which
@@ -117,7 +151,10 @@ export function toProtoSearchFilter(filter: GameSearchFilter): proto.SearchFilte
   const contentTypes = filter.contentTypes ?? [];
   const { publishYear, playerCount, playTime } = filterRanges(filter);
 
-  if (platformTypes.length === 0 && contentTypes.length === 0 && !publishYear && !playerCount && !playTime) {
+  const { gameTypes, excludedGameTypes } = resolveGameTypeFilter(filter);
+  const lists = [platformTypes, contentTypes, gameTypes, excludedGameTypes];
+
+  if (lists.every((list) => list.length === 0) && !publishYear && !playerCount && !playTime) {
     return undefined;
   }
 
@@ -126,6 +163,8 @@ export function toProtoSearchFilter(filter: GameSearchFilter): proto.SearchFilte
       (type) => toProtoPlatformType(type) ?? proto.PlatformType.PLATFORM_TYPE_UNSPECIFIED,
     ),
     contentTypes: contentTypes.map((type) => toProtoContentType(type) ?? proto.ContentType.CONTENT_TYPE_UNSPECIFIED),
+    gameTypes: gameTypes.map(toSentGameType),
+    excludedGameTypes: excludedGameTypes.map(toSentGameType),
     ...(publishYear && { publishYear }),
     ...(playerCount && { playerCount }),
     ...(playTime && { playTime }),
@@ -147,8 +186,12 @@ export function toProtoSearchFilter(filter: GameSearchFilter): proto.SearchFilte
 export function localFilterConditions(filter: GameSearchFilter): Prisma.GameWhereInput[] {
   const platformTypes = filter.platformTypes ?? [];
   const contentTypes = filter.contentTypes ?? [];
+  const { gameTypes, excludedGameTypes } = resolveGameTypeFilter(filter);
 
   return [
+    ...(gameTypes.length > 0 ? [{ gameType: { in: gameTypes } }] : []),
+    // `notIn` alone would drop the games with no game type, which stay (#1570).
+    ...(excludedGameTypes.length > 0 ? [{ OR: [{ gameType: null }, { gameType: { notIn: excludedGameTypes } }] }] : []),
     ...(contentTypes.length > 0 ? [{ contentType: { in: contentTypes } }] : []),
     ...(platformTypes.length > 0
       ? [{ platformGames: { some: { platform: { platformType: { in: platformTypes } } } } }]

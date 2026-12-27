@@ -1,0 +1,11 @@
+// What kind of game something is (#1568). Mirrors proto GameType
+// (bge.gateway.v1); unspecified is stored as null.
+enum GameType {
+  BoardGame
+  VideoGame
+  TabletopRolePlayingGame
+  TradingCardGame
+  TraditionalCardGame
+
+  @@map("game_types")
+}

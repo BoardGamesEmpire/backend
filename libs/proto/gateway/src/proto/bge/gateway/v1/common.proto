@@ -17,6 +17,18 @@ enum ContentType {
   CONTENT_TYPE_MOD = 11;
 }
 
+// What kind of game something is (#1568). A game has one, or none when its
+// DataGateway can't classify it, which is sent as unspecified. It says what
+// the game is; a platform type says where it's played.
+enum GameType {
+  GAME_TYPE_UNSPECIFIED = 0;
+  GAME_TYPE_BOARD_GAME = 1;
+  GAME_TYPE_VIDEO_GAME = 2;
+  GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME = 3;
+  GAME_TYPE_TRADING_CARD_GAME = 4;
+  GAME_TYPE_TRADITIONAL_CARD_GAME = 5;
+}
+
 enum ResultStatus {
   RESULT_STATUS_UNSPECIFIED = 0;
   RESULT_STATUS_RESULT = 1;
@@ -99,6 +111,9 @@ enum PlatformType {
   PLATFORM_TYPE_ARCADE = 5;
   PLATFORM_TYPE_OTHER = 6;
   PLATFORM_TYPE_TABLETOP = 7;
+  // A site or app that stands in for a table, such as Board Game Arena or
+  // Tabletop Simulator (#1569).
+  PLATFORM_TYPE_VIRTUAL_TABLETOP = 8;
 }
 
 // What a search is narrowed to. A game matches a list when it has any value
@@ -128,6 +143,15 @@ message SearchFilter {
   // time has it for both ends, and one with neither is kept only when the
   // range includes unknown ones. Unset doesn't narrow.
   optional IntRange play_time = 5;
+
+  // Matched against a game's game type (#1570). A game with none matches no
+  // list of game types.
+  repeated GameType game_types = 6;
+
+  // Game types to leave out (#1570). Every other game matches, one with no
+  // game type included. An empty list leaves nothing out: the server resolves
+  // its own default before it sends a filter.
+  repeated GameType excluded_game_types = 7;
 }
 
 // An inclusive range a search filter narrows by (#719). Either bound may be
@@ -409,6 +433,9 @@ message GameSearchData {
   // The game's ids at other upstreams, so a search can tell a game is
   // already in the game catalog from another DataGateway (#925).
   repeated CrossReference cross_references = 16;
+
+  // Unspecified when the DataGateway can't classify the game (#1568).
+  GameType game_type = 17;
 }
 
 message GameData {
@@ -471,4 +498,8 @@ message GameData {
 
   // The external ids of the bundles this game belongs to (#1394).
   repeated string bundle_external_ids = 36;
+
+  // Unspecified when the DataGateway can't classify the game. The import
+  // fills a stored game's missing game type and never changes one (#1568).
+  GameType game_type = 37;
 }

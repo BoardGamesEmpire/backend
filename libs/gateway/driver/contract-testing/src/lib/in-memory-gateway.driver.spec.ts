@@ -7,6 +7,7 @@ import { runDataGatewayDriverContract } from './run-data-gateway-driver-contract
 const {
   SEARCH_FILTER_AXIS_PLATFORM_TYPE: PLATFORM_TYPE_AXIS,
   SEARCH_FILTER_AXIS_CONTENT_TYPE: CONTENT_TYPE_AXIS,
+  SEARCH_FILTER_AXIS_GAME_TYPE: GAME_TYPE_AXIS,
   SEARCH_FILTER_AXIS_PUBLISH_YEAR: PUBLISH_YEAR_AXIS,
   SEARCH_FILTER_AXIS_PLAYER_COUNT: PLAYER_COUNT_AXIS,
   SEARCH_FILTER_AXIS_PLAY_TIME: PLAY_TIME_AXIS,
@@ -38,6 +39,7 @@ const hit = (
   externalId,
   title: externalId,
   contentType,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
   availablePlatforms: platformTypes.map((platformType) => ({
     externalId: platformType,
     name: platformType,
@@ -70,8 +72,19 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     platforms: [{ externalId: 'tabletop', name: 'Tabletop', platformType: TABLETOP }],
     categories: [{ externalId: '1009', name: 'Abstract Strategy' }],
     mechanics: [{ externalId: '2082', name: 'Worker Placement' }],
-    coverage: { platformTypes: [TABLETOP], contentTypes: [BASE_GAME, EXPANSION] },
-    filterableAxes: [PLATFORM_TYPE_AXIS, CONTENT_TYPE_AXIS, PUBLISH_YEAR_AXIS, PLAYER_COUNT_AXIS, PLAY_TIME_AXIS],
+    coverage: {
+      platformTypes: [TABLETOP],
+      contentTypes: [BASE_GAME, EXPANSION],
+      gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
+    },
+    filterableAxes: [
+      PLATFORM_TYPE_AXIS,
+      CONTENT_TYPE_AXIS,
+      PUBLISH_YEAR_AXIS,
+      PLAYER_COUNT_AXIS,
+      PLAY_TIME_AXIS,
+      GAME_TYPE_AXIS,
+    ],
     upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
     upstreamAccountsByUsername: { Ada: ada },
   }),
@@ -87,7 +100,14 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
     proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
   ],
-  filterableAxes: [PLATFORM_TYPE_AXIS, CONTENT_TYPE_AXIS, PUBLISH_YEAR_AXIS, PLAYER_COUNT_AXIS, PLAY_TIME_AXIS],
+  filterableAxes: [
+    PLATFORM_TYPE_AXIS,
+    CONTENT_TYPE_AXIS,
+    PUBLISH_YEAR_AXIS,
+    PLAYER_COUNT_AXIS,
+    PLAY_TIME_AXIS,
+    GAME_TYPE_AXIS,
+  ],
   upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
   knownFamilyExternalId: 'family-1',
   knownExternalId: 'bgg-13',
@@ -153,24 +173,34 @@ describe('InMemoryGatewayDriver search filter', () => {
       filterableAxes: [PLATFORM_TYPE_AXIS, CONTENT_TYPE_AXIS],
     });
 
-    await expect(search(driver, { platformTypes: [TABLETOP], contentTypes: [] }).then(externalIds)).resolves.toEqual([
-      'catan',
-      'seafarers',
-    ]);
     await expect(
-      search(driver, { platformTypes: [TABLETOP, PC], contentTypes: [BASE_GAME] }).then(externalIds),
+      search(driver, { platformTypes: [TABLETOP], contentTypes: [], gameTypes: [], excludedGameTypes: [] }).then(
+        externalIds,
+      ),
+    ).resolves.toEqual(['catan', 'seafarers']);
+    await expect(
+      search(driver, {
+        platformTypes: [TABLETOP, PC],
+        contentTypes: [BASE_GAME],
+        gameTypes: [],
+        excludedGameTypes: [],
+      }).then(externalIds),
     ).resolves.toEqual(['catan', 'catan-universe']);
-    await expect(search(driver, { platformTypes: [], contentTypes: [UNSPECIFIED] }).then(externalIds)).resolves.toEqual(
-      [],
-    );
+    await expect(
+      search(driver, { platformTypes: [], contentTypes: [UNSPECIFIED], gameTypes: [], excludedGameTypes: [] }).then(
+        externalIds,
+      ),
+    ).resolves.toEqual([]);
   });
 
   it('ignores an axis it doesn’t declare', async () => {
     const driver = new InMemoryGatewayDriver({ searchResults, filterableAxes: [CONTENT_TYPE_AXIS] });
 
-    await expect(search(driver, { platformTypes: [PC], contentTypes: [EXPANSION] }).then(externalIds)).resolves.toEqual(
-      ['seafarers'],
-    );
+    await expect(
+      search(driver, { platformTypes: [PC], contentTypes: [EXPANSION], gameTypes: [], excludedGameTypes: [] }).then(
+        externalIds,
+      ),
+    ).resolves.toEqual(['seafarers']);
   });
 
   it('applies a publish-year range on the axis it declares (#719)', async () => {
@@ -178,7 +208,13 @@ describe('InMemoryGatewayDriver search filter', () => {
     const searchResults = [dated('old', 1995), dated('new', 2010), dated('undated')];
     const declaring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [PUBLISH_YEAR_AXIS] });
     const ignoring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [CONTENT_TYPE_AXIS] });
-    const byYear = (publishYear: proto.IntRange) => ({ platformTypes: [], contentTypes: [], publishYear });
+    const byYear = (publishYear: proto.IntRange) => ({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      publishYear,
+    });
 
     await expect(search(declaring, byYear({ min: 2000 })).then(externalIds)).resolves.toEqual(['new']);
     await expect(search(declaring, byYear({ max: 1995, includeUnknown: true })).then(externalIds)).resolves.toEqual([
@@ -193,6 +229,32 @@ describe('InMemoryGatewayDriver search filter', () => {
     await expect(search(ignoring, byYear({ min: 2000 })).then(externalIds)).resolves.toEqual(['old', 'new', 'undated']);
   });
 
+  it('applies both game type lists on the axis it declares (#1570)', async () => {
+    const { GAME_TYPE_BOARD_GAME: board, GAME_TYPE_TRADING_CARD_GAME: cards } = proto.GameType;
+    const typed = (externalId: string, gameType: proto.GameType) => ({ ...catan, externalId, gameType });
+    const searchResults = [
+      typed('board', board),
+      typed('cards', cards),
+      typed('untyped', proto.GameType.GAME_TYPE_UNSPECIFIED),
+    ];
+    const declaring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [GAME_TYPE_AXIS] });
+    const ignoring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [CONTENT_TYPE_AXIS] });
+    const byType = (gameTypes: proto.GameType[], excludedGameTypes: proto.GameType[]) => ({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes,
+      excludedGameTypes,
+    });
+
+    await expect(search(declaring, byType([board], [])).then(externalIds)).resolves.toEqual(['board']);
+    await expect(search(declaring, byType([], [cards])).then(externalIds)).resolves.toEqual(['board', 'untyped']);
+    await expect(search(ignoring, byType([board], [])).then(externalIds)).resolves.toEqual([
+      'board',
+      'cards',
+      'untyped',
+    ]);
+  });
+
   // A bound alone is one count, and a game missing either count is unknown (#869).
   it('applies a player-count range on the axis it declares (#869)', async () => {
     const counted = (externalId: string, minPlayers?: number | null, maxPlayers?: number | null) =>
@@ -200,7 +262,13 @@ describe('InMemoryGatewayDriver search filter', () => {
     const searchResults = [counted('two-four', 2, 4), counted('two-six', 2, 6), counted('two-unknown', 2, null)];
     const declaring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [PLAYER_COUNT_AXIS] });
     const ignoring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [PLAY_TIME_AXIS] });
-    const byCount = (playerCount: proto.IntRange) => ({ platformTypes: [], contentTypes: [], playerCount });
+    const byCount = (playerCount: proto.IntRange) => ({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      playerCount,
+    });
 
     await expect(search(declaring, byCount({ min: 5 })).then(externalIds)).resolves.toEqual(['two-six']);
     await expect(search(declaring, byCount({ min: 3, max: 4 })).then(externalIds)).resolves.toEqual([
@@ -235,7 +303,13 @@ describe('InMemoryGatewayDriver search filter', () => {
     ];
     const declaring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [PLAY_TIME_AXIS] });
     const ignoring = new InMemoryGatewayDriver({ searchResults, filterableAxes: [PLAYER_COUNT_AXIS] });
-    const byTime = (playTime: proto.IntRange) => ({ platformTypes: [], contentTypes: [], playTime });
+    const byTime = (playTime: proto.IntRange) => ({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      playTime,
+    });
 
     await expect(search(declaring, byTime({ max: 90 })).then(externalIds)).resolves.toEqual(['short', 'one-time']);
     await expect(search(declaring, byTime({ min: 45 })).then(externalIds)).resolves.toEqual(['one-time']);
@@ -267,7 +341,7 @@ describe('InMemoryGatewayDriver search filter', () => {
   });
 
   it('declares the coverage and filterable axes it is given', async () => {
-    const coverage = { platformTypes: [TABLETOP], contentTypes: [BASE_GAME] };
+    const coverage = { platformTypes: [TABLETOP], contentTypes: [BASE_GAME], gameTypes: [] };
     const driver = new InMemoryGatewayDriver({ coverage, filterableAxes: [CONTENT_TYPE_AXIS] });
 
     await expect(firstValueFrom(driver.describe({}))).resolves.toMatchObject({

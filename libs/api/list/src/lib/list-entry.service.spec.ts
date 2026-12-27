@@ -156,6 +156,11 @@ describe('ListEntryService', () => {
     // A platform game's own content type is one of its overrides, so an entry
     // naming a platform game sends it beside the image ones, a value or null
     // (#1391).
+    it('sends the game type of the game an entry shows, named either way (#1568)', () => {
+      expect(LIST_ENTRY_SELECT.game.select).toMatchObject({ gameType: true });
+      expect(LIST_ENTRY_SELECT.platformGame.select.game.select).toMatchObject({ gameType: true });
+    });
+
     it("sends a platform game's own content type beside its other overrides (#1391)", () => {
       expect(LIST_ENTRY_SELECT.platformGame.select).toMatchObject({ image: true, thumbnail: true, contentType: true });
     });

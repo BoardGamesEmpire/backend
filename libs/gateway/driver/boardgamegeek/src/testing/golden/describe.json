@@ -20,6 +20,9 @@
       "CONTENT_TYPE_BASE_GAME",
       "CONTENT_TYPE_BUNDLE",
       "CONTENT_TYPE_EXPANSION"
+    ],
+    "gameTypes": [
+      "GAME_TYPE_BOARD_GAME"
     ]
   },
   "filterableAxes": [

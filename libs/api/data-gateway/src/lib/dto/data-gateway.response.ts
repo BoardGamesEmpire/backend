@@ -5,6 +5,7 @@ import {
   DataGatewayCapability,
   DataGatewayInterviewFailure,
   DataGatewaySectionFailure,
+  GameType,
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
@@ -162,6 +163,9 @@ export class DataGatewayResponseDto implements DataGatewayView {
 
   @ApiProperty({ enum: ContentType, enumName: 'ContentType', isArray: true })
   coverageContentTypes!: ContentType[];
+
+  @ApiProperty({ enum: GameType, enumName: 'GameType', isArray: true })
+  coverageGameTypes!: GameType[];
 
   @ApiProperty({ enum: SearchFilterAxis, enumName: 'SearchFilterAxis', isArray: true })
   filterableAxes!: SearchFilterAxis[];

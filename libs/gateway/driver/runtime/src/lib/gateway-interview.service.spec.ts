@@ -5,6 +5,7 @@ import {
   DatabaseService,
   DataGatewayCapability,
   DataGatewayInterviewFailure,
+  GameType,
   LanguageCodeFormat,
   PlatformType,
   ResourceType,
@@ -43,6 +44,7 @@ const STUB_DESCRIPTION: proto.DescribeResponse = {
   coverage: {
     platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
     contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME, proto.ContentType.CONTENT_TYPE_EXPANSION],
+    gameTypes: [],
   },
   filterableAxes: [],
   languageCodeFormats: {
@@ -158,6 +160,12 @@ describe('GatewayInterviewService', () => {
           proto.PlatformType.PLATFORM_TYPE_CONSOLE,
         ],
         contentTypes: [proto.ContentType.CONTENT_TYPE_DLC],
+        // Twice and out of order: each is stored once, in the stored order (#1568).
+        gameTypes: [
+          proto.GameType.GAME_TYPE_VIDEO_GAME,
+          proto.GameType.GAME_TYPE_BOARD_GAME,
+          proto.GameType.GAME_TYPE_VIDEO_GAME,
+        ],
       };
 
       await service.interview(GW, dataGateway({ description: { ...STUB_DESCRIPTION, coverage } }));
@@ -165,6 +173,7 @@ describe('GatewayInterviewService', () => {
       expect(table.row(GW)).toMatchObject({
         coveragePlatformTypes: [PlatformType.Console, PlatformType.Portable, PlatformType.PC, PlatformType.Arcade],
         coverageContentTypes: [ContentType.DLC],
+        coverageGameTypes: [GameType.BoardGame, GameType.VideoGame],
       });
     });
 
@@ -177,6 +186,7 @@ describe('GatewayInterviewService', () => {
         capabilities: [],
         coveragePlatformTypes: [],
         coverageContentTypes: [],
+        coverageGameTypes: [],
         acceptedLanguageCodeFormats: [],
         responseLanguageCodeFormat: null,
         passthroughSearchLanguage: null,

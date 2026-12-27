@@ -1,4 +1,4 @@
-import { ContentType, PlatformType, WishlistPriority } from '@bge/database';
+import { ContentType, GameType, PlatformType, WishlistPriority } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { ListEntryRow } from '../list-entry-row';
 
@@ -34,6 +34,14 @@ export class ListEntryGameDto implements EntryGame {
     description: 'Content classification (base game, expansion, etc.)',
   })
   contentType!: ContentType;
+
+  @ApiProperty({
+    enum: GameType,
+    enumName: 'GameType',
+    nullable: true,
+    description: 'What the game is, such as a board game or a video game. Null when it isn’t classified.',
+  })
+  gameType!: GameType | null;
 
   @ApiProperty({ type: Number, nullable: true, description: 'Year the game was published' })
   publishYear!: number | null;

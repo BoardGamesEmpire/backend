@@ -1,10 +1,11 @@
 import type { ContentFormat, LanguageCodeFormat, Upstream } from '@bge/database';
-import { ContentType, DataGatewayCapability, PlatformType, SearchFilterAxis } from '@bge/database';
+import { ContentType, DataGatewayCapability, GameType, PlatformType, SearchFilterAxis } from '@bge/database';
 import type { DescribeResponse, GatewayPingResponse } from '@boardgamesempire/proto-gateway';
 import {
   toStoredCapability,
   toStoredContentFormat,
   toStoredContentType,
+  toStoredGameType,
   toStoredLanguageCodeFormat,
   toStoredPlatformType,
   toStoredSearchFilterAxis,
@@ -17,6 +18,7 @@ export interface InterviewAnswers {
   capabilities: DataGatewayCapability[];
   contentFormat: ContentFormat | null;
   coverageContentTypes: ContentType[];
+  coverageGameTypes: GameType[];
   coveragePlatformTypes: PlatformType[];
   fetchGamesMaxIds: number | null;
   filterableAxes: SearchFilterAxis[];
@@ -83,6 +85,7 @@ export function toInterviewAnswers(description: DescribeResponse, ping: GatewayP
       PlatformType,
     ),
     coverageContentTypes: translateInEnumOrder(description.coverage?.contentTypes, toStoredContentType, ContentType),
+    coverageGameTypes: translateInEnumOrder(description.coverage?.gameTypes, toStoredGameType, GameType),
     filterableAxes: translateInEnumOrder(description.filterableAxes, toStoredSearchFilterAxis, SearchFilterAxis),
     // Most preferred first: the server will translate a search language into
     // the first of these it can produce.

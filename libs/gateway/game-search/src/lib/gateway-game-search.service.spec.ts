@@ -2,6 +2,7 @@ import {
   ContentFormat,
   ContentType,
   DataGatewayCapability,
+  GameType,
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
@@ -44,6 +45,7 @@ const searchHit = (externalId: string, title: string): proto.GameSearchData => (
   externalId,
   title,
   contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
   availablePlatforms: [],
   availableReleases: [],
   baseGameExternalIds: [],
@@ -102,16 +104,19 @@ const EVERY_CAPABILITY = Object.values(DataGatewayCapability);
 const EVERYTHING: StoredCoverage = {
   coveragePlatformTypes: Object.values(PlatformType),
   coverageContentTypes: Object.values(ContentType),
+  coverageGameTypes: Object.values(GameType),
 };
 
 const TABLETOP_GAMES: StoredCoverage = {
   coveragePlatformTypes: [PlatformType.Tabletop],
   coverageContentTypes: [ContentType.BaseGame, ContentType.Expansion],
+  coverageGameTypes: [],
 };
 
 const VIDEO_GAMES: StoredCoverage = {
   coveragePlatformTypes: [PlatformType.Console, PlatformType.PC],
   coverageContentTypes: [ContentType.BaseGame, ContentType.DLC],
+  coverageGameTypes: [],
 };
 
 const BY_NAME: SearchLanguageFormats = {
@@ -617,7 +622,12 @@ describe('GatewayGameSearchService', () => {
   });
 
   describe('searchGames filter', () => {
-    const tabletopOnly: proto.SearchFilter = { platformTypes: [TABLETOP], contentTypes: [] };
+    const tabletopOnly: proto.SearchFilter = {
+      platformTypes: [TABLETOP],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+    };
 
     /** The searches a driver was sent. */
     const sentTo = (driver: InMemoryGatewayDriver) => jest.spyOn(driver, 'searchGames');
@@ -675,12 +685,21 @@ describe('GatewayGameSearchService', () => {
 
       await collect(
         service.searchGames(
-          searchRequest({ filter: { platformTypes: [TABLETOP], contentTypes: [EXPANSION, BASE_GAME, EXPANSION] } }),
+          searchRequest({
+            filter: {
+              platformTypes: [TABLETOP],
+              contentTypes: [EXPANSION, BASE_GAME, EXPANSION],
+              gameTypes: [],
+              excludedGameTypes: [],
+            },
+          }),
         ),
       );
 
       expect(searched).toHaveBeenCalledWith(
-        expect.objectContaining({ filter: { platformTypes: [], contentTypes: [BASE_GAME, EXPANSION] } }),
+        expect.objectContaining({
+          filter: { platformTypes: [], contentTypes: [BASE_GAME, EXPANSION], gameTypes: [], excludedGameTypes: [] },
+        }),
       );
     });
 
@@ -707,7 +726,11 @@ describe('GatewayGameSearchService', () => {
       );
 
       const frames = await collect(
-        service.searchGames(searchRequest({ filter: { platformTypes: [TABLETOP], contentTypes: [BASE_GAME] } })),
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [TABLETOP], contentTypes: [BASE_GAME], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
       );
 
       expect(games(frames)).toEqual([tabletopCatan]);
@@ -718,7 +741,11 @@ describe('GatewayGameSearchService', () => {
       registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [tabletopCatan, unclassified] }));
 
       const byContent = await collect(
-        service.searchGames(searchRequest({ filter: { platformTypes: [], contentTypes: [BASE_GAME] } })),
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [], contentTypes: [BASE_GAME], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
       );
       const byPlatform = await collect(service.searchGames(searchRequest({ filter: tabletopOnly })));
 
@@ -737,6 +764,8 @@ describe('GatewayGameSearchService', () => {
       const byYear = (publishYear: proto.IntRange): proto.SearchFilter => ({
         platformTypes: [],
         contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
         publishYear,
       });
 
@@ -770,7 +799,15 @@ describe('GatewayGameSearchService', () => {
         await collect(service.searchGames(searchRequest({ filter: byYear({ min: 2000, includeUnknown: false }) })));
 
         expect(searched).toHaveBeenCalledWith(
-          expect.objectContaining({ filter: { platformTypes: [], contentTypes: [], publishYear: { min: 2000 } } }),
+          expect.objectContaining({
+            filter: {
+              platformTypes: [],
+              contentTypes: [],
+              gameTypes: [],
+              excludedGameTypes: [],
+              publishYear: { min: 2000 },
+            },
+          }),
         );
       });
 
@@ -828,12 +865,16 @@ describe('GatewayGameSearchService', () => {
       const byPlayers = (playerCount: proto.IntRange, contentTypes: proto.ContentType[] = []): proto.SearchFilter => ({
         platformTypes: [],
         contentTypes,
+        gameTypes: [],
+        excludedGameTypes: [],
         playerCount,
       });
 
       const byPlayTime = (playTime: proto.IntRange): proto.SearchFilter => ({
         platformTypes: [],
         contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
         playTime,
       });
 
@@ -866,7 +907,9 @@ describe('GatewayGameSearchService', () => {
         );
 
         expect(searched).toHaveBeenCalledWith(
-          expect.objectContaining({ filter: { platformTypes: [], contentTypes: [BASE_GAME] } }),
+          expect.objectContaining({
+            filter: { platformTypes: [], contentTypes: [BASE_GAME], gameTypes: [], excludedGameTypes: [] },
+          }),
         );
         expect(games(frames)).toEqual([twoToSix, uncounted]);
       });
@@ -936,7 +979,7 @@ describe('GatewayGameSearchService', () => {
           filterableAxes: [SearchFilterAxis.PlayerCount, SearchFilterAxis.PlayTime],
         });
         const filters: proto.SearchFilter[] = [
-          { platformTypes: [], contentTypes: [] },
+          { platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [] },
           byPlayers({ min: 3 }),
           byPlayers({ min: 3, max: 5 }),
           byPlayers({ min: 2, max: 5 }),
@@ -1176,11 +1219,19 @@ describe('GatewayGameSearchService', () => {
       registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [tabletopCatan, seafarers] }));
 
       const live = await collect(
-        service.searchGames(searchRequest({ filter: { platformTypes: [], contentTypes: [BASE_GAME] } })),
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [], contentTypes: [BASE_GAME], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
       );
       registry.resolved.length = 0;
       const replay = await collect(
-        service.searchGames(searchRequest({ filter: { platformTypes: [], contentTypes: [EXPANSION] } })),
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [], contentTypes: [EXPANSION], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
       );
 
       expect(registry.resolved).toEqual([]);
@@ -1193,15 +1244,63 @@ describe('GatewayGameSearchService', () => {
       ]);
     });
 
+    // The game type lists are part of what a declaring DataGateway is sent, so
+    // part of its key. One that doesn't declare them keeps one entry, filtered
+    // on each replay (#1570).
+    it.each([
+      ['asks a DataGateway that declares the game type axis again', [SearchFilterAxis.GameType], 1],
+      ['filters one cached answer for a DataGateway that does not declare it', [], 0],
+    ])('%s, for a search leaving game types out (#1570)', async (_label, filterableAxes, resolvedAgain) => {
+      const magic = { ...searchHit('magic', 'Magic'), gameType: proto.GameType.GAME_TYPE_TRADING_CARD_GAME };
+      registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan, magic] }), undefined, {
+        filterableAxes,
+      });
+      const found = async (overrides?: Parameters<typeof searchRequest>[0]) =>
+        (await collect(service.searchGames(searchRequest(overrides))))
+          .flatMap((frame) => frame.game?.externalId ?? [])
+          .sort();
+
+      const everything = await found();
+      registry.resolved.length = 0;
+      const narrowed = await found({
+        filter: {
+          platformTypes: [],
+          contentTypes: [],
+          gameTypes: [],
+          excludedGameTypes: [proto.GameType.GAME_TYPE_TRADING_CARD_GAME],
+        },
+      });
+
+      expect(registry.resolved).toHaveLength(resolvedAgain);
+      expect(everything).toEqual(['13', 'magic']);
+      expect(narrowed).toEqual(['13']);
+    });
+
     it('asks a DataGateway again for a filter it narrows by that differs from the one it was asked', async () => {
       registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [tabletopCatan, seafarers] }), undefined, {
         filterableAxes: [SearchFilterAxis.ContentType],
       });
 
-      await collect(service.searchGames(searchRequest({ filter: { platformTypes: [], contentTypes: [BASE_GAME] } })));
-      await collect(service.searchGames(searchRequest({ filter: { platformTypes: [], contentTypes: [EXPANSION] } })));
       await collect(
-        service.searchGames(searchRequest({ filter: { platformTypes: [TABLETOP], contentTypes: [EXPANSION] } })),
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [], contentTypes: [BASE_GAME], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
+      );
+      await collect(
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [], contentTypes: [EXPANSION], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
+      );
+      await collect(
+        service.searchGames(
+          searchRequest({
+            filter: { platformTypes: [TABLETOP], contentTypes: [EXPANSION], gameTypes: [], excludedGameTypes: [] },
+          }),
+        ),
       );
 
       expect(registry.resolved).toEqual(['bgg', 'bgg']);

@@ -53,6 +53,9 @@ export interface DataGatewayDriverContractContext {
   upstream?: proto.Upstream;
 }
 
+/** A filter's lists, all empty. */
+const NO_LISTS = { platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [] };
+
 /**
  * A filter naming one value on `axis`: the first its coverage lists there,
  * or, when it lists none, tabletop or a base game. On publish year, a range
@@ -73,18 +76,24 @@ const filterOn = (
       return {
         platformTypes: [coverage?.platformTypes[0] ?? proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
       };
     case proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE:
       return {
         platformTypes: [],
         contentTypes: [coverage?.contentTypes[0] ?? proto.ContentType.CONTENT_TYPE_BASE_GAME],
+        gameTypes: [],
+        excludedGameTypes: [],
       };
     case proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR:
-      return { platformTypes: [], contentTypes: [], publishYear: { includeUnknown: true, min: -10000, max: 10000 } };
+      return { ...NO_LISTS, publishYear: { includeUnknown: true, min: -10000, max: 10000 } };
     case proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLAYER_COUNT:
-      return { platformTypes: [], contentTypes: [], playerCount: { min: 1, includeUnknown: true } };
+      return { ...NO_LISTS, playerCount: { min: 1, includeUnknown: true } };
     case proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLAY_TIME:
-      return { platformTypes: [], contentTypes: [], playTime: { max: 2147483647, includeUnknown: true } };
+      return { ...NO_LISTS, playTime: { max: 2147483647, includeUnknown: true } };
+    case proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE:
+      return { ...NO_LISTS, gameTypes: [coverage?.gameTypes[0] ?? proto.GameType.GAME_TYPE_BOARD_GAME] };
     default:
       return undefined;
   }

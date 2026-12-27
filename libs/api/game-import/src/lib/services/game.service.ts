@@ -3,11 +3,12 @@ import {
   ContentFormat,
   ContentType,
   DatabaseService,
+  GameType,
   isPrismaUniqueConstraintError,
   Prisma,
   Reach,
 } from '@bge/database';
-import { toStoredContentType, toStoredFamilyType } from '@bge/gateway-registry';
+import { toStoredContentType, toStoredFamilyType, toStoredGameType } from '@bge/gateway-registry';
 import { ServiceAccountService } from '@bge/services';
 import type { FamilyEntry } from '@bge/vocabulary';
 import { VocabularyLinkService } from '@bge/vocabulary';
@@ -150,7 +151,7 @@ export class GameUpsertService {
         worksWithExternalIds: true,
         contentExternalIds: true,
         bundleExternalIds: true,
-        game: { select: { id: true, contentType: true, frozenAt: true } },
+        game: { select: { id: true, contentType: true, gameType: true, frozenAt: true } },
       },
     });
   }
@@ -163,7 +164,9 @@ export class GameUpsertService {
    * change, so unchanged lists are not written.
    */
   private async applyExistingGameUpdate(
-    source: StoredLinkIds & { game: { contentType: ContentType; frozenAt: Date | null; id: string } },
+    source: StoredLinkIds & {
+      game: { contentType: ContentType; frozenAt: Date | null; gameType: GameType | null; id: string };
+    },
     gameData: GameData,
     gatewayId: string,
   ): Promise<UpsertedGame> {
@@ -183,7 +186,11 @@ export class GameUpsertService {
 
     await this.db.game.update({
       where: { id: game.id },
-      data: this.buildUpdateInput(gameData),
+      data: {
+        ...this.buildUpdateInput(gameData),
+        // A re-import fills a missing game type and never changes one (#1568).
+        ...(game.gameType === null && { gameType: toStoredGameType(gameData.gameType) }),
+      },
     });
 
     return {
@@ -432,6 +439,8 @@ export class GameUpsertService {
   private buildCreateInput(game: GameData): Prisma.GameCreateInput {
     return {
       ...this.buildScalarInput(game),
+      // Not a scalar both paths share: a re-import only fills it (#1568).
+      gameType: toStoredGameType(game.gameType) ?? null,
       reach: Reach.Public,
     };
   }

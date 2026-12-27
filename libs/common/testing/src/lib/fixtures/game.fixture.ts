@@ -13,6 +13,7 @@ export function makeGame(overrides: Partial<Game> = {}): Game {
     description: null,
     enrichmentSource: null,
     frozenAt: null,
+    gameType: null,
     id: 'game-fixture-1',
     image: null,
     maxPlayers: 4,

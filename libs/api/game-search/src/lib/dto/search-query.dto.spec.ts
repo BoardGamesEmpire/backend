@@ -1,10 +1,11 @@
+import { GameType } from '@bge/database';
 import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { DECORATORS } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { toProtoSearchFilter } from '../search-filter';
+import { resolveGameTypeFilter, toProtoSearchFilter } from '../search-filter';
 import { SEARCH_QUERY_MAX_LENGTH } from './search-fields.dto';
 import { SearchQueryDto } from './search-query.dto';
 
@@ -412,7 +413,8 @@ describe('SearchQueryDto', () => {
       expect(dto.playerCountMax).toBeUndefined();
       expect(dto.playTimeMin).toBeUndefined();
       expect(dto.playTimeMax).toBeUndefined();
-      expect(toProtoSearchFilter(dto)).toBeUndefined();
+      expect(toProtoSearchFilter(dto)?.playerCount).toBeUndefined();
+      expect(toProtoSearchFilter(dto)?.playTime).toBeUndefined();
       await expect(rangeErrors(plain)).resolves.toEqual({});
     });
 
@@ -466,6 +468,8 @@ describe('SearchQueryDto', () => {
         searchLanguage: 42,
         platformTypes: 42,
         contentTypes: 42,
+        gameTypes: 42,
+        excludedGameTypes: ['WarGame'],
       });
 
       expect(validationCatalogKeys(await validate(dto))).toEqual({
@@ -479,6 +483,9 @@ describe('SearchQueryDto', () => {
         'platformTypes.isIn': 'validation.each.isIn',
         'contentTypes.isArray': 'validation.isArray',
         'contentTypes.isIn': 'validation.each.isIn',
+        'gameTypes.isArray': 'validation.isArray',
+        'gameTypes.isIn': 'validation.each.isIn',
+        'excludedGameTypes.isIn': 'validation.each.isIn',
         'includeLocal.isBoolean': 'validation.isBoolean',
         'includeExternal.isBoolean': 'validation.isBoolean',
         'searchLanguage.isString': 'validation.isString',
@@ -512,5 +519,28 @@ describe('SearchQueryDto', () => {
         ['searchLanguage', ['maxLength']],
       ]);
     });
+  });
+});
+
+describe('SearchQueryDto game type lists (#1570)', () => {
+  it.each([
+    ['names neither', {}, [], [GameType.TabletopRolePlayingGame, GameType.TradingCardGame]],
+    ['sends an empty list to leave out', { excludedGameTypes: '' }, [], []],
+    [
+      'names types to find',
+      { gameTypes: 'BoardGame,TradingCardGame' },
+      [GameType.BoardGame, GameType.TradingCardGame],
+      [],
+    ],
+  ])('resolves a query string that %s', (_label, plain, gameTypes, excludedGameTypes) => {
+    const dto = plainToInstance(SearchQueryDto, { query: 'x', ...plain });
+
+    expect(resolveGameTypeFilter(dto)).toEqual({ gameTypes, excludedGameTypes });
+  });
+
+  it.each(['gameTypes', 'excludedGameTypes'])('refuses an unknown value in %s', async (property) => {
+    const errors = await validate(plainToInstance(SearchQueryDto, { query: 'x', [property]: 'WarGame' }));
+
+    expect(errors).toEqual([expect.objectContaining({ property })]);
   });
 });

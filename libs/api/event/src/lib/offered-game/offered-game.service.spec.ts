@@ -317,6 +317,10 @@ describe('OfferedGameService (#1185, #1187)', () => {
     // A platform game's own content type is one of its overrides, so an
     // offered game sends it beside its players, play time and images, a value
     // or null (#1391).
+    it('sends the game type of an offered game (#1568)', () => {
+      expect(OFFERED_GAME_SELECT.collection.select.platformGame.select.game.select).toMatchObject({ gameType: true });
+    });
+
     it("sends the platform game's own content type beside its other overrides (#1391)", () => {
       expect(OFFERED_GAME_SELECT.collection.select.platformGame.select).toMatchObject({
         image: true,

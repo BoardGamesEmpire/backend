@@ -97,6 +97,8 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
     const filter: proto.SearchFilter = {
       platformTypes: [],
       contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+      gameTypes: [],
+      excludedGameTypes: [],
     };
     const frames = await lastValueFrom(
       driver.searchGames({ correlationId, query: "Tzolk'in", limit: 5, filter }).pipe(toArray()),

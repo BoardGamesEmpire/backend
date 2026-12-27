@@ -531,6 +531,7 @@ export function toGameSearchData(game: IgdbGame): proto.GameSearchData {
     externalId: String(game.id),
     title: game.name,
     contentType: toContentType(game.game_type),
+    gameType: proto.GameType.GAME_TYPE_VIDEO_GAME,
     yearPublished: toYearPublished(game.first_release_date),
     thumbnailUrl: game.cover ? resizeCoverUrl(game.cover.url, 't_cover_big') : undefined,
     sourceUrl: game.url,
@@ -622,6 +623,7 @@ export function toGameData(game: IgdbGame): proto.GameData {
 
     categories,
     contentType: toContentType(game.game_type),
+    gameType: proto.GameType.GAME_TYPE_VIDEO_GAME,
     description: game.summary,
     designers,
     dlc: [],

@@ -6,7 +6,7 @@ import { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import { FamiliesQueryDto } from './dto/families-query.dto';
 import { FamiliesResponseDto } from './dto/families-response.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
-import { SearchResponseDto } from './dto/search-response.dto';
+import { GameSearchResponseDto, SearchResponseDto } from './dto/search-response.dto';
 import { GameSearchService } from './game-search.service';
 
 /**
@@ -40,7 +40,7 @@ export class GameSearchController {
       '`GET /games/:id`. An **API key** is additionally floored by its own permissions (effective access is ' +
       'key ∩ owner).',
   })
-  @ApiResponse({ status: 200, type: SearchResponseDto })
+  @ApiResponse({ status: 200, type: GameSearchResponseDto })
   @ApiResponse({
     status: 400,
     description:

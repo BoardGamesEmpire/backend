@@ -1,4 +1,4 @@
-import { PlatformType } from '@bge/database';
+import { GameType, PlatformType } from '@bge/database';
 import { i18nValidationMessage } from '@bge/i18n';
 import { LANGUAGE_TAG_MAX_LENGTH } from '@bge/locale';
 import {
@@ -79,6 +79,35 @@ export abstract class SearchFieldsDto extends CappedOffsetPaginationQueryDto(100
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
   @IsIn(SEARCHABLE_CONTENT_TYPES, { each: true, message: i18nValidationMessage('validation.each.isIn') })
   contentTypes?: SearchableContentType[] | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Game types to find: only games of one of them are found, never a game with no game type, so a page can ' +
+      'come back shorter than the limit. Naming this list, even empty, turns off the default, which leaves out tabletop RPGs and trading card games.',
+    enum: GameType,
+    enumName: 'GameType',
+    isArray: true,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray({ message: i18nValidationMessage('validation.isArray') })
+  @IsIn(Object.values(GameType), { each: true, message: i18nValidationMessage('validation.each.isIn') })
+  gameTypes?: GameType[] | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Game types to leave out; every other game is found, one with no game type included. A search that names ' +
+      'neither this list nor gameTypes leaves out tabletop RPGs and trading card games. Send it empty to search ' +
+      'everything.',
+    enum: GameType,
+    enumName: 'GameType',
+    isArray: true,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsArray({ message: i18nValidationMessage('validation.isArray') })
+  @IsIn(Object.values(GameType), { each: true, message: i18nValidationMessage('validation.each.isIn') })
+  excludedGameTypes?: GameType[] | null;
 
   /**
    * The earliest publish year to find, inclusive (#719). A year before the

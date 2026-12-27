@@ -13,6 +13,7 @@ export const LINKED_GAME_SELECT = {
   title: true,
   thumbnail: true,
   contentType: true,
+  gameType: true,
 } as const satisfies Prisma.GameSelect;
 
 /** One game of the read {@link LINKED_GAME_SELECT} names. */

@@ -6,6 +6,7 @@ import {
   DatabaseService,
   DataGatewayCapability,
   DataGatewayInterviewFailure,
+  GameType,
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
@@ -66,12 +67,14 @@ const { Tabletop } = PlatformType;
 const TABLETOP_GAMES: StoredCoverage = {
   coveragePlatformTypes: [Tabletop],
   coverageContentTypes: [ContentType.BaseGame, ContentType.Expansion],
+  coverageGameTypes: [],
 };
 
 /** What a video-game DataGateway covers. */
 const VIDEO_GAMES: StoredCoverage = {
   coveragePlatformTypes: [PlatformType.Console, PlatformType.PC],
   coverageContentTypes: [ContentType.BaseGame, ContentType.DLC],
+  coverageGameTypes: [],
 };
 
 /** What a row says of a DataGateway that declared nothing of the languages it reads. */
@@ -394,7 +397,7 @@ describe('GatewayRegistryService', () => {
     it('lists, for a filtered search, only those whose coverage overlaps the filter', async () => {
       coveringRow('bgg', TABLETOP_GAMES);
       coveringRow('igdb', VIDEO_GAMES);
-      coveringRow('unanswered', { coveragePlatformTypes: [], coverageContentTypes: [] });
+      coveringRow('unanswered', { coveragePlatformTypes: [], coverageContentTypes: [], coverageGameTypes: [] });
 
       for (const id of ['bgg', 'igdb', 'unanswered']) {
         await service.register(id, makeDriver());
@@ -504,6 +507,7 @@ describe('GatewayRegistryService', () => {
           coverage: {
             platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
             contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME],
+            gameTypes: [],
           },
         }),
       );
@@ -573,10 +577,49 @@ describe('GatewayRegistryService', () => {
     });
 
     it('covers nothing on an axis whose coverage is empty, or for a filter naming nothing it knows there', () => {
-      const unanswered = { coveragePlatformTypes: [], coverageContentTypes: [ContentType.BaseGame] };
+      const unanswered = {
+        coveragePlatformTypes: [],
+        coverageContentTypes: [ContentType.BaseGame],
+        coverageGameTypes: [],
+      };
 
       expect(coverageOverlaps(unanswered, { platformTypes: new Set([Tabletop]) })).toBe(false);
       expect(coverageOverlaps(TABLETOP_GAMES, { contentTypes: new Set() })).toBe(false);
+    });
+  });
+
+  // A search that names game types needs one covered; one that only leaves
+  // types out still asks a DataGateway that declared none (#1570).
+  describe('coverage of game types', () => {
+    const { BoardGame, TabletopRolePlayingGame, TradingCardGame, VideoGame } = GameType;
+    const covering = (...coverageGameTypes: GameType[]): StoredCoverage => ({
+      coveragePlatformTypes: [],
+      coverageContentTypes: [],
+      coverageGameTypes,
+    });
+    const named = (...types: GameType[]) => ({ gameTypes: new Set(types) });
+    const excluded = (...types: GameType[]) => ({ excludedGameTypes: new Set(types) });
+
+    it.each([
+      ['names one it covers', covering(BoardGame), named(BoardGame), true],
+      ['names one it does not cover', covering(VideoGame), named(BoardGame), false],
+      ['names one, and it declared none', covering(), named(BoardGame), false],
+      ['leaves out some of what it covers', covering(BoardGame, TradingCardGame), excluded(TradingCardGame), true],
+      [
+        'leaves out all it covers',
+        covering(TabletopRolePlayingGame, TradingCardGame),
+        excluded(TradingCardGame, TabletopRolePlayingGame),
+        false,
+      ],
+      ['leaves types out, and it declared none', covering(), excluded(TradingCardGame), true],
+      [
+        'names one it also leaves out',
+        covering(BoardGame, TradingCardGame),
+        { ...named(TradingCardGame), ...excluded(TradingCardGame) },
+        false,
+      ],
+    ])('when the filter %s', (_label, coverage, filter, overlaps) => {
+      expect(coverageOverlaps(coverage, filter)).toBe(overlaps);
     });
   });
 

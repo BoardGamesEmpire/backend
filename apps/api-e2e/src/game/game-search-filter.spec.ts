@@ -1,4 +1,4 @@
-import { ContentType, PlatformType, Reach } from '@bge/database';
+import { ContentType, GameType, PlatformType, Reach } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +26,7 @@ import { localSearchGameIds } from './game-wire';
 describe('game search filter', () => {
   const baseUrl = requireBaseUrl(process.env);
   const PORTABLE_SLUG = 'e2e-portable';
+  const VIRTUAL_SLUG = 'e2e-virtual-tabletop';
 
   let db: TestDatabase;
   let actors: Actors;
@@ -38,11 +39,13 @@ describe('game search filter', () => {
   // Platforms survive the sweep as reference data, so the one this suite
   // adds goes once it's done, with the platform games the sweep left.
   afterAll(async () => {
-    const portable = await db.client.platform.findUnique({ where: { slug: PORTABLE_SLUG }, select: { id: true } });
-    if (portable) {
-      await db.client.platformGame.deleteMany({ where: { platformId: portable.id } });
-      await db.client.platform.delete({ where: { id: portable.id } });
-    }
+    const added = await db.client.platform.findMany({
+      where: { slug: { in: [PORTABLE_SLUG, VIRTUAL_SLUG] } },
+      select: { id: true },
+    });
+    const ids = added.map(({ id }) => id);
+    await db.client.platformGame.deleteMany({ where: { platformId: { in: ids } } });
+    await db.client.platform.deleteMany({ where: { id: { in: ids } } });
 
     await db.close();
   });
@@ -125,6 +128,28 @@ describe('game search filter', () => {
     expect(await searchedIds(user, { query: token, platformTypes: 'Tabletop,PC', contentTypes: 'BaseGame' })).toEqual([
       tabletopBase,
     ]);
+  });
+
+  it('leaves tabletop RPGs out unless the search says otherwise, and finds a virtual tabletop game (#1569, #1570)', async () => {
+    const user = await actors.user();
+    const virtual = await platformId(VIRTUAL_SLUG, PlatformType.VirtualTabletop);
+    const token = randomUUID().slice(0, 8);
+    const arrangeTyped = async (title: string, gameType: GameType | null, platformIds: string[] = []) => {
+      const id = await arrangeGame(`Type ${token} ${title}`, ContentType.BaseGame, platformIds, user.user.id);
+      await db.client.game.update({ where: { id }, data: { gameType } });
+
+      return id;
+    };
+
+    const board = await arrangeTyped('board', GameType.BoardGame, [virtual]);
+    const rpg = await arrangeTyped('rpg', GameType.TabletopRolePlayingGame);
+    const untyped = await arrangeTyped('untyped', null);
+
+    expect(await searchedIds(user, { query: token })).toEqual([board, untyped].sort());
+    expect(await searchedIds(user, { query: token, excludedGameTypes: '' })).toEqual([board, rpg, untyped].sort());
+    expect(await searchedIds(user, { query: token, gameTypes: 'TabletopRolePlayingGame' })).toEqual([rpg]);
+    expect(await searchedIds(user, { query: token, platformTypes: 'VirtualTabletop' })).toEqual([board]);
+    await search(user, { query: token, gameTypes: 'WarGame' }).expect(400);
   });
 
   it('refuses a filter on unknown content, which names no kind of game, with 400', async () => {

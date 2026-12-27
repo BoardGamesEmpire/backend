@@ -1,3 +1,6 @@
+import type { GameType } from '@bge/database';
+import type { ResolvedGameTypeFilter } from '../search-filter';
+
 export interface WsSearchResultPayload {
   correlationId: string;
   games: WsGameSearchResult[];
@@ -55,6 +58,9 @@ export interface WsGameSearchResult {
    */
   gameId?: string;
 
+  /** What the game is, or null when it isn't classified (#1568). */
+  gameType: GameType | null;
+
   /**
    * Deduplication metadata resolved by coordinator
    */
@@ -96,6 +102,9 @@ export interface WsSourceDonePayload {
 
 export interface WsSearchDonePayload {
   correlationId: string;
+
+  /** The game type lists the search ran with, the default included (#1570). */
+  filter: ResolvedGameTypeFilter;
 }
 
 export interface WsSearchErrorPayload {

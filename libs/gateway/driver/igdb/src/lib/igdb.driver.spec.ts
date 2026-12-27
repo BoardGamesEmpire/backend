@@ -458,6 +458,8 @@ describe('IgdbDriver', () => {
             filter: {
               platformTypes: [proto.PlatformType.PLATFORM_TYPE_CONSOLE],
               contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+              gameTypes: [],
+              excludedGameTypes: [],
             },
           })
           .pipe(toArray()),
@@ -484,7 +486,12 @@ describe('IgdbDriver', () => {
           .searchGames({
             correlationId: 'c',
             query: 'Catan',
-            filter: { platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP], contentTypes: [] },
+            filter: {
+              platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
+              contentTypes: [],
+              gameTypes: [],
+              excludedGameTypes: [],
+            },
           })
           .pipe(toArray()),
       );

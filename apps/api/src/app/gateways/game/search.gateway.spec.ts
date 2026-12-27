@@ -1,7 +1,13 @@
 import { AuditContextService } from '@bge/actor-context';
 import { AuthService } from '@bge/auth';
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
-import { Action, PlatformType, ResourceType, ContentType as StoredContentType } from '@bge/database';
+import {
+  Action,
+  PlatformType,
+  ResourceType,
+  ContentType as StoredContentType,
+  GameType as StoredGameType,
+} from '@bge/database';
 import { gameListScope, GameService } from '@bge/game';
 import type {
   WsClientData,
@@ -32,7 +38,12 @@ import {
   MOCK_ACTING_USER_ID,
 } from '@bge/testing';
 import type { GameSearchData, SearchGameResult, SearchGamesRequest } from '@boardgamesempire/proto-gateway';
-import { ContentType, PlatformType as ProtoPlatformType, ResultStatus } from '@boardgamesempire/proto-gateway';
+import {
+  ContentType,
+  GameType,
+  PlatformType as ProtoPlatformType,
+  ResultStatus,
+} from '@boardgamesempire/proto-gateway';
 import type { HttpException } from '@nestjs/common';
 import { BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { I18nModule, I18nService } from 'nestjs-i18n';
@@ -359,9 +370,38 @@ describe('GameSearchGateway', () => {
             filter: {
               platformTypes: [ProtoPlatformType.PLATFORM_TYPE_TABLETOP],
               contentTypes: [ContentType.CONTENT_TYPE_EXPANSION, ContentType.CONTENT_TYPE_BASE_GAME],
+              gameTypes: [],
+              excludedGameTypes: [],
             },
           }),
         );
+      });
+
+      it('leaves the default game types out, and says so when the search is done (#1570)', async () => {
+        const client = makeSocket(gateway);
+        db.game.findMany.mockResolvedValue([]);
+        coordinator.searchGames.mockReturnValue(of(makeSourceDone()));
+
+        await gateway.handleSearchStart(client, makeStartDto({ includeLocal: true, excludedGameTypes: undefined }));
+
+        const excluded = [StoredGameType.TabletopRolePlayingGame, StoredGameType.TradingCardGame];
+        expect(db.game.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { AND: expect.arrayContaining([{ OR: [{ gameType: null }, { gameType: { notIn: excluded } }] }]) },
+          }),
+        );
+
+        expect(coordinator.searchGames.mock.calls[0][0].filter?.excludedGameTypes).toEqual([
+          GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+          GameType.GAME_TYPE_TRADING_CARD_GAME,
+        ]);
+        expect(mockEmit).toHaveBeenCalledWith(SearchEvents.SearchDone, {
+          correlationId: 'corr-1',
+          filter: {
+            gameTypes: [],
+            excludedGameTypes: [StoredGameType.TabletopRolePlayingGame, StoredGameType.TradingCardGame],
+          },
+        });
       });
 
       it('searches both halves unfiltered when the frame’s lists are null', async () => {
@@ -371,7 +411,13 @@ describe('GameSearchGateway', () => {
 
         await gateway.handleSearchStart(
           client,
-          makeStartDto({ includeLocal: true, platformTypes: null, contentTypes: null }),
+          makeStartDto({
+            includeLocal: true,
+            platformTypes: null,
+            contentTypes: null,
+            gameTypes: null,
+            excludedGameTypes: [],
+          }),
         );
 
         expect(countEmissionsFor(SearchEvents.SearchError)).toBe(0);
@@ -823,7 +869,7 @@ describe('GameSearchGateway', () => {
         expect(mockEmit.mock.calls).toEqual([
           [SearchEvents.SearchUnfilterable, { correlationId: 'corr-1', source: 'bgg-gw-1' }],
           [SearchEvents.SearchSourceDone, { correlationId: 'corr-1', source: 'igdb-gw-1' }],
-          [SearchEvents.SearchDone, { correlationId: 'corr-1' }],
+          [SearchEvents.SearchDone, { correlationId: 'corr-1', filter: { gameTypes: [], excludedGameTypes: [] } }],
         ]);
         expect(clientData(gateway, client).activeSearches.has('corr-1')).toBe(false);
       });
@@ -1203,6 +1249,7 @@ function makeStartDto(overrides: Partial<SearchStartDto> = {}): SearchStartDto {
     gatewayIds: ['bgg-gw-1'],
     includeLocal: false, // opt-in per test so DB mocking stays explicit
     includeExternal: true,
+    excludedGameTypes: [],
     ...overrides,
   });
 }
@@ -1240,6 +1287,7 @@ function makeResultFrame(overrides: Partial<SearchGameResult> = {}): SearchGameR
       externalId: '174430',
       title: 'Gloomhaven',
       contentType: ContentType.CONTENT_TYPE_BASE_GAME,
+      gameType: GameType.GAME_TYPE_BOARD_GAME,
       availablePlatforms: [],
       availableReleases: [],
       baseGameExternalIds: [],

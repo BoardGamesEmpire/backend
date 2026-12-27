@@ -62,6 +62,7 @@ describe('StubGatewayDriver', () => {
         coverage: {
           platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
           contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME, proto.ContentType.CONTENT_TYPE_EXPANSION],
+          gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
         },
         // Not play time, so the e2e suites cover a DataGateway a play-time search skips (#869).
         filterableAxes: [
@@ -168,7 +169,12 @@ describe('StubGatewayDriver', () => {
     });
 
     it('narrows the matches to the content types its filter names, before paging', async () => {
-      const expansions = { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION] };
+      const expansions = {
+        platformTypes: [],
+        contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+        gameTypes: [],
+        excludedGameTypes: [],
+      };
 
       await expect(search('island', { filter: expansions }).then(titlesOf)).resolves.toEqual([STUB_EXPANSION.title]);
       await expect(search('island', { filter: expansions, limit: 1 }).then(titlesOf)).resolves.toEqual([
@@ -178,7 +184,13 @@ describe('StubGatewayDriver', () => {
 
     // So the e2e suites cover a DataGateway the server sends a range to (#719).
     it('narrows its fixtures by publish year, both bounds inclusive, before paging', async () => {
-      const byYear = (publishYear: proto.IntRange) => ({ platformTypes: [], contentTypes: [], publishYear });
+      const byYear = (publishYear: proto.IntRange) => ({
+        platformTypes: [],
+        contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
+        publishYear,
+      });
 
       await expect(search('island', { filter: byYear({ min: 2021 }) }).then(titlesOf)).resolves.toEqual([
         STUB_EXPANSION.title,
@@ -194,7 +206,13 @@ describe('StubGatewayDriver', () => {
 
     // A bound alone is one count, so a minimum of 5 means "supports 5" (#869).
     it('narrows its fixtures to the games that support every player count in the range, before paging', async () => {
-      const byCount = (playerCount: proto.IntRange) => ({ platformTypes: [], contentTypes: [], playerCount });
+      const byCount = (playerCount: proto.IntRange) => ({
+        platformTypes: [],
+        contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
+        playerCount,
+      });
 
       await expect(search('island', { filter: byCount({ min: 5 }) }).then(titlesOf)).resolves.toEqual([
         STUB_EXPANSION.title,
@@ -214,7 +232,13 @@ describe('StubGatewayDriver', () => {
 
     // It doesn't declare play time, so the server checks the play times its results carry (#869).
     it('ignores a play-time range, which it doesn’t narrow by', async () => {
-      const short = { platformTypes: [], contentTypes: [], playTime: { max: 10 } };
+      const short = {
+        platformTypes: [],
+        contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
+        playTime: { max: 10 },
+      };
 
       await expect(search('island', { filter: short }).then(titlesOf)).resolves.toEqual([
         STUB_BASE_GAME.title,
@@ -223,7 +247,12 @@ describe('StubGatewayDriver', () => {
     });
 
     it('ignores platform types, which it doesn’t narrow by', async () => {
-      const pc = { platformTypes: [proto.PlatformType.PLATFORM_TYPE_PC], contentTypes: [] };
+      const pc = {
+        platformTypes: [proto.PlatformType.PLATFORM_TYPE_PC],
+        contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
+      };
 
       await expect(search('island', { filter: pc }).then(titlesOf)).resolves.toEqual([
         STUB_BASE_GAME.title,

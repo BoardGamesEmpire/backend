@@ -208,6 +208,7 @@ export const COLLECTION_INCLUDE = {
           image: true,
           thumbnail: true,
           contentType: true,
+          gameType: true,
           publishYear: true,
           ...PLAYERS_AND_PLAY_TIME,
         },

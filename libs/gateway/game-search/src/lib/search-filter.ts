@@ -1,6 +1,6 @@
 import { SearchFilterAxis } from '@bge/database';
 import type { CoverageFilter } from '@bge/gateway-registry';
-import { toCoverageFilter, toStoredContentType, toStoredPlatformType } from '@bge/gateway-registry';
+import { toCoverageFilter, toStoredContentType, toStoredGameType, toStoredPlatformType } from '@bge/gateway-registry';
 import type * as proto from '@boardgamesempire/proto-gateway';
 
 /**
@@ -107,17 +107,24 @@ export function filterFor(
 
   const platformTypes = filterableAxes.includes(SearchFilterAxis.PlatformType) ? normalized(filter?.platformTypes) : [];
   const contentTypes = filterableAxes.includes(SearchFilterAxis.ContentType) ? normalized(filter?.contentTypes) : [];
+  const byGameType = filterableAxes.includes(SearchFilterAxis.GameType);
+  const gameTypes = byGameType ? normalized(filter?.gameTypes) : [];
+  const excludedGameTypes = byGameType ? normalized(filter?.excludedGameTypes) : [];
   const publishYear = declared(SearchFilterAxis.PublishYear, filter?.publishYear);
   const playerCount = declared(SearchFilterAxis.PlayerCount, filter?.playerCount);
   const playTime = declared(SearchFilterAxis.PlayTime, filter?.playTime);
 
-  if (platformTypes.length === 0 && contentTypes.length === 0 && !publishYear && !playerCount && !playTime) {
+  const lists = [platformTypes, contentTypes, gameTypes, excludedGameTypes];
+
+  if (lists.every((list) => list.length === 0) && !publishYear && !playerCount && !playTime) {
     return undefined;
   }
 
   return {
     platformTypes,
     contentTypes,
+    gameTypes,
+    excludedGameTypes,
     ...(publishYear && { publishYear: toSentRange(publishYear) }),
     ...(playerCount && { playerCount: toSentRange(bothBounds(playerCount)) }),
     ...(playTime && { playTime: toSentRange(playTime) }),
@@ -201,14 +208,26 @@ const fitsPlayTime = (
  * Whether a DataGateway's result matches a search's filter, as the server
  * judges it whatever the DataGateway narrowed (#713): by its content type, by
  * the platform types of its available platforms, by its publish year (#719),
- * and by its player counts and play time (#869). A value with no stored
+ * by its player counts and play time (#869), and by its game type against
+ * both game type lists (#1570). A value with no stored
  * equivalent never matches, so a game whose content type is unspecified
  * matches no content types, and one without platforms matches no platform
- * types. A game whose publish year, player counts or play time is unknown
+ * types. A game with no game type matches no list of them and is left out by
+ * no exclusion. A game whose publish year, player counts or play time is unknown
  * matches that range only when the range includes unknown ones.
  */
 export function matchesFilter(game: proto.GameSearchData, filter: ResultFilter): boolean {
-  const { platformTypes, contentTypes, publishYear, playerCount, playTime } = filter;
+  const { platformTypes, contentTypes, gameTypes, excludedGameTypes, publishYear, playerCount, playTime } = filter;
+  const gameType = toStoredGameType(game.gameType);
+
+  // A game with no game type matches no list of them, and no exclusion (#1570).
+  if (gameTypes && (gameType === undefined || !gameTypes.has(gameType))) {
+    return false;
+  }
+
+  if (gameType !== undefined && excludedGameTypes?.has(gameType)) {
+    return false;
+  }
 
   if (contentTypes) {
     const contentType = toStoredContentType(game.contentType);

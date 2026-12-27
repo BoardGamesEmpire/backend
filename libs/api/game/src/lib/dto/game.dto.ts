@@ -1,5 +1,5 @@
 import type { Game } from '@bge/database';
-import { ContentType, PlatformType, Reach } from '@bge/database';
+import { ContentType, GameType, PlatformType, Reach } from '@bge/database';
 import { ExpansionLinkDto } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { LinkedGame } from '../linked-game.select';
@@ -34,6 +34,7 @@ export class GameDto implements Pick<
   | 'ownedByCount'
   | 'reach'
   | 'contentType'
+  | 'gameType'
   | 'createdById'
   | 'createdAt'
   | 'updatedAt'
@@ -94,6 +95,14 @@ export class GameDto implements Pick<
 
   @ApiProperty({ enum: ContentType, description: 'Content classification (base game, expansion, etc.)' })
   contentType!: ContentType;
+
+  @ApiProperty({
+    enum: GameType,
+    enumName: 'GameType',
+    nullable: true,
+    description: 'What the game is, such as a board game or a video game. Null when it isn’t classified.',
+  })
+  gameType!: GameType | null;
 
   @ApiPropertyOptional({ description: 'ID of the user who created this record', nullable: true })
   createdById!: string | null;
@@ -229,6 +238,14 @@ export class LinkedGameDto implements LinkedGame {
     description: 'Content classification (base game, expansion, etc.)',
   })
   contentType!: ContentType;
+
+  @ApiProperty({
+    enum: GameType,
+    enumName: 'GameType',
+    nullable: true,
+    description: 'What the game is, such as a board game or a video game. Null when it isn’t classified.',
+  })
+  gameType!: GameType | null;
 }
 
 /**

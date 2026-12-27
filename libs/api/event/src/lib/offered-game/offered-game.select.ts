@@ -50,6 +50,7 @@ export const OFFERED_GAME_SELECT = {
               thumbnail: true,
               image: true,
               contentType: true,
+              gameType: true,
               publishYear: true,
               complexity: true,
               minPlayers: true,

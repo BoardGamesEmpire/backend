@@ -1,4 +1,6 @@
+import { GameType } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { ResolvedGameTypeFilter } from '../search-filter';
 import type { WsGameSearchResult, WsSearchErrorPayload } from './search-outbound.dto';
 
 /**
@@ -45,4 +47,22 @@ export class SearchResponseDto {
     items: { type: 'string' },
   })
   unfilterableSources?: string[];
+}
+
+/** The game type lists a search ran with, the default included (#1570). */
+export class ResolvedGameTypeFilterDto implements ResolvedGameTypeFilter {
+  @ApiProperty({ enum: GameType, enumName: 'GameType', isArray: true })
+  gameTypes!: GameType[];
+
+  @ApiProperty({ enum: GameType, enumName: 'GameType', isArray: true })
+  excludedGameTypes!: GameType[];
+}
+
+/**
+ * A `GET /games/search` answer, which also says what it was filtered by. Apart
+ * from {@link SearchResponseDto}, since expansions and families take no filter.
+ */
+export class GameSearchResponseDto extends SearchResponseDto {
+  @ApiProperty({ type: ResolvedGameTypeFilterDto })
+  filter!: ResolvedGameTypeFilterDto;
 }

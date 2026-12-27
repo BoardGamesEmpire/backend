@@ -272,6 +272,9 @@ describe('SearchStartDto', () => {
         offset: 'x',
         platformTypes: 42,
         contentTypes: ['Unknown'],
+        // A frame carries a list: a comma-separated string is not split (#1570).
+        gameTypes: 'BoardGame,VideoGame',
+        excludedGameTypes: ['WarGame'],
       });
 
       expect(validationCatalogKeys(await validate(dto))).toEqual({
@@ -285,6 +288,9 @@ describe('SearchStartDto', () => {
         'platformTypes.isArray': 'validation.isArray',
         'platformTypes.isIn': 'validation.each.isIn',
         'contentTypes.isIn': 'validation.each.isIn',
+        'gameTypes.isArray': 'validation.isArray',
+        'gameTypes.isIn': 'validation.each.isIn',
+        'excludedGameTypes.isIn': 'validation.each.isIn',
         'includeLocal.isBoolean': 'validation.isBoolean',
         'includeExternal.isBoolean': 'validation.isBoolean',
         'searchLanguage.isString': 'validation.isString',
