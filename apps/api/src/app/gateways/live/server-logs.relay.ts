@@ -53,6 +53,7 @@ export class ServerLogsRelay implements BeforeApplicationShutdown {
   /** By connection, not by socket: a client may leave and rejoin the namespace on one connection. */
   private readonly queues = new WeakMap<Socket['conn'], FrameQueue>();
 
+  private refused = false;
   private subscriber: Redis | undefined;
   private warned = false;
 
@@ -61,25 +62,27 @@ export class ServerLogsRelay implements BeforeApplicationShutdown {
   /**
    * Subscribes on a connection of its own, since a subscribed one takes no
    * other command, and doesn't wait for it: the api starts without Redis
-   * answering. The connection reconnects and subscribes again by itself. Its
-   * subscribe may wait for Redis for as long as it takes, so it has neither the
-   * shared client's command timeout nor its retry limit.
+   * answering. The connection reconnects by itself, and subscribes each time it
+   * is ready. The driver could subscribe again by itself too, but handles no
+   * rejection of it, such as a refusal or a disconnect meanwhile, and one that
+   * nobody handles ends the process. The subscribe may wait for Redis for as
+   * long as it takes, so the connection has neither the shared client's command
+   * timeout nor its retry limit.
    */
   attach(namespace: Namespace): void {
     const channel = serverLogChannel(this.client.options.db ?? 0);
-    const subscriber = this.client.duplicate({ commandTimeout: undefined, maxRetriesPerRequest: null });
+    const subscriber = this.client.duplicate({
+      autoResubscribe: false,
+      commandTimeout: undefined,
+      maxRetriesPerRequest: null,
+    });
     this.subscriber = subscriber;
 
     // A duplicate has none of the client's listeners, and without one for
     // `error` the driver prints every failed reconnect to stderr.
     subscriber.on('error', () => undefined);
     subscriber.on('message', (_channel: string, message: string) => this.relay(namespace, channel, message));
-    subscriber.subscribe(channel).catch((error: unknown) => {
-      // Shutdown rejects a subscribe that Redis never answered.
-      if (!this.closed) {
-        this.logger.warn(`Could not subscribe to ${channel}, so nobody gets server logs: ${describeThrown(error)}`);
-      }
-    });
+    subscriber.on('ready', () => void this.subscribe(subscriber, channel));
   }
 
   /**
@@ -89,6 +92,20 @@ export class ServerLogsRelay implements BeforeApplicationShutdown {
   beforeApplicationShutdown(): void {
     this.closed = true;
     this.subscriber?.disconnect();
+  }
+
+  /** Never rejects. A refusal is logged once, however often the connection comes back to the same one. */
+  private async subscribe(subscriber: Redis, channel: string): Promise<void> {
+    try {
+      await subscriber.subscribe(channel);
+      this.refused = false;
+    } catch (error) {
+      // Shutdown rejects a subscribe that Redis never answered.
+      if (!this.closed && !this.refused) {
+        this.refused = true;
+        this.logger.warn(`Could not subscribe to ${channel}, so nobody gets server logs: ${describeThrown(error)}`);
+      }
+    }
   }
 
   /** One pub/sub message to its followers here. It never throws into the driver, which would end the process. */

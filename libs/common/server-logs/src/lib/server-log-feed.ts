@@ -34,6 +34,10 @@ const NOBODY: ReadonlySet<ServerLogLevel> = new Set();
  * A presence read that fails means nobody follows, and a publish that fails
  * loses its records.
  *
+ * Neither is sent while the client isn't connected. It would wait in the
+ * client's offline queue, and a client with commands waiting there doesn't quit
+ * at once, so shutdown would wait a second and report a failure.
+ *
  * Its work runs in timers, where a rejection nobody handles ends the process,
  * so {@link watch} and {@link flush} never reject.
  */
@@ -54,7 +58,7 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
   private watchTimer: NodeJS.Timeout | undefined;
 
   constructor(
-    @Inject(SOCKETS_REDIS_CLIENT) private readonly client: Pick<Redis, 'options' | 'pipeline' | 'publish'>,
+    @Inject(SOCKETS_REDIS_CLIENT) private readonly client: Pick<Redis, 'options' | 'pipeline' | 'publish' | 'status'>,
     @Inject(SERVER_LOGS_OPTIONS) private readonly options: ServerLogsOptions,
   ) {}
 
@@ -76,6 +80,10 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
     this.follow(NOBODY);
   }
 
+  private get isConnected(): boolean {
+    return this.client.status === 'ready';
+  }
+
   /** Reads who follows. A check still under way when the next is due stands for it. */
   private async watch(): Promise<void> {
     if (this.watching) {
@@ -94,6 +102,10 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
 
   /** The followed levels, or none when Redis can't tell. */
   private async readFollowed(): Promise<ReadonlySet<ServerLogLevel>> {
+    if (!this.isConnected) {
+      return NOBODY;
+    }
+
     try {
       const counts = await countFollowers(this.client, SERVER_LOG_LEVELS.map(serverLogTopic));
 
@@ -114,7 +126,7 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
 
     const { logger } = this.options;
     const level = [...followed].reduce<string>(
-      (lowest, each) => (this.valueOf(each) < this.valueOf(lowest) ? each : lowest),
+      (lowest, each) => (this.severityOf(each) < this.severityOf(lowest) ? each : lowest),
       this.configuredLevel,
     );
 
@@ -124,7 +136,7 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
   }
 
   /** pino's number for a level. `silent` has none, and is above them all. */
-  private valueOf(level: string): number {
+  private severityOf(level: string): number {
     return this.options.logger.levels.values[level] ?? Infinity;
   }
 
@@ -167,7 +179,9 @@ export class ServerLogFeed implements BeforeApplicationShutdown, OnApplicationBo
         levels: this.batch.take(),
         processRole: this.options.processRole,
       };
-      await this.client.publish(serverLogChannel(this.client.options.db ?? 0), JSON.stringify(message));
+      if (this.isConnected) {
+        await this.client.publish(serverLogChannel(this.client.options.db ?? 0), JSON.stringify(message));
+      }
     } catch {
       // Lost, in silence, for the reason above.
     }

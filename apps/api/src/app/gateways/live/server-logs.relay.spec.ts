@@ -25,7 +25,7 @@ const flush = (levels: Partial<Record<ServerLogLevel, readonly string[]>>, dropp
 /** The relay's own connection, whose subscribe settles as a test says. */
 class FakeSubscriber extends EventEmitter {
   readonly disconnect = jest.fn();
-  readonly subscribe = jest.fn((): Promise<number> => Promise.resolve(1));
+  readonly subscribe = jest.fn<Promise<number>, [channel: string]>(() => Promise.resolve(1));
 }
 
 /** A socket on a connection that drains only when a test says so. */
@@ -41,7 +41,11 @@ describe('ServerLogsRelay (#876)', () => {
   let subscriber: FakeSubscriber;
   let warn: jest.SpyInstance;
 
-  const attach = (): void => relay.attach({ adapter: { rooms }, sockets } as unknown as Namespace);
+  /** Attaches the relay, and connects its connection to Redis. */
+  const attach = (): void => {
+    relay.attach({ adapter: { rooms }, sockets } as unknown as Namespace);
+    subscriber.emit('ready');
+  };
 
   const receive = (message: unknown): boolean => subscriber.emit('message', CHANNEL, JSON.stringify(message));
 
@@ -74,8 +78,37 @@ describe('ServerLogsRelay (#876)', () => {
   it("subscribes on a connection of its own, with neither the shared client's timeout nor its retry limit", () => {
     attach();
 
-    expect(duplicate).toHaveBeenCalledWith({ commandTimeout: undefined, maxRetriesPerRequest: null });
-    expect(subscriber.subscribe).toHaveBeenCalledWith(CHANNEL);
+    expect(duplicate).toHaveBeenCalledWith({
+      autoResubscribe: false,
+      commandTimeout: undefined,
+      maxRetriesPerRequest: null,
+    });
+    expect(subscriber.subscribe.mock.calls).toEqual([[CHANNEL]]);
+  });
+
+  // The driver's own resubscribe leaves its rejection unhandled, which ends the process.
+  it('subscribes again each time the connection is back (#876)', () => {
+    attach();
+    subscriber.emit('ready');
+
+    expect(subscriber.subscribe.mock.calls).toEqual([[CHANNEL], [CHANNEL]]);
+  });
+
+  it('warns once of a subscribe refused on every reconnect, and again of one refused after it worked (#876)', async () => {
+    subscriber.subscribe.mockRejectedValue(new Error('NOPERM'));
+    attach();
+    await new Promise(setImmediate);
+    subscriber.emit('ready');
+    subscriber.emit('ready');
+    await new Promise(setImmediate);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    subscriber.subscribe.mockResolvedValueOnce(1);
+    subscriber.emit('ready');
+    await new Promise(setImmediate);
+    subscriber.emit('ready');
+    await new Promise(setImmediate);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('delivers to the followers of that level only', () => {

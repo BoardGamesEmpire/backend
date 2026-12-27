@@ -577,13 +577,13 @@ describe('the log tap on the base options', () => {
   });
 });
 
-// The Redis driver puts the command it sent on every error it answers, and a
-// follower of the server's logs gets a record's `err` whole.
+// The Redis driver puts the command it sent on every error it answers, and pino
+// writes each of an error's own fields to stdout.
 describe('a Redis error on a log line', () => {
   const args = ['session:sekret-token', '{"email":"sekret@example.com"}'];
   const replyError = () => Object.assign(new Error('OOM command not allowed'), { command: { name: 'set', args } });
 
-  const lineFor = (error: Error): string => {
+  const lineFor = (err: unknown): string => {
     let line = '';
     const destination = new Writable({
       write: (chunk, _encoding, done) => {
@@ -592,7 +592,7 @@ describe('a Redis error on a log line', () => {
       },
     });
 
-    pino(optionsWithoutTransport(), destination).error({ err: error }, 'failed');
+    pino(optionsWithoutTransport(), destination).error({ err }, 'failed');
 
     return line;
   };
@@ -610,5 +610,24 @@ describe('a Redis error on a log line', () => {
 
     expect(line).toContain('"previousErrors":[{"command":{"name":"set","args":"[Redacted]"}}]');
     expect(line).not.toContain('sekret');
+  });
+
+  // pino's serializer copies an error's own fields, and leaves what is no error as it is.
+  const errorWith = (fields: object) => Object.assign(new Error('failed'), fields);
+  it.each([
+    ['no error', undefined, undefined],
+    ['a null error', null, null],
+    ['an error that is text', 'text', 'text'],
+    ['an error with no command', errorWith({ code: 'X' }), { code: 'X' }],
+    ['a command with no arguments', errorWith({ command: { name: 'ping' } }), { command: { name: 'ping' } }],
+    ['no errors behind a transaction', errorWith({ previousErrors: [] }), { previousErrors: [] }],
+  ])('leaves a line with %s as it is (#876)', (_, err, logged) => {
+    const line = lineFor(err);
+    const record = JSON.parse(line) as { err?: unknown };
+
+    expect(line).not.toContain('[Redacted]');
+    expect(record.err).toEqual(
+      err instanceof Error ? { type: 'Error', message: 'failed', stack: err.stack, ...(logged as object) } : logged,
+    );
   });
 });

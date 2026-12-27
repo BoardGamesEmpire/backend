@@ -10,6 +10,14 @@ const RECORD_LIMIT = 16_384;
 const MESSAGE_CUT = 4_000;
 const NAME_CUT = 200;
 
+/** All a record keeps of an error, and the most characters of each in a cut record. */
+const ERROR_CUTS: ReadonlyMap<string, number> = new Map([
+  ['code', NAME_CUT],
+  ['message', MESSAGE_CUT],
+  ['stack', MESSAGE_CUT],
+  ['type', NAME_CUT],
+]);
+
 /** How far into a line its time is looked for when the line isn't parsed. */
 const TIME_PREFIX = 256;
 
@@ -98,11 +106,25 @@ function recordOf(entry: Record<string, unknown>): ServerLogRecord {
   const fields = Object.fromEntries(
     Object.entries(entry)
       .filter(([key]) => !NOT_FIELDS.has(key))
-      .map(([key, value]) => [key, without(value, LEFT_OUT.get(key))]),
+      .map(([key, value]) => [key, key === 'err' ? errorOf(value) : without(value, LEFT_OUT.get(key))]),
   );
   const { msg, time } = entry;
 
   return { fields, message: typeof msg === 'string' ? msg : null, time: timeOf(time), truncated: false };
+}
+
+/**
+ * What a follower gets of a line's `err`: the four texts {@link cutError}
+ * names, and a primitive as it is. pino copies every enumerable property of an
+ * error, so one from an HTTP or gRPC client holds the headers, credentials and
+ * addresses of its request, at paths no redaction can list (#876).
+ */
+function errorOf(err: unknown): unknown {
+  if (typeof err !== 'object' || err === null) {
+    return err;
+  }
+
+  return isObject(err) ? cutError(err, (value) => value) : {};
 }
 
 /** `value` without `keys`, when it is an object and there are any to leave out. */
@@ -156,13 +178,19 @@ function cutDown({ fields, message, time }: ServerLogRecord, cut: Cut): ServerLo
   };
 }
 
-/** An error's type, message and stack, each when it is a string. */
-function cutError({ message, stack, type }: Record<string, unknown>, cut: Cut): Record<string, string> {
-  return {
-    ...(typeof message === 'string' && { message: cut(message, MESSAGE_CUT) }),
-    ...(typeof stack === 'string' && { stack: cut(stack, MESSAGE_CUT) }),
-    ...(typeof type === 'string' && { type: cut(type, NAME_CUT) }),
-  };
+/** An error's code, message, stack and type, each when it is a string or a number. */
+function cutError(err: Record<string, unknown>, cut: Cut): Record<string, string | number> {
+  const kept: Record<string, string | number> = {};
+  for (const [key, length] of ERROR_CUTS) {
+    const value = err[key];
+    if (typeof value === 'number') {
+      kept[key] = value;
+    } else if (typeof value === 'string') {
+      kept[key] = cut(value, length);
+    }
+  }
+
+  return kept;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

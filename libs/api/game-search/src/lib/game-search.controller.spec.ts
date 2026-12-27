@@ -10,7 +10,7 @@ import { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import { FamiliesQueryDto } from './dto/families-query.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import type { SearchResponseDto } from './dto/search-response.dto';
-import { GameSearchController } from './game-search.controller';
+import { GAME_SEARCH_PATH, GameSearchController } from './game-search.controller';
 import { GameSearchService } from './game-search.service';
 
 describe('GameSearchController', () => {
@@ -54,6 +54,15 @@ describe('GameSearchController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  // The api withholds this path's query, the search text among it, from logs and
+  // traces, so it must be the address the search is served at.
+  it('serves the search at the path whose query the api withholds (#876)', () => {
+    const base = Reflect.getMetadata(PATH_METADATA, GameSearchController);
+    const route = Reflect.getMetadata(PATH_METADATA, GameSearchController.prototype.search);
+
+    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(GAME_SEARCH_PATH);
   });
 
   it('delegates to GameSearchService.search with the query DTO', async () => {

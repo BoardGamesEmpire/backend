@@ -48,6 +48,9 @@ class FakeClient {
   /** What a presence read fails with, when set. */
   readFailure?: Error;
 
+  /** The connection's state, as iovalkey names it. */
+  status = 'ready';
+
   pipeline() {
     const keys: string[] = [];
     const chain = {
@@ -207,6 +210,27 @@ describe('ServerLogFeed (#876)', () => {
     expect(written).toHaveBeenCalledTimes(1);
 
     client.readFailure = undefined;
+    await jest.advanceTimersByTimeAsync(WATCH_MS);
+    logger.debug('it is back');
+    await jest.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(client.textsOf('debug')).toEqual(['it is back']);
+  });
+
+  // iovalkey queues a command sent while it is not connected, and then doesn't
+  // quit at once: shutdown would wait a second and log a failure.
+  it('sends Redis nothing while its client is not connected (#876)', async () => {
+    start();
+    await follow('debug');
+    const reads = client.reads;
+
+    logger.debug('gathered as the connection goes');
+    client.status = 'reconnecting';
+    await jest.advanceTimersByTimeAsync(10 * WATCH_MS);
+    expect(client.publish).not.toHaveBeenCalled();
+    expect(client.reads).toBe(reads);
+    expect(logger.level).toBe('info');
+
+    client.status = 'ready';
     await jest.advanceTimersByTimeAsync(WATCH_MS);
     logger.debug('it is back');
     await jest.advanceTimersByTimeAsync(FLUSH_MS);

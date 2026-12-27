@@ -12,6 +12,28 @@ import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { PATHS_WITHOUT_QUERY, requestSerializer } from './paths-without-query';
 
+/**
+ * The attributes of a request's span to `target` once the list is applied. The
+ * span is held to this list's own rule, not to the instrumentation's default
+ * redaction, which happens to name `sig`.
+ */
+async function tracedAttributes(target: string): Promise<Record<string, unknown>> {
+  const processor = new QueryWithholdingSpanProcessor();
+  const exporter = new InMemorySpanExporter();
+  const provider = new TracerProvider({ spanProcessors: [processor, new SimpleSpanProcessor({ exporter })] });
+  processor.withholdQueryFor(PATHS_WITHOUT_QUERY);
+
+  const [path, query] = target.split('?');
+  provider
+    .getTracer('spec')
+    .startSpan('GET', { attributes: { 'http.target': target, 'url.path': path, 'url.query': query } })
+    .end();
+  const [span] = exporter.getFinishedSpans();
+  await provider.shutdown();
+
+  return span.attributes;
+}
+
 describe('PATHS_WITHOUT_QUERY', () => {
   // A start the server refuses before reading the link ticket leaves it
   // unspent, so it must not reach the logs (#1049).
@@ -56,31 +78,41 @@ describe('PATHS_WITHOUT_QUERY', () => {
       expect(JSON.stringify(req)).not.toContain(SIG);
     });
 
-    // The span is held to this list's own rule, not to the instrumentation's
-    // default redaction, which happens to name `sig`.
     it('keeps the signature out of trace spans', async () => {
-      const processor = new QueryWithholdingSpanProcessor();
-      const exporter = new InMemorySpanExporter();
-      const provider = new TracerProvider({ spanProcessors: [processor, new SimpleSpanProcessor({ exporter })] });
-      processor.withholdQueryFor(PATHS_WITHOUT_QUERY);
-
-      provider
-        .getTracer('spec')
-        .startSpan('GET', {
-          attributes: {
-            'http.target': target,
-            'url.path': MEDIA_STREAM_ROUTE_PATH,
-            'url.query': target.split('?')[1],
-          },
-        })
-        .end();
-      const [span] = exporter.getFinishedSpans();
-      await provider.shutdown();
-
-      expect(span.attributes).toEqual({
+      await expect(tracedAttributes(target)).resolves.toEqual({
         'http.target': MEDIA_STREAM_ROUTE_PATH,
         'url.path': MEDIA_STREAM_ROUTE_PATH,
       });
+    });
+  });
+
+  // An Admin can follow the request log while the server runs, and what someone
+  // searches for is theirs.
+  describe.each([
+    ['a game search', '/api/games/search', { query: 'sekret-text' }],
+    ['a user search', '/api/users/search', { q: 'sekret-text' }],
+  ])('the text of %s (#876)', (_, path, query) => {
+    const target = `${path}?${new URLSearchParams(query)}`;
+
+    it('stays out of the logs', () => {
+      const req = requestSerializer({
+        id: '1',
+        method: 'GET',
+        url: target,
+        query,
+        params: {},
+        headers: {},
+        remoteAddress: '127.0.0.1',
+        remotePort: 1,
+        raw: {} as never,
+      });
+
+      expect(req.url).toBe(path);
+      expect(JSON.stringify(req)).not.toContain('sekret-text');
+    });
+
+    it('stays out of trace spans', async () => {
+      await expect(tracedAttributes(target)).resolves.toEqual({ 'http.target': path, 'url.path': path });
     });
   });
 });

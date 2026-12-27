@@ -10,7 +10,6 @@ import { WsErrorEvents } from '@bge/shared';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { Socket } from 'socket.io-client';
 import { requireBaseUrl } from '../support/e2e-env';
 import { connectToHarnessRedis } from '../support/redis-reset';
@@ -29,6 +28,10 @@ const DELIVERY_TIMEOUT_MS = 15_000;
 
 /** How often a wait for a record produces the record again: one logged before a process noticed is never sent. */
 const REPEAT_MS = 500;
+
+/** How long no frame may arrive before the server counts as quiet, and how long to wait for that. */
+const QUIET_MS = 2_000;
+const QUIET_TIMEOUT_MS = 20_000;
 
 /**
  * The server's logs as live topics, end to end (#876): a record the real api or
@@ -170,10 +173,6 @@ describe('WebSocket live server logs (#876)', () => {
     return jobId;
   };
 
-  /** How many records `frames` stand for, those left out counted too. */
-  const recordCount = (frames: readonly RecordsFrame[]): number =>
-    frames.reduce((count, { data }) => count + data.records.length + data.dropped, 0);
-
   /** Runs `use` with a connection to the sockets database, where the records are published. */
   const withSocketsRedis = async <T>(use: (client: ReturnType<typeof connectToHarnessRedis>) => Promise<T>) => {
     const client = connectToHarnessRedis({ ...process.env, REDIS_DATABASE: process.env['REDIS_WEBSOCKET_DATABASE'] });
@@ -250,19 +249,30 @@ describe('WebSocket live server logs (#876)', () => {
   });
 
   // Delivering a record must write no record of its own: one that did would be
-  // delivered in turn, without end. Such a loop is slow, a record or so for each
-  // 250 ms flush, and an idle server writes nothing, hence the low bound.
+  // delivered in turn, without end. Such a loop sends a frame for each 250 ms
+  // flush and never goes quiet, however slow the machine, while the last records
+  // of a request that is over only take a moment to arrive.
   it('following every level feeds nothing back (#876)', async () => {
     const admin = await actors.admin();
     const frames = await follow(admin, SERVER_LOG_LEVELS);
     // A quiet spell says something only once records are known to arrive.
     await requestUntilRecorded(frames, `marker-${randomUUID()}`, admin.credentials.headers);
-    await sleep(1_000);
-    frames.length = 0;
 
-    await sleep(5_000);
+    let seen = frames.length;
+    let quietSince = Date.now();
+    const quiet = await pollUntil(
+      async () => {
+        if (frames.length !== seen) {
+          seen = frames.length;
+          quietSince = Date.now();
+        }
 
-    expect(recordCount(frames)).toBeLessThan(10);
+        return Date.now() - quietSince >= QUIET_MS || undefined;
+      },
+      { description: () => `${QUIET_MS} ms with no new frame, after ${seen} frames`, timeoutMs: QUIET_TIMEOUT_MS },
+    );
+
+    expect(quiet).toBe(true);
   });
 
   it('leaves no log text in Redis (#876)', async () => {

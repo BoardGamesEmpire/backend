@@ -37,7 +37,8 @@ const serverLogRecordSchema = z
     /**
      * What the line holds besides its level, time and message, and the
      * process's own names (`pid`, `hostname`, `service`). Request and response
-     * headers and the client's address are left out.
+     * headers and the client's address are left out, and of an error (`err`)
+     * only its type, message, stack and code are kept.
      */
     fields: z.record(z.string(), z.unknown()),
 

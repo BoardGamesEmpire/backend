@@ -107,6 +107,35 @@ describe('server log records (#876)', () => {
       });
     });
 
+    // pino copies every enumerable property of an error, and redaction names
+    // exact paths, so an HTTP or gRPC client's error brings its request along.
+    it("keeps an error's type, message, stack and code, and nothing else of it (#876)", () => {
+      const kept = { code: 'ECONNREFUSED', message: 'boom', stack: 'Error: boom', type: 'Error' };
+      const { fields } = toServerLogRecord(
+        lineOf({
+          err: {
+            ...kept,
+            aggregateErrors: [{ headers: { authorization: 'secret' } }],
+            body: { password: 'secret' },
+            config: { headers: { authorization: 'secret' } },
+            headers: { cookie: 'secret' },
+            metadata: { authorization: 'secret' },
+            req: { headers: { authorization: 'secret' }, socket: { remoteAddress: 'secret' } },
+          },
+        }),
+      );
+
+      expect(fields).toEqual({ err: kept });
+    });
+
+    it.each([
+      ['a gRPC status code, which is a number', { code: 14, message: 'boom' }, { code: 14, message: 'boom' }],
+      ['none of the four that is an object', { code: { a: 1 }, message: ['x'], stack: null, type: true }, {}],
+      ['nothing of a list', [{ headers: { authorization: 'secret' } }], {}],
+    ])('keeps, of an error, %s (#876)', (_, err, kept) => {
+      expect(toServerLogRecord(lineOf({ err })).fields).toEqual({ err: kept });
+    });
+
     // A key copied by assignment would set the object's prototype and vanish.
     it('keeps a field named __proto__', () => {
       const record = toServerLogRecord('{"level":30,"time":1,"__proto__":{"a":1}}');
@@ -133,7 +162,12 @@ describe('server log records (#876)', () => {
       expect(record).toEqual({
         fields: {
           context: 'c'.repeat(200),
-          err: { message: 'm'.repeat(4000), stack: 's'.repeat(4000), type: 't'.repeat(200) },
+          err: {
+            code: 'x'.repeat(200),
+            message: 'm'.repeat(4000),
+            stack: 's'.repeat(4000),
+            type: 't'.repeat(200),
+          },
         },
         message: 'g'.repeat(4000),
         time: NOW - 1000,
@@ -151,7 +185,11 @@ describe('server log records (#876)', () => {
 
     it.each([
       ['a context and an error that are not strings and an object', { context: { a: 1 }, err: 'text' }, {}],
-      ['error fields that are not strings', { err: { message: 1, stack: null, type: ['x'] } }, { err: {} }],
+      [
+        'error fields that are neither strings nor numbers',
+        { err: { code: 14, message: true, stack: null, type: ['x'] } },
+        { err: { code: 14 } },
+      ],
     ])('keeps nothing else of a cut record with %s', (_, entry, fields) => {
       const record = toServerLogRecord(lineOf({ ...entry, payload: 'p'.repeat(20_000) }));
 

@@ -648,21 +648,33 @@ Per-process connection counts depend on which connections are configured:
 | Process        | iovalkey (cache) | iovalkey (cache subscribers) | iovalkey (queue) | iovalkey (sockets) | node-redis (sockets) | BullMQ workers                 |
 | -------------- | ---------------- | ---------------------------- | ---------------- | ------------------ | -------------------- | ------------------------------ |
 | Main API       | 1                | 2                            | 1                | 2                  | 1                    | 0                              |
-| Coordinator    | 1                | 1                            | 1 producer       | 1                  | 0                    | 0                              |
+| Coordinator    | 1                | 3                            | 1 producer       | 1                  | 0                    | 0                              |
 | Worker         | 1                | 1                            | 1 producer       | 1                  | 0                    | 1 blocking per worker instance |
 | Gateway worker | 1                | 1                            | 1 producer       | 1                  | 0                    | 1 blocking per worker instance |
 
 A subscriber is a dedicated connection: a client in subscribe mode can run no
 other commands, so each update channel a process listens on gets its own
 duplicate of the cache connection. The api listens for outbound HTTP policy
-and plugin config updates, the worker for outbound HTTP policy updates, and
-the coordinator and gateway worker for DataGateway config events. The api's
-second sockets connection is a subscriber too, for server logs, and a duplicate
-of the sockets one (#876).
+and plugin config updates, the worker for outbound HTTP policy updates, the
+coordinator for both and for DataGateway config events, and the gateway worker
+for DataGateway config events. The api's second sockets connection is a
+subscriber too, for server logs, and a duplicate of the sockets one (#876).
 
 Default Redis `maxclients` is 10000 — well above typical needs even with
 many worker replicas. Check `CLIENT LIST` to see who's connected; the BGE
 connections appear with `name=bge`.
+
+### "Redis sockets connection to … failed"
+
+A shared client lost its connection, or never had one. The line names the
+client (`cache`, `queue` or `sockets`), the address it tried and the reason. The
+client keeps retrying and logs nothing more until it is connected again, so one
+line stands for the whole outage (#876). A process whose sockets line names
+`localhost` was probably started without `REDIS_WEBSOCKET_*`.
+
+The subscribers that are duplicates of the cache connection don't log this way
+yet: while the cache is unreachable, each prints
+`[ioredis] Unhandled error event` and a stack trace to stderr for every attempt.
 
 ### Health check fails but app works
 
@@ -687,10 +699,10 @@ again, sessions work as before, unless Redis lost its data (see above).
 The process is trying to use the cache connection but `RedisModule.forRootAsync`
 was bootstrapped without a `cache` block. Either add the cache configuration,
 or remove the code path that injects `CACHE_REDIS_CLIENT` from this process.
-The same applies to `QUEUE_REDIS_CLIENT`.
+The same applies to `QUEUE_REDIS_CLIENT` and `SOCKETS_REDIS_CLIENT`.
 
-### "RedisModule.forRootAsync requires at least one of `cache` or `queue`"
+### "RedisModule.forRootAsync requires at least one of `cache`, `queue` or `sockets`"
 
 The module was imported with an empty options object. Either configure at
 least one connection, or remove the `RedisModule` import — processes that
-need neither connection should not import the module at all.
+need none of them should not import the module at all.

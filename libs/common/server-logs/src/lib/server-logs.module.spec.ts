@@ -13,6 +13,7 @@ const client = {
     return chain;
   },
   publish: jest.fn(),
+  status: 'ready',
 };
 
 /** Stands in for `RedisModule`, which is global in every process role. */
