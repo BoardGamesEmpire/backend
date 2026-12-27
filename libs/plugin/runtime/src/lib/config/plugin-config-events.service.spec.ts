@@ -28,6 +28,15 @@ describe('PluginConfigEventsService', () => {
     return call[1] as MessageHandler;
   };
 
+  const listener = (eventName: string): ((...args: unknown[]) => void) => {
+    const call = subscriber.on.mock.calls.find(([name]) => name === eventName);
+    if (!call) {
+      throw new Error(`no '${eventName}' listener registered`);
+    }
+
+    return call[1];
+  };
+
   const flush = async (): Promise<void> => {
     await new Promise((resolve) => setImmediate(resolve));
   };
@@ -161,10 +170,11 @@ describe('PluginConfigEventsService', () => {
       expect(handler).toHaveBeenCalledTimes(2);
     });
 
+    // `ready` comes after the first subscribe, so it only answers a reconnect (#2021).
     it('attaches the message handler before subscribing so no message can be missed', async () => {
       const order: string[] = [];
-      subscriber.on.mockImplementation(() => {
-        order.push('on');
+      subscriber.on.mockImplementation((eventName: string) => {
+        order.push(`on ${eventName}`);
         return subscriber;
       });
       subscriber.subscribe.mockImplementation(async () => {
@@ -174,7 +184,48 @@ describe('PluginConfigEventsService', () => {
 
       await service.subscribe(jest.fn());
 
-      expect(order).toEqual(['on', 'subscribe']);
+      expect(order).toEqual(['on error', 'on message', 'subscribe', 'on ready']);
+    });
+
+    // The driver's own resubscribe after a reconnect handles no rejection of
+    // it, which ends the process. The service subscribes again on `ready`
+    // itself, and a refusal repeated on every reconnect warns once (#2021).
+    it('subscribes again after a reconnect, warning once of a refusal however often it repeats (#2021)', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const handler = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
+      await service.subscribe(handler);
+
+      expect(redis.duplicate).toHaveBeenCalledWith({ autoResubscribe: false });
+      expect(() => listener('error')(new Error('ECONNREFUSED'))).not.toThrow();
+
+      subscriber.subscribe.mockRejectedValue(new Error('NOPERM'));
+      listener('ready')();
+      listener('ready')();
+      await flush();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('NOPERM'));
+
+      subscriber.subscribe.mockResolvedValueOnce(1);
+      listener('ready')();
+      await flush();
+      listener('ready')();
+      await flush();
+      expect(subscriber.subscribe).toHaveBeenCalledTimes(5);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      await flush();
+      expect(handler).toHaveBeenCalledWith({ slug: 'demo-sink' });
+    });
+
+    it('does not subscribe a connection again once it is closed (#2021)', async () => {
+      const unsubscribe = await service.subscribe(jest.fn());
+      await unsubscribe();
+
+      listener('ready')();
+      await flush();
+
+      expect(subscriber.subscribe).toHaveBeenCalledTimes(1);
     });
 
     it('rethrows a failed subscribe, quits the dead connection, and leaves the instance retryable', async () => {

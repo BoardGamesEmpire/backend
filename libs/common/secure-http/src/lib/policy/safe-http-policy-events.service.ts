@@ -1,3 +1,4 @@
+import { describeThrown } from '@bge/logger';
 import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT } from '@bge/redis';
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
@@ -25,6 +26,8 @@ import { safeHttpPolicyUpdatedEventSchema } from './safe-http-policy-event.inter
 @Injectable()
 export class SafeHttpPolicyEventsService implements OnModuleDestroy {
   private readonly logger = new Logger(SafeHttpPolicyEventsService.name);
+  private closed = false;
+  private refused = false;
   private subscriberConnection?: Redis;
 
   constructor(@Inject(CACHE_REDIS_CLIENT) private readonly redis: Redis) {}
@@ -34,6 +37,7 @@ export class SafeHttpPolicyEventsService implements OnModuleDestroy {
       return;
     }
 
+    this.closed = true;
     try {
       await this.subscriberConnection.unsubscribe(SAFE_HTTP_POLICY_UPDATE_CHANNEL);
       await this.subscriberConnection.quit();
@@ -73,8 +77,13 @@ export class SafeHttpPolicyEventsService implements OnModuleDestroy {
       throw new Error('SafeHttpPolicyEventsService already has an active subscription');
     }
 
-    this.subscriberConnection = this.redis.duplicate();
+    this.closed = false;
+    // Not the driver's own resubscribe: it leaves a rejection unhandled, which ends the process (#2021).
+    this.subscriberConnection = this.redis.duplicate({ autoResubscribe: false });
+    // A duplicate has none of the client's listeners; without an `error` one each failed reconnect goes to stderr.
+    this.subscriberConnection.on('error', () => undefined);
     await this.subscriberConnection.subscribe(SAFE_HTTP_POLICY_UPDATE_CHANNEL);
+    this.subscriberConnection.on('ready', () => void this.resubscribe());
 
     this.subscriberConnection.on('message', async (channel, message) => {
       if (channel !== SAFE_HTTP_POLICY_UPDATE_CHANNEL) {
@@ -98,6 +107,20 @@ export class SafeHttpPolicyEventsService implements OnModuleDestroy {
     return async () => {
       await this.onModuleDestroy();
     };
+  }
+
+  /** Never rejects. A refusal is logged once, however often the connection comes back to the same one. */
+  private async resubscribe(): Promise<void> {
+    try {
+      await this.subscriberConnection?.subscribe(SAFE_HTTP_POLICY_UPDATE_CHANNEL);
+      this.refused = false;
+    } catch (error) {
+      // Shutdown rejects a subscribe that Redis never answered.
+      if (!this.closed && !this.refused) {
+        this.refused = true;
+        this.logger.warn(`Could not subscribe to ${SAFE_HTTP_POLICY_UPDATE_CHANNEL} again: ${describeThrown(error)}`);
+      }
+    }
   }
 
   /**
