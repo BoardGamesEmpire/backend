@@ -1419,6 +1419,41 @@ describe('AuthenticatedGateway (over a real socket)', () => {
     });
   });
 
+  // socket.io-client sends one attachment per Buffer it finds, so the packets
+  // are written on the engine: one binary event whose every placeholder names
+  // the same attachment. The server puts that Buffer in each place, and
+  // serializing the arguments then aborts the process, this one included
+  // (#608).
+  describe('a packet no handler listens for', () => {
+    it('answers after a binary event names one attachment many times, under a name with no handler (#608)', async () => {
+      const references = 600;
+      const attachmentBytes = 900_000;
+      const debug = jest.spyOn(Logger.prototype, 'debug');
+      const socket = await connected(socketAs(USER_A, 'marked'));
+      const server = app.get(MarkedGateway).namespace.sockets.get(socket.id as string) as ServerSocket;
+      // Added after the gateway's own listener, so it is called once that one returns.
+      const received = new Promise<[string, Buffer[]]>((resolve) =>
+        server.onAny((event: string, names: Buffer[]) => resolve([event, names])),
+      );
+      const placeholders = new Array(references).fill('{"_placeholder":true,"num":0}').join(',');
+
+      socket.io.engine.send(`51-/marked,["nobody",[${placeholders}]]`);
+      socket.io.engine.send(Buffer.alloc(attachmentBytes));
+      const [event, names] = await received;
+
+      // Compared as numbers: a failure would otherwise print every attachment.
+      expect(event).toBe('nobody');
+      expect(names.length).toBe(references);
+      expect(names.every((name) => name.length === attachmentBytes)).toBe(true);
+      expect(debug).toHaveBeenCalledWith('WebSocket packet: event=nobody');
+
+      const answered = new Promise((resolve) => socket.once('marked', resolve));
+      socket.emit('mark', { query: 'still here' });
+      await expect(answered).resolves.toEqual({ query: 'still here' });
+      debug.mockRestore();
+    });
+  });
+
   describe('a refused connection', () => {
     it('is told on `connect_error` with a 500 when its session cannot be looked up', async () => {
       const socket = io(`${baseUrl}/games/search`, {
