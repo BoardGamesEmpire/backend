@@ -38,9 +38,18 @@ const CREDENTIAL_PATHS = [
  * aborted command, and pino's `err` serializer copies it, so a session, a
  * cached value or the Redis password would be written with the failure. The
  * command's name stays. A refused transaction carries its commands' errors in
- * `previousErrors`.
+ * `previousErrors`, an `AggregateError` its own in `aggregateErrors`, and any
+ * other error may hold one in a field.
+ *
+ * Paths, not an `err` serializer of our own: pino-http puts its own in place of
+ * the logger's, so a request's log lines would miss it.
  */
-const REDIS_ARGUMENT_PATHS = ['err.command.args', 'err.previousErrors[*].command.args'];
+const REDIS_ARGUMENT_PATHS = [
+  'err.command.args',
+  'err.*.command.args',
+  'err.aggregateErrors[*].command.args',
+  'err.previousErrors[*].command.args',
+];
 
 /**
  * The part of a stdout stream that decides the log format: whether it is a

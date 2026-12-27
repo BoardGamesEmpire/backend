@@ -143,7 +143,9 @@ const resolveMetricReader = (env: NodeJS.ProcessEnv): MetricReader | undefined =
  *   record.
  *
  * Respects explicit user configuration — if the operator sets either
- * var (to `'otlp'`, `'none'`, `'console'`, ...) we leave it alone.
+ * var (to `'otlp'`, `'none'`, `'console'`, ...) we leave it alone. The pino
+ * lines don't go through the SDK whatever the logs one says: {@link initOtel}
+ * keeps the pino instrumentation from sending them.
  */
 const defaultSignalExporters = (env: NodeJS.ProcessEnv): void => {
   if (env[OTEL_METRICS_EXPORTER_ENV] === undefined) {
@@ -221,6 +223,11 @@ export const initOtel = (config: OtelInitConfig): OtelBootstrapHandle => {
         '@opentelemetry/instrumentation-http': {
           startIncomingSpanHook: (request) => queryWithholding.incomingRequestAttributes(request.url),
         },
+        // `pino-opentelemetry-transport` sends the logs, at LOG_LEVEL. The
+        // instrumentation would send each again when an operator sets
+        // OTEL_LOGS_EXPORTER, and by the logger's level, which goes lower
+        // while someone follows the server's logs (#876).
+        '@opentelemetry/instrumentation-pino': { disableLogSending: true },
       }),
     ],
     // `metricReaders`, plural: sdk-node 0.301 no longer reads the singular

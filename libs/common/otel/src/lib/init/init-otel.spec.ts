@@ -334,6 +334,18 @@ describe('initOtel', () => {
       const { instrumentations } = lastSdkConfig();
       expect(instrumentations).toEqual([['auto-instrumentations-sentinel']]);
     });
+
+    // Its stream takes every line the logger writes, whatever LOG_LEVEL is, so a
+    // followed debug level would reach a collector that asked for info.
+    it('keeps the pino instrumentation from sending log records itself, whatever OTEL_LOGS_EXPORTER is (#876)', () => {
+      process.env['OTEL_LOGS_EXPORTER'] = 'otlp';
+
+      initOtel(baseConfig);
+
+      expect(autoInstrumentationsMock).toHaveBeenCalledWith(
+        expect.objectContaining({ '@opentelemetry/instrumentation-pino': { disableLogSending: true } }),
+      );
+    });
   });
 
   describe('signal exporter defaults', () => {

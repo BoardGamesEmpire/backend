@@ -612,6 +612,16 @@ describe('a Redis error on a log line', () => {
     expect(line).not.toContain('sekret');
   });
 
+  it.each([
+    ['one of several errors', () => new AggregateError([replyError()], 'all failed')],
+    ['a field of another error', () => Object.assign(new Error('gave up'), { lastNodeError: replyError() })],
+  ])('leaves out the arguments of an error that is %s (#876)', (_, wrapped) => {
+    const line = lineFor(wrapped());
+
+    expect(line).toContain('"command":{"name":"set","args":"[Redacted]"}');
+    expect(line).not.toContain('sekret');
+  });
+
   // pino's serializer copies an error's own fields, and leaves what is no error as it is.
   const errorWith = (fields: object) => Object.assign(new Error('failed'), fields);
   it.each([
@@ -619,6 +629,7 @@ describe('a Redis error on a log line', () => {
     ['a null error', null, null],
     ['an error that is text', 'text', 'text'],
     ['an error with no command', errorWith({ code: 'X' }), { code: 'X' }],
+    ['a field that is null, and one that is a list', errorWith({ a: null, b: ['x'] }), { a: null, b: ['x'] }],
     ['a command with no arguments', errorWith({ command: { name: 'ping' } }), { command: { name: 'ping' } }],
     ['no errors behind a transaction', errorWith({ previousErrors: [] }), { previousErrors: [] }],
   ])('leaves a line with %s as it is (#876)', (_, err, logged) => {
