@@ -1,3 +1,4 @@
+import { describeThrown } from '@bge/logger';
 import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT } from '@bge/redis';
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
@@ -40,6 +41,7 @@ export class PluginConfigEventsService implements OnModuleDestroy {
   /** The subscription being set up, which subscribers arriving meanwhile wait on rather than open their own. */
   private connecting?: Promise<void>;
 
+  private refused = false;
   private subscriberConnection?: Redis;
 
   constructor(@Inject(CACHE_REDIS_CLIENT) private readonly redis: Redis) {}
@@ -103,7 +105,10 @@ export class PluginConfigEventsService implements OnModuleDestroy {
   }
 
   private async openConnection(): Promise<void> {
-    const connection = this.redis.duplicate();
+    // Not the driver's own resubscribe: it leaves a rejection unhandled, which ends the process (#2021).
+    const connection = this.redis.duplicate({ autoResubscribe: false });
+    // A duplicate has none of the client's listeners; without an `error` one each failed reconnect goes to stderr.
+    connection.on('error', () => undefined);
 
     // Attached BEFORE subscribing so no message can land in the window
     // between the subscription taking effect and the listener existing.
@@ -135,8 +140,27 @@ export class PluginConfigEventsService implements OnModuleDestroy {
 
     // Only now is the subscription real — publish the field last.
     this.subscriberConnection = connection;
+    connection.on('ready', () => void this.resubscribe(connection));
 
     this.logger.log(`Subscribed to ${PLUGIN_CONFIG_UPDATE_CHANNEL}`);
+  }
+
+  /** Never rejects, and leaves a closed connection alone. A refusal is logged once, however often it repeats. */
+  private async resubscribe(connection: Redis): Promise<void> {
+    if (connection !== this.subscriberConnection) {
+      return;
+    }
+
+    try {
+      await connection.subscribe(PLUGIN_CONFIG_UPDATE_CHANNEL);
+      this.refused = false;
+    } catch (error) {
+      // Closing the connection rejects a subscribe that Redis never answered.
+      if (connection === this.subscriberConnection && !this.refused) {
+        this.refused = true;
+        this.logger.warn(`Could not subscribe to ${PLUGIN_CONFIG_UPDATE_CHANNEL} again: ${describeThrown(error)}`);
+      }
+    }
   }
 
   /** Runs one subscriber's handler, logging its failure so the others still get the message. */

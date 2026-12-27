@@ -14,6 +14,7 @@ interface MockSubscriber {
 }
 
 describe('SafeHttpPolicyEventsService', () => {
+  let duplicate: jest.Mock;
   let errorSpy: jest.SpyInstance;
   let subscriber: MockSubscriber;
   let service: SafeHttpPolicyEventsService;
@@ -29,6 +30,15 @@ describe('SafeHttpPolicyEventsService', () => {
     return call[1] as MessageHandler;
   };
 
+  const listener = (eventName: string): ((...args: unknown[]) => void) => {
+    const call = subscriber.on.mock.calls.find(([name]) => name === eventName);
+    if (!call) {
+      throw new Error(`no '${eventName}' listener registered`);
+    }
+
+    return call[1];
+  };
+
   beforeEach(() => {
     errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
@@ -38,8 +48,9 @@ describe('SafeHttpPolicyEventsService', () => {
       subscribe: jest.fn().mockResolvedValue(1),
       unsubscribe: jest.fn().mockResolvedValue(1),
     };
+    duplicate = jest.fn().mockReturnValue(subscriber);
     const redis = {
-      duplicate: jest.fn().mockReturnValue(subscriber),
+      duplicate,
       publish: jest.fn().mockResolvedValue(1),
     } as unknown as Redis;
 
@@ -79,6 +90,36 @@ describe('SafeHttpPolicyEventsService', () => {
       expect(handler).toHaveBeenCalledWith(validEvent);
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(SAFE_HTTP_POLICY_UPDATE_CHANNEL));
+    });
+
+    // The driver's own resubscribe after a reconnect handles no rejection of
+    // it, which ends the process. The service subscribes again on `ready`
+    // itself, and a refusal repeated on every reconnect warns once (#2021).
+    it('subscribes again after a reconnect, warning once of a refusal however often it repeats (#2021)', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const handler = jest.fn<Promise<void>, [SafeHttpPolicyUpdatedEvent]>().mockResolvedValue(undefined);
+      await service.subscribe(handler);
+
+      expect(duplicate).toHaveBeenCalledWith({ autoResubscribe: false });
+      expect(() => listener('error')(new Error('ECONNREFUSED'))).not.toThrow();
+
+      subscriber.subscribe.mockRejectedValue(new Error('NOPERM'));
+      listener('ready')();
+      listener('ready')();
+      await new Promise(setImmediate);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('NOPERM'));
+
+      subscriber.subscribe.mockResolvedValueOnce(1);
+      listener('ready')();
+      await new Promise(setImmediate);
+      listener('ready')();
+      await new Promise(setImmediate);
+      expect(subscriber.subscribe).toHaveBeenCalledTimes(5);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+
+      await deliveredHandler()(SAFE_HTTP_POLICY_UPDATE_CHANNEL, JSON.stringify(validEvent));
+      expect(handler).toHaveBeenCalledWith(validEvent);
     });
   });
 });
