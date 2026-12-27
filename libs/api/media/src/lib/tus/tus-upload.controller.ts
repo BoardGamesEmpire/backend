@@ -73,6 +73,10 @@ export class TusUploadController {
       'No Upload-Length (code UPLOAD_LENGTH_REQUIRED), unreadable Upload-Metadata or no filetype (code ' +
       'UPLOAD_METADATA_INVALID), or an invalid contribution (no code)',
   })
+  @ApiResponse({
+    status: Http.Unauthorized,
+    description: 'The caller’s account was deleted during the request (code ACCOUNT_DELETED)',
+  })
   @ApiResponse({ status: Http.PaymentRequired, description: 'Over the storage quota (code QUOTA_EXCEEDED)' })
   @ApiResponse({
     status: Http.Forbidden,
@@ -168,6 +172,10 @@ export class TusUploadController {
       'Upload-Offset is not where the upload ends (code UPLOAD_OFFSET_MISMATCH), it is already being ' +
       'finished (code UPLOAD_ALREADY_FINISHING), or finishing it met a deadlock (code TRANSACTION_DEADLOCK): ' +
       'send an empty PATCH at its end to finish it',
+  })
+  @ApiResponse({
+    status: Http.Unauthorized,
+    description: 'The caller’s account was deleted while the upload was finishing (code ACCOUNT_DELETED)',
   })
   @ApiResponse({
     status: Http.ServiceUnavailable,

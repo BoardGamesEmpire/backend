@@ -2,6 +2,7 @@ import {
   Action,
   constraintIdentity,
   DatabaseService,
+  foreignKeyIdentity,
   identifiesConstraint,
   isPrismaForeignKeyConstraintError,
   ListKind,
@@ -69,12 +70,22 @@ function isEntryIdentityViolation(error: unknown): boolean {
 }
 
 /**
+ * Whether a new entry's insert failed because its user's account was deleted
+ * meanwhile. The api answers that for every write, so the failure is left as
+ * it is (#1824).
+ */
+function isEntryOwnerViolation(error: unknown): boolean {
+  return identifiesConstraint(foreignKeyIdentity(error), ['game_collections_user_id_fkey'], ['user_id'], ['userId']);
+}
+
+/**
  * The refusal for a new entry's insert that failed on a foreign key (#1231):
  * a row read before the insert went since. The copy's release, named by its
  * trigger or its foreign key, answers `GAME_RELEASE_NOT_FOUND`; anything else
- * answers `PLATFORM_GAME_NOT_FOUND`, as the add's only other reference is its
- * platform game. That includes a failure whose constraint can't be named,
- * which is the answer this insert gave before it could tell them apart.
+ * answers `PLATFORM_GAME_NOT_FOUND`. That includes a failure whose constraint
+ * can't be named, which is the answer this insert gave before it could tell
+ * them apart. The entry's own user is not one of these: see
+ * {@link isEntryOwnerViolation}.
  */
 function vanishedReference(
   error: unknown,
@@ -430,7 +441,7 @@ export class GameCollectionService {
               });
               createdId = created.id;
             } catch (error) {
-              if (isPrismaForeignKeyConstraintError(error)) {
+              if (isPrismaForeignKeyConstraintError(error) && !isEntryOwnerViolation(error)) {
                 throw vanishedReference(error, platformGameId, described.releaseId);
               }
 

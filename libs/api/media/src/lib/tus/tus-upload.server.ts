@@ -1,7 +1,15 @@
 import { AuditContextService } from '@bge/actor-context';
 import type { MediaUpload } from '@bge/database';
+import { DatabaseService } from '@bge/database';
 import type { I18nTranslations } from '@bge/i18n';
-import { asDatabaseUnavailable, asTransactionDeadlock, CodedHttpException, renderErrorBody, t } from '@bge/i18n';
+import {
+  asAccountDeleted,
+  asDatabaseUnavailable,
+  asTransactionDeadlock,
+  CodedHttpException,
+  renderErrorBody,
+  t,
+} from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
@@ -129,6 +137,7 @@ export class TusUploadServer {
     private readonly media: MediaObjectService,
     private readonly i18n: I18nService<I18nTranslations>,
     private readonly auditContext: AuditContextService,
+    private readonly db: DatabaseService,
   ) {}
 
   /**
@@ -318,15 +327,13 @@ export class TusUploadServer {
   }
 
   /** A failed finish as tus's answer: the envelope of the refusal, or of the storage failure or server error behind it. */
-  private refusal(error: unknown): TusAnswer {
+  private async refusal(error: unknown): Promise<TusAnswer> {
     const headers: Record<string, string> = { 'Content-Type': JSON_CONTENT_TYPE };
     let exception: HttpException;
 
-    const databaseRefusal = this.databaseRefusal(error);
-    if (error instanceof HttpException) {
-      exception = error;
-    } else if (databaseRefusal) {
-      exception = databaseRefusal;
+    const known = error instanceof HttpException ? error : await this.databaseRefusal(error);
+    if (known) {
+      exception = known;
     } else if (isStorageError(error)) {
       const refusal = storageRefusal(error, this.logger);
       if (refusal.retryAfterSeconds !== null) {
@@ -343,19 +350,20 @@ export class TusUploadServer {
   }
 
   /**
-   * The answer to a database outage, logged, or to a deadlock, or `undefined`
-   * for any other error. The HTTP fallback filter and the deadlock interceptor
-   * give the same ones everywhere else, but tus answers its own requests, so
-   * they never reach either (#1172, #398).
+   * The answer to a database outage, logged, to a deadlock, or to a write
+   * whose uploader's account was deleted meanwhile, or `undefined` for any
+   * other error. The HTTP fallback filter and the api's interceptors give the
+   * same ones everywhere else, but tus answers its own requests, so they never
+   * reach any of them (#1172, #398, #1824).
    */
-  private databaseRefusal(error: unknown): HttpException | undefined {
+  private async databaseRefusal(error: unknown): Promise<HttpException | undefined> {
     const outage = asDatabaseUnavailable(error);
     if (outage) {
       logFailure(this.logger, 'Answered 503: the database could not be reached', error);
       return outage;
     }
 
-    return asTransactionDeadlock(error);
+    return asTransactionDeadlock(error) ?? asAccountDeleted(error, this.db, this.auditContext.getActor());
   }
 
   /**
@@ -385,7 +393,7 @@ export class TusUploadServer {
 
     // tus reads and writes its record of the upload itself, so the database
     // can fail inside it, after the route found the upload.
-    const databaseRefusal = this.databaseRefusal(error);
+    const databaseRefusal = await this.databaseRefusal(error);
     if (databaseRefusal) {
       return databaseRefusal;
     }

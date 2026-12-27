@@ -1258,6 +1258,17 @@ describe('GameCollectionService', () => {
       expect(db.$transaction).toHaveBeenCalledTimes(1);
     });
 
+    // The entry's other foreign key is its owner's. The api answers that one
+    // 401 for every write, which it can only do with the failure as it was.
+    it("leaves a failure on the entry's own user as it is (#1824)", async () => {
+      const failure = foreignKeyViolation({ index: 'game_collections_user_id_fkey' });
+      db.gameCollection.create.mockRejectedValue(failure);
+
+      await expect(service.addToCollection({ platformGameId: 'pg-1', medium: GameMedium.Physical })).rejects.toBe(
+        failure,
+      );
+    });
+
     // A failure that names no constraint keeps the answer the insert gave
     // before it could tell the two apart (#1231).
     it('a foreign key failure naming no constraint answers PLATFORM_GAME_NOT_FOUND (#1231)', async () => {

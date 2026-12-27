@@ -9,6 +9,7 @@ import {
   ResourceType,
   SystemRole,
 } from '@bge/database';
+import { foreignKeyViolation } from '@bge/database/testing';
 import type { InviteDomainEvent, InviteSnapshot } from '@bge/invites';
 import { InviteService } from '@bge/invites';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
@@ -345,6 +346,13 @@ describe('HouseholdBanService', () => {
 
       expect(permissions.invalidateUser).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
+    });
+
+    it('leaves a failure over whoever bans them as it is: the banned user is still there (#1824)', async () => {
+      const failure = foreignKeyViolation({ index: 'household_bans_banned_by_id_fkey' });
+      db.householdBan.create.mockRejectedValue(failure);
+
+      await expect(service.ban('hh-1', DTO)).rejects.toBe(failure);
     });
 
     it('answers 409 when the user is already banned, and writes nothing (#782)', async () => {

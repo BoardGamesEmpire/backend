@@ -256,7 +256,9 @@ other exception class (`RpcException` aside, whose code is the gRPC status).
 
 A family of refusal classes derives its codes from the class name with
 `toErrorCode`: `PluginConsentActStaleError` → `PLUGIN_CONSENT_ACT_STALE`, and the
-deadlock's `TransactionDeadlockError` → `TRANSACTION_DEADLOCK`. The name is a
+deadlock's `TransactionDeadlockError` → `TRANSACTION_DEADLOCK`, and
+`AccountDeletedError` → `ACCOUNT_DELETED`, the 401 for a write whose actor's
+account was deleted while it ran (#1824). The name is a
 pinned string, never read from the class, so a rename or minification cannot
 change the code.
 

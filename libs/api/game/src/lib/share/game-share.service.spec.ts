@@ -8,6 +8,7 @@ import {
   ResourceType,
   SystemRole,
 } from '@bge/database';
+import { foreignKeyViolation as namedViolation } from '@bge/database/testing';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
@@ -410,6 +411,14 @@ describe('GameShareService', () => {
       );
 
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('leaves a failure on the sharer as it is: the recipient is still there (#1824)', async () => {
+      const failure = namedViolation({ index: 'game_shares_shared_by_id_fkey' });
+      db.gameShare.create.mockRejectedValue(failure);
+      db.game.count.mockResolvedValue(1);
+
+      await expect(service.create('game-1', toUser)).rejects.toBe(failure);
     });
 
     // #810: the game is read without a lock, and deleting one removes its row,

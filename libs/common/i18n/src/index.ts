@@ -22,6 +22,7 @@ export {
   type MessageTranslator,
   type PolicyFileContents,
 } from '@bge/i18n-core';
+export { AccountDeletedError, asAccountDeleted } from './lib/account-deleted.exception';
 export { ClsLocaleResolver } from './lib/cls-locale.resolver';
 export { CodedHttpException, type CodedHttpExceptionOptions } from './lib/coded-http.exception';
 export {

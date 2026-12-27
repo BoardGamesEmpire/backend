@@ -1,7 +1,9 @@
 import {
   Action,
   DatabaseService,
+  foreignKeyIdentity,
   HUMAN_USER_WHERE,
+  identifiesConstraint,
   InviteType,
   isPrismaDependentRecordNotFoundError,
   isPrismaForeignKeyConstraintError,
@@ -356,7 +358,16 @@ export class HouseholdBanService {
     try {
       return await tx.householdBan.create({ data, select: HOUSEHOLD_BAN_SELECT });
     } catch (error) {
-      if (isPrismaForeignKeyConstraintError(error)) {
+      // Whoever bans them can have gone too, which the api answers for every
+      // write (#1824).
+      const overActor = identifiesConstraint(
+        foreignKeyIdentity(error),
+        ['household_bans_banned_by_id_fkey'],
+        ['banned_by_id'],
+        ['bannedById'],
+      );
+
+      if (isPrismaForeignKeyConstraintError(error) && !overActor) {
         throw new NotFoundException(t('errors.user.not_found', { id: data.userId }));
       }
 
