@@ -655,9 +655,9 @@ describe('EventCheckInService (#1748)', () => {
       async (_, run) => {
         accounts.clear();
 
-        const refusal = await run().catch((error: unknown) => error);
-        expect(refusal).toBeInstanceOf(AccountDeletedError);
-        expect((refusal as AccountDeletedError).getStatus()).toBe(Http.Unauthorized);
+        const refusal = run();
+        await expect(refusal).rejects.toBeInstanceOf(AccountDeletedError);
+        await expect(refusal).rejects.toMatchObject({ status: Http.Unauthorized });
 
         expect(order.filter((step) => /^SELECT .+ FOR /.test(step))).toEqual([
           'SELECT id FROM users WHERE id = ? FOR KEY SHARE',

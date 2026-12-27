@@ -27,10 +27,10 @@ describe('AccountDeletedInterceptor (#1824)', () => {
 
   it('answers a write whose actor was deleted meanwhile with AccountDeletedError', async () => {
     const violation = foreignKeyViolation();
-    const failure = await intercepted(violation).catch((error: unknown) => error);
+    const failure = intercepted(violation);
 
-    expect(failure).toBeInstanceOf(AccountDeletedError);
-    expect((failure as AccountDeletedError).cause).toBe(violation);
+    await expect(failure).rejects.toBeInstanceOf(AccountDeletedError);
+    expect(await failure.catch((error: AccountDeletedError) => error.cause)).toBe(violation);
   });
 
   it('rethrows the same error while the actor exists', async () => {
