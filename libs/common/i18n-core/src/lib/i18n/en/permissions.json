@@ -247,6 +247,7 @@
   "read:notification:own": "View your own notifications.",
   "update:notification:own": "Mark your own notifications as read.",
   "read:audit_log": "View the server's audit log.",
+  "manage:server_log": "Watch the server's logs as they are written, from every part of the server.",
   "manage:quota": "Create, change and remove any quota on the server.",
   "read:quota": "View every quota on the server.",
   "read:quota:household": "View the quotas that apply to a household you own or administer and to each of its members.",
