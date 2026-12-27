@@ -1,4 +1,13 @@
-import { Action, DatabaseService, HUMAN_USER_WHERE, InviteType, Prisma, ResourceType, SystemRole } from '@bge/database';
+import {
+  Action,
+  DatabaseService,
+  HUMAN_USER_WHERE,
+  InviteType,
+  lockUserKeyShare,
+  Prisma,
+  ResourceType,
+  SystemRole,
+} from '@bge/database';
 import { t } from '@bge/i18n';
 import type { InviteContextView, InviteDomainEvent, InvitePartyView, StoredInvitee } from '@bge/invites';
 import {
@@ -107,9 +116,12 @@ export class HouseholdInviteService {
    * 1. The caller must hold `create` on an invite into THIS household. The
    *    route's type-only check passes any holder of `create:event_invite`, down
    *    to an event participant, and only the instance reads the role clause.
-   *    Asked before the lock, so a caller with no say here is refused without
-   *    holding the household's row.
-   * 2. The household row is share-locked. A soft delete revokes every
+   *    Asked before any lock, so a caller with no say here is refused without
+   *    holding the invitee's row or the household's.
+   * 2. An invitee named by id has their own row held `FOR KEY SHARE`. Deleting
+   *    their account locks it, then reaches the invite that step 7 may stamp
+   *    expired, so taking that first would leave each waiting on the other
+   *    (#1655). Then the household row is share-locked. A soft delete revokes every
    *    outstanding invite in its own transaction, and the insert's foreign key
    *    takes only `FOR KEY SHARE`, which does not block the delete's update;
    *    without the lock, an invite inserted after the revoke would stay
@@ -148,6 +160,11 @@ export class HouseholdInviteService {
 
     const { invite, event, expired, softOverages } = await this.db.$transaction(async (tx) => {
       await this.assertMayInvite(tx, householdId, role);
+
+      if ('inviteeId' in request) {
+        await lockUserKeyShare(tx, request.inviteeId);
+      }
+
       await lockExistingHousehold(tx, householdId);
 
       const { members, needsApproval } = await this.assertMayInvite(tx, householdId, role);

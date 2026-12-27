@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from '@bge/database';
+import { isPrismaForeignKeyConstraintError } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { APIError } from 'better-auth/api';
+import { releaseUserStamps } from './release-user-stamps';
 
 export const USER_REMOVAL_BLOCKED = 'USER_REMOVAL_BLOCKED';
 
@@ -78,8 +80,14 @@ export const USER_REMOVAL_BLOCKERS: readonly UserRemovalBlocker[] = [
 ];
 
 export interface UserRemovalGateDeps {
+  /** Deletes the user's row, and what follows from it, in one statement. */
+  deleteUser(userId: string): Promise<void>;
+
   /** Whether any row in {@link USER_REMOVAL_BLOCKERS} reaches the user. */
   hasSharedData(userId: string): Promise<boolean>;
+
+  /** Clears the user from the events and dates they stamped ({@link releaseUserStamps}). */
+  releaseStamps(userId: string): Promise<void>;
 
   /** Renders a refusal's catalog key. */
   render(key: I18nPath): string;
@@ -96,17 +104,14 @@ export interface UserRemovalGateContext {
 }
 
 export interface UserRemovalGate {
-  /** `databaseHooks.account.delete.before`, run once per sign-in method of the user. */
-  beforeAccountDelete(account: { readonly userId: string }, context: UserRemovalGateContext | null): Promise<void>;
-
-  /** `databaseHooks.user.delete.before`, run before any of the user's rows is deleted. */
+  /** `databaseHooks.user.delete.before`: refuses, or deletes the user itself before better-auth would. */
   beforeUserDelete(user: { readonly id: string }, context: UserRemovalGateContext | null): Promise<void>;
 }
 
 /**
- * The gate's reads, from the database.
+ * The gate's reads and writes, on the database.
  *
- * One count over every blocker. It ignores soft-delete flags on purpose:
+ * The check is one count over every blocker. It ignores soft-delete flags on purpose:
  * Postgres refuses the delete for a deleted household or a former
  * membership's row just the same, as long as the row is there.
  */
@@ -114,58 +119,80 @@ export function userRemovalGateDeps(prisma: PrismaClient, render: (key: I18nPath
   const OR = USER_REMOVAL_BLOCKERS.map(({ where }) => where);
 
   return {
+    async deleteUser(userId) {
+      await prisma.user.deleteMany({ where: { id: userId } });
+    },
     async hasSharedData(userId) {
       return (await prisma.user.count({ where: { id: userId, OR } })) > 0;
     },
+    releaseStamps: (userId) => releaseUserStamps(prisma, userId),
     render,
   };
 }
 
 /**
- * Refuses to remove a user who shares data with other people, with 409 and a
- * BGE code, before anything is deleted (#1054).
+ * Deletes a user in one statement, and refuses to remove one who
+ * shares data with other people, with 409 and a BGE code (#1054, #1655).
  *
- * better-auth's remove-user runs the user hook, then deletes the user's
- * sign-in methods (its account rows), then the user row, and signs the user
- * out only once the row is gone. With the adapter's transactions off, nothing
- * is rolled back: Postgres refuses that last delete while shared data
- * remains, which used to leave the user with no way to sign in and everything
- * else in place. The user hook runs after the route has checked that the
- * actor may remove users and before any row is deleted, so the refusal comes
- * from there. The account hook, run once per sign-in method, refuses too, for
- * shared data made after the user hook's check.
+ * better-auth runs the user hook, then deletes the user's sign-in methods (its
+ * account rows), then the user row, with no transaction around them, so a user
+ * row that couldn't go used to be left with no way to sign in. The hook
+ * therefore deletes the user itself. The sign-in methods, the sessions and
+ * the private data go with the row by foreign key, in one statement, which
+ * either completes or changes nothing. better-auth finds nothing left to
+ * delete, ends the user's cached sessions, and answers as it does for a
+ * deletion of its own.
+ *
+ * The steps, in order:
+ *
+ * 1. On remove-user, the check for shared data, which refuses before anything
+ *    is touched.
+ * 2. The user's stamps on events and dates are cleared, so the deletion never
+ *    waits for a row an event write holds ({@link releaseUserStamps}).
+ * 3. The user's row is deleted. The check holds no lock, so other people can
+ *    share data with the user after it: an attendee can nominate a game the
+ *    user offered on an event. Postgres then refuses the row, and the answer
+ *    is the check's own. Any other failure is passed on. Either way the user
+ *    and their data stay, but for the stamps cleared at step 2.
  *
  * A refusal signs the user out first, so a refused removal still ends the
  * user's sessions, as it did when the route signed out before deleting
  * anything (better-auth 1.7.28 moved that to after the delete). They can
  * sign in again.
  *
- * The check and the deletes share no transaction, so shared data made in
- * between still has Postgres refuse the user row after the sign-in methods
- * are gone. Other people can make it as well as the user: an attendee can
- * nominate a game the user offered on an event. The window is the length of
- * the removal. #1277's own delete path closes it.
- *
- * Only remove-user is gated. The anonymous plugin deletes through the same
- * hooks, when an anonymous user asks to be deleted and once they sign up, and
+ * Only remove-user is refused. The anonymous plugin deletes through the same
+ * hook, when an anonymous user asks to be deleted and once they sign up, and
  * an anonymous user has no shared data to protect.
  *
  * The message is rendered in the fallback locale, as the settings gates' are:
  * `/api/auth/*` runs ahead of Nest's i18n.
  */
 export function createUserRemovalGate(deps: UserRemovalGateDeps): UserRemovalGate {
-  const refuseIfShared = async (userId: string, context: UserRemovalGateContext | null): Promise<void> => {
-    if (context?.path !== REMOVE_USER_PATH || !(await deps.hasSharedData(userId))) {
-      return;
-    }
-
+  const refuse = async (userId: string, context: UserRemovalGateContext): Promise<never> => {
     await context.context?.internalAdapter.deleteUserSessions(userId);
 
     throw new APIError('CONFLICT', { code: USER_REMOVAL_BLOCKED, message: deps.render(MESSAGE) });
   };
 
   return {
-    beforeAccountDelete: (account, context) => refuseIfShared(account.userId, context),
-    beforeUserDelete: (user, context) => refuseIfShared(user.id, context),
+    async beforeUserDelete({ id }, context) {
+      const removal = context?.path === REMOVE_USER_PATH ? context : null;
+
+      if (removal && (await deps.hasSharedData(id))) {
+        await refuse(id, removal);
+      }
+
+      await deps.releaseStamps(id);
+
+      try {
+        await deps.deleteUser(id);
+      } catch (error) {
+        if (removal && isPrismaForeignKeyConstraintError(error)) {
+          await refuse(id, removal);
+        }
+
+        throw error;
+      }
+    },
   };
 }

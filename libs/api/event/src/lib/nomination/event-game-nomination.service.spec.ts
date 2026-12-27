@@ -1606,7 +1606,7 @@ describe('EventGameNominationService', () => {
 
       const [[supplierLock]] = db.$queryRaw.mock.calls;
       expect(rawQueryText(supplierLock)).toMatch(/c\.deleted_at AS "collectionRemovedAt"/);
-      expect(rawQueryText(supplierLock)).toMatch(/FOR SHARE OF l, a, c$/);
+      expect(rawQueryText(supplierLock)).toMatch(/FOR SHARE OF a, l, c$/);
     });
   });
 

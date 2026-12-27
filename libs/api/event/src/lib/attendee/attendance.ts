@@ -142,6 +142,11 @@ export interface LockedSupplier {
  * a nomination could open on a game whose supplier left, or whose owner
  * removed it, a moment before, and nothing would pause it.
  *
+ * The rows are locked in the order `OF` names them: the attendee, the offer,
+ * then the collection entry. Deleting the owner's account reaches the attendee
+ * before the other two, so this waits there holding neither. Holding the offer
+ * while waiting on the attendee would leave each waiting on the other (#1655).
+ *
  * Take it before any other lock the write needs. The lock order, and why it
  * can't deadlock with the other writes, is stated once on `shareLiveEvent`.
  */
@@ -157,7 +162,7 @@ export async function lockSupplier(tx: Prisma.TransactionClient, gameListId: str
     JOIN event_attendees a ON a.id = l.attendee_id
     JOIN game_collections c ON c.id = l.collection_id
     WHERE l.id = ${gameListId}
-    FOR SHARE OF l, a, c
+    FOR SHARE OF a, l, c
   `);
 
   return rows[0] ?? null;

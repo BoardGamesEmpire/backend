@@ -16,6 +16,7 @@ export type { OidcProviderConfig } from './lib/configuration/oidc-providers';
 export * from './lib/constants';
 export * from './lib/events/auth.events';
 export * from './lib/interfaces';
+export { USER_STAMPS } from './lib/release-user-stamps';
 export * from './lib/session-credential';
 export { isSessionStale } from './lib/session-freshness';
 export { fallbackLocaleRenderer } from './lib/setting-gates';

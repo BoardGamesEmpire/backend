@@ -213,7 +213,7 @@ describe('EventInviteResponder', () => {
       invites.findPartyScopeWithin.mockImplementation(async () => (order.push('read'), { eventId: EVENT_ID }));
       db.$queryRaw.mockImplementation(
         (async (query: unknown) => (
-          order.push(/FROM events/.test(rawQueryText(query)) ? 'lock' : 'other'),
+          order.push(/FROM (users|events)/.exec(rawQueryText(query))?.[1] ?? 'other'),
           []
         )) as never,
       );
@@ -227,13 +227,16 @@ describe('EventInviteResponder', () => {
       expect(invites.findPartyScopeWithin).toHaveBeenCalledWith(db, lookup, InviteType.Event);
       expect(invites.findAcceptableWithin).toHaveBeenCalledWith(db, lookup);
       expect(invites.acceptWithin).toHaveBeenCalledWith(db, lookup);
-      expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toBe('SELECT id FROM events WHERE id = ? FOR SHARE');
+      // The invitee's own row first, before the invite is read: their account's
+      // deletion takes it, then reaches the invite (#1655).
+      expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toBe('SELECT u.id FROM users u WHERE u.id = ? FOR KEY SHARE');
+      expect(rawQueryText(db.$queryRaw.mock.calls[1][0])).toBe('SELECT id FROM events WHERE id = ? FOR SHARE');
 
       // The event row, then the invite, then the roster: the order the
       // event's delete takes the first two in, so the two can't deadlock.
       // The sender is asked about under the lock, and only once the lib would
       // let the accept through.
-      expect(order).toEqual(['read', 'lock', 'offer', 'sender', 'accept', 'seat']);
+      expect(order).toEqual(['users', 'read', 'events', 'offer', 'sender', 'accept', 'seat']);
     });
 
     it('passes a token through as the target, vouching no address: an event invite names its invitee by id (#742)', async () => {

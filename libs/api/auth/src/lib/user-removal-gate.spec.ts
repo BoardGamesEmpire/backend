@@ -1,5 +1,6 @@
+import { Prisma } from '@bge/database';
 import { isAPIError } from 'better-auth/api';
-import type { UserRemovalGate, UserRemovalGateDeps } from './user-removal-gate';
+import type { UserRemovalGateDeps } from './user-removal-gate';
 import { createUserRemovalGate, REMOVE_USER_PATH, USER_REMOVAL_BLOCKED } from './user-removal-gate';
 
 /** What a refusal carries on the wire, read off the rejected `APIError`. */
@@ -27,78 +28,99 @@ describe('createUserRemovalGate', () => {
     message: 'rendered:errors.auth.user_removal_blocked',
   };
 
-  const deleteUserSessions = jest.fn<Promise<void>, [string]>();
-  const removal = { path: REMOVE_USER_PATH, context: { internalAdapter: { deleteUserSessions } } };
-
-  beforeEach(() => deleteUserSessions.mockReset().mockResolvedValue(undefined));
-
-  const gateWith = (shared: boolean) => {
-    const hasSharedData = jest.fn<Promise<boolean>, [string]>().mockResolvedValue(shared);
-    const deps: UserRemovalGateDeps = { hasSharedData, render: (key) => `rendered:${key}` };
-
-    return { gate: createUserRemovalGate(deps), hasSharedData };
+  /** The steps the gate took, in order. */
+  let steps: string[];
+  const removal = {
+    path: REMOVE_USER_PATH,
+    context: {
+      internalAdapter: { deleteUserSessions: async (userId: string) => void steps.push(`sign out ${userId}`) },
+    },
   };
 
-  // remove-user runs the user hook before deleting any of the user's rows, so
-  // it is the first point that can refuse with nothing deleted (#1054).
-  it('refuses removal of a user with shared data with 409 USER_REMOVAL_BLOCKED, from the user hook (#1054)', async () => {
-    const { gate, hasSharedData } = gateWith(true);
-
-    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, removal))).resolves.toEqual(REFUSAL);
-    expect(hasSharedData).toHaveBeenCalledWith('u1');
+  beforeEach(() => {
+    steps = [];
   });
 
-  // Shared data made after the user hook's check still meets a refusal before
-  // the first sign-in method goes (#1054).
-  it('refuses from the account hook too (#1054)', async () => {
-    const { gate, hasSharedData } = gateWith(true);
+  const gateWith = ({ deleteFails, shared = false }: { deleteFails?: unknown; shared?: boolean } = {}) => {
+    const deps: UserRemovalGateDeps = {
+      deleteUser: async (userId) => {
+        steps.push(`delete ${userId}`);
+        if (deleteFails !== undefined) {
+          throw deleteFails;
+        }
+      },
+      hasSharedData: async (userId) => {
+        steps.push(`check ${userId}`);
+        return shared;
+      },
+      releaseStamps: async (userId) => void steps.push(`release ${userId}`),
+      render: (key) => `rendered:${key}`,
+    };
 
-    await expect(refusalOf(() => gate.beforeAccountDelete({ userId: 'u1' }, removal))).resolves.toEqual(REFUSAL);
-    expect(hasSharedData).toHaveBeenCalledWith('u1');
+    return createUserRemovalGate(deps);
+  };
+
+  const prismaError = (code: string) =>
+    new Prisma.PrismaClientKnownRequestError('refused', { code, clientVersion: 'test' });
+
+  // The stamps go in a transaction of their own, committed before the delete
+  // starts: together, the two would hold the events and wait for the user
+  // while a chat write holds the user and waits for the event (#1655).
+  it('checks for shared data, lets go of the stamps, then deletes the user (#1054, #1655)', async () => {
+    await expect(refusalOf(() => gateWith().beforeUserDelete({ id: 'u1' }, removal))).resolves.toBeUndefined();
+
+    // Signing out is left to better-auth, which does it once the row is gone.
+    expect(steps).toEqual(['check u1', 'release u1', 'delete u1']);
   });
 
   // better-auth 1.7.28 signs the user out only after the user row is gone, so
   // the gate ends the sessions itself before it refuses (#1054).
+  it('refuses removal of a user with shared data with 409 USER_REMOVAL_BLOCKED, signed out and nothing else touched (#1054)', async () => {
+    const gate = gateWith({ shared: true });
+
+    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, removal))).resolves.toEqual(REFUSAL);
+    expect(steps).toEqual(['check u1', 'sign out u1']);
+  });
+
+  // Someone can share data with the user between the check and the delete.
+  // Postgres refuses then, with every row still in place (#1655).
+  it('answers the same refusal when Postgres refuses the delete for data shared after the check (#1655)', async () => {
+    const gate = gateWith({ deleteFails: prismaError('P2003') });
+
+    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, removal))).resolves.toEqual(REFUSAL);
+    expect(steps).toEqual(['check u1', 'release u1', 'delete u1', 'sign out u1']);
+  });
+
+  it('passes on any other failure of the delete, a deadlock included, with nobody signed out (#1655)', async () => {
+    const deadlock = prismaError('P2034');
+    const gate = gateWith({ deleteFails: deadlock });
+
+    await expect(gate.beforeUserDelete({ id: 'u1' }, removal)).rejects.toBe(deadlock);
+    expect(steps).not.toContain('sign out u1');
+  });
+
+  // The anonymous plugin deletes through the same hook, on request and once an
+  // anonymous user signs up, and a direct adapter call has no context. None is
+  // refused, and none pays for the read (#1054).
   it.each([
-    ['user', (gate: UserRemovalGate) => gate.beforeUserDelete({ id: 'u1' }, removal)],
-    ['account', (gate: UserRemovalGate) => gate.beforeAccountDelete({ userId: 'u1' }, removal)],
-  ])("ends the user's sessions before refusing from the %s hook (#1054)", async (_hook, attempt) => {
-    const { gate } = gateWith(true);
+    ['/delete-anonymous-user', { ...removal, path: '/delete-anonymous-user' }],
+    ['/sign-up/email', { ...removal, path: '/sign-up/email' }],
+    ['no path', { ...removal, path: undefined }],
+    ['no context', null],
+  ])('deletes without the check on %s (#1054, #1655)', async (_path, context) => {
+    const gate = gateWith({ shared: true });
 
-    await expect(refusalOf(() => attempt(gate))).resolves.toEqual(REFUSAL);
-    expect(deleteUserSessions).toHaveBeenCalledWith('u1');
+    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, context))).resolves.toBeUndefined();
+    expect(steps).toEqual(['release u1', 'delete u1']);
   });
 
-  it('lets a user with no shared data be removed, leaving the sessions to better-auth (#1054)', async () => {
-    const { gate } = gateWith(false);
+  it("passes Postgres's refusal on where the gate has none to answer with (#1655)", async () => {
+    const refused = prismaError('P2003');
+    const gate = gateWith({ deleteFails: refused });
 
-    await expect(refusalOf(() => gate.beforeAccountDelete({ userId: 'u1' }, removal))).resolves.toBeUndefined();
-    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, removal))).resolves.toBeUndefined();
-    expect(deleteUserSessions).not.toHaveBeenCalled();
-  });
-
-  // The anonymous plugin deletes through the same hooks, on request and once
-  // an anonymous user signs up. Neither is refused, and neither pays for the
-  // read (#1054).
-  it.each([['/delete-anonymous-user'], ['/sign-up/email'], [undefined]])(
-    'never refuses or reads on path %p, so anonymous cleanup is untouched (#1054)',
-    async (path) => {
-      const { gate, hasSharedData } = gateWith(true);
-
-      const context = { ...removal, path };
-
-      await expect(refusalOf(() => gate.beforeAccountDelete({ userId: 'u1' }, context))).resolves.toBeUndefined();
-      await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, context))).resolves.toBeUndefined();
-      expect(hasSharedData).not.toHaveBeenCalled();
-      expect(deleteUserSessions).not.toHaveBeenCalled();
-    },
-  );
-
-  it('never refuses or reads without an endpoint context, as on a direct adapter call (#1054)', async () => {
-    const { gate, hasSharedData } = gateWith(true);
-
-    await expect(refusalOf(() => gate.beforeAccountDelete({ userId: 'u1' }, null))).resolves.toBeUndefined();
-    await expect(refusalOf(() => gate.beforeUserDelete({ id: 'u1' }, null))).resolves.toBeUndefined();
-    expect(hasSharedData).not.toHaveBeenCalled();
+    await expect(gate.beforeUserDelete({ id: 'u1' }, { ...removal, path: '/delete-anonymous-user' })).rejects.toBe(
+      refused,
+    );
+    expect(steps).toEqual(['release u1', 'delete u1']);
   });
 });

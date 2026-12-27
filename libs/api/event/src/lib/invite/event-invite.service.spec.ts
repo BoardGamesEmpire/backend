@@ -206,7 +206,8 @@ describe('EventInviteService', () => {
       // The inviter's attendee row makes this take turns with a change to
       // their role, and their user row with their account's deletion (#1522).
       expect(steps).toEqual([
-        'SELECT id FROM users WHERE id = ? FOR KEY SHARE',
+        'SELECT u.id FROM users u WHERE u.id = ? FOR KEY SHARE',
+        'SELECT u.id FROM users u WHERE u.id = ? FOR KEY SHARE',
         'SELECT id FROM events WHERE id = ? FOR SHARE',
         'SELECT id FROM event_attendees WHERE event_id = ? AND user_id = ? FOR SHARE',
         'roster',

@@ -1,5 +1,12 @@
 import type { Prisma } from '@bge/database';
-import { DatabaseService, HouseholdMembershipOrigin, InviteStatus, InviteType, SystemRole } from '@bge/database';
+import {
+  DatabaseService,
+  HouseholdMembershipOrigin,
+  InviteStatus,
+  InviteType,
+  lockUserKeyShare,
+  SystemRole,
+} from '@bge/database';
 import { t } from '@bge/i18n';
 import type { InvitePartyView, InviteResponder, InviteTarget, RespondToInviteParams } from '@bge/invites';
 import { inviteNotOutstanding, InviteService } from '@bge/invites';
@@ -51,31 +58,37 @@ export class HouseholdInviteResponder implements InviteResponder<HouseholdInvite
    * The acting user accepts an invite and joins its household, in one
    * transaction:
    *
-   * 1. The invite's household is read, bound to the acting user as invitee,
+   * 1. The invitee's own row is held `FOR KEY SHARE`. Deleting their account
+   *    locks it, then reaches their invites; taking the invite first would leave
+   *    each waiting on the other (#1655). Once the account is gone the invite
+   *    names nobody: by id, step 2 answers its 404; by token it is still
+   *    found, and naming the user fails on their foreign key, with nothing
+   *    written.
+   * 2. The invite's household is read, bound to the acting user as invitee,
    *    so a stranger meets a 404 that names no household.
-   * 2. The household row is share-locked. A soft delete locks it before it
+   * 3. The household row is share-locked. A soft delete locks it before it
    *    revokes the household's invites; accepting first and locking second
    *    would take the two in the other order, and Postgres would abort one.
-   *    The admission in step 6 takes the same lock again, as it must for a
+   *    The admission in step 7 takes the same lock again, as it must for a
    *    caller that has not; held already, it costs a round-trip and no wait.
-   * 3. The lib reads the invite as it would accept it: 403 for the inviter,
+   * 4. The lib reads the invite as it would accept it: 403 for the inviter,
    *    409 once expired, settled or still awaiting approval.
-   * 4. Its sender must still be able to send it ({@link senderCouldStillSend},
+   * 5. Its sender must still be able to send it ({@link senderCouldStillSend},
    *    on the roster and policy read under the lock). If not, it is revoked
    *    instead, and the answer is the 409 a revoked invite gets (#747). Unless
-   *    the acting user is already a member: then the answer is step 7's, and
-   *    nothing is revoked, for step 7's reason.
-   * 5. The lib accepts.
-   * 6. The member is admitted with the role the invite offers, as invited by
+   *    the acting user is already a member: then the answer is step 8's, and
+   *    nothing is revoked, for step 8's reason.
+   * 6. The lib accepts.
+   * 7. The member is admitted with the role the invite offers, as invited by
    *    its inviter. Past the household's member cap the answer is 402.
-   * 7. Someone already a member joins nobody, so the answer is 409 and the
+   * 8. Someone already a member joins nobody, so the answer is 409 and the
    *    rollback leaves the invite outstanding. Settling it would tell its
    *    inviter whose address it was, and no settled status would be true.
    *
    * After commit the new member's ability cache is evicted, so their grants on
    * the household hold from their next request, and then the accepted invite,
    * the admission (#245) and any soft cap the admission passed are announced.
-   * An invite revoked at step 4 is committed and announced before the 409 goes
+   * An invite revoked at step 5 is committed and announced before the 409 goes
    * out. Neither 409 admitted anyone, so neither publishes an admission.
    *
    * By token, the token is the credential: whoever holds the link is bound to
@@ -85,6 +98,7 @@ export class HouseholdInviteResponder implements InviteResponder<HouseholdInvite
     const initiatedAt = new Date();
 
     const outcome = await this.db.$transaction(async (tx) => {
+      await lockUserKeyShare(tx, inviteeId);
       const lookup = await this.inviteeLookup(tx, target, inviteeId);
 
       const { householdId } = await this.invites.findPartyScopeWithin(tx, lookup, InviteType.Household);
