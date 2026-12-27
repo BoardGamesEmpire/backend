@@ -11,7 +11,7 @@ import { useTestDatabase } from '../support/test-db';
 /** Distinctive, so a leak into the coordinator's output can't hide among other text. */
 const SECRETS = { apiKey: 'bgg-e2e-key-7f3a9c' };
 
-const TZOLKIN = { externalId: '126163', title: "Tzolk'in: The Mayan Calendar" };
+const TZOLKIN = { externalId: 'thing:126163', title: "Tzolk'in: The Mayan Calendar" };
 
 /**
  * The BoardGameGeek plugin as an operator installs it (#1084): the bundle
@@ -92,8 +92,8 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
     upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
     knownExternalId: TZOLKIN.externalId,
     // Tzolk'in's "Game:" family, which lists its base game and four expansions (#1450).
-    knownFamilyExternalId: '60542',
-    unknownExternalId: '999999999',
+    knownFamilyExternalId: 'family:60542',
+    unknownExternalId: 'thing:999999999',
     searchQuery: "Tzolk'in",
     knownUsername: 'bgfan',
     unknownUsername: 'nobody-by-this-name',
@@ -103,7 +103,7 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
   // each log line on the way, the coordinator's and the plugin's, is a place
   // it could leak. A fetch the recordings can't answer adds a failure's lines.
   it('no secret value appears in the coordinator output', async () => {
-    await coordinator().service.fetchGame(plugin.gatewayId, '424242424');
+    await coordinator().service.fetchGame(plugin.gatewayId, 'thing:424242424');
 
     // Stopped first, so every line it wrote has been read: a reply can arrive
     // before the last lines logged on its way. This spec runs last for that.
@@ -116,6 +116,10 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
     // A line the driver logged in the plugin's process during the search
     // above, so the plugin's output, not only the coordinator's, was read.
     expect(lines).toContainEqual(expect.stringMatching(/searchGames found \d+ results for correlationId=/));
+
+    // The failure's own line. An id the driver refuses never reaches BGG, so
+    // without it this fetch could stop testing a failure's lines (#1567).
+    expect(lines).toContainEqual(expect.stringContaining("fetchGame failed for externalId 'thing:424242424'"));
 
     for (const value of Object.values(SECRETS)) {
       expect(output).not.toContain(value);

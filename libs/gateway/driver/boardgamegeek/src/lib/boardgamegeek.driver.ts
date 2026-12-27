@@ -12,6 +12,7 @@ import type { Observable } from 'rxjs';
 import { concat, defer, EMPTY, from, of, throwError } from 'rxjs';
 import { catchError, concatMap, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
 import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-caller';
+import { bggNumberOf, parseBggId } from './bgg-id';
 import { createBggClient } from './client/bgg-client';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, MAX_THINGS_PER_BATCH } from './constants';
 import { decodeText } from './mappers/decode-text';
@@ -33,11 +34,10 @@ import {
   fetchFamilyRequest,
   fetchThingRequest,
   fetchThingsRequest,
-  parseExternalId,
   searchGamesRequest,
 } from './requests/game.requests';
 import { findUserRequest } from './requests/user.requests';
-import type { BggFamily, BggSearchItem, BggThing, BggUser } from './types';
+import type { BggFamily, BggFamilyId, BggThing, BggThingId, BggThingSearchItem, BggUser } from './types';
 
 const FETCH_GAME_TYPES = [BggThingType.BoardGame, BggThingType.BoardGameExpansion] as const;
 const EXPANSION_BATCH_TYPES = [BggThingType.BoardGameExpansion] as const;
@@ -339,7 +339,11 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * result whose thing BGG's answer leaves out or that can't be read. An empty
    * page asks BGG nothing, and neither does a search that used up the time.
    */
-  private withThings(items: BggSearchItem[], correlationId: string, deadline: Date): Observable<proto.GameSearchData> {
+  private withThings(
+    items: BggThingSearchItem[],
+    correlationId: string,
+    deadline: Date,
+  ): Observable<proto.GameSearchData> {
     const batches = chunk(
       items.map((item) => item.id),
       MAX_THINGS_PER_BATCH,
@@ -376,7 +380,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /** A batch's things, failing at the deadline, without asking BGG if it has passed (#880). */
-  private thingsBefore(deadline: Date, batch: number[]): Observable<BggThing[]> {
+  private thingsBefore(deadline: Date, batch: BggThingId[]): Observable<BggThing[]> {
     if (Date.now() >= deadline.getTime()) {
       return throwError(() => new Error('search left no time to ask for details'));
     }
@@ -389,7 +393,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * can't be read: one game's details shouldn't fail a search that succeeded
    * (#880).
    */
-  private fillIn(item: BggSearchItem, thing: BggThing | undefined, correlationId: string): proto.GameSearchData {
+  private fillIn(item: BggThingSearchItem, thing: BggThing | undefined, correlationId: string): proto.GameSearchData {
     try {
       return searchItemToGameSearchData(item, thing);
     } catch (err) {
@@ -406,9 +410,10 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * Several games in one `/thing` call, up to MAX_THINGS_PER_BATCH distinct
    * ids (#928). More are refused with INVALID_ARGUMENT, counted before any is
    * parsed, so a refusal never depends on which ids are well formed. An id
-   * that doesn't parse answers NOT_FOUND on its own, as `fetchGame` does, and
-   * stays out of the call (#970). A well-formed id BGG's answer leaves out is
-   * NOT_FOUND too. A thing that can't be read answers ERROR for its id alone.
+   * that isn't a well-formed thing id answers NOT_FOUND on its own, as
+   * `fetchGame` does, and stays out of the call (#970, #1567). A thing id BGG's
+   * answer leaves out is NOT_FOUND too. A thing that can't be read answers
+   * ERROR for its id alone.
    * A throttled call answers every id in it RATE_LIMITED, with the wait BGG
    * asked for. Any other failed call isn't about one game, so it errors the
    * stream, as the contract on `rpc FetchGames` says.
@@ -433,11 +438,11 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       });
 
       const notFound: proto.FetchGamesResponse[] = [];
-      const asked = new Map<number, string>();
+      const asked = new Set<BggThingId>();
 
       for (const externalId of externalIds) {
         try {
-          asked.set(parseExternalId(externalId), externalId);
+          asked.add(parseBggId('thing', externalId));
         } catch (err) {
           if (!(err instanceof InvalidExternalIdError)) {
             throw err;
@@ -454,7 +459,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       }
 
       const things$ = this.caller
-        .call(fetchThingsRequest([...asked.keys()], { stats: 1, versions: 1, types: FETCH_GAME_TYPES }))
+        .call(fetchThingsRequest([...asked], { stats: 1, versions: 1, types: FETCH_GAME_TYPES }))
         .pipe(
           mergeMap((things) => {
             const thingsById = new Map(things.map((thing) => [thing.id, thing]));
@@ -464,8 +469,8 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
             );
 
             return from(
-              [...asked].map(([id, externalId]) =>
-                answer(externalId, this.toFetchGamesAnswer(externalId, thingsById.get(id))),
+              [...asked].map((externalId) =>
+                answer(externalId, this.toFetchGamesAnswer(externalId, thingsById.get(externalId))),
               ),
             );
           }),
@@ -475,7 +480,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
               this.logger.warn(`fetchGames was throttled by BGG for ${asked.size} externalIds`);
 
               return from(
-                [...asked.values()].map((externalId) =>
+                [...asked].map((externalId) =>
                   answer(externalId, {
                     status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
                     retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
@@ -572,7 +577,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
 
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
     return defer(() => {
-      const externalId = parseExternalId(request.externalId);
+      const externalId = parseBggId('thing', request.externalId);
       return this.caller.call(
         fetchThingRequest(externalId, {
           stats: 1,
@@ -660,7 +665,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    */
   fetchExpansions(request: proto.FetchExpansionsRequest): Observable<proto.GatewaySearchResult> {
     return defer(() => {
-      const baseId = parseExternalId(request.baseExternalId);
+      const baseId = parseBggId('thing', request.baseExternalId);
 
       return this.caller
         .call(
@@ -731,7 +736,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
     // Deferred, as fetchExpansions is: a malformed family external ID answers an ERROR frame (#1067).
     return defer(() => {
-      const familyId = parseExternalId(request.familyExternalId);
+      const familyId = parseBggId('family', request.familyExternalId);
 
       return this.caller
         .call(fetchFamilyRequest(familyId))
@@ -774,7 +779,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    */
   private familyPageFrames(
     request: proto.FetchFamilyGamesRequest,
-    familyId: number,
+    familyId: BggFamilyId,
     family: BggFamily | undefined,
   ): Observable<proto.GatewaySearchResult[]> {
     const done = (total: number): proto.GatewaySearchResult => ({
@@ -789,19 +794,19 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     }
 
     // The prefix decides: only a series or a universe is listed (#1395).
-    if (!toFamilyData({ externalId: String(family.id), name: decodeText(family.name) })) {
-      this.logger.info(`fetchFamilyGames refused family ${familyId}, which is no series or universe`);
+    if (!toFamilyData({ externalId: family.id, name: decodeText(family.name) })) {
+      this.logger.info(`fetchFamilyGames refused family ${bggNumberOf(familyId)}, which is no series or universe`);
 
       return of([
         {
           correlationId: request.correlationId,
           status: proto.ResultStatus.RESULT_STATUS_ERROR,
-          message: `family ${familyId} is not a series or universe`,
+          message: `family ${bggNumberOf(familyId)} is not a series or universe`,
         },
       ]);
     }
 
-    const memberIds = [...new Set(family.memberIds)].sort((a, b) => a - b);
+    const memberIds = [...new Set(family.memberIds)].sort((a, b) => bggNumberOf(a) - bggNumberOf(b));
     const offset = Math.max(0, request.offset);
     const pageIds = memberIds.slice(offset, offset + Math.max(0, request.limit));
 

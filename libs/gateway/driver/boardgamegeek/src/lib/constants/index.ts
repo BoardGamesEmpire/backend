@@ -14,12 +14,19 @@ export enum BggThingType {
 }
 
 /**
+ * The `type` search gives an RPG line, such as the Dungeon Crawler Carl RPG.
+ * It isn't a thing type: BGG numbers an RPG line as a family, so `/thing`
+ * never answers for one (#1567).
+ */
+export const BGG_RPG_LINE_TYPE = 'rpg';
+
+/**
  * BGG link `type` values embedded inside thing responses.
  *
  * Links carry the relational data — categories, mechanics, families,
  * designers, artists, publishers, and inter-game references (expansions,
  * implementations, integrations, compilations). Every link points at
- * another BGG thing by id.
+ * another BGG item by its bare number.
  */
 export enum BggLinkType {
   BoardGameCategory = 'boardgamecategory',

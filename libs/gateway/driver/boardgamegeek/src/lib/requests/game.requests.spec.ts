@@ -9,25 +9,27 @@ import type {
   BggThingQueryParams,
 } from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES } from '../constants';
-import type { BggFamily, BggSearchItem, BggSearchResult, BggThing } from '../types';
+import type { BggFamily, BggSearchItem, BggSearchResult, BggThing, BggThingId } from '../types';
 import {
   chunk,
   collapseSearchItems,
   fetchFamilyRequest,
   fetchThingRequest,
   fetchThingsRequest,
-  parseExternalId,
   searchGamesRequest,
 } from './game.requests';
+
+/** The id of the thing BGG numbers `id` (#1567). */
+const thingId = (id: number): BggThingId => `thing:${id}`;
 
 /** Item 2 is an expansion, which BGG answers twice: once under each label (#777). */
 const BOTH_LABELS = [
   {
     total: 3,
     items: [
-      { id: 1, type: BggThingType.BoardGame, name: 'Catan' },
-      { id: 2, type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
-      { id: 2, type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
+      { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' },
+      { id: 'thing:2', type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
+      { id: 'thing:2', type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
     ],
   },
 ] satisfies BggSearchResult[];
@@ -69,7 +71,7 @@ describe('searchGamesRequest', () => {
 
     const result = await firstValueFrom(searchGamesRequest('Catan', 20, 0, [BggThingType.BoardGame])(client));
 
-    expect(result.map((item) => item.id)).toEqual([1]);
+    expect(result.map((item) => item.id)).toEqual(['thing:1']);
   });
 
   it('keeps each expansion once in a search kept to expansions (#777)', async () => {
@@ -77,7 +79,25 @@ describe('searchGamesRequest', () => {
 
     const result = await firstValueFrom(searchGamesRequest('Catan', 20, 0, [BggThingType.BoardGameExpansion])(client));
 
-    expect(result.map((item) => item.id)).toEqual([2]);
+    expect(result.map((item) => item.id)).toEqual(['thing:2']);
+  });
+
+  it('leaves out an RPG line, which BGG numbers as a family and no result can show yet (#1567)', async () => {
+    const { client } = buildMockClient({
+      searchResults: [
+        {
+          total: 2,
+          items: [
+            { id: 'family:1', type: 'rpg', name: 'Catan: the RPG' },
+            { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' },
+          ],
+        },
+      ],
+    });
+
+    const result = await firstValueFrom(searchGamesRequest('Catan')(client));
+
+    expect(result.map((item) => item.id)).toEqual(['thing:1']);
   });
 
   it('pages after collapsing, so a page holds distinct games (#777)', async () => {
@@ -85,8 +105,8 @@ describe('searchGamesRequest', () => {
       {
         total: 10,
         items: [1, 2, 3, 4, 5].flatMap((id) => [
-          { id, type: BggThingType.BoardGame, name: `Game ${id}` },
-          { id, type: BggThingType.BoardGameExpansion, name: `Game ${id}` },
+          { id: thingId(id), type: BggThingType.BoardGame, name: `Game ${id}` },
+          { id: thingId(id), type: BggThingType.BoardGameExpansion, name: `Game ${id}` },
         ]),
       },
     ];
@@ -94,7 +114,7 @@ describe('searchGamesRequest', () => {
 
     const result = await firstValueFrom(searchGamesRequest('x', 3, 1)(client));
 
-    expect(result.map((item) => item.id)).toEqual([2, 3, 4]);
+    expect(result.map((item) => item.id)).toEqual(['thing:2', 'thing:3', 'thing:4']);
   });
 
   it('filters to the kept types before paging, so offset and limit count only kept games (#777)', async () => {
@@ -102,7 +122,7 @@ describe('searchGamesRequest', () => {
       {
         total: 6,
         items: [1, 2, 3, 4, 5, 6].map((id) => ({
-          id,
+          id: thingId(id),
           type: id % 2 ? BggThingType.BoardGame : BggThingType.BoardGameExpansion,
           name: `Game ${id}`,
         })),
@@ -112,21 +132,21 @@ describe('searchGamesRequest', () => {
 
     const result = await firstValueFrom(searchGamesRequest('x', 2, 1, [BggThingType.BoardGame])(client));
 
-    expect(result.map((item) => item.id)).toEqual([3, 5]);
+    expect(result.map((item) => item.id)).toEqual(['thing:3', 'thing:5']);
   });
 
   it('truncates the result list to the supplied limit', async () => {
     const items: BggSearchResult[] = Array.from({ length: 50 }, (_, i) => ({
       total: 50,
-      items: [{ id: i + 1, type: BggThingType.BoardGame, name: `Game ${i + 1}` }],
+      items: [{ id: thingId(i + 1), type: BggThingType.BoardGame, name: `Game ${i + 1}` }],
     }));
     const { client } = buildMockClient({ searchResults: items });
 
     const result = await firstValueFrom(searchGamesRequest('any', 5)(client));
 
     expect(result).toHaveLength(5);
-    expect(result[0].id).toBe(1);
-    expect(result[4].id).toBe(5);
+    expect(result[0].id).toBe('thing:1');
+    expect(result[4].id).toBe('thing:5');
   });
 
   it('returns the full list when fewer items than the limit are available', async () => {
@@ -134,8 +154,8 @@ describe('searchGamesRequest', () => {
       {
         total: 2,
         items: [
-          { id: 1, type: BggThingType.BoardGame, name: 'Catan' },
-          { id: 2, type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
+          { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' },
+          { id: 'thing:2', type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
         ],
       },
     ];
@@ -193,13 +213,13 @@ describe('requests and unsubscribing (#1082)', () => {
     ['searchGamesRequest', (client: BggClientLike) => searchGamesRequest('Catan')(client)],
     [
       'fetchThingRequest',
-      (client: BggClientLike) => fetchThingRequest(13, { types: [BggThingType.BoardGame] })(client),
+      (client: BggClientLike) => fetchThingRequest('thing:13', { types: [BggThingType.BoardGame] })(client),
     ],
     [
       'fetchThingsRequest',
-      (client: BggClientLike) => fetchThingsRequest([13], { types: [BggThingType.BoardGame] })(client),
+      (client: BggClientLike) => fetchThingsRequest(['thing:13'], { types: [BggThingType.BoardGame] })(client),
     ],
-    ['fetchFamilyRequest', (client: BggClientLike) => fetchFamilyRequest(60542)(client)],
+    ['fetchFamilyRequest', (client: BggClientLike) => fetchFamilyRequest('family:60542')(client)],
   ])('%s aborts its call when unsubscribed', (_name, request) => {
     const { client, thing, search, family } = buildMockClient();
     thing.mockReturnValue(new Promise(() => undefined));
@@ -220,7 +240,7 @@ describe('requests and unsubscribing (#1082)', () => {
 // limit count only games in range, and a page fills when BGG has more (#719).
 describe('searchGamesRequest with a publish-year range (#719)', () => {
   const dated = (id: number, yearpublished?: number): BggSearchItem => ({
-    id,
+    id: thingId(id),
     type: BggThingType.BoardGame,
     name: `Game ${id}`,
     ...(yearpublished === undefined ? {} : { yearpublished }),
@@ -238,27 +258,34 @@ describe('searchGamesRequest with a publish-year range (#719)', () => {
     ).then((result) => result.map((item) => item.id));
 
   it('applies the publish-year range before paging', async () => {
-    await expect(searched([dated(1, 1990), dated(2, 2010), dated(3, 2011)], 2, { min: 2000 })).resolves.toEqual([2, 3]);
+    await expect(searched([dated(1, 1990), dated(2, 2010), dated(3, 2011)], 2, { min: 2000 })).resolves.toEqual([
+      'thing:2',
+      'thing:3',
+    ]);
   });
 
   it('takes both bounds inclusive, and negative years', async () => {
     const items = [dated(1, -2200), dated(2, -500), dated(3, 1990), dated(4, 1991)];
 
-    await expect(searched(items, 20, { min: -500, max: 1990 })).resolves.toEqual([2, 3]);
+    await expect(searched(items, 20, { min: -500, max: 1990 })).resolves.toEqual(['thing:2', 'thing:3']);
   });
 
   it('keeps an undated item only when the range includes unknown ones', async () => {
     const items = [dated(1, 2010), dated(2), dated(3, 0)];
 
-    await expect(searched(items, 20, { min: 2000 })).resolves.toEqual([1]);
-    await expect(searched(items, 20, { min: 2000, includeUnknown: true })).resolves.toEqual([1, 2, 3]);
+    await expect(searched(items, 20, { min: 2000 })).resolves.toEqual(['thing:1']);
+    await expect(searched(items, 20, { min: 2000, includeUnknown: true })).resolves.toEqual([
+      'thing:1',
+      'thing:2',
+      'thing:3',
+    ]);
   });
 
   it('narrows nothing without a range, or with one that has no bound', async () => {
     const items = [dated(1, 1990), dated(2)];
 
-    await expect(searched(items, 20, undefined)).resolves.toEqual([1, 2]);
-    await expect(searched(items, 20, { includeUnknown: false })).resolves.toEqual([1, 2]);
+    await expect(searched(items, 20, undefined)).resolves.toEqual(['thing:1', 'thing:2']);
+    await expect(searched(items, 20, { includeUnknown: false })).resolves.toEqual(['thing:1', 'thing:2']);
   });
 });
 
@@ -266,24 +293,24 @@ describe('fetchFamilyRequest (#1450)', () => {
   it('asks BGG for the family by its id, as a board game family', async () => {
     const { client, family } = buildMockClient();
 
-    await firstValueFrom(fetchFamilyRequest(60542)(client));
+    await firstValueFrom(fetchFamilyRequest('family:60542')(client));
 
     expect(family).toHaveBeenCalledWith({ id: 60542, type: 'boardgamefamily' }, expect.any(AbortSignal));
   });
 
   it('answers the family BGG sent, or undefined when it sent none', async () => {
-    const sent: BggFamily = { id: 60542, name: 'Game: Tzolk&#039;in', memberIds: [126163] };
+    const sent: BggFamily = { id: 'family:60542', name: 'Game: Tzolk&#039;in', memberIds: ['thing:126163'] };
 
     await expect(
-      firstValueFrom(fetchFamilyRequest(60542)(buildMockClient({ familyResults: [sent] }).client)),
+      firstValueFrom(fetchFamilyRequest('family:60542')(buildMockClient({ familyResults: [sent] }).client)),
     ).resolves.toEqual(sent);
-    await expect(firstValueFrom(fetchFamilyRequest(60542)(buildMockClient().client))).resolves.toBeUndefined();
+    await expect(firstValueFrom(fetchFamilyRequest('family:60542')(buildMockClient().client))).resolves.toBeUndefined();
   });
 
   it('asks nothing until it is subscribed to', () => {
     const { client, family } = buildMockClient();
 
-    fetchFamilyRequest(60542)(client);
+    fetchFamilyRequest('family:60542')(client);
 
     expect(family).not.toHaveBeenCalled();
   });
@@ -292,19 +319,30 @@ describe('fetchFamilyRequest (#1450)', () => {
 describe('collapseSearchItems (#777)', () => {
   it('labels an id an expansion when any copy says so, and keeps it once', () => {
     expect(collapseSearchItems(BOTH_LABELS[0].items)).toEqual([
-      { id: 1, type: BggThingType.BoardGame, name: 'Catan' },
-      { id: 2, type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
+      { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' },
+      { id: 'thing:2', type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
     ]);
+  });
+
+  // Family 118267 is the Dungeon Crawler Carl RPG line, and thing 118267 a
+  // video game (#1567).
+  it('keeps a thing and a family with the same number (#1567)', () => {
+    const items: BggSearchItem[] = [
+      { id: 'thing:118267', type: BggThingType.BoardGame, name: 'A thing' },
+      { id: 'family:118267', type: 'rpg', name: 'Dungeon Crawler Carl Role Playing Game' },
+    ];
+
+    expect(collapseSearchItems(items)).toEqual(items);
   });
 });
 
 describe('fetchThingRequest', () => {
   it('forwards the id and stats option to client.thing.query', async () => {
     const { client, thing } = buildMockClient({
-      thingResults: [{ id: 174430, type: BggThingType.BoardGame }],
+      thingResults: [{ id: 'thing:174430', type: BggThingType.BoardGame }],
     });
 
-    await firstValueFrom(fetchThingRequest(174430, { stats: 1, types: [BggThingType.BoardGame] })(client));
+    await firstValueFrom(fetchThingRequest('thing:174430', { stats: 1, types: [BggThingType.BoardGame] })(client));
 
     expect(thing).toHaveBeenCalledWith(expect.objectContaining({ id: 174430, stats: 1 }), expect.any(AbortSignal));
   });
@@ -312,7 +350,7 @@ describe('fetchThingRequest', () => {
   it('omits stats when not requested', async () => {
     const { client, thing } = buildMockClient();
 
-    await firstValueFrom(fetchThingRequest(13, { types: [BggThingType.BoardGame] })(client));
+    await firstValueFrom(fetchThingRequest('thing:13', { types: [BggThingType.BoardGame] })(client));
 
     expect(thing).toHaveBeenCalledWith(expect.objectContaining({ stats: undefined }), expect.any(AbortSignal));
   });
@@ -320,7 +358,7 @@ describe('fetchThingRequest', () => {
   it('passes a single string when only one type is provided', async () => {
     const { client, thing } = buildMockClient();
 
-    await firstValueFrom(fetchThingRequest(13, { types: [BggThingType.BoardGame] })(client));
+    await firstValueFrom(fetchThingRequest('thing:13', { types: [BggThingType.BoardGame] })(client));
 
     expect(thing).toHaveBeenCalledWith(
       expect.objectContaining({ type: BggThingType.BoardGame }),
@@ -332,7 +370,7 @@ describe('fetchThingRequest', () => {
     const { client, thing } = buildMockClient();
 
     await firstValueFrom(
-      fetchThingRequest(13, { types: [BggThingType.BoardGame, BggThingType.BoardGameExpansion] })(client),
+      fetchThingRequest('thing:13', { types: [BggThingType.BoardGame, BggThingType.BoardGameExpansion] })(client),
     );
 
     expect(thing).toHaveBeenCalledWith(
@@ -342,10 +380,10 @@ describe('fetchThingRequest', () => {
   });
 
   it('returns the first thing in the result array', async () => {
-    const target: BggThing = { id: 174430, type: BggThingType.BoardGame };
+    const target: BggThing = { id: 'thing:174430', type: BggThingType.BoardGame };
     const { client } = buildMockClient({ thingResults: [target] });
 
-    const result = await firstValueFrom(fetchThingRequest(174430, { types: [BggThingType.BoardGame] })(client));
+    const result = await firstValueFrom(fetchThingRequest('thing:174430', { types: [BggThingType.BoardGame] })(client));
 
     expect(result).toBe(target);
   });
@@ -353,7 +391,7 @@ describe('fetchThingRequest', () => {
   it('returns undefined when the result array is empty', async () => {
     const { client } = buildMockClient({ thingResults: [] });
 
-    const result = await firstValueFrom(fetchThingRequest(999999, { types: [BggThingType.BoardGame] })(client));
+    const result = await firstValueFrom(fetchThingRequest('thing:999999', { types: [BggThingType.BoardGame] })(client));
 
     expect(result).toBeUndefined();
   });
@@ -361,7 +399,7 @@ describe('fetchThingRequest', () => {
   it('is lazy — does not invoke client.thing.query until subscribed', () => {
     const { client, thing } = buildMockClient();
 
-    fetchThingRequest(13, { types: [BggThingType.BoardGame] })(client);
+    fetchThingRequest('thing:13', { types: [BggThingType.BoardGame] })(client);
 
     expect(thing).not.toHaveBeenCalled();
   });
@@ -371,20 +409,22 @@ describe('fetchThingsRequest', () => {
   it('forwards the id list to client.thing.query', async () => {
     const { client, thing } = buildMockClient();
 
-    await firstValueFrom(fetchThingsRequest([1, 2, 3], { types: [BggThingType.BoardGameExpansion] })(client));
+    await firstValueFrom(
+      fetchThingsRequest(['thing:1', 'thing:2', 'thing:3'], { types: [BggThingType.BoardGameExpansion] })(client),
+    );
 
     expect(thing).toHaveBeenCalledWith(expect.objectContaining({ id: [1, 2, 3] }), expect.any(AbortSignal));
   });
 
   it('returns the full result list', async () => {
     const things: BggThing[] = [
-      { id: 1, type: BggThingType.BoardGameExpansion },
-      { id: 2, type: BggThingType.BoardGameExpansion },
+      { id: 'thing:1', type: BggThingType.BoardGameExpansion },
+      { id: 'thing:2', type: BggThingType.BoardGameExpansion },
     ];
     const { client } = buildMockClient({ thingResults: things });
 
     const result = await firstValueFrom(
-      fetchThingsRequest([1, 2], { types: [BggThingType.BoardGameExpansion] })(client),
+      fetchThingsRequest(['thing:1', 'thing:2'], { types: [BggThingType.BoardGameExpansion] })(client),
     );
 
     expect(result).toEqual(things);
@@ -393,46 +433,10 @@ describe('fetchThingsRequest', () => {
   it('is lazy — does not invoke client.thing.query until subscribed', () => {
     const { client, thing } = buildMockClient();
 
-    fetchThingsRequest([1, 2], { types: [BggThingType.BoardGameExpansion] })(client);
+    fetchThingsRequest(['thing:1', 'thing:2'], { types: [BggThingType.BoardGameExpansion] })(client);
 
     expect(thing).not.toHaveBeenCalled();
   });
-});
-
-describe('parseExternalId', () => {
-  it('parses a valid positive integer string', () => {
-    expect(parseExternalId('174430')).toBe(174430);
-  });
-
-  it('rejects a non-numeric string', () => {
-    expect(() => parseExternalId('not-a-number')).toThrow(/Invalid BGG externalId/);
-  });
-
-  it('rejects zero', () => {
-    expect(() => parseExternalId('0')).toThrow();
-  });
-
-  it('rejects a negative number', () => {
-    expect(() => parseExternalId('-1')).toThrow();
-  });
-
-  it('rejects a non-integer (decimal) number', () => {
-    expect(() => parseExternalId('1.5')).toThrow();
-  });
-
-  it('rejects an empty string', () => {
-    expect(() => parseExternalId('')).toThrow();
-  });
-
-  // Any signed-in user names an external ID through the expansions route
-  // (#1067). Number() reads each of these as an id, so BGG would be asked for
-  // another thing than the one named, and its list cached under this spelling.
-  it.each(['0x10', '1e3', ' 16', '16 ', '016', '1.0', '99999999999999999999'])(
-    'rejects %p, which is not a BGG id written in digits (#1067)',
-    (externalId) => {
-      expect(() => parseExternalId(externalId)).toThrow(/expected positive integer/);
-    },
-  );
 });
 
 describe('chunk', () => {

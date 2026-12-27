@@ -46,10 +46,10 @@ describe('the game mapper on a live BGG response (#716)', () => {
   });
 
   it('decodes a family’s name before splitting off its prefix', () => {
-    const family = thingToGameData(thing).families.find((entry) => entry.externalId === '60542');
+    const family = thingToGameData(thing).families.find((entry) => entry.externalId === 'family:60542');
 
     expect(family).toEqual({
-      externalId: '60542',
+      externalId: 'family:60542',
       kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
       name: `Tzolk'in – The Mayan Calendar`,
     });
@@ -61,11 +61,11 @@ describe('the game mapper on a live BGG response (#716)', () => {
 
     expect(families).toEqual([
       {
-        externalId: '60542',
+        externalId: 'family:60542',
         kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
         name: `Tzolk'in – The Mayan Calendar`,
       },
-      { externalId: '111632', kind: proto.FamilyKind.FAMILY_KIND_SERIES, name: 'T games (Daniele Tascini)' },
+      { externalId: 'family:111632', kind: proto.FamilyKind.FAMILY_KIND_SERIES, name: 'T games (Daniele Tascini)' },
     ]);
   });
 

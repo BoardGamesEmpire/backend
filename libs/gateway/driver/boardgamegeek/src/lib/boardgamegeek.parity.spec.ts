@@ -17,9 +17,10 @@ import { bggFixtureKey } from './testing/bgg-fixture-key';
  * code moved here: the goldens were recorded from its app, over the same
  * upstream fixtures, with the same requests (#1082).
  *
- * The one intended difference is #863's: text the old parser turned into a
- * number now arrives as BGG sent it. Tzolk'in's fixtures hold no such text,
- * so no golden differs.
+ * Two differences are intended. Text the old parser turned into a number now
+ * arrives as BGG sent it (#863); Tzolk'in's fixtures hold no such text, so it
+ * changes no golden. And BGG's thing, family and version ids carry their
+ * scheme, which every golden with such an id shows (#1567).
  *
  * To record the goldens again from this driver, run this spec with
  * `BGE_RECORD_GOLDEN=true`, then review the diff. To record BGG's answers
@@ -107,20 +108,20 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
   it("fetchGame for Tzolk'in", async () => {
     expectGolden(
       golden('fetch-126163.json'),
-      await firstValueFrom(driver.fetchGame({ correlationId, externalId: '126163' })),
+      await firstValueFrom(driver.fetchGame({ correlationId, externalId: 'thing:126163' })),
     );
   });
 
   it('fetchGame for an id BGG has no game for', async () => {
     expectGolden(
       golden('fetch-unknown.json'),
-      await firstValueFrom(driver.fetchGame({ correlationId, externalId: '999999999' })),
+      await firstValueFrom(driver.fetchGame({ correlationId, externalId: 'thing:999999999' })),
     );
   });
 
   it("fetchExpansions for Tzolk'in", async () => {
     const frames = await lastValueFrom(
-      driver.fetchExpansions({ correlationId, baseExternalId: '126163' }).pipe(toArray()),
+      driver.fetchExpansions({ correlationId, baseExternalId: 'thing:126163' }).pipe(toArray()),
     );
 
     expectGolden(golden('expansions-126163.json'), frames);
@@ -130,7 +131,9 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
   // driver's own, recorded from BGG's answers (the family and its games).
   it("fetchFamilyGames for Tzolk'in's family", async () => {
     const frames = await lastValueFrom(
-      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 20, offset: 0 }).pipe(toArray()),
+      driver
+        .fetchFamilyGames({ correlationId, familyExternalId: 'family:60542', limit: 20, offset: 0 })
+        .pipe(toArray()),
     );
 
     expectGolden(golden('family-games-60542.json'), frames);
@@ -140,7 +143,7 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
   // slice, and an offset past the end, which asks BGG for no game.
   it("fetchFamilyGames for Tzolk'in's family, 2 games from the second", async () => {
     const frames = await lastValueFrom(
-      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 2, offset: 1 }).pipe(toArray()),
+      driver.fetchFamilyGames({ correlationId, familyExternalId: 'family:60542', limit: 2, offset: 1 }).pipe(toArray()),
     );
 
     expectGolden(golden('family-games-60542-page.json'), frames);
@@ -148,7 +151,9 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
 
   it("fetchFamilyGames for Tzolk'in's family, past its end", async () => {
     const frames = await lastValueFrom(
-      driver.fetchFamilyGames({ correlationId, familyExternalId: '60542', limit: 20, offset: 100_000 }).pipe(toArray()),
+      driver
+        .fetchFamilyGames({ correlationId, familyExternalId: 'family:60542', limit: 20, offset: 100_000 })
+        .pipe(toArray()),
     );
 
     expectGolden(golden('family-games-60542-past-end.json'), frames);

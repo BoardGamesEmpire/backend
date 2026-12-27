@@ -1,10 +1,11 @@
-import { fromAbortable, InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contract';
+import { fromAbortable } from '@boardgamesempire/gateway-driver-contract';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { map } from 'rxjs/operators';
+import { bggNumberOf, isBggId } from '../bgg-id';
 import type { BggRequest } from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
-import type { BggFamily, BggSearchItem, BggThing } from '../types';
+import type { BggFamily, BggFamilyId, BggSearchItem, BggThing, BggThingId, BggThingSearchItem } from '../types';
 
 /**
  * Common options for `/thing` endpoint requests.
@@ -40,6 +41,9 @@ export interface ThingFetchOptions {
  * and only then paged, so that `offset` and `limit` count distinct games that
  * match (#777, #719).
  *
+ * Only things come back. An RPG line is a family, which `/thing` can't answer
+ * for, and no thing type in `keep` names one (#1567).
+ *
  * BGG's `/search` endpoint does not paginate server-side; `offset` and
  * `limit` are applied client-side after the response is received.
  *
@@ -54,15 +58,17 @@ export function searchGamesRequest(
   offset = 0,
   keep: readonly BggThingType[] = DEFAULT_BGG_SEARCH_TYPES,
   publishYear?: proto.IntRange,
-): BggRequest<BggSearchItem[]> {
+): BggRequest<BggThingSearchItem[]> {
   const kept = new Set<string>(keep);
   const inYearRange = publishYearMatcher(publishYear);
+  const isKept = (item: BggSearchItem): item is BggThingSearchItem =>
+    isBggId('thing', item.id) && kept.has(item.type) && inYearRange(item);
 
   return (client) =>
     fromAbortable((signal) => client.search.query({ query, type: [...DEFAULT_BGG_SEARCH_TYPES] }, signal)).pipe(
       map((results) =>
         collapseSearchItems(results.flatMap((result) => result.items ?? []))
-          .filter((item) => kept.has(item.type) && inYearRange(item))
+          .filter(isKept)
           .slice(offset, offset + limit),
       ),
     );
@@ -94,12 +100,14 @@ function publishYearMatcher(range: proto.IntRange | undefined): (item: BggSearch
 }
 
 /**
- * One entry per BGG id, at the position of that id's first copy. An id is an
- * expansion when any copy is labelled one, since BGG also answers expansions
- * as base games (#777). Otherwise it keeps its first copy's type.
+ * One entry per BGG id, at the position of that id's first copy. The id names
+ * its scheme, so a thing and an RPG line with the same number both stay
+ * (#1567). An id is an expansion when any copy is labelled one, since BGG also
+ * answers expansions as base games (#777). Otherwise it keeps its first copy's
+ * type.
  */
 export function collapseSearchItems(items: readonly BggSearchItem[]): BggSearchItem[] {
-  const byId = new Map<number, BggSearchItem>();
+  const byId = new Map<BggSearchItem['id'], BggSearchItem>();
 
   for (const item of items) {
     const first = byId.get(item.id);
@@ -115,27 +123,32 @@ export function collapseSearchItems(items: readonly BggSearchItem[]): BggSearchI
 }
 
 /**
- * Fetch a single BGG thing by numeric id, or `undefined` when the id is
+ * Fetch a single BGG thing by its id, or `undefined` when the id is
  * not present in BGG's catalog.
  */
-export function fetchThingRequest(id: number, options: ThingFetchOptions): BggRequest<BggThing | undefined> {
+export function fetchThingRequest(id: BggThingId, options: ThingFetchOptions): BggRequest<BggThing | undefined> {
   return (client) =>
     fromAbortable((signal) =>
       client.thing.query(
-        { id, type: normalizeTypes(options.types), stats: options.stats, versions: options.versions },
+        {
+          id: bggNumberOf(id),
+          type: normalizeTypes(options.types),
+          stats: options.stats,
+          versions: options.versions,
+        },
         signal,
       ),
     ).pipe(map((results) => results[0]));
 }
 
 /**
- * Fetch a family by its numeric id, or `undefined` when BGG has no such
- * family. The answer lists the family's members only when it is a series or a
- * universe (#1450).
+ * Fetch a family by its id, or `undefined` when BGG has no such family. The
+ * answer lists the family's members only when it is a series or a universe
+ * (#1450).
  */
-export function fetchFamilyRequest(familyId: number): BggRequest<BggFamily | undefined> {
+export function fetchFamilyRequest(familyId: BggFamilyId): BggRequest<BggFamily | undefined> {
   return (client) =>
-    fromAbortable((signal) => client.family.query({ id: familyId, type: 'boardgamefamily' }, signal)).pipe(
+    fromAbortable((signal) => client.family.query({ id: bggNumberOf(familyId), type: 'boardgamefamily' }, signal)).pipe(
       map((families) => families[0]),
     );
 }
@@ -148,11 +161,16 @@ export function fetchFamilyRequest(familyId: number): BggRequest<BggFamily | und
  * job (in the gateway service), so each batch can flow through its own
  * `BggService.call()` for independent retry treatment.
  */
-export function fetchThingsRequest(ids: readonly number[], options: ThingFetchOptions): BggRequest<BggThing[]> {
+export function fetchThingsRequest(ids: readonly BggThingId[], options: ThingFetchOptions): BggRequest<BggThing[]> {
   return (client) =>
     fromAbortable((signal) =>
       client.thing.query(
-        { id: [...ids], type: normalizeTypes(options.types), stats: options.stats, versions: options.versions },
+        {
+          id: ids.map(bggNumberOf),
+          type: normalizeTypes(options.types),
+          stats: options.stats,
+          versions: options.versions,
+        },
         signal,
       ),
     );
@@ -165,28 +183,6 @@ export function fetchThingsRequest(ids: readonly number[], options: ThingFetchOp
  */
 function normalizeTypes(types: readonly BggThingType[]): BggThingType | BggThingType[] {
   return types.length === 1 ? types[0] : [...types];
-}
-
-/**
- * Validate and parse a stringified BGG thing id from the proto request
- * envelope into a positive integer.
- *
- * Only digits with no leading zero pass, as IGDB's ids do (#1067): Number()
- * alone reads `1e3` or `0x10` as an id, so BGG would be asked for another
- * thing than the one named, and its list cached under that other spelling.
- *
- * Errors are thrown synchronously for use inside `defer(() => ...)`
- * factories — they will surface as Observable errors rather than
- * unhandled exceptions when the request is subscribed. A refused ID throws
- * InvalidExternalIdError, so a fetch can answer it NOT_FOUND (#970).
- */
-export function parseExternalId(externalId: string): number {
-  const id = Number(externalId);
-  if (!/^[1-9]\d*$/.test(externalId) || !Number.isSafeInteger(id)) {
-    throw new InvalidExternalIdError(`Invalid BGG externalId: '${externalId}' — expected positive integer`);
-  }
-
-  return id;
 }
 
 /**

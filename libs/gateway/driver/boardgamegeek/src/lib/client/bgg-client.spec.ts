@@ -79,7 +79,7 @@ describe('createBggClient', () => {
     const client = createBggClient({ fetch, apiKey: () => 'key-1' });
 
     await expect(client.family.query({ id: 7, type: 'boardgamefamily' })).resolves.toEqual([
-      { id: 7, name: 'Series: Catan', memberIds: [13] },
+      { id: 'family:7', name: 'Series: Catan', memberIds: ['thing:13'] },
     ]);
 
     expect(fetch.requests[0].url.href).toBe('https://boardgamegeek.com/xmlapi2/family?id=7&type=boardgamefamily');

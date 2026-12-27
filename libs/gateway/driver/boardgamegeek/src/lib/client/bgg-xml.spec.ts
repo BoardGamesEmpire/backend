@@ -17,7 +17,7 @@ describe('parseThings', () => {
     const [thing] = parseThings(TZOLKIN_XML);
 
     it('reads the thing, and each name with its type', () => {
-      expect(thing.id).toBe(126163);
+      expect(thing.id).toBe('thing:126163');
       expect(thing.type).toBe('boardgame');
       expect(thing.names?.[0]).toEqual({ type: 'primary', sortindex: 1, value: 'Tzolk&#039;in: The Mayan Calendar' });
       expect(thing.names?.slice(1).every((name) => name.type === 'alternate')).toBe(true);
@@ -96,6 +96,30 @@ describe('parseThings', () => {
     expect(thing.versions?.[0].name).toBe('First edition');
   });
 
+  // Things, versions and families are numbered separately, so each id names its
+  // scheme. A link keeps the bare number, since its type names no scheme.
+  it('reads a thing and its version with ids of their own schemes, and a link with a bare number (#1567)', () => {
+    const [thing] = parseThings(
+      thingXml(
+        '<link type="boardgamepublisher" id="9" value="A publisher"/>' +
+          '<versions><item type="boardgameversion" id="9"><name type="primary" value="First edition"/></item></versions>',
+      ),
+    );
+
+    expect([thing.id, thing.versions?.[0].id, thing.links?.[0].id]).toEqual(['thing:1', 'version:9', 9]);
+  });
+
+  it('leaves out a thing or a version with no valid id (#1567)', () => {
+    const things = parseThings(
+      '<items termsofuse=""><item type="boardgame"/><item type="boardgame" id="x"/>' +
+        '<item type="boardgame" id="1"><versions><item type="boardgameversion"/><item type="boardgameversion" id="0"/>' +
+        '<item type="boardgameversion" id="9"/></versions></item></items>',
+    );
+
+    expect(things.map(({ id }) => id)).toEqual(['thing:1']);
+    expect(things[0].versions?.map(({ id }) => id)).toEqual(['version:9']);
+  });
+
   it('reads an answer with no thing as none', () => {
     expect(parseThings('<?xml version="1.0" encoding="utf-8"?><items termsofuse=""></items>')).toEqual([]);
     expect(parseThings('<items></items>')).toEqual([]);
@@ -131,8 +155,8 @@ describe('parseSearch', () => {
     expect(result).toEqual({
       total: 2,
       items: [
-        { id: 126163, type: 'boardgame', name: 'Tzolk&#039;in: The Mayan Calendar', yearpublished: 2012 },
-        { id: 143065, type: 'boardgameexpansion', name: '2048', yearpublished: undefined },
+        { id: 'thing:126163', type: 'boardgame', name: 'Tzolk&#039;in: The Mayan Calendar', yearpublished: 2012 },
+        { id: 'thing:143065', type: 'boardgameexpansion', name: '2048', yearpublished: undefined },
       ],
     });
   });
@@ -148,9 +172,35 @@ describe('parseSearch', () => {
     );
 
     expect(result.items?.map(({ id, name }) => ({ id, name }))).toEqual([
-      { id: 54, name: 'Tikal (DE)' },
-      { id: 55, name: undefined },
+      { id: 'thing:54', name: 'Tikal (DE)' },
+      { id: 'thing:55', name: undefined },
     ]);
+  });
+
+  // BGG numbers RPG lines as families and everything else search finds as
+  // things, so one search can hold both under one number (#1567).
+  it('reads an RPG line as a family, and any other item as a thing (#1567)', () => {
+    const result = parseSearch(
+      '<items total="3" termsofuse="">' +
+        '<item type="videogame" id="118267"><name type="primary" value="A video game"/></item>' +
+        '<item type="rpg" id="118267"><name type="primary" value="Dungeon Crawler Carl Role Playing Game"/></item>' +
+        '<item type="rpgitem" id="7"><name type="primary" value="A starter set"/></item>' +
+        '</items>',
+    );
+
+    expect(result.items?.map(({ id }) => id)).toEqual(['thing:118267', 'family:118267', 'thing:7']);
+  });
+
+  it('leaves out an item with no valid id (#1567)', () => {
+    const result = parseSearch(
+      '<items total="3" termsofuse="">' +
+        '<item type="boardgame"><name type="primary" value="No id"/></item>' +
+        '<item type="boardgame" id="abc"><name type="primary" value="A bad id"/></item>' +
+        '<item type="boardgame" id="13"><name type="primary" value="Catan"/></item>' +
+        '</items>',
+    );
+
+    expect(result.items?.map(({ id }) => id)).toEqual(['thing:13']);
   });
 
   it('refuses an answer that is not an <items> document (#1082)', () => {
@@ -222,9 +272,15 @@ describe('parseFamilies (#1450)', () => {
       readFileSync(join(__dirname, '../../testing/fixtures/family__id=60542__type=boardgamefamily.xml'), 'utf8'),
     );
 
-    expect(family.id).toBe(60542);
+    expect(family.id).toBe('family:60542');
     expect(family.name).toMatch(/^Game: Tzolk/);
-    expect([...family.memberIds].sort((a, b) => a - b)).toEqual([126163, 134380, 142580, 143065, 149801]);
+    expect([...family.memberIds].sort()).toEqual([
+      'thing:126163',
+      'thing:134380',
+      'thing:142580',
+      'thing:143065',
+      'thing:149801',
+    ]);
   });
 
   it('reads the families in an answer, each with its id, its name as sent and its members in BGG’s order', () => {
@@ -232,7 +288,7 @@ describe('parseFamilies (#1450)', () => {
       parseFamilies(
         familyXml(`<name type="primary" sortindex="1" value="Game: Tzolk&#039;in"/>${member(7)}${member(3)}`),
       ),
-    ).toEqual([{ id: 60542, name: 'Game: Tzolk&#039;in', memberIds: [7, 3] }]);
+    ).toEqual([{ id: 'family:60542', name: 'Game: Tzolk&#039;in', memberIds: ['thing:7', 'thing:3'] }]);
   });
 
   it('reads the primary name when an alternate one comes first', () => {
@@ -245,7 +301,7 @@ describe('parseFamilies (#1450)', () => {
     );
 
     expect(family.name).toBe('Series: Catan');
-    expect(family.memberIds).toEqual([1]);
+    expect(family.memberIds).toEqual(['thing:1']);
   });
 
   it('counts a member the links repeat once', () => {
@@ -253,7 +309,7 @@ describe('parseFamilies (#1450)', () => {
       familyXml(`<name type="primary" sortindex="1" value="Game: Catan"/>${member(5)}${member(6)}${member(5)}`),
     );
 
-    expect(family.memberIds).toEqual([5, 6]);
+    expect(family.memberIds).toEqual(['thing:5', 'thing:6']);
   });
 
   it('counts only the links that point at a member, those marked inbound', () => {
@@ -265,7 +321,7 @@ describe('parseFamilies (#1450)', () => {
       ),
     );
 
-    expect(family.memberIds).toEqual([9]);
+    expect(family.memberIds).toEqual(['thing:9']);
   });
 
   // BGG files its topics, Theme and Components among them, as families too, and
@@ -277,7 +333,7 @@ describe('parseFamilies (#1450)', () => {
         familyXml(`<name type="primary" sortindex="1" value="${name}"/>${member(1)}${member(2)}`),
       );
 
-      expect(family).toEqual({ id: 60542, name, memberIds: [] });
+      expect(family).toEqual({ id: 'family:60542', name, memberIds: [] });
     },
   );
 
@@ -286,11 +342,11 @@ describe('parseFamilies (#1450)', () => {
       familyXml(`<name type="primary" sortindex="1" value="Series&#58; Catan"/>${member(1)}`),
     );
 
-    expect(family.memberIds).toEqual([1]);
+    expect(family.memberIds).toEqual(['thing:1']);
   });
 
   it('reads an item with no name as one with no members', () => {
-    expect(parseFamilies(familyXml(member(1)))).toEqual([{ id: 60542, name: '', memberIds: [] }]);
+    expect(parseFamilies(familyXml(member(1)))).toEqual([{ id: 'family:60542', name: '', memberIds: [] }]);
   });
 
   it('leaves out a member whose id is not a positive whole number', () => {
@@ -302,7 +358,16 @@ describe('parseFamilies (#1450)', () => {
       ),
     );
 
-    expect(family.memberIds).toEqual([4]);
+    expect(family.memberIds).toEqual(['thing:4']);
+  });
+
+  it('leaves out a family with no valid id (#1567)', () => {
+    const families = parseFamilies(
+      '<items termsofuse=""><item type="boardgamefamily"/><item type="boardgamefamily" id="x"/>' +
+        '<item type="boardgamefamily" id="0"/><item type="boardgamefamily" id="60542"/></items>',
+    );
+
+    expect(families.map(({ id }) => id)).toEqual(['family:60542']);
   });
 
   it('reads an answer with no item as no families', () => {

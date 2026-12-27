@@ -1,6 +1,7 @@
 import * as proto from '@boardgamesempire/proto-gateway';
+import { bggNumberOf, formatBggId } from '../bgg-id';
 import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../constants';
-import type { BggLink, BggName, BggSearchItem, BggText, BggThing, BggVersion } from '../types';
+import type { BggLink, BggName, BggText, BggThing, BggThingId, BggThingSearchItem, BggVersion } from '../types';
 import { decodeDescription, decodeText } from './decode-text';
 import { toLanguageDataList } from './language.mapper';
 
@@ -99,6 +100,14 @@ function selectThingTitle(thing: Pick<BggThing, 'names'>): string {
   return '';
 }
 
+/**
+ * The id of the thing a link points at: links between games carry the bare
+ * number of a thing (#1567). Undefined when the link has no valid id.
+ */
+function toLinkedThingId(link: Pick<BggLink, 'id'>): BggThingId | undefined {
+  return formatBggId('thing', link.id);
+}
+
 /** Whether a link's `inbound`, as BGG sent it, says the link points back at this thing. */
 export function isInbound(value: string | undefined): boolean {
   return value?.toLowerCase() === 'true';
@@ -108,10 +117,10 @@ export function isInbound(value: string | undefined): boolean {
  * Extracts the BGG ids of every outbound expansion link on a thing.
  * Inbound links are excluded.
  */
-export function getOutboundExpansionIds(thing: Pick<BggThing, 'links'>): number[] {
+export function getOutboundExpansionIds(thing: Pick<BggThing, 'links'>): BggThingId[] {
   return (thing.links ?? [])
     .filter((link) => link.type === BggLinkType.BoardGameExpansion && !isInbound(link.inbound))
-    .map((link) => link.id);
+    .flatMap((link) => toLinkedThingId(link) ?? []);
 }
 
 /**
@@ -142,15 +151,13 @@ function toLinkedExternalIds(
   thing: Pick<BggThing, 'id' | 'links'>,
   type: BggLinkType,
   direction: 'inbound' | 'outbound' | 'either',
-): string[] {
+): BggThingId[] {
   const ids = (thing.links ?? [])
     .filter(
-      (link) =>
-        link.type === type &&
-        link.id !== thing.id &&
-        (direction === 'either' || isInbound(link.inbound) === (direction === 'inbound')),
+      (link) => link.type === type && (direction === 'either' || isInbound(link.inbound) === (direction === 'inbound')),
     )
-    .map((link) => String(link.id));
+    .flatMap((link) => toLinkedThingId(link) ?? [])
+    .filter((id) => id !== thing.id);
 
   return [...new Set(ids)];
 }
@@ -161,12 +168,12 @@ function toLinkedExternalIds(
  * BGG sends them outbound on both games, but the direction is not relied on
  * (#1392).
  */
-function toWorksWithExternalIds(thing: Pick<BggThing, 'id' | 'links'>): string[] {
+function toWorksWithExternalIds(thing: Pick<BggThing, 'id' | 'links'>): BggThingId[] {
   return toLinkedExternalIds(thing, BggLinkType.BoardGameIntegration, 'either');
 }
 
 /** The BGG ids a bundle holds: its inbound `boardgamecompilation` links (#1394). */
-function toContentExternalIds(thing: Pick<BggThing, 'id' | 'links'>): string[] {
+function toContentExternalIds(thing: Pick<BggThing, 'id' | 'links'>): BggThingId[] {
   return toLinkedExternalIds(thing, BggLinkType.BoardGameCompilation, 'inbound');
 }
 
@@ -174,7 +181,7 @@ function toContentExternalIds(thing: Pick<BggThing, 'id' | 'links'>): string[] {
  * The BGG ids of the bundles a game is contained in: its outbound
  * `boardgamecompilation` links (#1394).
  */
-function toBundleExternalIds(thing: Pick<BggThing, 'id' | 'links'>): string[] {
+function toBundleExternalIds(thing: Pick<BggThing, 'id' | 'links'>): BggThingId[] {
   return toLinkedExternalIds(thing, BggLinkType.BoardGameCompilation, 'outbound');
 }
 
@@ -183,22 +190,26 @@ function toBundleExternalIds(thing: Pick<BggThing, 'id' | 'links'>): string[] {
  * links, in BGG order. An expansion that fits several base games lists each
  * one (#971).
  */
-function toBaseGameExternalIds(thing: Pick<BggThing, 'links'>): string[] {
+function toBaseGameExternalIds(thing: Pick<BggThing, 'links'>): BggThingId[] {
   return (thing.links ?? [])
     .filter((link) => link.type === BggLinkType.BoardGameExpansion && isInbound(link.inbound))
-    .map((link) => String(link.id));
+    .flatMap((link) => toLinkedThingId(link) ?? []);
 }
 
 function toSourceUrl(thing: Pick<BggThing, 'id' | 'type'>): string {
   const segment = thing.type === BggThingType.BoardGameExpansion ? 'boardgameexpansion' : 'boardgame';
-  return `https://boardgamegeek.com/${segment}/${thing.id}`;
+  return `https://boardgamegeek.com/${segment}/${bggNumberOf(thing.id)}`;
 }
 
 function linksOfType(thing: Pick<BggThing, 'links'>, type: BggLinkType): BggLink[] {
   return (thing.links ?? []).filter((link) => link.type === type && !isInbound(link.inbound));
 }
 
-/** A designer, artist, publisher, mechanic, category or family link: BGG's id and its name. */
+/**
+ * A designer, artist, publisher, mechanic, category or family link: its id and
+ * its name. A family's id is prefixed. The others stay BGG's bare number, since
+ * nothing asks BGG for one by id (#1567).
+ */
 export interface NamedLink {
   externalId: string;
   name: string;
@@ -208,12 +219,18 @@ export interface NamedLink {
  * The outbound links of `type`, each with its name trimmed and decoded. A link
  * whose name is blank or absent is skipped: the server matches people by name
  * and vocabulary entries by slug, so nameless links would all merge into one
- * record named "" (#716).
+ * record named "" (#716). `toExternalId` writes the link's id, and a link it
+ * gives none for is skipped too.
  */
-function namedLinksOfType(thing: Pick<BggThing, 'links'>, type: BggLinkType): NamedLink[] {
+function namedLinksOfType(
+  thing: Pick<BggThing, 'links'>,
+  type: BggLinkType,
+  toExternalId: (id: number) => string | undefined = String,
+): NamedLink[] {
   return linksOfType(thing, type).flatMap((link) => {
+    const externalId = toExternalId(link.id);
     const name = normalizeTitle(link.value);
-    return name ? [{ externalId: String(link.id), name }] : [];
+    return externalId && name ? [{ externalId, name }] : [];
   });
 }
 
@@ -342,7 +359,7 @@ function toSyntheticTabletopRelease(thing: Pick<BggThing, 'yearpublished'>): pro
  */
 function toVersionRelease(version: BggVersion): proto.GameReleaseData {
   return {
-    externalId: String(version.id),
+    externalId: version.id,
     platform: TABLETOP_PLATFORM,
     status: proto.ReleaseStatus.RELEASE_STATUS_RELEASED,
     editionName: normalizeTitle(version.name),
@@ -386,12 +403,12 @@ function toReleases(thing: BggThing): proto.GameReleaseData[] {
  * Without a thing, the result is as lean as search: `availableReleases` stays
  * empty, since search items have no release data.
  */
-export function searchItemToGameSearchData(item: BggSearchItem, thing?: BggThing): proto.GameSearchData {
+export function searchItemToGameSearchData(item: BggThingSearchItem, thing?: BggThing): proto.GameSearchData {
   // Trimmed; a blank one takes the thing's title below (#716).
   const title = normalizeTitle(item.name) ?? '';
 
   const found = {
-    externalId: String(item.id),
+    externalId: item.id,
     title,
     contentType: usualContentType(item.type),
     yearPublished: toPublishYear(item.yearpublished),
@@ -429,7 +446,7 @@ export function thingToGameSearchData(thing: BggThing): proto.GameSearchData {
   const title = selectThingTitle(thing);
 
   return {
-    externalId: String(thing.id),
+    externalId: thing.id,
     title,
     contentType: toContentType(thing),
     yearPublished: toPublishYear(thing.yearpublished),
@@ -472,10 +489,12 @@ export function thingToGameData(thing: BggThing): proto.GameData {
   const publishers: proto.PublisherData[] = namedLinksOfType(thing, BggLinkType.BoardGamePublisher);
   const mechanics: proto.MechanicData[] = namedLinksOfType(thing, BggLinkType.BoardGameMechanic);
   const categories: proto.CategoryData[] = namedLinksOfType(thing, BggLinkType.BoardGameCategory);
-  const families = namedLinksOfType(thing, BggLinkType.BoardGameFamily).flatMap((link) => toFamilyData(link) ?? []);
+  const families = namedLinksOfType(thing, BggLinkType.BoardGameFamily, (id) => formatBggId('family', id)).flatMap(
+    (link) => toFamilyData(link) ?? [],
+  );
 
   return {
-    externalId: String(thing.id),
+    externalId: thing.id,
     title,
     contentType: toContentType(thing),
 

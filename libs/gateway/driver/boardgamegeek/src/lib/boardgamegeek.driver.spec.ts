@@ -8,7 +8,7 @@ import { BoardGameGeekDriver } from './boardgamegeek.driver';
 import type { BggRequest } from './client/bgg-client.interface';
 import { BggLinkType, BggNameType, BggThingType, MAX_THINGS_PER_BATCH } from './constants';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
-import type { BggFamily, BggSearchItem, BggThing } from './types';
+import type { BggFamily, BggThing, BggThingId, BggThingSearchItem } from './types';
 
 // ---------------------------------------------------------------------------
 // The driver's BggCaller is mocked, to isolate the driver from BGG. Only its
@@ -194,20 +194,20 @@ describe('BoardGameGeekDriver', () => {
     const fetchGames = (externalIds: string[]) =>
       firstValueFrom(driver.fetchGames({ correlationId: 'corr-fetch-games', externalIds }).pipe(toArray()));
 
-    const thing = (id: number): BggThing => ({ ...CATAN_THING, id });
+    const thing = (id: number): BggThing => ({ ...CATAN_THING, id: `thing:${id}` });
 
     it('asks BGG once for the ids, answering each found one with its game and a missing one NOT_FOUND', async () => {
       bggCaller.call.mockReturnValue(of([thing(1), thing(3)]));
 
-      const answers = await fetchGames(['1', '2', '3']);
+      const answers = await fetchGames(['thing:1', 'thing:2', 'thing:3']);
 
       expect(bggCaller.call).toHaveBeenCalledTimes(1);
       expect(answers.map(({ externalId, status }) => [externalId, status])).toEqual([
-        ['1', proto.ResultStatus.RESULT_STATUS_RESULT],
-        ['2', proto.ResultStatus.RESULT_STATUS_NOT_FOUND],
-        ['3', proto.ResultStatus.RESULT_STATUS_RESULT],
+        ['thing:1', proto.ResultStatus.RESULT_STATUS_RESULT],
+        ['thing:2', proto.ResultStatus.RESULT_STATUS_NOT_FOUND],
+        ['thing:3', proto.ResultStatus.RESULT_STATUS_RESULT],
       ]);
-      expect(answers[0].game?.externalId).toBe('1');
+      expect(answers[0].game?.externalId).toBe('thing:1');
       expect(answers[1].game).toBeUndefined();
       expect(answers.every(({ correlationId }) => correlationId === 'corr-fetch-games')).toBe(true);
     });
@@ -215,7 +215,7 @@ describe('BoardGameGeekDriver', () => {
     it('answers a repeated id once', async () => {
       bggCaller.call.mockReturnValue(of([thing(1)]));
 
-      const answers = await fetchGames(['1', '1', '1']);
+      const answers = await fetchGames(['thing:1', 'thing:1', 'thing:1']);
 
       expect(answers).toHaveLength(1);
     });
@@ -225,7 +225,7 @@ describe('BoardGameGeekDriver', () => {
     it('answers NOT_FOUND for every id when BGG holds none', async () => {
       bggCaller.call.mockReturnValue(of([]));
 
-      const answers = await fetchGames(['8', '9']);
+      const answers = await fetchGames(['thing:8', 'thing:9']);
 
       expect(answers.map(({ status }) => status)).toEqual([
         proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
@@ -238,20 +238,23 @@ describe('BoardGameGeekDriver', () => {
     it('answers a malformed id NOT_FOUND without asking BGG for it, and fetches the rest', async () => {
       bggCaller.call.mockReturnValue(of([thing(5)]));
 
-      const answers = await fetchGames(['5', 'not-a-number', '0x10']);
+      const answers = await fetchGames(['thing:5', 'not-a-number', 'thing:0x10', '5', 'family:5']);
 
       expect(bggCaller.call).toHaveBeenCalledTimes(1);
       const byId = new Map(answers.map((answer) => [answer.externalId, answer]));
-      expect(byId.get('5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
+      expect(byId.get('thing:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
       expect(byId.get('not-a-number')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(byId.get('not-a-number')?.message).toContain('not-a-number');
-      expect(byId.get('0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('thing:0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('family:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('family:5')?.message).toContain("expected 'thing:'");
     });
 
     it('asks BGG for the well-formed ids alone', async () => {
       bggCaller.call.mockReturnValue(of([]));
 
-      await fetchGames(['5', 'bad', '6']);
+      await fetchGames(['thing:5', 'bad', 'thing:6']);
 
       const [bggRequest] = bggCaller.call.mock.calls[0];
       const query = jest.fn().mockResolvedValue([]);
@@ -278,41 +281,41 @@ describe('BoardGameGeekDriver', () => {
     });
 
     it('takes exactly its limit in distinct ids', async () => {
-      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => String(index + 1));
-      bggCaller.call.mockReturnValue(of(ids.map((id) => thing(Number(id)))));
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => index + 1);
+      bggCaller.call.mockReturnValue(of(ids.map(thing)));
 
-      await expect(fetchGames(ids)).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
+      await expect(fetchGames(ids.map(thingId))).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
     });
 
     // Truncating would leave ids unanswered with nothing to say so (#925).
     it('refuses more distinct ids than its limit with INVALID_ARGUMENT, before asking BGG', async () => {
-      const ids = Array.from({ length: MAX_THINGS_PER_BATCH + 1 }, (_, index) => String(index + 1));
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH + 1 }, (_, index) => index + 1);
 
-      await expect(fetchGames(ids)).rejects.toMatchObject({ code: 3 });
+      await expect(fetchGames(ids.map(thingId))).rejects.toMatchObject({ code: 3 });
       expect(bggCaller.call).not.toHaveBeenCalled();
     });
 
     it('counts distinct ids, not repeats, against its limit', async () => {
-      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => String(index + 1));
-      bggCaller.call.mockReturnValue(of(ids.map((id) => thing(Number(id)))));
+      const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => index + 1);
+      bggCaller.call.mockReturnValue(of(ids.map(thing)));
 
-      await expect(fetchGames([...ids, ...ids])).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
+      await expect(fetchGames([...ids, ...ids].map(thingId))).resolves.toHaveLength(MAX_THINGS_PER_BATCH);
     });
 
     it('errors the stream when the call to BGG fails', async () => {
       bggCaller.call.mockReturnValue(throwError(() => new Error('API down')));
 
-      await expect(fetchGames(['1', '2'])).rejects.toThrow('API down');
+      await expect(fetchGames(['thing:1', 'thing:2'])).rejects.toThrow('API down');
       expect(logger.error).toHaveBeenCalled();
     });
 
     // One unreadable thing is about that game, so it answers ERROR on its own
     // and the others still go through (#928).
     it('answers a thing it cannot read ERROR, and the others with their games', async () => {
-      const unreadable = { ...CATAN_THING, id: 2, links: 'oops' } as unknown as BggThing;
+      const unreadable = { ...CATAN_THING, id: 'thing:2', links: 'oops' } as unknown as BggThing;
       bggCaller.call.mockReturnValue(of([thing(1), unreadable]));
 
-      const answers = await fetchGames(['1', '2']);
+      const answers = await fetchGames(['thing:1', 'thing:2']);
 
       expect(answers.map(({ status }) => status)).toEqual([
         proto.ResultStatus.RESULT_STATUS_RESULT,
@@ -338,7 +341,7 @@ describe('BoardGameGeekDriver', () => {
      * each `/thing` batch with its things, or fails it with its error. Any
      * later call answers no things.
      */
-    const answer = (items: BggSearchItem[], ...batches: Array<BggThing[] | Error>): void => {
+    const answer = (items: BggThingSearchItem[], ...batches: Array<BggThing[] | Error>): void => {
       bggCaller.call.mockReturnValueOnce(of(items));
 
       for (const batch of batches) {
@@ -387,13 +390,13 @@ describe('BoardGameGeekDriver', () => {
       expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
     });
 
-    it('maps the BGG id to externalId as a string', async () => {
+    it('sends the BGG id as the externalId, behind its scheme (#1567)', async () => {
       answer([CATAN_SEARCH]);
 
       const frames = await firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'catan' }).pipe(toArray()));
       const result = frames.find((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT);
 
-      expect(result?.game?.externalId).toBe(String(CATAN_SEARCH.id));
+      expect(result?.game?.externalId).toBe('thing:13');
     });
 
     it('maps the BGG name to GameSearchData.title', async () => {
@@ -464,8 +467,8 @@ describe('BoardGameGeekDriver', () => {
       });
 
       it('asks /thing for a page in batches of 20, with statistics, without versions, for both thing types', async () => {
-        const items = Array.from({ length: 45 }, (_, i) => ({ ...CATAN_SEARCH, id: i + 1 }));
-        answer(items);
+        const ids = Array.from({ length: 45 }, (_, i) => i + 1);
+        answer(ids.map((id) => ({ ...CATAN_SEARCH, id: thingId(id) })));
 
         await searched({ correlationId: 'c', query: 'catan', limit: 45 });
 
@@ -477,11 +480,7 @@ describe('BoardGameGeekDriver', () => {
             return thing.mock.calls[0][0];
           }),
         );
-        expect(asked.map((params) => params.id)).toEqual([
-          items.slice(0, 20).map((item) => item.id),
-          items.slice(20, 40).map((item) => item.id),
-          items.slice(40).map((item) => item.id),
-        ]);
+        expect(asked.map((params) => params.id)).toEqual([ids.slice(0, 20), ids.slice(20, 40), ids.slice(40)]);
         for (const params of asked) {
           expect(params).toMatchObject({
             stats: 1,
@@ -497,8 +496,8 @@ describe('BoardGameGeekDriver', () => {
         const sent = games(await searched({ correlationId: 'c', query: 'catan' }));
 
         expect(sent.map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([
-          ['13', 'https://cf.geekdo.com/catan-thumb.jpg'],
-          ['174430', 'https://cf.geekdo.com/gloom-thumb.jpg'],
+          ['thing:13', 'https://cf.geekdo.com/catan-thumb.jpg'],
+          ['thing:174430', 'https://cf.geekdo.com/gloom-thumb.jpg'],
         ]);
       });
 
@@ -509,10 +508,10 @@ describe('BoardGameGeekDriver', () => {
         const [catan, gloomhaven] = games(await searched({ correlationId: 'c', query: 'catan' }));
 
         expect(catan?.thumbnailUrl).toBe('https://cf.geekdo.com/catan-thumb.jpg');
-        expect(gloomhaven).toMatchObject({ externalId: '174430', title: 'Gloomhaven', yearPublished: 2017 });
+        expect(gloomhaven).toMatchObject({ externalId: 'thing:174430', title: 'Gloomhaven', yearPublished: 2017 });
         expect(gloomhaven?.thumbnailUrl).toBeUndefined();
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('BGG left out 174430'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('BGG left out thing:174430'));
         expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
       });
 
@@ -526,11 +525,11 @@ describe('BoardGameGeekDriver', () => {
         const [catan, gloomhaven] = games(frames);
 
         expect(catan?.thumbnailUrl).toBe('https://cf.geekdo.com/catan-thumb.jpg');
-        expect(gloomhaven).toMatchObject({ externalId: '174430', title: 'Gloomhaven', yearPublished: 2017 });
+        expect(gloomhaven).toMatchObject({ externalId: 'thing:174430', title: 'Gloomhaven', yearPublished: 2017 });
         expect(gloomhaven?.thumbnailUrl).toBeUndefined();
         expect(frames.at(-1)?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('174430'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('thing:174430'));
         expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
       });
 
@@ -545,7 +544,9 @@ describe('BoardGameGeekDriver', () => {
           await jest.advanceTimersByTimeAsync(12_000);
           const frames = await frames$;
 
-          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([['13', undefined]]);
+          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([
+            ['thing:13', undefined],
+          ]);
           expect(frames.at(-1)?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
           expect(warn).toHaveBeenCalledTimes(1);
         } finally {
@@ -566,7 +567,9 @@ describe('BoardGameGeekDriver', () => {
           await jest.advanceTimersByTimeAsync(15_000);
           const frames = await frames$;
 
-          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([['13', undefined]]);
+          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([
+            ['thing:13', undefined],
+          ]);
           expect(frames.at(-1)?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
         } finally {
           jest.useRealTimers();
@@ -585,7 +588,9 @@ describe('BoardGameGeekDriver', () => {
           const frames = await frames$;
 
           expect(bggCaller.call).toHaveBeenCalledTimes(1);
-          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([['13', undefined]]);
+          expect(games(frames).map((game) => [game?.externalId, game?.thumbnailUrl])).toEqual([
+            ['thing:13', undefined],
+          ]);
           expect(frames.at(-1)?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
           expect(warn).toHaveBeenCalledTimes(1);
         } finally {
@@ -595,7 +600,7 @@ describe('BoardGameGeekDriver', () => {
 
       it("sends a failed batch's results as search found them, keeps the other batches' details, and ends with SOURCE_DONE", async () => {
         const warn = logger.warn;
-        const fillers = Array.from({ length: 20 }, (_, i) => ({ ...GLOOMHAVEN_SEARCH, id: 1001 + i }));
+        const fillers = Array.from({ length: 20 }, (_, i) => ({ ...GLOOMHAVEN_SEARCH, id: thingId(1001 + i) }));
         answer([...fillers, CATAN_SEARCH], new Error('429 Too Many Requests'), [CATAN_THING]);
 
         const frames = await searched({ correlationId: 'c', query: 'catan' });
@@ -618,7 +623,7 @@ describe('BoardGameGeekDriver', () => {
         await firstValueFrom(driver.searchGames({ correlationId: 'c', query: 'catan', filter }).pipe(toArray()));
 
         const search = jest.fn().mockResolvedValue([]);
-        const [bggRequest] = bggCaller.call.mock.calls.at(-1) as unknown as [BggRequest<BggSearchItem[]>];
+        const [bggRequest] = bggCaller.call.mock.calls.at(-1) as unknown as [BggRequest<BggThingSearchItem[]>];
         await firstValueFrom(bggRequest({ search: { query: search } } as never));
 
         return search.mock.calls[0]?.[0]?.type;
@@ -652,9 +657,9 @@ describe('BoardGameGeekDriver', () => {
           {
             total: 3,
             items: [
-              { id: 1, type: BggThingType.BoardGame, name: 'Catan' },
-              { id: 2, type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
-              { id: 2, type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
+              { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' },
+              { id: 'thing:2', type: BggThingType.BoardGame, name: 'Catan: Seafarers' },
+              { id: 'thing:2', type: BggThingType.BoardGameExpansion, name: 'Catan: Seafarers' },
             ],
           },
         ]);
@@ -674,7 +679,7 @@ describe('BoardGameGeekDriver', () => {
         );
 
         const results = frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT);
-        expect(results.map((frame) => frame.game?.externalId)).toEqual(['1']);
+        expect(results.map((frame) => frame.game?.externalId)).toEqual(['thing:1']);
       });
 
       it('asks BGG for board games, not expansions, when the filter names Bundle, since a bundle is a board game that lists contents (#1394)', async () => {
@@ -682,8 +687,8 @@ describe('BoardGameGeekDriver', () => {
           {
             total: 2,
             items: [
-              { id: 182880, type: BggThingType.BoardGame, name: 'Big Box' },
-              { id: 2, type: BggThingType.BoardGameExpansion, name: 'Expansion Collection' },
+              { id: 'thing:182880', type: BggThingType.BoardGame, name: 'Big Box' },
+              { id: 'thing:2', type: BggThingType.BoardGameExpansion, name: 'Expansion Collection' },
             ],
           },
         ]);
@@ -703,7 +708,7 @@ describe('BoardGameGeekDriver', () => {
         );
 
         const results = frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT);
-        expect(results.map((frame) => frame.game?.externalId)).toEqual(['182880']);
+        expect(results.map((frame) => frame.game?.externalId)).toEqual(['thing:182880']);
       });
 
       // BGG labels a bundle a `boardgame` in search. Its thing lists contents
@@ -715,20 +720,20 @@ describe('BoardGameGeekDriver', () => {
           {
             total: 2,
             items: [
-              { id: 137166, type: BggThingType.BoardGame, name: 'Dominion: Big Box' },
-              { id: 36218, type: BggThingType.BoardGame, name: 'Dominion' },
+              { id: 'thing:137166', type: BggThingType.BoardGame, name: 'Dominion: Big Box' },
+              { id: 'thing:36218', type: BggThingType.BoardGame, name: 'Dominion' },
             ],
           },
         ]);
         const things = jest.fn().mockResolvedValue([
           {
-            id: 137166,
+            id: 'thing:137166',
             type: BggThingType.BoardGame,
             names: [{ type: BggNameType.Primary, value: 'Dominion: Big Box' }],
             links: [{ type: BggLinkType.BoardGameCompilation, id: 36218, value: 'Dominion', inbound: 'true' }],
           },
           {
-            id: 36218,
+            id: 'thing:36218',
             type: BggThingType.BoardGame,
             names: [{ type: BggNameType.Primary, value: 'Dominion' }],
             links: [{ type: BggLinkType.BoardGameCompilation, id: 137166, value: 'Dominion: Big Box' }],
@@ -750,8 +755,8 @@ describe('BoardGameGeekDriver', () => {
 
         const results = frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT);
         expect(results.map((frame) => [frame.game?.externalId, frame.game?.contentType])).toEqual([
-          ['137166', proto.ContentType.CONTENT_TYPE_BUNDLE],
-          ['36218', proto.ContentType.CONTENT_TYPE_BASE_GAME],
+          ['thing:137166', proto.ContentType.CONTENT_TYPE_BUNDLE],
+          ['thing:36218', proto.ContentType.CONTENT_TYPE_BASE_GAME],
         ]);
       });
 
@@ -777,9 +782,9 @@ describe('BoardGameGeekDriver', () => {
           {
             total: 3,
             items: [
-              { id: 1, type: BggThingType.BoardGame, name: 'Catan', yearpublished: 1995 },
-              { id: 2, type: BggThingType.BoardGame, name: 'Brass', yearpublished: 2018 },
-              { id: 3, type: BggThingType.BoardGame, name: 'Undated', yearpublished: 0 },
+              { id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan', yearpublished: 1995 },
+              { id: 'thing:2', type: BggThingType.BoardGame, name: 'Brass', yearpublished: 2018 },
+              { id: 'thing:3', type: BggThingType.BoardGame, name: 'Undated', yearpublished: 0 },
             ],
           },
         ]);
@@ -800,8 +805,8 @@ describe('BoardGameGeekDriver', () => {
 
         const results = frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT);
         expect(results.map((frame) => [frame.game?.externalId, frame.game?.yearPublished])).toEqual([
-          ['2', 2018],
-          ['3', undefined],
+          ['thing:2', 2018],
+          ['thing:3', undefined],
         ]);
       });
     });
@@ -811,11 +816,11 @@ describe('BoardGameGeekDriver', () => {
     it('returns RESULT status with populated game data', async () => {
       bggCaller.call.mockReturnValue(of(CATAN_THING));
 
-      const request: proto.FetchGameRequest = { correlationId: 'c', externalId: String(CATAN_THING.id) };
+      const request: proto.FetchGameRequest = { correlationId: 'c', externalId: CATAN_THING.id };
       const response = await firstValueFrom(driver.fetchGame(request));
 
       expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
-      expect(response.game?.externalId).toBe(String(CATAN_THING.id));
+      expect(response.game?.externalId).toBe('thing:13');
       expect(response.game?.title).toBe('Catan');
       expect(response.correlationId).toBe('c');
     });
@@ -823,36 +828,40 @@ describe('BoardGameGeekDriver', () => {
     it('returns NOT_FOUND status when no thing is found (#970)', async () => {
       bggCaller.call.mockReturnValue(of(undefined));
 
-      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '999999' }));
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'thing:999999' }));
 
       expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(response.game).toBeUndefined();
-      expect(response.message).toContain('999999');
+      expect(response.message).toContain('thing:999999');
     });
 
     it('returns ERROR status when BggCaller throws', async () => {
       bggCaller.call.mockReturnValue(throwError(() => new Error('API down')));
 
-      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '174430' }));
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'thing:174430' }));
 
       expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
       expect(response.message).toContain('API down');
     });
 
-    it('returns NOT_FOUND with a parse-error message when externalId is malformed (#970)', async () => {
-      // No game can have the ID, so it isn't a failed call and must not count toward auto-disable.
-      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'not-a-number' }));
+    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+      'returns NOT_FOUND with a parse-error message when externalId is %p (#970, #1567)',
+      async (externalId) => {
+        // No game can have the ID, so it isn't a failed call and must not count toward auto-disable.
+        const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId }));
 
-      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
-      expect(response.message).toContain('not-a-number');
-      expect(bggCaller.call).not.toHaveBeenCalled();
-    });
+        expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+        expect(response.message).toContain(externalId);
+        expect(response.message).toContain("expected 'thing:'");
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      },
+    );
 
     it('propagates the correlationId on success', async () => {
       bggCaller.call.mockReturnValue(of(CATAN_THING));
 
       const response = await firstValueFrom(
-        driver.fetchGame({ correlationId: 'trace-fetch', externalId: String(CATAN_THING.id) }),
+        driver.fetchGame({ correlationId: 'trace-fetch', externalId: CATAN_THING.id }),
       );
 
       expect(response.correlationId).toBe('trace-fetch');
@@ -862,7 +871,7 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValue(throwError(() => new Error('boom')));
 
       const response = await firstValueFrom(
-        driver.fetchGame({ correlationId: 'trace-fetch-err', externalId: '174430' }),
+        driver.fetchGame({ correlationId: 'trace-fetch-err', externalId: 'thing:174430' }),
       );
 
       expect(response.correlationId).toBe('trace-fetch-err');
@@ -871,7 +880,7 @@ describe('BoardGameGeekDriver', () => {
     it('issues exactly one bggCaller.call', async () => {
       bggCaller.call.mockReturnValue(of(CATAN_THING));
 
-      await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
+      await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'thing:13' }));
 
       expect(bggCaller.call).toHaveBeenCalledTimes(1);
     });
@@ -881,7 +890,7 @@ describe('BoardGameGeekDriver', () => {
     it('emits a single default release when the thing has no version data', async () => {
       bggCaller.call.mockReturnValue(of(CATAN_THING));
 
-      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: '13' }));
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'thing:13' }));
 
       expect(response.game?.releases).toHaveLength(1);
       expect(response.game?.releases[0].externalId).toBe('default');
@@ -895,7 +904,7 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of([SEAFARERS_EXPANSION_THING, CITIES_EXPANSION_THING]));
 
       await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: String(CATAN_THING.id) }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: CATAN_THING.id }).pipe(toArray()),
       );
 
       // 1 base lookup + 1 batch (both expansions fit in a single batch)
@@ -907,7 +916,7 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of(BASE_WITH_TWO_EXPANSIONS))
         .mockReturnValueOnce(of([SEAFARERS_EXPANSION_THING, CITIES_EXPANSION_THING]));
 
-      await firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()));
+      await firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()));
 
       // The two calls: first fetches base (with stats, no versions), second fetches
       // expansion batch (no stats, no versions). Locking in this contract because
@@ -923,7 +932,7 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of([SEAFARERS_EXPANSION_THING, CITIES_EXPANSION_THING]));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: String(CATAN_THING.id) }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: CATAN_THING.id }).pipe(toArray()),
       );
 
       const resultFrames = frames.filter((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT);
@@ -938,21 +947,21 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of([SEAFARERS_EXPANSION_THING]));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: String(CATAN_THING.id) }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: CATAN_THING.id }).pipe(toArray()),
       );
 
       const result = frames.find((f) => f.status === proto.ResultStatus.RESULT_STATUS_RESULT);
 
-      expect(result?.game?.externalId).toBe(String(SEAFARERS_EXPANSION_THING.id));
+      expect(result?.game?.externalId).toBe('thing:325');
       expect(result?.game?.title).toBe('Catan: Seafarers');
-      expect(result?.game?.baseGameExternalIds).toEqual([String(CATAN_THING.id)]);
+      expect(result?.game?.baseGameExternalIds).toEqual(['thing:13']);
     });
 
     it('emits only SOURCE_DONE when the base thing is not found, without a batch lookup', async () => {
       bggCaller.call.mockReturnValueOnce(of(undefined));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '999999' }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:999999' }).pipe(toArray()),
       );
 
       expect(frames).toHaveLength(1);
@@ -964,7 +973,7 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValueOnce(of(BASE_WITH_NO_EXPANSIONS));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()),
       );
 
       expect(frames).toHaveLength(1);
@@ -976,7 +985,7 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValueOnce(throwError(() => new Error('BGG unreachable')));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()),
       );
 
       expect(frames).toHaveLength(1);
@@ -984,21 +993,25 @@ describe('BoardGameGeekDriver', () => {
       expect(frames[0].message).toContain('BGG unreachable');
     });
 
-    it('emits ERROR when baseExternalId is malformed and never calls BggCaller', async () => {
-      const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'not-a-number' }).pipe(toArray()),
-      );
+    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+      'emits ERROR when baseExternalId is %p and never calls BggCaller (#1567)',
+      async (baseExternalId) => {
+        const frames = await firstValueFrom(
+          driver.fetchExpansions({ correlationId: 'c', baseExternalId }).pipe(toArray()),
+        );
 
-      expect(frames).toHaveLength(1);
-      expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
-      expect(bggCaller.call).not.toHaveBeenCalled();
-    });
+        expect(frames).toHaveLength(1);
+        expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+        expect(frames[0].message).toContain("expected 'thing:'");
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      },
+    );
 
     it('splits expansion lookups across multiple batches when the count exceeds MAX_THINGS_PER_BATCH', async () => {
       // 25 expansions → 2 batches at MAX=20: first 20, then 5
       const expansionIds = Array.from({ length: MAX_THINGS_PER_BATCH + 5 }, (_, i) => i + 1000);
       const base: BggThing = {
-        id: 13,
+        id: 'thing:13',
         type: BggThingType.BoardGame,
         names: [{ type: BggNameType.Primary, value: 'Catan' }],
         links: expansionIds.map((id) => ({
@@ -1009,13 +1022,13 @@ describe('BoardGameGeekDriver', () => {
         versions: [],
       };
       const batchOne: BggThing[] = expansionIds.slice(0, MAX_THINGS_PER_BATCH).map((id) => ({
-        id,
+        id: thingId(id),
         type: BggThingType.BoardGameExpansion,
         names: [{ type: BggNameType.Primary, value: `Exp ${id}` }],
         versions: [],
       }));
       const batchTwo: BggThing[] = expansionIds.slice(MAX_THINGS_PER_BATCH).map((id) => ({
-        id,
+        id: thingId(id),
         type: BggThingType.BoardGameExpansion,
         names: [{ type: BggNameType.Primary, value: `Exp ${id}` }],
         versions: [],
@@ -1024,7 +1037,7 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValueOnce(of(base)).mockReturnValueOnce(of(batchOne)).mockReturnValueOnce(of(batchTwo));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()),
       );
 
       // 1 base + 2 batches = 3 calls. This is the property that proves
@@ -1038,7 +1051,7 @@ describe('BoardGameGeekDriver', () => {
 
     it('emits ERROR when a single batch fails — partial-success is not modeled', async () => {
       const base: BggThing = {
-        id: 13,
+        id: 'thing:13',
         type: BggThingType.BoardGame,
         names: [{ type: BggNameType.Primary, value: 'Catan' }],
         links: [{ type: BggLinkType.BoardGameExpansion, id: 100, value: 'Expansion A' }],
@@ -1047,7 +1060,7 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValueOnce(of(base)).mockReturnValueOnce(throwError(() => new Error('Batch 1 failed')));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'c', baseExternalId: '13' }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()),
       );
 
       const errorFrame = frames.find((f) => f.status === proto.ResultStatus.RESULT_STATUS_ERROR);
@@ -1061,7 +1074,7 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of([SEAFARERS_EXPANSION_THING, CITIES_EXPANSION_THING]));
 
       const frames = await firstValueFrom(
-        driver.fetchExpansions({ correlationId: 'trace-exp', baseExternalId: String(CATAN_THING.id) }).pipe(toArray()),
+        driver.fetchExpansions({ correlationId: 'trace-exp', baseExternalId: CATAN_THING.id }).pipe(toArray()),
       );
 
       for (const frame of frames) {
@@ -1072,7 +1085,7 @@ describe('BoardGameGeekDriver', () => {
 
   // BGG reads the family once and the page's games a batch at a time (#1450).
   describe('fetchFamilyGames', () => {
-    const page = (limit: number, offset: number, familyExternalId = '60542') =>
+    const page = (limit: number, offset: number, familyExternalId = 'family:60542') =>
       firstValueFrom(driver.fetchFamilyGames({ correlationId: 'c', familyExternalId, limit, offset }).pipe(toArray()));
 
     const gameIds = (frames: proto.GatewaySearchResult[]) =>
@@ -1095,7 +1108,7 @@ describe('BoardGameGeekDriver', () => {
 
       const frames = await page(2, 1);
 
-      expect(gameIds(frames)).toEqual(['134380', '142580']);
+      expect(gameIds(frames)).toEqual(['thing:134380', 'thing:142580']);
       expect(frames[frames.length - 1]).toEqual({
         correlationId: 'c',
         status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
@@ -1134,7 +1147,7 @@ describe('BoardGameGeekDriver', () => {
         .mockReturnValueOnce(of(familyOf('Game: Tzolk&#039;in', [3, 1, 2])))
         .mockReturnValueOnce(of([gameThing(3), gameThing(1), gameThing(2)]));
 
-      expect(gameIds(await page(20, 0))).toEqual(['1', '2', '3']);
+      expect(gameIds(await page(20, 0))).toEqual(['thing:1', 'thing:2', 'thing:3']);
     });
 
     it('counts a member the family repeats once', async () => {
@@ -1144,7 +1157,7 @@ describe('BoardGameGeekDriver', () => {
 
       const frames = await page(20, 0);
 
-      expect(gameIds(frames)).toEqual(['5', '6']);
+      expect(gameIds(frames)).toEqual(['thing:5', 'thing:6']);
       expect(frames[frames.length - 1].total).toBe(2);
     });
 
@@ -1158,7 +1171,7 @@ describe('BoardGameGeekDriver', () => {
       const frames = await page(50, 0);
 
       expect(bggCaller.call).toHaveBeenCalledTimes(3);
-      expect(gameIds(frames)).toEqual(members.map(String));
+      expect(gameIds(frames)).toEqual(members.map(thingId));
     });
 
     // The server stops at the end by total, never by a short page (#1450).
@@ -1169,7 +1182,7 @@ describe('BoardGameGeekDriver', () => {
 
       const frames = await page(3, 0);
 
-      expect(gameIds(frames)).toEqual(['1', '3']);
+      expect(gameIds(frames)).toEqual(['thing:1', 'thing:3']);
       expect(frames[frames.length - 1].total).toBe(3);
     });
 
@@ -1205,7 +1218,7 @@ describe('BoardGameGeekDriver', () => {
       async (name) => {
         bggCaller.call.mockReturnValueOnce(of(familyOf(name, [])));
 
-        const frames = await page(20, 0, '60542');
+        const frames = await page(20, 0, 'family:60542');
 
         expect(frames).toEqual([
           {
@@ -1221,7 +1234,7 @@ describe('BoardGameGeekDriver', () => {
     it('reads the family by the number the request names, not the text it was sent as', async () => {
       bggCaller.call.mockReturnValueOnce(of(undefined));
 
-      await page(20, 0, '60542');
+      await page(20, 0, 'family:60542');
 
       const family = jest.fn().mockResolvedValue([]);
       await firstValueFrom(
@@ -1231,13 +1244,13 @@ describe('BoardGameGeekDriver', () => {
     });
 
     // The id comes from a user's request (#1450).
-    it.each(['abc', '-1', '0', '1e3', ' 7', '', '60542 '])(
-      'answers ERROR for the malformed family id %p without calling BGG',
+    it.each(['abc', 'family:-1', 'family:0', 'family:1e3', 'family: 7', '', 'family:60542 ', '60542', 'thing:60542'])(
+      'answers ERROR for %p, which is no family id, without calling BGG',
       async (familyExternalId) => {
         const frames = await page(20, 0, familyExternalId);
 
         expect(frames).toEqual([expect.objectContaining({ status: proto.ResultStatus.RESULT_STATUS_ERROR })]);
-        expect(frames[0].message).toMatch(/expected positive integer/);
+        expect(frames[0].message).toMatch(/expected 'family:' and a positive integer/);
         expect(bggCaller.call).not.toHaveBeenCalled();
       },
     );
@@ -1273,7 +1286,7 @@ describe('BoardGameGeekDriver', () => {
 
       const frames = await firstValueFrom(
         driver
-          .fetchFamilyGames({ correlationId: 'trace-family', familyExternalId: '60542', limit: 20, offset: 0 })
+          .fetchFamilyGames({ correlationId: 'trace-family', familyExternalId: 'family:60542', limit: 20, offset: 0 })
           .pipe(toArray()),
       );
 
@@ -1285,11 +1298,18 @@ describe('BoardGameGeekDriver', () => {
   });
 });
 
+/** The id of the thing BGG numbers `id` (#1567). */
+const thingId = (id: number): BggThingId => `thing:${id}`;
+
 /** A `/family` answer, as the driver's family request resolves with it (#1450). */
-const familyOf = (name: string, memberIds: number[]): BggFamily => ({ id: 60542, name, memberIds });
+const familyOf = (name: string, memberIds: number[]): BggFamily => ({
+  id: 'family:60542',
+  name,
+  memberIds: memberIds.map(thingId),
+});
 
 const gameThing = (id: number): BggThing => ({
-  id,
+  id: thingId(id),
   type: BggThingType.BoardGame,
   names: [{ type: BggNameType.Primary, value: `Game ${id}` }],
   versions: [],
@@ -1297,22 +1317,22 @@ const gameThing = (id: number): BggThing => ({
 
 const MEMBER_IDS = [126163, 134380, 142580, 143065, 149801];
 
-const CATAN_SEARCH: BggSearchItem = {
-  id: 13,
+const CATAN_SEARCH: BggThingSearchItem = {
+  id: 'thing:13',
   type: BggThingType.BoardGame,
   name: 'Catan',
   yearpublished: 1995,
 };
 
-const GLOOMHAVEN_SEARCH: BggSearchItem = {
-  id: 174430,
+const GLOOMHAVEN_SEARCH: BggThingSearchItem = {
+  id: 'thing:174430',
   type: BggThingType.BoardGame,
   name: 'Gloomhaven',
   yearpublished: 2017,
 };
 
 const CATAN_THING: BggThing = {
-  id: 13,
+  id: 'thing:13',
   type: BggThingType.BoardGame,
   names: [{ type: BggNameType.Primary, value: 'Catan' }],
   yearpublished: 1995,
@@ -1338,7 +1358,7 @@ const CATAN_THING: BggThing = {
 };
 
 const GLOOMHAVEN_THING: BggThing = {
-  id: 174430,
+  id: 'thing:174430',
   type: BggThingType.BoardGame,
   names: [{ type: BggNameType.Primary, value: 'Gloomhaven' }],
   yearpublished: 2017,
@@ -1346,7 +1366,7 @@ const GLOOMHAVEN_THING: BggThing = {
 };
 
 const SEAFARERS_EXPANSION_THING: BggThing = {
-  id: 325,
+  id: 'thing:325',
   type: BggThingType.BoardGameExpansion,
   names: [{ type: BggNameType.Primary, value: 'Catan: Seafarers' }],
   yearpublished: 1997,
@@ -1362,7 +1382,7 @@ const SEAFARERS_EXPANSION_THING: BggThing = {
 };
 
 const CITIES_EXPANSION_THING: BggThing = {
-  id: 926,
+  id: 'thing:926',
   type: BggThingType.BoardGameExpansion,
   names: [{ type: BggNameType.Primary, value: 'Catan: Cities & Knights' }],
   yearpublished: 1998,

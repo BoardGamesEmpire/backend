@@ -295,7 +295,7 @@ message GameReleaseData {
   // ─── Identity ────────────────────────────────────────────────────────
   // DataGateway-stable identifier for this edition. Maps to
   // GameRelease.editionKey.
-  //   - BGG: <version> id (e.g. "416798" for Catan Afrikaans edition)
+  //   - BGG: <version> id (e.g. "version:416798" for Catan Afrikaans edition)
   //   - BGG fallback (no version data): literal "default"
   //   - IGDB: release_date entity id
   //   - Steam: appid

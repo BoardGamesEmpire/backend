@@ -1,6 +1,6 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../constants';
-import type { BggLink, BggName, BggSearchItem, BggThing, BggVersion } from '../types';
+import type { BggLink, BggName, BggThing, BggThingSearchItem, BggVersion } from '../types';
 
 import {
   BGG_FAMILY_KINDS,
@@ -71,7 +71,7 @@ describe('getOutboundExpansionIds', () => {
       ],
     };
 
-    expect(getOutboundExpansionIds(thing)).toEqual([100, 101]);
+    expect(getOutboundExpansionIds(thing)).toEqual(['thing:100', 'thing:101']);
   });
 
   it('excludes inbound expansion links (the thing IS-an-expansion-of)', () => {
@@ -82,7 +82,7 @@ describe('getOutboundExpansionIds', () => {
       ],
     };
 
-    expect(getOutboundExpansionIds(thing)).toEqual([200]);
+    expect(getOutboundExpansionIds(thing)).toEqual(['thing:200']);
   });
 
   it('treats the string "true" as inbound (XML→JSON conversion variance)', () => {
@@ -93,7 +93,7 @@ describe('getOutboundExpansionIds', () => {
       ],
     };
 
-    expect(getOutboundExpansionIds(thing)).toEqual([200]);
+    expect(getOutboundExpansionIds(thing)).toEqual(['thing:200']);
   });
 
   it('ignores links of unrelated types', () => {
@@ -105,7 +105,7 @@ describe('getOutboundExpansionIds', () => {
       ],
     };
 
-    expect(getOutboundExpansionIds(thing)).toEqual([200]);
+    expect(getOutboundExpansionIds(thing)).toEqual(['thing:200']);
   });
 
   it('returns an empty array when there are no links', () => {
@@ -124,8 +124,8 @@ describe('getOutboundExpansionIds', () => {
 
 describe('searchItemToGameSearchData', () => {
   it('maps the basic identity fields', () => {
-    const item: BggSearchItem = {
-      id: 174430,
+    const item: BggThingSearchItem = {
+      id: 'thing:174430',
       type: BggThingType.BoardGame,
       name: 'Gloomhaven',
       yearpublished: 2017,
@@ -133,7 +133,7 @@ describe('searchItemToGameSearchData', () => {
 
     const result = searchItemToGameSearchData(item);
 
-    expect(result.externalId).toBe('174430');
+    expect(result.externalId).toBe('thing:174430');
     expect(result.title).toBe('Gloomhaven');
     expect(result.yearPublished).toBe(2017);
   });
@@ -147,31 +147,39 @@ describe('searchItemToGameSearchData', () => {
   });
 
   it('maps boardgame type to BASE_GAME content type', () => {
-    const result = searchItemToGameSearchData({ id: 1, type: BggThingType.BoardGame, name: 'Catan' });
+    const result = searchItemToGameSearchData({ id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' });
 
     expect(result.contentType).toBe(proto.ContentType.CONTENT_TYPE_BASE_GAME);
   });
 
   it('maps boardgameexpansion type to EXPANSION content type', () => {
-    const result = searchItemToGameSearchData({ id: 2, type: BggThingType.BoardGameExpansion, name: 'Seafarers' });
+    const result = searchItemToGameSearchData({
+      id: 'thing:2',
+      type: BggThingType.BoardGameExpansion,
+      name: 'Seafarers',
+    });
 
     expect(result.contentType).toBe(proto.ContentType.CONTENT_TYPE_EXPANSION);
   });
 
   it('maps unknown type to UNSPECIFIED content type', () => {
-    const result = searchItemToGameSearchData({ id: 3, type: 'unknown-type', name: 'Mystery' });
+    const result = searchItemToGameSearchData({ id: 'thing:3', type: 'unknown-type', name: 'Mystery' });
 
     expect(result.contentType).toBe(proto.ContentType.CONTENT_TYPE_UNSPECIFIED);
   });
 
   it('builds a /boardgame/ source URL for boardgames', () => {
-    const result = searchItemToGameSearchData({ id: 174430, type: BggThingType.BoardGame, name: 'Gloomhaven' });
+    const result = searchItemToGameSearchData({ id: 'thing:174430', type: BggThingType.BoardGame, name: 'Gloomhaven' });
 
     expect(result.sourceUrl).toBe('https://boardgamegeek.com/boardgame/174430');
   });
 
   it('builds a /boardgameexpansion/ source URL for expansions', () => {
-    const result = searchItemToGameSearchData({ id: 11, type: BggThingType.BoardGameExpansion, name: 'Seafarers' });
+    const result = searchItemToGameSearchData({
+      id: 'thing:11',
+      type: BggThingType.BoardGameExpansion,
+      name: 'Seafarers',
+    });
 
     expect(result.sourceUrl).toBe('https://boardgamegeek.com/boardgameexpansion/11');
   });
@@ -181,27 +189,27 @@ describe('searchItemToGameSearchData', () => {
   });
 
   it('returns an empty title when no name is available', () => {
-    const result = searchItemToGameSearchData({ id: 1, type: BggThingType.BoardGame });
+    const result = searchItemToGameSearchData({ id: 'thing:1', type: BggThingType.BoardGame });
 
     expect(result.title).toBe('');
   });
 
   it('always includes a Tabletop platform chip', () => {
-    const result = searchItemToGameSearchData({ id: 1, type: BggThingType.BoardGame, name: 'Catan' });
+    const result = searchItemToGameSearchData({ id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' });
 
     expect(result.availablePlatforms).toHaveLength(1);
     expect(result.availablePlatforms[0].platformType).toBe(proto.PlatformType.PLATFORM_TYPE_TABLETOP);
   });
 
   it('does not populate availableReleases — search results are too lean', () => {
-    const result = searchItemToGameSearchData({ id: 1, type: BggThingType.BoardGame, name: 'Catan' });
+    const result = searchItemToGameSearchData({ id: 'thing:1', type: BggThingType.BoardGame, name: 'Catan' });
 
     expect(result.availableReleases).toEqual([]);
   });
 
   it('fills a result in from its thing: thumbnail, player counts, play times, rating, base game and summary (#880)', () => {
     const thing = makeBggThing({
-      id: 174430,
+      id: 'thing:174430',
       thumbnail: 'https://cf.geekdo-images.com/gloom-thumb.jpg',
       minplayers: 1,
       maxplayers: 4,
@@ -220,7 +228,7 @@ describe('searchItemToGameSearchData', () => {
       maxPlayers: 4,
       minPlaytime: 60,
       maxPlaytime: 120,
-      baseGameExternalIds: ['13'],
+      baseGameExternalIds: ['thing:13'],
       summary: 'Vanquish monsters.',
     });
     expect(result.averageRating).toBeCloseTo(8.6);
@@ -236,13 +244,13 @@ describe('searchItemToGameSearchData', () => {
 
   it("keeps the title, year and source URL search found, whatever the thing says, takes the thing's content type, and dates the release by that year (#880, #1394)", () => {
     const item = makeBggSearchItem({
-      id: 325,
+      id: 'thing:325',
       type: BggThingType.BoardGameExpansion,
       name: 'Die Siedler von Catan: Seefahrer',
       yearpublished: 1997,
     });
     const thing = makeBggThing({
-      id: 325,
+      id: 'thing:325',
       type: BggThingType.BoardGame,
       names: [{ type: BggNameType.Primary, value: 'Catan: Seafarers' }],
       yearpublished: 1998,
@@ -370,7 +378,7 @@ describe('player counts and play times (#869)', () => {
 
 describe('thingToGameSearchData — synthetic release', () => {
   it('emits a single default-edition Tabletop release with the year as the release date', () => {
-    const result = thingToGameSearchData(makeBggThing({ id: 174430, yearpublished: 2017 }));
+    const result = thingToGameSearchData(makeBggThing({ id: 'thing:174430', yearpublished: 2017 }));
 
     expect(result.availableReleases).toHaveLength(1);
     expect(result.availableReleases[0].externalId).toBe(DEFAULT_EDITION_KEY);
@@ -405,7 +413,7 @@ describe('thingToGameSearchData — synthetic release', () => {
 
 describe('thingToGameData — synthetic default release (no versions)', () => {
   it('emits a single Tabletop platform with the default-edition synthetic release', () => {
-    const result = thingToGameData(makeBggThing({ id: 174430, yearpublished: 2017 }));
+    const result = thingToGameData(makeBggThing({ id: 'thing:174430', yearpublished: 2017 }));
 
     expect(result.platforms).toHaveLength(1);
     expect(result.platforms[0].platformType).toBe(proto.PlatformType.PLATFORM_TYPE_TABLETOP);
@@ -460,22 +468,22 @@ describe('thingToGameData — version-driven releases', () => {
   it('emits one release per BGG version when versions are present', () => {
     const thing = makeBggThing({
       versions: [
-        makeBggVersion({ id: 1, name: 'First Edition', yearpublished: 1995, languageNames: ['English'] }),
-        makeBggVersion({ id: 2, name: 'Afrikaans edition', yearpublished: 0, languageNames: ['Afrikaans'] }),
+        makeBggVersion({ id: 'version:1', name: 'First Edition', yearpublished: 1995, languageNames: ['English'] }),
+        makeBggVersion({ id: 'version:2', name: 'Afrikaans edition', yearpublished: 0, languageNames: ['Afrikaans'] }),
       ],
     });
 
     const result = thingToGameData(thing);
 
     expect(result.releases).toHaveLength(2);
-    expect(result.releases.map((r) => r.externalId)).toEqual(['1', '2']);
+    expect(result.releases.map((r) => r.externalId)).toEqual(['version:1', 'version:2']);
     expect(result.releases[0].editionName).toBe('First Edition');
     expect(result.releases[1].editionName).toBe('Afrikaans edition');
   });
 
   it('decodes an edition name (#716)', () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1, name: 'Collector&#039;s &amp; Deluxe Edition' })],
+      versions: [makeBggVersion({ id: 'version:1', name: 'Collector&#039;s &amp; Deluxe Edition' })],
     });
 
     expect(thingToGameData(thing).releases[0].editionName).toBe(`Collector's & Deluxe Edition`);
@@ -483,7 +491,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it('coerces BGG sentinel zero on yearpublished to undefined releaseYear', () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1, yearpublished: 0 })],
+      versions: [makeBggVersion({ id: 'version:1', yearpublished: 0 })],
     });
 
     expect(thingToGameData(thing).releases[0].releaseYear).toBeUndefined();
@@ -492,7 +500,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it('populates releaseYear and releaseDate from a known yearpublished', () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1, yearpublished: 1995 })],
+      versions: [makeBggVersion({ id: 'version:1', yearpublished: 1995 })],
     });
 
     const release = thingToGameData(thing).releases[0];
@@ -502,7 +510,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it("extracts languages from a version's language links", () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1, languageNames: ['English', 'German'] })],
+      versions: [makeBggVersion({ id: 'version:1', languageNames: ['English', 'German'] })],
     });
 
     const release = thingToGameData(thing).releases[0];
@@ -511,7 +519,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it('passes an unrecognized language on by name, with no ISO codes (#717)', () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1, languageNames: ['English', 'Klingon'] })],
+      versions: [makeBggVersion({ id: 'version:1', languageNames: ['English', 'Klingon'] })],
     });
 
     expect(thingToGameData(thing).releases[0].languages).toEqual([
@@ -522,7 +530,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it('leaves parentEditionExternalId undefined for all BGG releases', () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1 }), makeBggVersion({ id: 2 })],
+      versions: [makeBggVersion({ id: 'version:1' }), makeBggVersion({ id: 'version:2' })],
     });
 
     expect(thingToGameData(thing).releases.every((r) => r.parentEditionExternalId === undefined)).toBe(true);
@@ -530,7 +538,7 @@ describe('thingToGameData — version-driven releases', () => {
 
   it("does not populate edition-level overrides (BGG versions don't expose them)", () => {
     const thing = makeBggThing({
-      versions: [makeBggVersion({ id: 1 })],
+      versions: [makeBggVersion({ id: 'version:1' })],
     });
 
     const release = thingToGameData(thing).releases[0];
@@ -614,8 +622,8 @@ describe('base games (#971)', () => {
   it('sends every inbound expansion link as a base game, in BGG order', () => {
     const thing = makeBggThing({ type: BggThingType.BoardGameExpansion, links });
 
-    expect(thingToGameData(thing).baseGameExternalIds).toEqual(['13', '926']);
-    expect(thingToGameSearchData(thing).baseGameExternalIds).toEqual(['13', '926']);
+    expect(thingToGameData(thing).baseGameExternalIds).toEqual(['thing:13', 'thing:926']);
+    expect(thingToGameSearchData(thing).baseGameExternalIds).toEqual(['thing:13', 'thing:926']);
   });
 
   it('sends no base game for a thing with no inbound expansion link', () => {
@@ -626,7 +634,7 @@ describe('base games (#971)', () => {
 describe('works-with links (#1392)', () => {
   it('sends boardgameintegration links as works-with ids, each once, leaving out the thing itself (#1392)', () => {
     const thing = makeBggThing({
-      id: 367498,
+      id: 'thing:367498',
       links: [
         { type: BggLinkType.BoardGameIntegration, id: 162886, value: 'Spirit Island' },
         { type: BggLinkType.BoardGameIntegration, id: 162886, value: 'Spirit Island', inbound: 'true' },
@@ -634,31 +642,31 @@ describe('works-with links (#1392)', () => {
       ],
     });
 
-    expect(thingToGameData(thing).worksWithExternalIds).toEqual(['162886']);
+    expect(thingToGameData(thing).worksWithExternalIds).toEqual(['thing:162886']);
   });
 });
 
 describe('contents and bundles (#1394)', () => {
   it('sends inbound boardgamecompilation links as contents and outbound ones as bundles (#1394)', () => {
     const bundle = makeBggThing({
-      id: 182880,
+      id: 'thing:182880',
       links: [
         { type: BggLinkType.BoardGameCompilation, id: 13, value: 'Catan', inbound: 'true' },
         { type: BggLinkType.BoardGameCompilation, id: 27760, value: 'Other', inbound: 'true' },
       ],
     });
     const contained = makeBggThing({
-      id: 13,
+      id: 'thing:13',
       links: [{ type: BggLinkType.BoardGameCompilation, id: 182880, value: 'Big Box' }],
     });
 
-    expect(thingToGameData(bundle).contentExternalIds).toEqual(['13', '27760']);
-    expect(thingToGameData(contained).bundleExternalIds).toEqual(['182880']);
+    expect(thingToGameData(bundle).contentExternalIds).toEqual(['thing:13', 'thing:27760']);
+    expect(thingToGameData(contained).bundleExternalIds).toEqual(['thing:182880']);
   });
 
   it('lists each content and bundle once and never the thing itself, so a self link makes no bundle (#1394)', () => {
     const thing = makeBggThing({
-      id: 182880,
+      id: 'thing:182880',
       links: [
         { type: BggLinkType.BoardGameCompilation, id: 13, value: 'Catan', inbound: 'true' },
         { type: BggLinkType.BoardGameCompilation, id: 13, value: 'Catan', inbound: 'true' },
@@ -669,19 +677,19 @@ describe('contents and bundles (#1394)', () => {
       ],
     });
     const selfOnly = makeBggThing({
-      id: 9,
+      id: 'thing:9',
       links: [{ type: BggLinkType.BoardGameCompilation, id: 9, value: 'Itself', inbound: 'true' }],
     });
     const game = thingToGameData(thing);
 
-    expect(game.contentExternalIds).toEqual(['13']);
-    expect(game.bundleExternalIds).toEqual(['5']);
+    expect(game.contentExternalIds).toEqual(['thing:13']);
+    expect(game.bundleExternalIds).toEqual(['thing:5']);
     expect(thingToGameData(selfOnly).contentType).toBe(proto.ContentType.CONTENT_TYPE_BASE_GAME);
   });
 
   it('makes a board game that lists contents a bundle (#1394)', () => {
     const thing = makeBggThing({
-      id: 182880,
+      id: 'thing:182880',
       type: BggThingType.BoardGame,
       links: [{ type: BggLinkType.BoardGameCompilation, id: 13, value: 'Catan', inbound: 'true' }],
     });
@@ -691,7 +699,7 @@ describe('contents and bundles (#1394)', () => {
 
   it('keeps an expansion that lists contents an expansion, so it keeps its add-on links (#1394)', () => {
     const thing = makeBggThing({
-      id: 370721,
+      id: 'thing:370721',
       type: BggThingType.BoardGameExpansion,
       links: [
         { type: BggLinkType.BoardGameExpansion, id: 13, value: 'Catan', inbound: 'true' },
@@ -701,16 +709,16 @@ describe('contents and bundles (#1394)', () => {
     const game = thingToGameData(thing);
 
     expect(game.contentType).toBe(proto.ContentType.CONTENT_TYPE_EXPANSION);
-    expect(game.baseGameExternalIds).toEqual(['13']);
-    expect(game.contentExternalIds).toEqual(['27760']);
+    expect(game.baseGameExternalIds).toEqual(['thing:13']);
+    expect(game.contentExternalIds).toEqual(['thing:27760']);
   });
 
   it('gives a search result built from a thing the content type its import gets (#1394)', () => {
     const thing = makeBggThing({
-      id: 182880,
+      id: 'thing:182880',
       links: [{ type: BggLinkType.BoardGameCompilation, id: 13, value: 'Catan', inbound: 'true' }],
     });
-    const item = makeBggSearchItem({ id: 182880, type: BggThingType.BoardGame });
+    const item = makeBggSearchItem({ id: 'thing:182880', type: BggThingType.BoardGame });
 
     expect(searchItemToGameSearchData(item, thing).contentType).toBe(proto.ContentType.CONTENT_TYPE_BUNDLE);
   });
@@ -723,7 +731,7 @@ describe('contents and bundles (#1394)', () => {
 
 export function makeBggThing(overrides: Partial<BggThing> = {}): BggThing {
   return {
-    id: 174430,
+    id: 'thing:174430',
     type: BggThingType.BoardGame,
     names: [{ type: BggNameType.Primary, value: 'Gloomhaven' }],
     yearpublished: 2017,
@@ -735,9 +743,9 @@ export function makeBggThing(overrides: Partial<BggThing> = {}): BggThing {
   } as BggThing;
 }
 
-export function makeBggSearchItem(overrides: Partial<BggSearchItem> = {}): BggSearchItem {
+export function makeBggSearchItem(overrides: Partial<BggThingSearchItem> = {}): BggThingSearchItem {
   return {
-    id: 174430,
+    id: 'thing:174430',
     type: BggThingType.BoardGame,
     name: 'Gloomhaven',
     yearpublished: 2017,
@@ -786,7 +794,7 @@ export function makeBggVersion(
   }
 
   return {
-    id: 100,
+    id: 'version:100',
     type: BggThingType.BoardGame,
     name: 'Test Edition',
     yearpublished: 2000,
@@ -803,14 +811,14 @@ export function makeBggVersion(
 // BGG's families are mostly topics and its own metadata. Only the three
 // prefixes that group related games are sent, each with a kind (#1395).
 describe('toFamilyData (#1395)', () => {
-  const family = (name: string) => toFamilyData({ externalId: '42', name });
+  const family = (name: string) => toFamilyData({ externalId: 'family:42', name });
 
   it.each([
     ['Game: Catan', 'Catan', proto.FamilyKind.FAMILY_KIND_UNIVERSE],
     ['Setting: Warhammer 40,000', 'Warhammer 40,000', proto.FamilyKind.FAMILY_KIND_UNIVERSE],
     ['Series: Harvest', 'Harvest', proto.FamilyKind.FAMILY_KIND_SERIES],
   ])('sends %s as the family %s of kind %s', (value, name, kind) => {
-    expect(family(value)).toEqual({ externalId: '42', name, kind });
+    expect(family(value)).toEqual({ externalId: 'family:42', name, kind });
   });
 
   it.each(['Theme: Colonial', 'Components: Hexagonal Tiles', 'Catan'])(
@@ -826,7 +834,7 @@ describe('toFamilyData (#1395)', () => {
 
   it('trims the prefix and the name', () => {
     expect(family('  Game :  Catan  ')).toEqual({
-      externalId: '42',
+      externalId: 'family:42',
       name: 'Catan',
       kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE,
     });
@@ -860,8 +868,8 @@ describe('thingToGameData — families (#1395)', () => {
     ];
 
     expect(thingToGameData(makeBggThing({ links })).families).toEqual([
-      { externalId: '1', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
-      { externalId: '4', name: 'Catan Histories', kind: proto.FamilyKind.FAMILY_KIND_SERIES },
+      { externalId: 'family:1', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
+      { externalId: 'family:4', name: 'Catan Histories', kind: proto.FamilyKind.FAMILY_KIND_SERIES },
     ]);
   });
 });

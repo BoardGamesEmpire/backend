@@ -16,7 +16,7 @@ describe('BggCaller', () => {
   let mockClient: BggClientLike;
   let logger: jest.Mocked<DriverLogger>;
 
-  const MOCK_THINGS: BggThing[] = [{ id: 174430, type: 'boardgame' }];
+  const MOCK_THINGS: BggThing[] = [{ id: 'thing:174430', type: 'boardgame' }];
 
   beforeEach(() => {
     mockClient = {

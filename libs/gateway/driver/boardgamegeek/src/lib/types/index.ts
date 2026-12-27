@@ -1,4 +1,7 @@
+import type { BggFamilyId, BggThingId, BggVersionId } from '../bgg-id';
 import type { BggLinkType, BggNameType, BggThingType } from '../constants';
+
+export type { BggFamilyId, BggId, BggIdScheme, BggThingId, BggVersionId } from '../bgg-id';
 
 /**
  * Shapes returned by the BoardGameGeek XML API 2, as `parseThings` and
@@ -36,6 +39,11 @@ export interface BggName {
  * (category, mechanic, designer, expansion, etc.).
  */
 export interface BggLink {
+  /**
+   * BGG's bare number. The link's type doesn't always say which scheme numbers
+   * it (a family's member links are typed `boardgamefamily`, and name things),
+   * so the code that reads the link adds the scheme (#1567).
+   */
   id: number;
 
   /**
@@ -94,7 +102,7 @@ export interface BggStatistics {
  */
 export interface BggThing {
   description?: BggText;
-  id: number;
+  id: BggThingId;
   image?: string;
 
   /**
@@ -147,9 +155,12 @@ export interface BggThing {
  * Search results are intentionally lean — only enough data to render a
  * search result card client-side and trigger a follow-up `thing` query
  * for full details.
+ *
+ * An RPG line is numbered as a family, and every other item as a thing
+ * (#1567).
  */
-export interface BggSearchItem {
-  id: number;
+export interface BggSearchItem<Id extends BggFamilyId | BggThingId = BggFamilyId | BggThingId> {
+  id: Id;
 
   /**
    * The name search matched, which can be an alternate one. A search result
@@ -160,6 +171,9 @@ export interface BggSearchItem {
   type: BggThingType | string;
   yearpublished?: number;
 }
+
+/** A search item `/thing` can answer for. */
+export type BggThingSearchItem = BggSearchItem<BggThingId>;
 
 export interface BggSearchResult {
   /** Absent when nothing matched: BGG's answer has no `<item>` (#967). */
@@ -179,7 +193,7 @@ export interface BggSearchResult {
  */
 export interface BggVersion {
   depth: number;
-  id: number;
+  id: BggVersionId;
   length: number;
   links: BggLink[];
   name: BggText;
@@ -203,10 +217,10 @@ export interface BggVersion {
  * be a thing that is no game.
  */
 export interface BggFamily {
-  id: number;
+  id: BggFamilyId;
 
   /** The ids of its member games. Empty when its prefix is no series or universe. */
-  memberIds: number[];
+  memberIds: BggThingId[];
 
   /** Empty when the answer gave none. */
   name: BggText;
