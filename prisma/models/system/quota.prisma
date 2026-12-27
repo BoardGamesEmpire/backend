@@ -3,7 +3,9 @@
 /// set nothing get no limits.
 ///
 /// `scopeId` semantics:
-///   - an instance id (householdId / householdMemberId / userId) → caps that instance
+///   - an instance id (householdId / householdMemberId / userId) → caps that instance.
+///     No foreign key holds a user's: setting one checks the user exists, and
+///     deleting the user deletes it (#1919)
 ///   - the `DEFAULT_SCOPE_ID` sentinel ('*') → the type-level default for every
 ///     instance of `scope`, and the sole form used for `Server`
 ///

@@ -6,6 +6,7 @@ import request from 'supertest';
 import { accountRemover, fire } from '../support/account-deletion-race';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectBackendsQueuedBehind, expectLockWaiter, withBarrier } from '../support/lock-barrier';
+import { readShippedSource } from '../support/shipped-sql';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 
@@ -156,5 +157,25 @@ describe('a quota set for a user (#1919)', () => {
       createdById: null,
       updatedById: null,
     });
+  });
+
+  it('is deleted by the migration only when its user does not exist', async () => {
+    const [user, household] = [await actors.user(), createId()];
+    const nobody = createId();
+    await db.client.quota.createMany({
+      data: [
+        { scope: QuotaScope.User, scopeId: user.user.id, resource: STORAGE, limit: 5n },
+        { scope: QuotaScope.User, scopeId: '*', resource: STORAGE, limit: 5n },
+        { scope: QuotaScope.User, scopeId: nobody, resource: STORAGE, limit: 5n },
+        { scope: QuotaScope.Household, scopeId: household, resource: STORAGE, limit: 5n },
+      ],
+    });
+
+    await db.client.$executeRawUnsafe(
+      readShippedSource('prisma/migrations/20261228120000_drop_quotas_without_user/migration.sql'),
+    );
+
+    const left = await db.client.quota.findMany({ select: { scopeId: true } });
+    expect(left.map(({ scopeId }) => scopeId).sort()).toEqual(['*', household, user.user.id].sort());
   });
 });

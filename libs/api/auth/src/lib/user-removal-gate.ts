@@ -1,8 +1,8 @@
 import type { Prisma, PrismaClient } from '@bge/database';
-import { isPrismaForeignKeyConstraintError } from '@bge/database';
+import { isPrismaForeignKeyConstraintError, QuotaScope } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { APIError } from 'better-auth/api';
-import { releaseUserStamps } from './release-user-stamps';
+import { releaseUserStamps, USER_REMOVAL_TRANSACTION_TIMEOUT_MS } from './release-user-stamps';
 
 export const USER_REMOVAL_BLOCKED = 'USER_REMOVAL_BLOCKED';
 
@@ -80,7 +80,7 @@ export const USER_REMOVAL_BLOCKERS: readonly UserRemovalBlocker[] = [
 ];
 
 export interface UserRemovalGateDeps {
-  /** Deletes the user's row, and what follows from it, in one statement. */
+  /** Deletes the user's row, what follows from it, and the quotas set for them, together or not at all. */
   deleteUser(userId: string): Promise<void>;
 
   /** Whether any row in {@link USER_REMOVAL_BLOCKERS} reaches the user. */
@@ -119,8 +119,17 @@ export function userRemovalGateDeps(prisma: PrismaClient, render: (key: I18nPath
   const OR = USER_REMOVAL_BLOCKERS.map(({ where }) => where);
 
   return {
+    // A quota names its user with no foreign key, so none takes it along
+    // (#1919). The user comes first: setting a quota holds the user's row before
+    // it writes theirs, and the other order would leave each waiting.
     async deleteUser(userId) {
-      await prisma.user.deleteMany({ where: { id: userId } });
+      await prisma.$transaction(
+        [
+          prisma.user.deleteMany({ where: { id: userId } }),
+          prisma.quota.deleteMany({ where: { scope: QuotaScope.User, scopeId: userId } }),
+        ],
+        { timeout: USER_REMOVAL_TRANSACTION_TIMEOUT_MS },
+      );
     },
     async hasSharedData(userId) {
       return (await prisma.user.count({ where: { id: userId, OR } })) > 0;
@@ -131,7 +140,7 @@ export function userRemovalGateDeps(prisma: PrismaClient, render: (key: I18nPath
 }
 
 /**
- * Deletes a user in one statement, and refuses to remove one who
+ * Deletes a user completely or not at all, and refuses to remove one who
  * shares data with other people, with 409 and a BGE code (#1054, #1655).
  *
  * better-auth runs the user hook, then deletes the user's sign-in methods (its
@@ -149,11 +158,13 @@ export function userRemovalGateDeps(prisma: PrismaClient, render: (key: I18nPath
  *    is touched.
  * 2. The user's stamps on events and dates are cleared, so the deletion never
  *    waits for a row an event write holds ({@link releaseUserStamps}).
- * 3. The user's row is deleted. The check holds no lock, so other people can
- *    share data with the user after it: an attendee can nominate a game the
- *    user offered on an event. Postgres then refuses the row, and the answer
- *    is the check's own. Any other failure is passed on. Either way the user
- *    and their data stay, but for the stamps cleared at step 2.
+ * 3. The user's row is deleted, and in the same transaction the quotas set
+ *    for them, which no foreign key reaches (#1919). The check holds no lock,
+ *    so other people can share data with the user after it: an attendee can
+ *    nominate a game the user offered on an event. Postgres then refuses the
+ *    row, and the answer is the check's own. Any other failure is passed on.
+ *    Either way the user and their data stay, but for the stamps cleared at
+ *    step 2.
  *
  * A refusal signs the user out first, so a refused removal still ends the
  * user's sessions, as it did when the route signed out before deleting

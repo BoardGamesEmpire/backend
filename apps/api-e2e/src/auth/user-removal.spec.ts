@@ -1,5 +1,5 @@
 import { USER_REMOVAL_BLOCKERS, USER_STAMPS } from '@bge/auth';
-import { GameAdditionMode, ResourceType } from '@bge/database';
+import { GameAdditionMode, QuotaScope, ResourceType } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, prepareSignup, SIGN_UP_EMAIL_PATH } from '@bge/testing-e2e';
 import request from 'supertest';
@@ -89,6 +89,20 @@ describe('removing a user', () => {
 
     const signIn = await signInWithPassword(target);
     expect(signIn.status).toBe(401);
+  });
+
+  // A quota names its user with no foreign key, so the removal deletes it
+  // itself (#1919).
+  it("removes the user's quotas with them, and leaves another user's and the default (#1919)", async () => {
+    const remove = await accountRemover(baseUrl, actors);
+    const [target, other] = [await actors.user(), await actors.user()];
+    const quota = (scopeId: string) => ({ scope: QuotaScope.User, scopeId, resource: 'storage_bytes', limit: 5n });
+    await db.client.quota.createMany({ data: [target.user.id, other.user.id, '*'].map(quota) });
+
+    expect((await remove(target.user.id)).status).toBe(200);
+
+    const left = await db.client.quota.findMany({ where: { scope: QuotaScope.User }, select: { scopeId: true } });
+    expect(left.map(({ scopeId }) => scopeId).sort()).toEqual(['*', other.user.id].sort());
   });
 
   // Removing a user who shares data isn't supported yet (#1277), so the route
@@ -271,6 +285,9 @@ describe('removing a user', () => {
     const userId = target.user.id;
     const eventId = await createdEventId(host);
     await db.client.event.update({ where: { id: eventId }, data: { cancelledById: userId } });
+    await db.client.quota.create({
+      data: { scope: QuotaScope.User, scopeId: userId, resource: 'storage_bytes', limit: 5n },
+    });
 
     const response = await withBarrier(async (barrier) => {
       const { holder } = barrier;
@@ -294,8 +311,12 @@ describe('removing a user', () => {
     expect(response.status).toBe(409);
     expect(response.body).toMatchObject({ code: 'USER_REMOVAL_BLOCKED' });
     await expect(
-      Promise.all([db.client.user.count({ where: { id: userId } }), db.client.account.count({ where: { userId } })]),
-    ).resolves.toEqual([1, 1]);
+      Promise.all([
+        db.client.user.count({ where: { id: userId } }),
+        db.client.account.count({ where: { userId } }),
+        db.client.quota.count({ where: { scopeId: userId } }),
+      ]),
+    ).resolves.toEqual([1, 1, 1]);
 
     const oldSession = await request(baseUrl).get(GET_SESSION_PATH).set(target.headers);
     expect(oldSession.body).toBeNull();
@@ -305,7 +326,10 @@ describe('removing a user', () => {
   // Prisma ends a transaction after five seconds unless told otherwise, the
   // time it waits for a lock included. A removal has no reason to give up
   // sooner than the write it waits for.
-  it('waits out a write that holds an event they cancelled for longer than Prisma allows by default (#1655)', async () => {
+  it.each([
+    ['an event they cancelled', '#1655', 'SELECT id FROM events WHERE cancelled_by_id = $1 FOR UPDATE'],
+    ['their user row', '#1919', 'SELECT id FROM users WHERE id = $1 FOR KEY SHARE'],
+  ])('waits out a write that holds %s for longer than Prisma allows by default (%s)', async (_held, _issue, lock) => {
     const remove = await accountRemover(baseUrl, actors);
     const [host, target] = [await actors.user(), await actors.user()];
     const userId = target.user.id;
@@ -316,7 +340,7 @@ describe('removing a user', () => {
       const { holder } = barrier;
 
       await holder.begin();
-      await holder.query('SELECT id FROM events WHERE id = $1 FOR UPDATE', [eventId]);
+      await holder.query(lock, [userId]);
       const removal = fire(() => remove(userId));
       await expectLockWaiter(barrier, {
         heldBy: holder.pid,
