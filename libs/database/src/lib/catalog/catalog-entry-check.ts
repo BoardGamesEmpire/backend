@@ -475,7 +475,7 @@ function sampleContext(variables: readonly string[]): Record<string, unknown> {
   return context;
 }
 
-/** The client's delegate for a model: `GamePlaySession` is `gamePlaySession`. */
+/** The client's delegate for a model: `PlaySide` is `playSide`. */
 function lowerFirst(model: string): string {
   return model.charAt(0).toLowerCase() + model.slice(1);
 }

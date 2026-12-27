@@ -186,10 +186,6 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
   DataGatewaySearch: {
     User: { 'read:data_gateway:search': 'every row' },
   },
-  GamePlayResult: {},
-  GamePlaySession: {
-    User: { 'read:game_play_session': 'every row' },
-  },
   GameShare: {
     User: { 'read:game_share:own': 'binds user.id' },
     HouseholdOwner: { 'read:game_share:household': 'binds householdId, user.id' },
@@ -211,8 +207,11 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     User: { 'read:platform_game': 'every row' },
     AnonymousUser: { 'read:platform_game:public': 'fixed filter' },
   },
+  Play: {
+    User: { 'read:play': 'every row' },
+  },
+  PlayPlayer: {},
   RuleVariant: {},
-  SessionPlayer: {},
   // No role reads stores through a grant: the store list is open to anyone,
   // signed in or not (#933).
   Store: {},

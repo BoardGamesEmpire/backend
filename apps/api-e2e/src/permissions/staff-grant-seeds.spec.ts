@@ -110,7 +110,7 @@ describe('staff grant seeds', () => {
     const floor = [
       ['manage:household_member:administer', Action.manage, ResourceType.HouseholdMember],
       ['delete:household:administer', Action.delete, ResourceType.Household],
-      ['delete:game_play_session:moderate', Action.delete, ResourceType.GamePlaySession],
+      ['delete:play:moderate', Action.delete, ResourceType.Play],
     ] as const;
 
     for (const [slug, action, subject] of floor) {
@@ -139,11 +139,11 @@ describe('staff grant seeds', () => {
       expect.arrayContaining([
         'manage:household_member:administer',
         'delete:household:administer',
-        'delete:game_play_session:moderate',
+        'delete:play:moderate',
       ]),
     );
 
-    expect(moderator).toContain('delete:game_play_session:moderate');
+    expect(moderator).toContain('delete:play:moderate');
     // Moderation is not administration: removing content is not deleting a
     // household or rewriting its roster.
     expect(moderator).not.toContain('manage:household_member:administer');

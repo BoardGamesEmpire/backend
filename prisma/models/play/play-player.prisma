@@ -1,0 +1,53 @@
+/**
+ * One person's place on a play: someone who played, ran the game or watched
+ * (#2007). CHECK constraints in the migration give a side to everyone who
+ * played and to nobody else, and keep an outcome and an elimination to those
+ * who played.
+ */
+model PlayPlayer {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // Deleting the account keeps the place on the play, without a name.
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId String? @map("user_id")
+
+  guestName String? @map("guest_name")
+
+  // campaignCharacter   CampaignCharacter? @relation(fields: [campaignCharacterId], references: [id])
+  // campaignCharacterId String?            @map("campaign_character_id")
+
+  role PlayRole @default(Player)
+
+  // The key carries the play, so a side can only be one of the play's own. A
+  // side with players on it can't be deleted: move them first.
+  side   PlaySide? @relation(fields: [playId, sideId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  sideId String?   @map("side_id")
+
+  // The player's own outcome, in place of their side's. Null follows the side.
+  outcome    PlayOutcome?
+  // A fact of its own: it never implies a loss (#666).
+  eliminated Boolean      @default(false)
+
+  playerPosition Int? @map("player_position")
+
+  presence PlayPresence[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([playId, id])
+  @@unique([playId, userId])
+  @@index([userId])
+  @@map("play_players")
+}
+
+enum PlayRole {
+  Player // played, and is on a side
+  GameMaster // ran the game
+  Spectator // watched
+
+  @@map("play_roles")
+}

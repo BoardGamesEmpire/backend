@@ -1,6 +1,6 @@
 # Board Games Empire — Backend
 
-Board Games Empire (BGE) is a self-hosted platform for managing board game and video game collections, coordinating game nights, and tracking play sessions. It integrates with external services (BoardGameGeek, IGDB) to enrich game records automatically, while keeping your data in a database you control.
+Board Games Empire (BGE) is a self-hosted platform for managing board game and video game collections, coordinating game nights, and recording plays. It integrates with external services (BoardGameGeek, IGDB) to enrich game records automatically, while keeping your data in a database you control.
 
 The backend is a NestJS Nx monorepo exposing a REST + WebSocket API, with game data fetched through DataGateways: gRPC services that normalize each external service's data into a shared domain model.
 

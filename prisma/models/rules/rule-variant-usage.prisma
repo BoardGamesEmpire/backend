@@ -4,8 +4,8 @@ model RuleVariantUsage {
   ruleVariant   RuleVariant @relation(fields: [ruleVariantId], references: [id], onDelete: Cascade)
   ruleVariantId String      @map("rule_variant_id")
 
-  session   GamePlaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  sessionId String          @map("session_id")
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
 
   // Voting support
   wasVotedOn   Boolean? @map("was_voted_on")
@@ -20,7 +20,7 @@ model RuleVariantUsage {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  @@unique([ruleVariantId, sessionId])
-  @@index([sessionId])
+  @@unique([ruleVariantId, playId])
+  @@index([playId])
   @@map("rule_variant_usages")
 }

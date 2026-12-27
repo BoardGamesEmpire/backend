@@ -1,0 +1,39 @@
+/**
+ * One stretch of a play, in one place (#666). Most plays have one, and a paused
+ * play gains another each time it resumes. A play's duration is the total of
+ * its sittings' lengths.
+ */
+model PlaySitting {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation("PlaySittings", fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  currentOf Play? @relation("CurrentSitting")
+
+  // The date of an event it was played at. Deleting that date keeps the
+  // sitting, which then belongs to no event.
+  occurrence   EventOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: SetNull)
+  occurrenceId String?          @map("occurrence_id")
+
+  // The calendar day it began, so playing past midnight is still one sitting.
+  // A day and not an instant: someone recording last Saturday's game knows the
+  // day, and an instant can land on another day in another time zone (#2007).
+  date      DateTime  @db.Date
+  // When it began, if anyone recorded it. It orders several plays in one day.
+  startedAt DateTime? @map("started_at") @db.Timestamptz(3)
+
+  venue           String?
+  durationMinutes Int?    @map("duration_minutes")
+
+  presence PlayPresence[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // What a play's key to its current sitting, and a presence row's, reference.
+  @@unique([playId, id])
+  @@index([occurrenceId])
+  @@index([date])
+  @@map("play_sittings")
+}

@@ -34,7 +34,7 @@ model User {
   passkeys                   Passkey[]
   sessions                   Session[]
   twofactors                 TwoFactor[]
-  sessionPlayers             SessionPlayer[]
+  playPlayers                PlayPlayer[]
   mediaOwned                 MediaObject[]         @relation("MediaOwner")
   mediaUploaded              MediaObject[]         @relation("MediaUploader")
   mediaSharesCreated         MediaShare[]          @relation("MediaSharedBy")
@@ -94,6 +94,9 @@ model User {
   // author (#1277) and removes its reactions.
   chatMessagesAuthored EventChatMessage[]  @relation("EventChatMessagesAuthored")
   chatReactions        EventChatReaction[]
+
+  // The plays this user recorded (#2007). Deleting the account keeps them.
+  playsRecorded Play[] @relation("PlaysRecorded")
 
   loansGiven    GameLoan[] @relation("LoansGiven")
   loansReceived GameLoan[] @relation("LoansReceived")

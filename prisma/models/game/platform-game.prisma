@@ -3,7 +3,7 @@
  * "Catan on Tabletop", "Catan on Steam", "Catan on PS5" are each distinct
  * PlatformGame records sharing the same parent Game.
  * This is the entity that downstream models reference when platform specificity
- * matters: GameCollection, EventGame, EventGameNomination, GamePlaySession, etc.
+ * matters: GameCollection, EventGame, EventGameNomination, Play, etc.
  * Nullable override fields (minPlayers, maxPlayers, image, etc.)
  */
 model PlatformGame {
@@ -47,8 +47,8 @@ model PlatformGame {
   eventNominations EventGameNomination[]
 
   // Play tracking
-  playSessions          GamePlaySession[]
-  expansionPlaySessions GamePlaySessionExpansion[]
+  plays          Play[]
+  expansionPlays PlayExpansion[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

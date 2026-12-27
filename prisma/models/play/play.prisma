@@ -1,0 +1,66 @@
+/**
+ * One recorded playing of a game, from its start to its end (#666). Its result
+ * belongs to its sides, and a game paused and finished another day is one play
+ * with several sittings (`docs/adr/0011-results-belong-to-a-side.md`).
+ */
+model Play {
+  id String @id @default(cuid(2))
+
+  platformGame   PlatformGame @relation(fields: [platformGameId], references: [id])
+  platformGameId String       @map("platform_game_id")
+
+  // campaign   Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  // campaignId String?   @map("campaign_id")
+
+  release   GameRelease? @relation(fields: [releaseId], references: [id], onDelete: SetNull)
+  releaseId String?      @map("release_id")
+
+  household   Household? @relation(fields: [householdId], references: [id], onDelete: SetNull)
+  householdId String?    @map("household_id")
+
+  // Deleting the account keeps the play and empties the field (#2007).
+  recordedBy   User?   @relation("PlaysRecorded", fields: [recordedById], references: [id], onDelete: SetNull)
+  recordedById String? @map("recorded_by_id")
+
+  expansionsUsed PlayExpansion[]
+  rulesUsed      RuleVariantUsage[]
+
+  // These three stay until campaigns are settled (#2005).
+  sessionNumber Int?    @map("session_number")
+  chapter       String?
+  milestone     String?
+
+  context PlayContext @default(Casual)
+  status  PlayStatus  @default(InProgress)
+  turns   Int?
+
+  sides    PlaySide[]
+  players  PlayPlayer[]
+  sittings PlaySitting[] @relation("PlaySittings")
+
+  // The sitting that says which event the play is at now, so an event role
+  // reaches the play through one related record (#2007). The key carries the
+  // play, so it can only name one of the play's own sittings. It is written
+  // after the sitting it names, and moved before that sitting is deleted.
+  currentSitting   PlaySitting? @relation("CurrentSitting", fields: [id, currentSittingId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  currentSittingId String?      @map("current_sitting_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([id, currentSittingId])
+  @@index([platformGameId])
+  @@index([releaseId])
+  @@index([householdId])
+  @@index([recordedById])
+  @@map("plays")
+}
+
+enum PlayStatus {
+  InProgress // currently being played
+  Paused // stopped, intending to continue
+  Completed // finished normally
+  Abandoned // stopped, will not continue
+
+  @@map("play_statuses")
+}

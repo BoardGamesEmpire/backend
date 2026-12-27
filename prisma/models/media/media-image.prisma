@@ -52,7 +52,7 @@ model FeedbackReportImage {
 }
 
 // In due time, add models for:
-// Character, NPC, Location, UserProfile, Household, GamePlaySession, RuleVariant, etc.
+// Character, NPC, Location, UserProfile, Household, Play, RuleVariant, etc.
 
 // model CampaignImage {
 //   id      String   @id @default(cuid(2))

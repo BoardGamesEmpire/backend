@@ -1,4 +1,4 @@
-enum GamePlayContext {
+enum PlayContext {
   Campaign
   Casual
   Competitive
@@ -10,5 +10,5 @@ enum GamePlayContext {
   Tournament
   Virtual
 
-  @@map("game_play_contexts")
+  @@map("play_contexts")
 }

@@ -26,9 +26,9 @@ model EventOccurrence {
 
   availabilityVotes EventAvailabilityVote[]
   gameNominations   EventGameNomination[]
-  gamePlaySessions  GamePlaySession[]
   gameVotes         EventGameVote[]
   games             EventGame[]
+  playSittings      PlaySitting[]
 
   // Chat messages tagged with this occurrence (#1543).
   chatMessages EventChatMessage[]

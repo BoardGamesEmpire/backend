@@ -16,7 +16,7 @@ import type { AbilityService } from '../ability.service';
  * attribution does not exist yet (deferred to 59), not because anyone decided
  * memberships are meaningless for them — a plugin may legitimately act on a
  * user's behalf. 395 revisits it, along with anonymous actors, who could reach
- * household-adjacent access through a game play session or event.
+ * household-adjacent access through a play or an event.
  *
  * Without this helper that provisional answer would be copied endpoint by
  * endpoint as the sweep proceeds (418), turning a deferred question into a
