@@ -73,8 +73,20 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   start elsewhere.
  * - A supply check, a write naming an offer as a game's supplier (a
  *   nomination, a direct add, or adding a nomination's game to the lineup):
- *   the offer, its attendee and its collection entry, `FOR SHARE` together
- *   (`lockSupplier`), then this, then nominations.
+ *   the attendee behind the offer, the offer and its collection entry,
+ *   `FOR SHARE` in that order in one statement (`lockSupplier`), then this,
+ *   then nominations.
+ * - An account deleted (`releaseUserStamps`, then the user's row, #1655). First,
+ *   in a transaction of its own: the events the user cancelled or deleted, or
+ *   whose dates they cancelled, opened, ended or reopened, `FOR NO KEY UPDATE`
+ *   in id order, then those dates, to clear the user from them. Then the user's
+ *   row, and through its foreign keys their attendee rows, collection entries,
+ *   invites, chat messages, reactions and check-ins, and the offers behind the
+ *   entries. It takes no event's row or date's then, so it can't wait on
+ *   a write that holds one, except for a stamp the user made after the first
+ *   step began. A write that needs the attendee's row and one of the others takes
+ *   the attendee's first, and one that holds any of them and then inserts a row
+ *   naming the user takes the user's row first.
  * - An attendee leaving or coming back (`syncSuppliedGames`): this, then the
  *   attendee's row, then the collection entries behind their offers
  *   `FOR SHARE` in id order, then nominations, then lineup games.
@@ -84,11 +96,12 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   one added back, the advisory lock of its user's collection quota (#1933),
  *   then each event's row `FOR SHARE` in ascending id order, then nominations,
  *   then lineup games.
- * - An invite accepted (#742): this as a share, then the invite's row, then
- *   the accepting user's attendee row, then their chat state, where their read
- *   position is set to the latest message (#1550), read from the event's chat
- *   counter with no lock. A revived row then takes what a supplier coming back
- *   takes (above). An attendee removed: this, then the attendee's row, then
+ * - An invite accepted (#742): the invitee's user row `FOR KEY SHARE`, for the
+ *   reason a chat write takes it (#1655), then this as a share, then the
+ *   invite's row, then the accepting user's attendee row, then their chat
+ *   state, where their read position is set to the latest message (#1550),
+ *   read from the event's chat counter with no lock. A revived row then takes
+ *   what a supplier coming back takes (above). An attendee removed: this, then the attendee's row, then
  *   the invites their standing sent or was offered. The accept and the removal
  *   cross in order, and are safe only because the accept's lock on the
  *   inviter's attendee row is the foreign key's `FOR KEY SHARE`, which the
@@ -100,12 +113,13 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   takes them. It never locks the row of whoever makes the change, so two
  *   attendees changing each other's role don't wait on each other.
  * - An event invite sent (`EventInviteService.createInvite`, #1522): the
- *   inviter's user row `FOR KEY SHARE`, then this, then the inviter's attendee
- *   row `FOR SHARE`, then the invite rows. The attendee's share makes it take
+ *   inviter's user row `FOR KEY SHARE`, then the invitee's (#1655), then this,
+ *   then the inviter's attendee row `FOR SHARE`, then the invite rows. The attendee's share makes it take
  *   turns with a change to the inviter's role and with their removal, which
  *   take that row before the invites too. The user's row comes first for the
  *   reason a chat write's does: the invite's foreign key takes it, and deleting
- *   the account locks it before it reaches the attendee's row.
+ *   the account locks it before it reaches the attendee's row. The invitee's
+ *   does because the insert first stamps an invite of theirs that ran out.
  * - An event created (#742, #1932): the household's row as a share
  *   (`lockExistingHousehold`), then the event quota's advisory locks. With
  *   invitees, then the new event's row as a share, the invite quota's advisory
@@ -125,19 +139,14 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   state, where it does, only while holding that row. So a chat write waits
  *   for one of those holding nothing but shares, and once it has the row it
  *   waits on none of them. Foreign keys' `FOR KEY SHARE` on the two rows
- *   conflicts with neither share. One limit: deleting another user's account
- *   locks that user's messages and updates the events they cancelled or
- *   deleted, so if its foreign keys reach the messages first, it and a host's,
- *   co-host's or event moderator's delete of that user's message, or anyone's
- *   removal of a reaction from it, in an event that user cancelled can wait on
- *   each other (sends, edits and new reactions are refused in a cancelled
- *   event, so they can't). So can it and a delete of a message that user
- *   reacted to, where its foreign keys have reached the reaction and still want
- *   the message or the event. Postgres then fails one of the two: the chat
- *   write answers 409 TRANSACTION_DEADLOCK, to be tried again, or the
- *   account's removal answers 500 AUTH_FAILED with its sign-in methods already
- *   gone, since better-auth deletes outside a transaction, and has to be
- *   repeated.
+ *   conflicts with neither share. One limit: a user who cancels or
+ *   deletes an event while their account is being deleted can leave that stamp
+ *   for the deletion's foreign keys to clear. If those reach the user's messages
+ *   or reactions first, the deletion can wait on a delete of such a message, or
+ *   a removal of a reaction from it, in that event, while it waits on the
+ *   deletion. Postgres then fails one of the two: the chat write answers 409
+ *   TRANSACTION_DEADLOCK, to be tried again, or the account's removal answers
+ *   500 AUTH_FAILED with nothing deleted, and has to be repeated.
  * - A host mute, or lifting one (`ChatMuteService`, #1552): a chat write's
  *   locks first (`lockChatReader`: the caller's user row `FOR KEY SHARE`, this
  *   as a share, the caller's attendee row as a share), then the target's
