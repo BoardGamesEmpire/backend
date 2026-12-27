@@ -1320,6 +1320,29 @@ describe('AuthenticatedGateway (over a real socket)', () => {
       await answered;
       expect(getUserRoleGraph).toHaveBeenCalledTimes(1);
     });
+
+    // socket.io's parser puts the one attachment in every placeholder naming
+    // it, so a packet under the frame limit becomes a payload whose JSON is
+    // gigabytes long. Serializing it in the listener every packet reaches
+    // stopped the api, and Nest's own check runs only for a handled event
+    // (#608). The client's encoder sends each Buffer as its own attachment,
+    // so the packet is written to the engine by hand.
+    it('answers after a binary event names one attachment many times, under a name with no handler (#608)', async () => {
+      const socket = await connected(socketAs(USER_A));
+      // In one argument: the parser caps how many a packet has, not how many
+      // placeholders an argument nests.
+      const placeholders = Array.from({ length: 2000 }, () => ({ _placeholder: true, num: 0 }));
+
+      socket.io.engine.write(`51-/games/search,${JSON.stringify(['made:up', placeholders])}`);
+      socket.io.engine.write(Buffer.alloc(512 * 1024, 0xff));
+
+      const frame = searchStart();
+      const answered = searchOutcome(socket, frame.correlationId);
+      socket.emit(SearchEvents.SearchStart, frame);
+
+      expect(await answered).toEqual({ errors: [] });
+      expect(socket.connected).toBe(true);
+    });
   });
 
   describe('the session each frame is checked against', () => {

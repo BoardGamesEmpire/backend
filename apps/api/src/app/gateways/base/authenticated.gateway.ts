@@ -112,6 +112,9 @@ function tellPeers(namespace: Namespace, ending: SessionEnding): void {
  */
 export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
+/** How much of a packet's event name, which the client picks, a log line keeps (#608). */
+const MAX_LOGGED_EVENT_NAME_LENGTH = 64;
+
 /** Each socket's expiry timer, replaced each time it is armed again (#1535). */
 const expiryTimers = new WeakMap<Socket, NodeJS.Timeout>();
 
@@ -457,8 +460,12 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
     await client.join([userRoom(outcome.data.userId), sessionRoom(outcome.data.sessionId)]);
     this.frameScope.bind(client);
 
-    client.onAny((event, ...args) => {
-      this.logger.debug(`[RAW EVENT] event=${event} args=${JSON.stringify(args)}`);
+    // Every packet reaches this listener, before any guard and whether or not a
+    // handler takes it, so it logs the event name alone. A binary packet can
+    // name one attachment many times, and serializing its payload could
+    // exhaust the heap (#608). The client picks the name, so it is cut short.
+    client.onAny((event: unknown) => {
+      this.logger.debug(`WebSocket packet: event=${String(event).slice(0, MAX_LOGGED_EVENT_NAME_LENGTH)}`);
     });
   }
 

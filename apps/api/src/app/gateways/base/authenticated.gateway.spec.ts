@@ -264,6 +264,35 @@ describe('AuthenticatedGateway', () => {
     });
   });
 
+  describe('an incoming packet', () => {
+    // socket.io calls the listener for every packet, before any guard, and a
+    // binary packet can name one attachment many times, so serializing its
+    // payload could exhaust the heap (#608). The client picks the event name
+    // too, so the line keeps only its first 64 characters.
+    it("logs an incoming packet's event name, cut to 64 characters, and never reads its payload (#608)", async () => {
+      const debugged = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const authService = authServiceFor(liveSession);
+      const { namespace, middleware } = fakeNamespace();
+      const client = connection();
+
+      new TestGateway(authService, frameScope, translator).afterInit(namespace);
+      await handshake(middleware, client);
+
+      const [[listener]] = jest.mocked(client.onAny).mock.calls;
+      const untouchable = new Proxy(
+        {},
+        {
+          get: () => {
+            throw new Error('the payload was read');
+          },
+        },
+      );
+      listener(`${'a'.repeat(64)}${'b'.repeat(1000)}`, untouchable, untouchable);
+
+      expect(debugged.mock.calls).toEqual([[`WebSocket packet: event=${'a'.repeat(64)}`]]);
+    });
+  });
+
   describe('a refusal', () => {
     beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
 
