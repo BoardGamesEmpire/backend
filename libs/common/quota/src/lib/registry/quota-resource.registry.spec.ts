@@ -43,6 +43,7 @@ describe('QuotaResourceRegistry', () => {
       expect(registry.has('webhook_subscription_count')).toBe(true);
       expect(registry.has('household_invite_count')).toBe(true);
       expect(registry.has('event_invite_count')).toBe(true);
+      expect(registry.has('event_count')).toBe(true);
       expect(registry.has('not_a_resource')).toBe(false);
     });
 
@@ -65,6 +66,7 @@ describe('QuotaResourceRegistry', () => {
         ['plugin_install_count', 'Total', 'Count', null],
         ['household_invite_count', 'Rolling', 'Count', QuotaPeriod.Day],
         ['event_invite_count', 'Rolling', 'Count', QuotaPeriod.Day],
+        ['event_count', 'Rolling', 'Count', QuotaPeriod.ThirtyDays],
       ]);
     });
 
@@ -79,6 +81,10 @@ describe('QuotaResourceRegistry', () => {
         QuotaScope.Household,
       ]);
       expect(registry.require('event_invite_count').applicableScopes).toEqual([QuotaScope.User]);
+    });
+
+    it('measures events per creator and per household (#1932)', () => {
+      expect(registry.require('event_count').applicableScopes).toEqual([QuotaScope.User, QuotaScope.Household]);
     });
   });
 
@@ -302,6 +308,72 @@ describe('QuotaResourceRegistry', () => {
         'throws for a scope other than User: %s',
         async (scope) => {
           const usage = rolling('event_invite_count');
+
+          await expect(usage.count(scope, 'id_1', SINCE)).rejects.toThrow(/not defined for scope/);
+          await expect(usage.countedAt(scope, 'id_1', SINCE, 1)).rejects.toThrow(/not defined for scope/);
+        },
+      );
+    });
+
+    describe('events created (#1932)', () => {
+      const SINCE = new Date('2026-10-13T12:00:00Z');
+      const scopes = [
+        [QuotaScope.User, 'user_1', { createdById: 'user_1', createdAt: { gt: SINCE } }],
+        [QuotaScope.Household, 'hh_1', { householdId: 'hh_1', createdAt: { gt: SINCE } }],
+      ] as const;
+
+      // No `deletedAt`, `cancelledAt` or `archivedAt` filter, so creating and
+      // then deleting an event can't get past the quota.
+      it.each(scopes)('counts every event created after `since` at %s scope', async (scope, scopeId, where) => {
+        db.event.count.mockResolvedValue(3);
+
+        const usage = await rolling('event_count').count(scope, scopeId, SINCE);
+
+        expect(db.event.count).toHaveBeenCalledWith({ where });
+        expect(usage).toBe(3n);
+      });
+
+      it.each(scopes)('finds when the nth oldest of them was created at %s scope', async (scope, scopeId, where) => {
+        const createdAt = new Date('2026-10-14T08:00:00Z');
+        db.event.findMany.mockResolvedValue([{ createdAt }] as never);
+
+        const at = await rolling('event_count').countedAt(scope, scopeId, SINCE, 3);
+
+        expect(db.event.findMany).toHaveBeenCalledWith({
+          where,
+          orderBy: { createdAt: 'asc' },
+          skip: 2,
+          take: 1,
+          select: { createdAt: true },
+        });
+        expect(at).toEqual(createdAt);
+      });
+
+      it('answers null when fewer events count', async () => {
+        db.event.findMany.mockResolvedValue([]);
+
+        await expect(rolling('event_count').countedAt(QuotaScope.User, 'user_1', SINCE, 3)).resolves.toBeNull();
+      });
+
+      it('counts on the transaction it is handed', async () => {
+        const tx = createMockDatabaseService();
+        tx.event.count.mockResolvedValue(1);
+        tx.event.findMany.mockResolvedValue([]);
+        const usage = rolling('event_count');
+
+        await usage.count(QuotaScope.User, 'user_1', SINCE, tx as never);
+        await usage.countedAt(QuotaScope.User, 'user_1', SINCE, 1, tx as never);
+
+        expect(tx.event.count).toHaveBeenCalledTimes(1);
+        expect(tx.event.findMany).toHaveBeenCalledTimes(1);
+        expect(db.event.count).not.toHaveBeenCalled();
+        expect(db.event.findMany).not.toHaveBeenCalled();
+      });
+
+      it.each([QuotaScope.Server, QuotaScope.HouseholdMember])(
+        'throws for a scope it is not measured at: %s',
+        async (scope) => {
+          const usage = rolling('event_count');
 
           await expect(usage.count(scope, 'id_1', SINCE)).rejects.toThrow(/not defined for scope/);
           await expect(usage.countedAt(scope, 'id_1', SINCE, 1)).rejects.toThrow(/not defined for scope/);

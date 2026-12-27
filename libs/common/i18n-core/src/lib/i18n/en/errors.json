@@ -158,6 +158,7 @@
   },
   "occurrence": {
     "not_found": "Occurrence {occurrenceId} not found for event {eventId}",
+    "date_limit_reached": "An event can have at most {max} dates. Start another event for more.",
     "confirmed_remove": "This date is confirmed. Cancel it first, then remove it.",
     "fixed_mode_single": "This event takes one date, and it already has one. Cancel that date if it's confirmed, or decline it if it's proposed, then add the new one. You can also change the event's scheduling mode.",
     "state": {
@@ -465,7 +466,8 @@
       "storage_bytes": "The storage limit has been reached.",
       "plugin_install_count": "The limit on installed plugins has been reached.",
       "household_invite_count": "The limit on household invites has been reached.",
-      "event_invite_count": "The limit on event invites has been reached."
+      "event_invite_count": "The limit on event invites has been reached.",
+      "event_count": "The limit on new events has been reached."
     },
     "check_amount_negative": "check amount must be non-negative",
     "consume_amount_negative": "consume amount must be non-negative",

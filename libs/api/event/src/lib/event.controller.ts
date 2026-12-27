@@ -144,14 +144,18 @@ export class EventController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Invalid body; a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES); or an event ' +
+      'Invalid body; a Fixed event sent with more than one date (code EVENT_FIXED_MODE_TOO_MANY_DATES); more than ' +
+      '100 dates (code EVENT_DATE_LIMIT_REACHED); or an event ' +
       'chat whose post access is wider than its read access, each `AllAttendees` when left out (code ' +
       'EVENT_POLICY_CHAT_POST_WIDER)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({
     status: Http.PaymentRequired,
-    description: 'The invites do not all fit in the event invite quota; nothing is written',
+    description:
+      'A quota refused the create, and nothing is written. `resource` names which: `event_count`, the events ' +
+      'created over a period by you or in the household (#1932), or `event_invite_count`, when the invites do ' +
+      'not all fit in your event invite quota. Code QUOTA_EXCEEDED, with `period` and `nextPlaceAt`',
   })
   @ApiResponse({
     status: Http.Forbidden,

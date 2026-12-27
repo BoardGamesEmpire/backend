@@ -34,6 +34,7 @@ import { lockLiveEventDates, shareLiveEvent } from '../utils/lock-live-event.uti
 import { AVAILABILITY_VOTE_SLUG, countsAsVoter, voterGrantSelect } from '../vote/vote-grant';
 import { OccurrenceEvents } from './constants';
 import { OCCURRENCE_EDIT_FIELDS } from './constants/occurrence-edit-fields.constant';
+import { assertDateRoom } from './date-limit';
 import { readDateWithinCeiling, rethrowDateWriteFailure } from './date-write';
 import { countDatesInPlay } from './dates-in-play.util';
 import { AddOccurrenceDto } from './dto/add-occurrence.dto';
@@ -202,6 +203,11 @@ export class EventOccurrenceService {
         // A cancelled event takes no new date (#795). Read under the date
         // write's lock, which a cancel also takes.
         await assertEventNotCancelled(tx, eventId);
+
+        // Before the Fixed rule: its refusal says to cancel the date the event
+        // has and add the new one, and at the limit that add is refused too
+        // (#1935).
+        await assertDateRoom(tx, eventId);
 
         // The mode read before the lock is only good for the 404 and the
         // permission check. A PATCH that switches the event to Fixed holds
@@ -783,13 +789,14 @@ export class EventOccurrenceService {
    * UNBOUNDED, knowingly (#404). Every occurrence of the event, every
    * availability vote on each, and every attendee — the same shape of read
    * `getOccurrences` above was paginated to remove, and on a big event the
-   * larger of the two.
+   * larger of the two. An event has at most 100 occurrences (#1935), but its
+   * attendees, and so its votes, have no limit.
    *
    * Not fixed under #372 because paging a SUMMARY makes it wrong rather than
    * partial: the counts below are over the whole event, and half a summary
    * answers a question nobody asked. The fix is an aggregate in the database
-   * (`groupBy` on the votes) or a ceiling on occurrences per event, both of
-   * which change what this route serves. #404 owns it.
+   * (`groupBy` on the votes), which changes what this route serves. #404 owns
+   * it.
    *
    * Attendees, occurrences and votes each compose the caller's ceiling (#512).
    * The route's guard checks only the type, `can(read, EventAvailabilityVote)`,

@@ -15,6 +15,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { EVENT_DATE_LIMIT } from '../occurrence/constants';
 import { CreateEventOccurrenceDto } from '../occurrence/dto/create-event-occurrence.dto';
 import { CreateEventPolicyDto } from './create-event-policy.dto';
 
@@ -164,9 +165,16 @@ export class CreateEventDto {
   // service layer enforces the single-occurrence constraint.
   @ApiPropertyOptional({
     type: [CreateEventOccurrenceDto],
+    maxItems: EVENT_DATE_LIMIT,
     description:
-      'Fixed: provide one occurrence. Poll: provide multiple proposed dates. MultiDay: provide multiple confirmed dates.',
+      'Fixed: provide one occurrence. Poll: provide multiple proposed dates. MultiDay: provide multiple confirmed dates. ' +
+      'A longer list than maxItems answers 400 with code EVENT_DATE_LIMIT_REACHED.',
   })
+  // Cut to one past the limit, so validation never walks a huge list and the
+  // service still sees one too many and refuses it with its code (#1935). Not
+  // `ArrayMaxSize`: class-validator checks every entry even so, and its message
+  // would replace the coded refusal.
+  @Transform(({ value }) => (Array.isArray(value) ? value.slice(0, EVENT_DATE_LIMIT + 1) : value))
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
   @ValidateNested({ each: true })
   @Type(() => CreateEventOccurrenceDto)

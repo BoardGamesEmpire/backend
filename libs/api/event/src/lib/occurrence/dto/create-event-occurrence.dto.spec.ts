@@ -23,4 +23,16 @@ describe.each([CreateEventOccurrenceDto, UpdateEventOccurrenceDto])('%p', (dtoCl
     await expect(constraintsByProperty(dtoClass, { sortOrder: 2 ** 31 })).resolves.toEqual({ sortOrder: ['max'] });
     await expect(constraintsByProperty(dtoClass, { sortOrder: 2 ** 31 - 1 })).resolves.toEqual({});
   });
+
+  // An edit takes the create's limits, so a patch can't store what a new date
+  // may not (#1935).
+  it.each([
+    ['label', 100],
+    ['location', 500],
+  ])('takes a %s of up to %d characters (#1935)', async (field, max) => {
+    await expect(constraintsByProperty(dtoClass, { [field]: 'x'.repeat(max) })).resolves.toEqual({});
+    await expect(constraintsByProperty(dtoClass, { [field]: 'x'.repeat(max + 1) })).resolves.toEqual({
+      [field]: ['maxLength'],
+    });
+  });
 });

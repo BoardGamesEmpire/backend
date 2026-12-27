@@ -19,4 +19,12 @@ describe('AddOccurrenceDto', () => {
     await expect(constraintsByProperty({ sortOrder: 2 ** 31 })).resolves.toEqual({ sortOrder: ['max'] });
     await expect(constraintsByProperty({ sortOrder: 2 ** 31 - 1 })).resolves.toEqual({});
   });
+
+  it.each([
+    ['label', 100],
+    ['location', 500],
+  ])('takes a %s of up to %d characters (#1935)', async (field, max) => {
+    await expect(constraintsByProperty({ [field]: 'x'.repeat(max) })).resolves.toEqual({});
+    await expect(constraintsByProperty({ [field]: 'x'.repeat(max + 1) })).resolves.toEqual({ [field]: ['maxLength'] });
+  });
 });

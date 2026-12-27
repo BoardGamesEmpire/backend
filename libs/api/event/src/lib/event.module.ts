@@ -50,9 +50,9 @@ import { UserEventsController } from './user-events.controller';
   // status: the event's invite routes create and revoke through it, the
   // event's delete revokes its outstanding invites, removing an attendee
   // revokes theirs, and EventInviteResponder answers an invitee (#742).
-  // QuotaModule supplies QuotaService to the invite create, and to the
-  // event's create, which invites its invitees: each gates
-  // `event_invite_count` in its own transaction (#742).
+  // QuotaModule supplies QuotaService to the invite create, which gates
+  // `event_invite_count` in its own transaction (#742), and to the event's
+  // create, which gates `event_count` (#1932) and its invitees' invites.
   //
   // AuditContextModule supplies AuditContextService, which EventChatController
   // reads the request's actor from and passes to ChatMessageService (#1545).
