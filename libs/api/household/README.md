@@ -56,12 +56,15 @@ The server decides what each request may do, and this table is what it grants. A
 | Delete an occurrence of a household event they don't host                                   | No              | No              | No           | No              | Household role |
 | Delete a household event they don't host                                                    | No              | No              | No           | No              | Household role |
 | Record a household play                                                                     | Yes             | Yes             | Yes          | No              | Household role |
+| See household plays                                                                         | Yes             | Yes             | Yes          | Yes             | Household role |
+| See a household play limited to the people on it                                            | Yes             | Yes             | No           | No              | Household role |
+| Edit a household play open to everyone, when it isn't at an event                           | Yes             | Yes             | Yes          | No              | Household role |
 | Edit or delete a household play                                                             | Yes             | Yes             | No           | No              | Household role |
+| Join a household play as a player, when it isn't at an event                                | Yes             | Yes             | Yes          | Yes             | Household role |
 | Manage the household's plugins                                                              | Yes             | Yes             | No           | No              | Household role |
 | See the household's quotas                                                                  | Yes             | Yes             | No           | No              | Household role |
 | Set quotas for each membership                                                              | Yes             | Yes             | No           | No              | Household role |
 | See the household's game pool                                                               | Yes             | Yes             | Yes          | Yes             | User           |
-| Join a play as a player                                                                     | Yes             | Yes             | Yes          | Yes             | User           |
 | Create and edit house rules                                                                 | Yes             | Yes             | Yes          | Yes             | User           |
 
 <!-- household-role-table:end -->
@@ -85,6 +88,7 @@ The server decides what each request may do, and this table is what it grants. A
 - **Event roles** (host, co-host and the rest) are separate from household roles, and someone who creates a household event hosts it. Household owners and admins edit, cancel and reopen the household's events, and cancel their occurrences, but archiving an event is its host's and co-host's (#795), deleting an event is its host's (#567), and deleting an occurrence belongs to the event's own roles.
 - **Restoring a deleted household** is open to any of its owners during the restore window. The deletion grants it, one household at a time, rather than a household role (#175). The founder can't restore it past their quota on households created, and any other owner can (#1931).
 - **Plays** have no routes yet (#478), so their rows say what the household roles will hold once they do.
+- **A play's own people (#2008).** The rows about plays are about one the viewer isn't on and didn't record. Whoever recorded a play edits it and chooses who else can edit and see it, and a player who accepted it edits it unless it is locked, whatever their household role: these come from User. Household owners and admins edit and delete any household play without choosing who else can, until whoever recorded it has deleted their account: then they choose, while the play is at no event. While a household play is at an event, "open to everyone" means the people at that event who record plays, so the member role alone doesn't edit it, and no household role joins it.
 - **Every household role is one of these four.** A household never writes roles of its own. It will add permissions through a variant of a shipped household role (#844), and take them away per household (#845); either way the member keeps one of these four. Until either ships, a client may read this table by role name. After that the role name no longer says everything a member may do, and the API owes the client a field saying what the viewer may do (#844, #845). `docs/adr/0001-households-never-write-roles.md` records why (#169).
 
 ## The game pool and excluded games (#367, #170)

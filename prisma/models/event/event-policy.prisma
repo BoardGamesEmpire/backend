@@ -67,6 +67,10 @@ model EventPolicy {
   chatPostAccess        EventChatAccess @default(AllAttendees) @map("chat_post_access")
   chatSpectatorsMayPost Boolean         @default(false) @map("chat_spectators_may_post")
 
+  // Who edits the event's plays: the editing level a new play at the event
+  // starts at. Changing it leaves the plays already recorded as they are (#2008).
+  playEditing PlayEditing @default(Players) @map("play_editing")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

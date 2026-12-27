@@ -4,6 +4,7 @@ import {
   InterestedWeight,
   OccurrenceOverrideScope,
   PlatformType,
+  PlayEditing,
   VoteEligibility,
   VoteQuorumType,
   VoteThresholdType,
@@ -250,4 +251,19 @@ export class UpdateEventPolicyDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   chatSpectatorsMayPost?: boolean;
+
+  // --- Plays ---
+
+  @ApiPropertyOptional({
+    enum: PlayEditing,
+    description:
+      'The editing level a new play at this event starts at: who may edit it. `Locked` is whoever recorded it, ' +
+      'its chosen editors, the event’s hosts and organizers, and the owners and admins of the household it was ' +
+      'recorded for. `Players` adds the players and game masters who accepted being on it, and `Everyone` adds ' +
+      'the event’s participants. The level can be changed for each play. ' +
+      'Plays already recorded keep theirs.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(PlayEditing, { message: i18nValidationMessage('validation.isEnum') })
+  playEditing?: PlayEditing;
 }

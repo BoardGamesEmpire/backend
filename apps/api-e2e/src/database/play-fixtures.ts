@@ -1,11 +1,13 @@
-import type { PrismaClient } from '@bge/database';
+import type { PlayEditing, PrismaClient, Reach, User } from '@bge/database';
+import { EventParticipationStatus, PlayRole, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
 import { tabletopPlatform } from '../support/seeded-platforms';
 
 /**
  * What a play needs around it, arranged directly in the database: plays have no
- * routes yet (#478), so the two specs that hold their shape (#2007) are
- * DB-only. Every row carries a name of its own, so tests never collide.
+ * routes yet (#478), so the specs that hold their shape (#2007) and who they
+ * are open to (#2008) are DB-only. Every row carries a name of its own, so
+ * tests never collide.
  */
 
 /** A fresh game on the seeded Tabletop platform. */
@@ -29,14 +31,110 @@ export async function arrangeUser(prisma: PrismaClient): Promise<string> {
   return id;
 }
 
+/** Someone holding `User`, as every signed-in user does, in the shape the shared friendship helpers take. */
+export async function arrangeSignedInUser(prisma: PrismaClient): Promise<{ user: User }> {
+  const user = await prisma.user.update({
+    where: { id: await arrangeUser(prisma) },
+    data: { roles: { create: { role: { connect: { name: SystemRole.User } } } } },
+  });
+
+  return { user };
+}
+
+/** A fresh event with one date. Whoever created it doesn't attend. */
+export async function arrangeEvent(prisma: PrismaClient): Promise<{ eventId: string; occurrenceId: string }> {
+  const { id: occurrenceId, eventId } = await prisma.eventOccurrence.create({
+    data: { event: { create: { title: 'Game night', createdById: await arrangeUser(prisma) } } },
+    select: { id: true, eventId: true },
+  });
+
+  return { eventId, occurrenceId };
+}
+
 /** One date of a fresh event. */
 export async function arrangeOccurrence(prisma: PrismaClient): Promise<string> {
-  const { id } = await prisma.eventOccurrence.create({
-    data: { event: { create: { title: 'Game night', createdById: await arrangeUser(prisma) } } },
+  return (await arrangeEvent(prisma)).occurrenceId;
+}
+
+/** `userId`'s place at the event, under one of the shipped event roles. */
+export async function attend(prisma: PrismaClient, eventId: string, userId: string, role: SystemRole): Promise<string> {
+  const { id } = await prisma.eventAttendee.create({
+    data: {
+      eventId,
+      userId,
+      status: EventParticipationStatus.Attending,
+      role: { create: { role: { connect: { name: role } } } },
+    },
     select: { id: true },
   });
 
   return id;
+}
+
+/** A fresh household and its roster, each under one of the shipped household roles. */
+export async function arrangeHousehold(
+  prisma: PrismaClient,
+  roster: readonly { role: SystemRole; userId: string }[],
+): Promise<string> {
+  const { id } = await prisma.household.create({
+    data: {
+      name: `household-${randomUUID()}`,
+      createdById: await arrangeUser(prisma),
+      members: {
+        create: roster.map(({ role, userId }) => ({
+          user: { connect: { id: userId } },
+          role: { create: { role: { connect: { name: role } } } },
+        })),
+      },
+    },
+    select: { id: true },
+  });
+
+  return id;
+}
+
+export interface PlayArranged {
+  readonly audienceLimited?: boolean;
+  readonly editing?: PlayEditing;
+
+  /** Chosen editors, by user id. */
+  readonly editors?: readonly string[];
+
+  readonly householdId?: string;
+
+  /** Who is on it. Each plays on a side of their own unless given another role. */
+  readonly people?: readonly { accepted?: boolean; role?: PlayRole; userId: string }[];
+
+  readonly reach?: Reach;
+  readonly recordedById?: string;
+
+  /** The event date of each sitting in turn, null for one at no event. The last is the current one. */
+  readonly sittings?: readonly (string | null)[];
+}
+
+/** A play as a create path will store it, with one sitting at no event unless given others. */
+export async function arrangePlay(prisma: PrismaClient, given: PlayArranged): Promise<string> {
+  const { editors = [], people = [], sittings = [null], ...columns } = given;
+  const platformGameId = await arrangePlatformGame(prisma);
+
+  return prisma.$transaction(async (tx) => {
+    const { id: playId } = await tx.play.create({
+      data: { platformGameId, ...columns, editors: { create: editors.map((userId) => ({ userId })) } },
+      select: { id: true },
+    });
+
+    for (const { role = PlayRole.Player, ...person } of people) {
+      const side = role === PlayRole.Player ? await tx.playSide.create({ data: { playId } }) : null;
+      await tx.playPlayer.create({ data: { playId, role, sideId: side?.id, ...person } });
+    }
+
+    for (const occurrenceId of sittings) {
+      const { id } = await tx.playSitting.create({ data: { playId, occurrenceId, date: day('2026-12-19') } });
+      await tx.play.update({ where: { id: playId }, data: { currentSittingId: id } });
+    }
+
+    return playId;
+  });
 }
 
 /** A calendar day, as Prisma takes a `date` column: UTC midnight of it. */

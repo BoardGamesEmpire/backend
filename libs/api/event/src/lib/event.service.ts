@@ -632,6 +632,7 @@ export class EventService {
                       chatReadAccess: policy.chatReadAccess,
                       chatPostAccess: policy.chatPostAccess,
                       chatSpectatorsMayPost: policy.chatSpectatorsMayPost,
+                      playEditing: policy.playEditing,
                       ...policyListsCreateData(policy),
                       // always create an event policy -- even an empty one
                     }

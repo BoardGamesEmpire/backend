@@ -98,6 +98,9 @@ model User {
   // The plays this user recorded (#2007). Deleting the account keeps them.
   playsRecorded Play[] @relation("PlaysRecorded")
 
+  // The plays this user was chosen to edit (#2008).
+  playsEditable PlayEditor[]
+
   loansGiven    GameLoan[] @relation("LoansGiven")
   loansReceived GameLoan[] @relation("LoansReceived")
 

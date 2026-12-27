@@ -1,0 +1,21 @@
+/**
+ * Someone chosen to edit a play at any editing level (#2008). The row alone
+ * grants nothing: its user also has to be on the play, having accepted it, or
+ * attend the event it is at with a role that records plays. So a row left
+ * behind when they leave the event gives them nothing.
+ */
+model PlayEditor {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String @map("user_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([playId, userId])
+  @@index([userId])
+  @@map("play_editors")
+}

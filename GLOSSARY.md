@@ -235,7 +235,7 @@ One user shutting out another, whether or not they are friends.
 _Avoid_: blocked friendship
 
 **Reach**:
-How far from its owner an item can be seen: only the owner, friends, friends of friends, the extended network, or everyone. The five form a ladder, each rung reaching everyone the rung below it does.
+How far from its owner an item can be seen: only the owner, friends, friends of friends, the extended network, or everyone. The five form a ladder, each rung reaching everyone the rung below it does. A household's reach is measured from its members, and a play's from the players and game masters who accepted being on it.
 _Avoid_: visibility
 
 **Share**:
@@ -599,7 +599,7 @@ An attendee's recorded arrival at one date of an event, made by the attendee the
 _Avoid_: attendance (for the RSVP), RSVP
 
 **Event policy**:
-An event's rules: who may invite, how many may come, which games are allowed, how games get chosen, how voting works, and who may read and post in the event chat. An occurrence can override them for its day, except who may invite and who may read and post in the event chat. The event's occurrence override scope limits how far it may change which games are allowed and how many may come.
+An event's rules: who may invite, how many may come, which games are allowed, how games get chosen, how voting works, who may read and post in the event chat, and the editing level its new plays start at. An occurrence can override them for its day, except who may invite, who may read and post in the event chat, and who edits the event's plays. The event's occurrence override scope limits how far it may change which games are allowed and how many may come.
 _Avoid_: event settings, event rules
 
 **Event chat**:
@@ -986,8 +986,12 @@ Planned: what one person writes about a play they took part in or watched. It is
 _Avoid_: comment; play log (for one person's own words)
 
 **Play audience**:
-Planned: who can see a play. The user who recorded it and the people on it always can. So can everyone at the events it was played at, unless it is limited to the people on it. If it was recorded for a household, so can the household's members.
-_Avoid_: reach (how far an item can be seen from its owner), visibility
+Planned: who can see a play. The user who recorded it and the people on it always can. So can everyone at the events it was played at, the household's members and guests if it was recorded for one, and whoever its reach admits, measured from the players and game masters who accepted being on it. A play can be limited to the people on it. Then only they see it, with the user who recorded it, the hosts and organizers of the event it is at now, its chosen editors there, and its household's owners and admins.
+_Avoid_: reach (one part of it), visibility
+
+**Editing level**:
+Planned: who can edit a play's shared record: locked, players or everyone. Locked leaves it to the user who recorded it, the hosts and organizers of the event it is at now, its household's owners and admins, and its chosen editors. Players adds the players and game masters who accepted being on it. Everyone adds the event's participants, or, while the play is at no event, whoever holds its household's member role. The user who recorded the play sets it, and so do an event's hosts and organizers when it was never played anywhere else. Once that user is gone, the hosts and organizers of the event it is at now set it. If it is at no event, its household's owners and admins do, or with no household the players and game masters who accepted being on it.
+_Avoid_: play permissions, edit mode
 
 **Play context**:
 Planned: the setting a play happened in, such as casual, competitive, a tournament, a league, a convention, a demo or part of a campaign.

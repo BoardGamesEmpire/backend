@@ -24,7 +24,9 @@ export class EventPolicyController {
     description:
       'Changes only the fields sent. A field that can be cleared takes `null`; one that can’t answers 400. ' +
       'Needs permission to update the event’s policy, which the event’s hosts and the household’s ' +
-      'owners and admins hold; permission to update the event isn’t enough. The policy is judged as the patch ' +
+      'owners and admins hold; permission to update the event isn’t enough. The event’s organizers may change ' +
+      '`playEditing`, who edits the event’s plays, and a patch of theirs with any other field answers 403 and ' +
+      'changes nothing (#2008). The policy is judged as the patch ' +
       'leaves it, merged with what is stored and with each date’s overrides: a Supermajority or FixedCount ' +
       'threshold, or a PercentOfAttendees or FixedCount quorum, needs its value sent or already stored, and ' +
       'answers 400 `EVENT_POLICY_INVALID` otherwise. A change leaves work in flight as it is: an open nomination ' +
@@ -67,8 +69,9 @@ export class EventPolicyController {
       'Sets what one date overrides of the event’s policy, for that day. Changes only the fields sent. Every ' +
       'column takes `null`, which hands it back to the event’s; a list takes `[]` (the event’s), never `null`; ' +
       'the three “no restriction” flags take `false`, and `null` on one answers 400. The date’s policy is made on its first change, and until then `policy` is `null`. Needs permission to ' +
-      'update the event’s policy, as the event’s policy route does; permission to update the date isn’t ' +
-      'enough. Each allowed list (`allowedPlatformTypes`, `allowedPlatformIds`, `allowedCategoryIds`) sent ' +
+      'update the event’s policy, which the event’s hosts and the household’s owners and admins hold; permission ' +
+      'to update the date isn’t enough, and neither is an organizer’s to set who edits the event’s plays (#2008). ' +
+      'Each allowed list (`allowedPlatformTypes`, `allowedPlatformIds`, `allowedCategoryIds`) sent ' +
       'replaces the date’s, `[]` hands it back to the event’s, and one left out stays; an id that names no ' +
       'platform or category answers 400 `EVENT_POLICY_UNKNOWN_REFERENCE` (#1268). The date’s policy is ' +
       'judged as the patch leaves it, merged with what the date already sets and folded over the event’s ' +

@@ -3,6 +3,7 @@ import {
   EventSchedulingMode,
   GameAdditionMode,
   OccurrenceStatus,
+  PlayEditing,
   ResourceType,
   SystemRole,
   VoteQuorumType,
@@ -18,8 +19,9 @@ import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { isRecord } from '../support/wire';
+import type { AssignableAttendeeRole } from './event-join';
 import { inviteAndAccept } from './event-join';
-import { createEventClient, eventPolicyPath, EVENTS_PATH } from './event-request';
+import { createEventClient, eventPolicyPath, EVENTS_PATH, occurrencePolicyPath } from './event-request';
 import { eventDetailEnvelope, eventEnvelope, eventPolicyEnvelope, eventReplayEnvelope } from './event-wire';
 
 /**
@@ -27,7 +29,8 @@ import { eventDetailEnvelope, eventEnvelope, eventPolicyEnvelope, eventReplayEnv
  *
  * The policy changes on its own route, `PATCH /api/events/:eventId/policy`,
  * under `update:event_policy` (the event's hosts) or its household variant
- * (the household's owners and admins). `PATCH /api/events/:id` refuses the
+ * (the household's owners and admins). An organizer may change one setting on
+ * it, who edits the event's plays (#2008). `PATCH /api/events/:id` refuses the
  * policy, and the dates and invitees too, which have routes of their own.
  *
  * The policy route's check judges the action by type alone, so it passes
@@ -204,7 +207,8 @@ describe("changing an event's policy (#796)", () => {
     });
 
     it("refuses an organizer this event's policy, though they host an event of their own and may edit this one", async () => {
-      // An organizer holds `update:event` but not `update:event_policy`. This
+      // An organizer holds `update:event` but not `update:event_policy`, only
+      // its `play_editing` part, which covers none of what is sent here. This
       // one hosts another event, so they hold the policy grant there, the
       // route's type-level check passes them, and only the binding to this
       // event's policy is left to refuse them.
@@ -505,6 +509,103 @@ describe("changing an event's policy (#796)", () => {
       const before = await storedPolicy(eventId);
       await updatePolicy(organizer, eventId, { chatEnabled: false }).expect(403);
       expect(await storedPolicy(eventId)).toEqual(before);
+    });
+  });
+
+  // The one setting an organizer changes: they run the night with the hosts
+  // and edit its plays, while the rest of the policy stays the hosts'. So the
+  // route checks each field sent, and not only that the caller may change some
+  // of the policy (#2008).
+  describe("who edits the event's plays (#2008)", () => {
+    /** An event with an organizer, or another attendee, who hosts an event of their own. */
+    const eventWith = async (role: AssignableAttendeeRole, body: Record<string, unknown> = {}) => {
+      const host = await actors.user();
+      const attendee = await actors.user();
+      const eventId = await createdEventId(host, body);
+      const ownEventId = await createdEventId(attendee);
+      await inviteAndAccept(baseUrl, host, attendee, eventId, role);
+
+      return { host, attendee, eventId, ownEventId };
+    };
+
+    it("lets an organizer set who edits the event's plays", async () => {
+      const { attendee: organizer, eventId } = await eventWith(SystemRole.EventOrganizer);
+
+      const policy = eventPolicyEnvelope(
+        await updatePolicy(organizer, eventId, { playEditing: PlayEditing.Everyone }).expect(200),
+        'PATCH /api/events/:eventId/policy as an organizer',
+      );
+      expect(policy).toMatchObject({ playEditing: PlayEditing.Everyone });
+      expect((await storedPolicy(eventId)).playEditing).toBe(PlayEditing.Everyone);
+    });
+
+    it('refuses an organizer that setting sent with another field, and changes neither', async () => {
+      const { host, attendee: organizer, eventId, ownEventId } = await eventWith(SystemRole.EventOrganizer);
+      const before = await storedPolicy(eventId);
+      // A column, and a list, which is no column of the policy's.
+      const patches = [
+        { playEditing: PlayEditing.Locked, allowSpectators: !before.allowSpectators },
+        { playEditing: PlayEditing.Locked, allowedPlatformTypes: ['Tabletop'] },
+      ];
+
+      for (const patch of patches) {
+        await updatePolicy(organizer, eventId, patch).expect(403);
+      }
+
+      expect(await storedPolicy(eventId)).toEqual(before);
+      expect(await db.client.eventPolicyPlatformType.count({ where: { eventPolicyId: before.id } })).toBe(0);
+
+      // Control: the same patches from the hosts of both events.
+      for (const patch of patches) {
+        await updatePolicy(host, eventId, patch).expect(200);
+        await updatePolicy(organizer, ownEventId, patch).expect(200);
+      }
+    });
+
+    it("refuses an organizer a date's own policy", async () => {
+      const {
+        host,
+        attendee: organizer,
+        eventId,
+      } = await eventWith(SystemRole.EventOrganizer, { occurrences: [{ label: 'Saturday' }] });
+      const { id: dateId } = await db.client.eventOccurrence.findFirstOrThrow({ where: { eventId } });
+      const updateDatePolicy = (caller: Caller, body: Record<string, unknown>) =>
+        request(baseUrl).patch(occurrencePolicyPath(eventId, dateId)).set(caller.headers).send(body);
+      const storedDatePolicy = () => db.client.eventOccurrencePolicy.findUnique({ where: { occurrenceId: dateId } });
+      const before = await storedDatePolicy();
+
+      await updateDatePolicy(organizer, { allowSpectators: false }).expect(403);
+      // A flag of the date's own, which the event's policy has no column for.
+      await updateDatePolicy(organizer, { platformsUnrestricted: true }).expect(403);
+      expect(await storedDatePolicy()).toEqual(before);
+
+      // The setting is the event's, so no date takes it, whoever sends it.
+      expectErrorEnvelope(await updateDatePolicy(host, { playEditing: PlayEditing.Everyone }), {
+        status: 400,
+        code: null,
+      });
+
+      // Control: the host changes the date's policy.
+      await updateDatePolicy(host, { allowSpectators: false }).expect(200);
+    });
+
+    it('refuses a participant the setting', async () => {
+      const { attendee: participant, eventId, ownEventId } = await eventWith(SystemRole.EventParticipant);
+
+      // Control: they set it on the event they host.
+      await updatePolicy(participant, ownEventId, { playEditing: PlayEditing.Everyone }).expect(200);
+
+      await updatePolicy(participant, eventId, { playEditing: PlayEditing.Everyone }).expect(403);
+      expect((await storedPolicy(eventId)).playEditing).toBe(PlayEditing.Players);
+    });
+
+    it('starts at Players, and is set when the event is created', async () => {
+      const host = await actors.user();
+      const unset = await createdEventId(host, { policy: { maxAttendees: 6 } });
+      const locked = await createdEventId(host, { policy: { playEditing: PlayEditing.Locked } });
+
+      expect((await readEvent(host, unset)).policy).toMatchObject({ playEditing: PlayEditing.Players });
+      expect((await readEvent(host, locked)).policy).toMatchObject({ playEditing: PlayEditing.Locked });
     });
   });
 

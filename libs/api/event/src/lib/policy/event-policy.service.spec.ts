@@ -40,9 +40,15 @@ import { POLICY_VIEW_INCLUDE } from './policy-view';
 /** A ceiling of its own for each type and action, so a test can tell which one a query was given. */
 const ceiling = (resourceType: string, action: string) => [{ ceiling: `${action}:${resourceType}` }];
 
+/** The same, with a clause of its own for each field asked about beside the one every field shares. */
+const ceilingByField = (resourceType: string, action: string, field?: string) => [
+  ...ceiling(resourceType, action),
+  { field },
+];
+
 /** Whether a policy read carries the update ceiling: the read under the lock, as opposed to the read back. */
 const underUpdateCeiling = (args: { where: { AND?: unknown } }) =>
-  JSON.stringify(args.where.AND) === JSON.stringify(ceiling(ResourceType.EventPolicy, Action.update));
+  JSON.stringify(args.where.AND ?? null).includes(JSON.stringify(ceiling(ResourceType.EventPolicy, Action.update)[0]));
 
 /** The lists stored on the policy, as the ids and types they hold. */
 interface StoredLists {
@@ -491,7 +497,11 @@ describe('EventPolicyService', () => {
 
     await update(dto);
 
-    expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.EventPolicy, Action.update);
+    expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(
+      ResourceType.EventPolicy,
+      Action.update,
+      'allowSpectators',
+    );
     expect(tx.eventPolicy.update).toHaveBeenCalledWith({
       where: { eventId: 'event-1', AND: ceiling(ResourceType.EventPolicy, Action.update) },
       data: dto,
@@ -504,6 +514,37 @@ describe('EventPolicyService', () => {
     expect(emitter.emit).not.toHaveBeenCalled();
     expect(debugLog).toHaveBeenCalledWith('Updating the policy of event event-1: the scoped write matched no row');
     expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  // An organizer may change one setting of the policy and no other, so the row
+  // has to fall under the ceiling of every field sent, lists included. A clause
+  // two fields share is kept once (#2008).
+  it('asks for a ceiling for each field sent, and reads and writes under all of them (#2008)', async () => {
+    abilityService.getCurrentResourceConditions.mockImplementation(ceilingByField);
+    stored = makeEventPolicy('event-1', { id: 'policy-1' });
+
+    await update({ allowSpectators: false, maxAttendees: 6, allowedPlatformIds: [] });
+
+    const underEach = {
+      eventId: 'event-1',
+      AND: [
+        { ceiling: 'update:EventPolicy' },
+        { field: 'allowSpectators' },
+        { field: 'maxAttendees' },
+        { field: 'allowedPlatformIds' },
+      ],
+    };
+    expect(tx.eventPolicy.findUnique.mock.calls[0][0].where).toEqual(underEach);
+    expect(tx.eventPolicy.update.mock.calls[0][0].where).toEqual(underEach);
+  });
+
+  // An `AND` of nothing filters nothing, so with no field the read would find
+  // any event's policy. Both routes refuse an empty patch before it gets here.
+  it('refuses to read the policy for no fields (#2008)', async () => {
+    await expect(service['readPolicyToUpdate'](tx as never, 'event-1', [])).rejects.toThrow(
+      'No field to check the update of the policy of event event-1 for',
+    );
+    expect(tx.eventPolicy.findUnique).not.toHaveBeenCalled();
   });
 
   it('still logs an unexpected failure with its message and stack, and rethrows it unchanged (#238)', async () => {
@@ -815,6 +856,19 @@ describe('EventPolicyService', () => {
       expect(tx.eventOccurrencePolicy.findUnique).toHaveBeenCalledWith({
         where: { occurrenceId: 'occ-1' },
         include: POLICY_VIEW_INCLUDE,
+      });
+    });
+
+    // The "no restriction" flags are the date's own, and no column of the
+    // event's policy, so only a permission bound to no field covers them.
+    it("asks for a ceiling on the event's policy for each field sent (#2008)", async () => {
+      abilityService.getCurrentResourceConditions.mockImplementation(ceilingByField);
+
+      await updateDate({ gameAdditionMode: GameAdditionMode.HostOnly, platformsUnrestricted: true });
+
+      expect(tx.eventPolicy.findUnique.mock.calls[0][0].where).toEqual({
+        eventId: 'event-1',
+        AND: [{ ceiling: 'update:EventPolicy' }, { field: 'gameAdditionMode' }, { field: 'platformsUnrestricted' }],
       });
     });
 

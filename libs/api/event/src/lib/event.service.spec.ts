@@ -11,6 +11,7 @@ import {
   OccurrenceOverrideScope,
   OccurrenceStatus,
   PlatformType,
+  PlayEditing,
   Prisma,
   QuotaPeriod,
   QuotaScope,
@@ -2163,6 +2164,15 @@ describe('EventService', () => {
       for (const field of Object.keys(chat)) {
         expect(written(1)).toHaveProperty(`policy.create.${field}`, undefined);
       }
+    });
+
+    it("stores who edits the event's plays as it was given (#2008)", async () => {
+      await service.createEvent({ title: 'X', policy: { playEditing: PlayEditing.Locked } } as CreateEventDto);
+      await service.createEvent({ title: 'X', policy: { maxAttendees: 6 } } as CreateEventDto);
+
+      expect(written(0)).toMatchObject({ policy: { create: { playEditing: PlayEditing.Locked } } });
+      // Left out, the column's default, Players.
+      expect(written(1)).toHaveProperty('policy.create.playEditing', undefined);
     });
 
     it('creates an empty policy when the request names none', async () => {

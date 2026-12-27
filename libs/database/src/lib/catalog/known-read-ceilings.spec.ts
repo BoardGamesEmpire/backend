@@ -207,8 +207,33 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     User: { 'read:platform_game': 'every row' },
     AnonymousUser: { 'read:platform_game:public': 'fixed filter' },
   },
+  // At an event the hosts and organizers read a limited play too, and in a
+  // household its owners and admins, as the people on it do (#2008).
   Play: {
-    User: { 'read:play': 'every row' },
+    User: {
+      'read:play': 'binds user.id',
+      'read:play:friends': 'binds user.id',
+      'read:play:friends-of-friends': 'binds user.id',
+      'read:play:extended-network': 'binds user.id',
+      'read:play:public': 'fixed filter',
+    },
+    HouseholdOwner: {
+      'read:play:household': 'binds householdId',
+      'read:play:household:limited': 'binds householdId',
+    },
+    HouseholdAdmin: {
+      'read:play:household': 'binds householdId',
+      'read:play:household:limited': 'binds householdId',
+    },
+    HouseholdMember: { 'read:play:household': 'binds householdId' },
+    HouseholdGuest: { 'read:play:household': 'binds householdId' },
+    EventHost: { 'read:play:event': 'binds eventId', 'read:play:event:limited': 'binds eventId' },
+    EventCoHost: { 'read:play:event': 'binds eventId', 'read:play:event:limited': 'binds eventId' },
+    EventOrganizer: { 'read:play:event': 'binds eventId', 'read:play:event:limited': 'binds eventId' },
+    EventModerator: { 'read:play:event': 'binds eventId' },
+    EventParticipant: { 'read:play:event': 'binds eventId', 'read:play:event:chosen': 'binds eventId, user.id' },
+    EventGuest: { 'read:play:event': 'binds eventId' },
+    EventSpectator: { 'read:play:event': 'binds eventId' },
   },
   PlayPlayer: {},
   RuleVariant: {},

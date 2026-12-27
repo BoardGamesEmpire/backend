@@ -295,6 +295,110 @@ const memberShareUnder = (memberSharePolicy: 'Direct' | 'NeedsApproval') =>
     },
   }) satisfies Prisma.GameShareWhereInput;
 
+// The play's current sitting is at a date of the event the grant was rendered
+// for: its hosts edit the play, wherever its earlier sittings were (#2008).
+// Typed and module-private, as every play fragment below, for the reasons
+// `acceptedFriendOfActingUser` gives.
+const playNowAtEvent = {
+  currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } },
+} satisfies Prisma.PlayWhereInput;
+
+// Any of the play's sittings was at a date of the event, so everyone who was at
+// one event of a play finished at another still reads it (#2008).
+const playedAtEvent = {
+  sittings: { some: { occurrence: { is: { eventId: '{{ eventId }}' } } } },
+} satisfies Prisma.PlayWhereInput;
+
+// The play is at the event and was never anywhere else, so one event can't
+// delete another's record, or choose who sees a play that came from elsewhere
+// while its recorder is there to. `every` is true of a play with no sittings,
+// so the current sitting stays beside it (#2008).
+const playedOnlyAtEvent = {
+  ...playNowAtEvent,
+  sittings: { every: { occurrence: { is: { eventId: '{{ eventId }}' } } } },
+} satisfies Prisma.PlayWhereInput;
+
+// The acting user is one of the play's chosen editors. On its own it grants
+// nothing: each permission pairs it with being on the play or attending its
+// event, so a choice left behind when they leave gives them nothing (#2008).
+const chosenEditor = {
+  editors: { some: { userId: '{{ user.id }}' } },
+} satisfies Prisma.PlayWhereInput;
+
+// A play anyone who may join plays can join: joining lets them edit it, so a
+// locked play is closed to them, and so is one they can't see (#2008).
+const takesPlayers = {
+  audienceLimited: false,
+  editing: { in: ['Players', 'Everyone'] },
+} satisfies Prisma.PlayWhereInput;
+
+// The play is at no event now (#2008). Deleting an event keeps its row and
+// nothing restores one, so a play at a deleted event is at none.
+const awayFromEvents = {
+  OR: [
+    { currentSittingId: null },
+    { currentSitting: { is: { occurrenceId: null } } },
+    { currentSitting: { is: { occurrence: { is: { event: { is: { deletedAt: { not: null } } } } } } } },
+  ],
+} satisfies Prisma.PlayWhereInput;
+
+// No household looks after the play (#2008). A deleted one doesn't: its roles
+// grant nothing until it is restored, and then it looks after the play again.
+const awayFromHouseholds = {
+  OR: [{ householdId: null }, { household: { is: { deletedAt: { not: null } } } }],
+} satisfies Prisma.PlayWhereInput;
+
+// Whoever recorded the play deleted their account, and no event or household is
+// left to look after it, so its accepted players do: they edit it even when it
+// is locked, and choose who else can edit and see it. Nobody else could ever
+// unlock it, or narrow one that everyone can see (#2008). A test for null
+// passes on an instance that was built without the column, so whoever checks a
+// play loads the whole row.
+const leftWithoutRecorder = {
+  recordedById: null,
+  AND: [awayFromHouseholds, awayFromEvents],
+} satisfies Prisma.PlayWhereInput;
+
+// The acting user played or ran the play, and accepted being on it. Someone who
+// only watched doesn't count, whether or not they accepted (#2008).
+const acceptedByActingUser = {
+  players: { some: { userId: '{{ user.id }}', accepted: true, role: { in: ['Player', 'GameMaster'] } } },
+} satisfies Prisma.PlayWhereInput;
+
+// The play was played or run by someone `user` matches, who accepted being on
+// it: whose friends its reach admits (#2008). Not whoever recorded it, who may
+// be shop staff noting down other people's night, and not someone who only
+// watched. The three tests sit in one `some`, so they are all of one person.
+const playedBy = (user: Prisma.UserWhereInput) =>
+  ({
+    players: { some: { accepted: true, role: { in: ['Player', 'GameMaster'] }, user: { is: user } } },
+  }) satisfies Prisma.PlayWhereInput;
+
+// The columns of a play's shared record, which the edit permissions are bound
+// to, and the ones that decide who edits and sees it, which only whoever
+// controls access changes (#2008). An update check names its field, so an
+// editor can't unlock a play or widen its audience. `householdId`,
+// `recordedById` and `currentSittingId` are in neither list: they decide whose
+// rules a play follows, and no route changes them yet (#478). An editor who
+// could set the current sitting to one at an event they host would edit the play
+// at any level, a locked one included.
+const PLAY_EDIT_FIELDS = [
+  'platformGameId',
+  'releaseId',
+  'sessionNumber',
+  'chapter',
+  'milestone',
+  'context',
+  'status',
+  'turns',
+] as const satisfies readonly Prisma.PlayScalarFieldEnum[];
+
+const PLAY_ACCESS_FIELDS = [
+  'editing',
+  'audienceLimited',
+  'reach',
+] as const satisfies readonly Prisma.PlayScalarFieldEnum[];
+
 /**
  * The complete seeded permission catalog — the manifest of every permission
  * this code version expects to exist. Data, not behavior: the reconciler (#235) writes
@@ -423,9 +527,8 @@ export const PERMISSION_CATALOG = [
   }),
   // The one floor entry with no route behind it YET, and the distinction from
   // the transfer-ownership slug above matters: nothing in the tree references
-  // `ResourceType.Play`, so this grant is unreachable rather than refused. Its
-  // seven siblings (`delete:play`, `:household`, and the create/read/update
-  // family) are unreachable for the same reason and predate #244: the play
+  // `ResourceType.Play`, so this grant is unreachable rather than refused. The
+  // other play permissions are unreachable for the same reason: the play
   // routes (#478) are unbuilt, not broken. Seeded now so the moderation half
   // exists when they land; if they are cut, this line goes with the rest of the
   // family.
@@ -1653,6 +1756,18 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Medium,
     reason: 'Update event policy configuration',
   }),
+  // Bound to its column, so it lets an organizer change this setting and no
+  // other. That holds only because the policy routes check every field a patch
+  // sends: a check that names no field passes on any field-bound rule (#2008).
+  permission({
+    action: Action.update,
+    subject: ResourceType.EventPolicy,
+    fields: ['playEditing'],
+    conditions: { eventId: '{{ eventId }}' },
+    slug: 'update:event_policy:play_editing',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Set who edits the plays recorded at an event',
+  }),
   permission({
     action: Action.update,
     subject: ResourceType.EventPolicy,
@@ -2789,23 +2904,134 @@ export const PERMISSION_CATALOG = [
   }),
 
   // --- Plays ---
-  // A play reaches an event only through its current sitting, which may be at a
-  // date of the event, so a play whose current sitting is at no event is out of
-  // every event role's reach; the `:household` variants bind on the play's own
-  // `householdId`. `read:play` and `create:play_player:join` stay unconditioned
-  // on purpose: plain `User` holds them, so global reach is intended, not an
-  // oversight, until #2008 narrows both.
+  // A role gives only what comes from that role (#2008). `User` holds what a
+  // person has on their own plays, and what a play's reach shows them. The event
+  // roles hold what attending an event gives, and the household roles what
+  // belonging to a household gives. So nothing an event or a household decides
+  // reaches someone outside it.
+  //
+  // Most of them stop at a limited play, which only the people on it see, with
+  // whoever looks after it: its recorder, the hosts and organizers of the event
+  // it is at, the chosen editors attending that event, and its household's
+  // owners and admins.
   permission({
     action: Action.read,
     subject: ResourceType.Play,
+    conditions: { OR: [{ recordedById: '{{ user.id }}' }, { players: { some: { userId: '{{ user.id }}' } } }] },
     slug: 'read:play',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the plays you recorded or are on',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: {
+      audienceLimited: false,
+      reach: reachAdmittingFriends,
+      ...playedBy(acceptedFriendOfActingUser),
+    },
+    slug: 'read:play:friends',
     riskLevel: RiskLevel.Medium,
-    reason: 'View a play',
+    reason: "View your friends' plays",
+  }),
+  // The reach test comes first in the `AND`, for the cost
+  // `friendOfFriendOfActingUser` explains. Through the players it matters more:
+  // a page took 139 ms with 3,000 plays at this reach among 30,000 (#2008).
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: {
+      audienceLimited: false,
+      AND: [{ reach: 'FriendsOfFriends' }, playedBy(friendOfFriendOfActingUser)],
+    },
+    slug: 'read:play:friends-of-friends',
+    riskLevel: RiskLevel.Medium,
+    reason: "View your friends' friends' plays",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: {
+      audienceLimited: false,
+      AND: [{ reach: 'ExtendedNetwork' }, playedBy(withinExtendedNetworkOfActingUser)],
+    },
+    slug: 'read:play:extended-network',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the plays of people in your extended network',
+  }),
+  // `Medium`, as `read:event:public` is: a play names the people on it.
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: { audienceLimited: false, reach: 'Public' },
+    slug: 'read:play:public',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View public plays',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: { audienceLimited: false, ...playedAtEvent },
+    slug: 'read:play:event',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the plays at an event you attend',
+  }),
+  // A limited play, for someone who can edit it without being on it. It reads
+  // what `update:play:everyone` lets the same role edit, no more.
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: { ...playNowAtEvent, ...chosenEditor },
+    slug: 'read:play:event:chosen',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View a play you were chosen to edit, at an event you attend',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: playNowAtEvent,
+    slug: 'read:play:event:limited',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View every play at an event you help run, limited ones included',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: { householdId: '{{ householdId }}', audienceLimited: false },
+    slug: 'read:play:household',
+    riskLevel: RiskLevel.Medium,
+    reason: "View your household's plays",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Play,
+    conditions: { householdId: '{{ householdId }}' },
+    slug: 'read:play:household:limited',
+    riskLevel: RiskLevel.Medium,
+    reason: "View all of your household's plays, limited ones included",
+  }),
+  // Each binds whoever recorded it to the acting user, since that person edits
+  // the play and chooses who sees it. The first is for a play at no event and in
+  // no household, recorded with the sitting that carries its date. At an event
+  // or for a household, the permission is that scope's to give. Any one of the
+  // three is enough for a check, so a play that names both an event and a
+  // household is asked about for each alone (#478).
+  permission({
+    action: Action.create,
+    subject: ResourceType.Play,
+    conditions: {
+      recordedById: '{{ user.id }}',
+      householdId: null,
+      currentSitting: { is: { occurrenceId: null } },
+    },
+    slug: 'create:play:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Record a play outside any event or household',
   }),
   permission({
     action: Action.create,
     subject: ResourceType.Play,
-    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    conditions: { recordedById: '{{ user.id }}', ...playNowAtEvent },
     slug: 'create:play',
     riskLevel: RiskLevel.Low,
     reason: 'Create a play',
@@ -2813,34 +3039,149 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.create,
     subject: ResourceType.Play,
-    conditions: { householdId: '{{ householdId }}' },
+    conditions: { recordedById: '{{ user.id }}', householdId: '{{ householdId }}' },
     slug: 'create:play:household',
     riskLevel: RiskLevel.Low,
     reason: 'Create a play for your household',
   }),
+  // At every editing level: who runs the event the play is at now.
   permission({
     action: Action.update,
     subject: ResourceType.Play,
-    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    fields: PLAY_EDIT_FIELDS,
+    conditions: playNowAtEvent,
     slug: 'update:play',
     riskLevel: RiskLevel.Medium,
-    reason: 'Update a play',
+    reason: 'Edit any play at an event you help run',
+  }),
+  // The role that records plays without running the event: at Everyone, or when
+  // chosen. Everyone stops at a limited play, which they can't see.
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_EDIT_FIELDS,
+    conditions: { ...playNowAtEvent, OR: [{ editing: 'Everyone', audienceLimited: false }, chosenEditor] },
+    slug: 'update:play:everyone',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Edit a play at an event you attend, when it is open to everyone or you were chosen to',
   }),
   permission({
     action: Action.update,
     subject: ResourceType.Play,
+    fields: PLAY_EDIT_FIELDS,
+    conditions: { recordedById: '{{ user.id }}' },
+    slug: 'update:play:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Edit the plays you recorded',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_EDIT_FIELDS,
+    conditions: {
+      ...acceptedByActingUser,
+      OR: [{ editing: { in: ['Players', 'Everyone'] } }, chosenEditor, leftWithoutRecorder],
+    },
+    slug: 'update:play:accepted',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Edit the plays you played and accepted',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_EDIT_FIELDS,
     conditions: { householdId: '{{ householdId }}' },
     slug: 'update:play:household',
     riskLevel: RiskLevel.Medium,
     reason: "Update your household's plays",
   }),
+  // While a household play is at an event, the event decides who Everyone is.
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_EDIT_FIELDS,
+    conditions: {
+      householdId: '{{ householdId }}',
+      editing: 'Everyone',
+      audienceLimited: false,
+      ...awayFromEvents,
+    },
+    slug: 'update:play:household:everyone',
+    riskLevel: RiskLevel.Medium,
+    reason: "Edit your household's plays that are open to everyone",
+  }),
+  // Who controls a play's access: its recorder, and who runs the event it was
+  // only ever at. A play that began somewhere else keeps its recorder's choice.
+  // Its editors may move it to an event of their own, such as a game paused at
+  // one house and finished at another, and the move must not hand them its
+  // access. Once its recorder is gone, the event it is at now has it. A
+  // household's owners and admins edit its plays without controlling this, until
+  // its recorder is gone and it is at no event. `Medium`, all four: a change here
+  // can show other people's play to more people.
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_ACCESS_FIELDS,
+    conditions: { OR: [playedOnlyAtEvent, { recordedById: null, ...playNowAtEvent }] },
+    slug: 'update:play:access',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Change who can edit and see a play at an event you help run',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_ACCESS_FIELDS,
+    conditions: { recordedById: '{{ user.id }}' },
+    slug: 'update:play:access:own',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Change who can edit and see the plays you recorded',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_ACCESS_FIELDS,
+    conditions: { ...acceptedByActingUser, ...leftWithoutRecorder },
+    slug: 'update:play:access:accepted',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Change who can edit and see a play you played and accepted, when nobody else is left to',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Play,
+    fields: PLAY_ACCESS_FIELDS,
+    conditions: { householdId: '{{ householdId }}', recordedById: null, ...awayFromEvents },
+    slug: 'update:play:access:household',
+    riskLevel: RiskLevel.Medium,
+    reason: "Change who can edit and see your household's plays whose recorder is gone",
+  }),
   permission({
     action: Action.delete,
     subject: ResourceType.Play,
-    conditions: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } },
+    conditions: playedOnlyAtEvent,
     slug: 'delete:play',
     riskLevel: RiskLevel.Medium,
     reason: 'Delete a play',
+  }),
+  // An event moderator's, which stops where `read:play:event` does: they don't
+  // see a limited play, so they don't delete one (#2008).
+  permission({
+    action: Action.delete,
+    subject: ResourceType.Play,
+    conditions: { audienceLimited: false, ...playedOnlyAtEvent },
+    slug: 'delete:play:event',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Delete a play at an event you moderate, unless it is limited to the people on it',
+  }),
+  // A deleted household still counts here: it can be restored, and its plays
+  // come back with it. The same goes for a sitting at a deleted event, which is
+  // still part of that event's record.
+  permission({
+    action: Action.delete,
+    subject: ResourceType.Play,
+    conditions: { recordedById: '{{ user.id }}', householdId: null, sittings: { every: { occurrenceId: null } } },
+    slug: 'delete:play:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Delete a play you recorded outside any event or household',
   }),
   permission({
     action: Action.delete,
@@ -2850,12 +3191,30 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Medium,
     reason: "Delete your household's plays",
   }),
+  // Joining is accepting, and an accepted player edits the play. So it comes
+  // from the event or the household and not from `User`: seeing a play through
+  // its reach doesn't let a stranger give themselves the right to edit it.
   permission({
     action: Action.create,
     subject: ResourceType.PlayPlayer,
+    conditions: { userId: '{{ user.id }}', play: { is: { ...playNowAtEvent, ...takesPlayers } } },
     slug: 'create:play_player:join',
     riskLevel: RiskLevel.Low,
-    reason: 'Join a play',
+    reason: 'Join a play at an event you attend',
+  }),
+  // While a household play is at an event, joining it is the event's to give.
+  // Otherwise someone who only watches there, or isn't there, would join as a
+  // player through their household role and edit the play.
+  permission({
+    action: Action.create,
+    subject: ResourceType.PlayPlayer,
+    conditions: {
+      userId: '{{ user.id }}',
+      play: { is: { householdId: '{{ householdId }}', ...takesPlayers, ...awayFromEvents } },
+    },
+    slug: 'create:play_player:join:household',
+    riskLevel: RiskLevel.Low,
+    reason: "Join your household's plays that are not at an event",
   }),
   // Only the actor's own place, and only as someone who watched: a spectator who
   // could take a side would change the play's result.
@@ -2863,7 +3222,7 @@ export const PERMISSION_CATALOG = [
     action: Action.create,
     subject: ResourceType.PlayPlayer,
     conditions: {
-      play: { is: { currentSitting: { is: { occurrence: { is: { eventId: '{{ eventId }}' } } } } } },
+      play: { is: { ...playNowAtEvent, ...takesPlayers } },
       role: 'Spectator',
       userId: '{{ user.id }}',
     },
