@@ -168,6 +168,23 @@ describe('AuthenticatedGateway', () => {
     expect(getSessionFromHeaders).toHaveBeenCalledTimes(1);
   });
 
+  // A packet's payload is whatever the client sent, and serializing it can
+  // abort the process (#608).
+  it("logs an incoming packet's event name, cut to 64 characters, and never reads its payload (#608)", async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    const { namespace, middleware } = fakeNamespace();
+    const client = connection();
+    new TestGateway(authServiceFor(liveSession), frameScope, translator).afterInit(namespace);
+    await handshake(middleware, client);
+    const [[listener]] = (client.onAny as jest.Mock).mock.calls;
+    const toJSON = jest.fn();
+
+    listener('x'.repeat(100), { toJSON });
+
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenLastCalledWith(`WebSocket packet: event=${'x'.repeat(64)}`);
+  });
+
   describe('the credential', () => {
     beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
 

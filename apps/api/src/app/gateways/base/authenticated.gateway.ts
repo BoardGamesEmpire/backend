@@ -457,8 +457,11 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
     await client.join([userRoom(outcome.data.userId), sessionRoom(outcome.data.sessionId)]);
     this.frameScope.bind(client);
 
-    client.onAny((event, ...args) => {
-      this.logger.debug(`[RAW EVENT] event=${event} args=${JSON.stringify(args)}`);
+    // The event's name alone. The payload is whatever the client sent, and
+    // serializing it can abort the process, as with a binary event that names
+    // one attachment hundreds of times (#608).
+    client.onAny((event) => {
+      this.logger.debug(`WebSocket packet: event=${String(event).slice(0, 64)}`);
     });
   }
 
