@@ -52,7 +52,8 @@ export class GameSearchController {
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Game))
   @Get()
   search(@Query() dto: SearchQueryDto) {
-    this.logger.debug(`REST search: query="${dto.query}" gateways=[${dto.gatewayIds?.join(',') ?? ''}]`);
+    // Not the search text: an Admin can follow this line (#876).
+    this.logger.debug(`REST search: gateways=[${dto.gatewayIds?.join(',') ?? ''}]`);
     return this.gameSearchService.search(dto);
   }
 

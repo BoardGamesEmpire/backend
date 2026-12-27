@@ -576,3 +576,39 @@ describe('the log tap on the base options', () => {
     expect(tapped[0]).not.toContain('secret');
   });
 });
+
+// The Redis driver puts the command it sent on every error it answers, and a
+// follower of the server's logs gets a record's `err` whole.
+describe('a Redis error on a log line', () => {
+  const args = ['session:sekret-token', '{"email":"sekret@example.com"}'];
+  const replyError = () => Object.assign(new Error('OOM command not allowed'), { command: { name: 'set', args } });
+
+  const lineFor = (error: Error): string => {
+    let line = '';
+    const destination = new Writable({
+      write: (chunk, _encoding, done) => {
+        line += String(chunk);
+        done();
+      },
+    });
+
+    pino(optionsWithoutTransport(), destination).error({ err: error }, 'failed');
+
+    return line;
+  };
+
+  it('names the command and leaves out its arguments (#876)', () => {
+    const line = lineFor(replyError());
+
+    expect(line).toContain('"command":{"name":"set","args":"[Redacted]"}');
+    expect(line).not.toContain('sekret');
+  });
+
+  // A refused transaction carries the errors of the commands queued in it.
+  it('leaves out the arguments of the errors behind a refused transaction (#876)', () => {
+    const line = lineFor(Object.assign(new Error('EXECABORT'), { previousErrors: [replyError()] }));
+
+    expect(line).toContain('"previousErrors":[{"command":{"name":"set","args":"[Redacted]"}}]');
+    expect(line).not.toContain('sekret');
+  });
+});

@@ -2,6 +2,7 @@ import { Action, ResourceType } from '@bge/database';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { firstValueFrom, of, throwError } from 'rxjs';
@@ -64,6 +65,21 @@ describe('GameSearchController', () => {
 
     expect(searchService.search).toHaveBeenCalledWith(dto);
     expect(searchService.search).toHaveBeenCalledTimes(1);
+  });
+
+  // An Admin can follow this line while the server runs (#876).
+  it('leaves the search text out of its debug line (#876)', async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    searchService.search.mockReturnValue(of(makeResponse()));
+
+    try {
+      await firstValueFrom(controller.search(makeDto({ query: 'sekret-search' })));
+
+      expect(debug).toHaveBeenCalledWith('REST search: gateways=[igdb-gw-1]');
+      expect(JSON.stringify(debug.mock.calls)).not.toContain('sekret-search');
+    } finally {
+      debug.mockRestore();
+    }
   });
 
   it('returns the SearchResponseDto from the service', async () => {

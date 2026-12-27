@@ -33,6 +33,16 @@ const CREDENTIAL_PATHS = [
 ];
 
 /**
+ * The arguments of the Redis command on a logged error, censored on every log
+ * line (#876). The driver puts the command it sent on each error reply and
+ * aborted command, and pino's `err` serializer copies it, so a session, a
+ * cached value or the Redis password would be written with the failure. The
+ * command's name stays. A refused transaction carries its commands' errors in
+ * `previousErrors`.
+ */
+const REDIS_ARGUMENT_PATHS = ['err.command.args', 'err.previousErrors[*].command.args'];
+
+/**
  * The part of a stdout stream that decides the log format: whether it is a
  * terminal. `process.stdout` satisfies it, and so does a bare object in a test.
  * Callers read it in the main thread and pass it in, because the pino
@@ -73,8 +83,9 @@ export function resolvePinoLevel(env: NodeJS.ProcessEnv): string {
  *   stays inside its record's `err` field, so a collector can parse it. No
  *   setting overrides the choice.
  * - The request and response credential headers are redacted (see
- *   {@link CREDENTIAL_PATHS}), so every process role that builds on these
- *   options keeps them out of its log lines.
+ *   {@link CREDENTIAL_PATHS}), and so are the arguments of a Redis command on
+ *   a logged error (see {@link REDIS_ARGUMENT_PATHS}), so every process role
+ *   that builds on these options keeps them out of its log lines.
  * - Each redacted line passes {@link logTap} on its way out, where a process
  *   reads its own log while someone follows it (#876). Each transport target
  *   carries the level itself, so raising the logger's level for that adds
@@ -124,7 +135,7 @@ export function buildBasePinoOptions(
 
   return {
     level,
-    redact: { paths: CREDENTIAL_PATHS },
+    redact: { paths: [...CREDENTIAL_PATHS, ...REDIS_ARGUMENT_PATHS] },
     hooks: { streamWrite: (line) => logTap.write(line) },
     transport: {
       targets: transportTargets,

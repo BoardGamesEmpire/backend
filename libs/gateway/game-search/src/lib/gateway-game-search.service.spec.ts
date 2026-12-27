@@ -585,6 +585,37 @@ describe('GatewayGameSearchService', () => {
     });
   });
 
+  // An Admin can follow these lines while the server runs (#876).
+  describe('searchGames debug lines', () => {
+    let debug: jest.SpyInstance;
+
+    beforeEach(() => {
+      debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => debug.mockRestore());
+
+    const lines = () => debug.mock.calls.map(([line]) => String(line));
+
+    it('leave the search text out, live and replayed from the cache (#876)', async () => {
+      registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan] }));
+      const request = searchRequest({ gatewayIds: ['bgg'], query: 'sekret-search' });
+
+      await collect(service.searchGames(request));
+      await collect(service.searchGames(request));
+
+      expect(lines()).toEqual(
+        expect.arrayContaining([
+          'Received search request for gateways [bgg]',
+          'Initiating search on gateway bgg',
+          'Cache miss for gateway bgg',
+          'Cache hit for gateway bgg',
+        ]),
+      );
+      expect(lines().join('\n')).not.toContain('sekret-search');
+    });
+  });
+
   describe('searchGames filter', () => {
     const tabletopOnly: proto.SearchFilter = { platformTypes: [TABLETOP], contentTypes: [] };
 
@@ -1366,6 +1397,22 @@ describe('GatewayGameSearchService', () => {
       const response = await lastValueFrom(service.fetchGame(fetchRequest('bgg', '13')));
 
       expect(response).toEqual({ correlationId: 'corr-2', gatewayId: 'bgg', status: RESULT, game: catanData });
+    });
+
+    // An Admin can follow this line while the server runs (#876).
+    it('logs that a DataGateway answered, without the game it sent (#876)', async () => {
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      registry.register('bgg', new InMemoryGatewayDriver({ games: [catanData] }));
+
+      try {
+        const response = await lastValueFrom(service.fetchGame(fetchRequest('bgg', '13')));
+
+        expect(response.game).toEqual(catanData);
+        expect(debug).toHaveBeenCalledWith(`Received fetchGame response from DataGateway bgg with status ${RESULT}`);
+        expect(JSON.stringify(debug.mock.calls)).not.toContain('Catan');
+      } finally {
+        debug.mockRestore();
+      }
     });
 
     it('passes a gateway’s clean not-found through as its NOT_FOUND answer (#970)', async () => {
