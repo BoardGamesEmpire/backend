@@ -92,6 +92,9 @@
     },
     {
       "path": "../../libs/common/actor-context/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/common/server-logs/tsconfig.lib.json"
     }
   ]
 }

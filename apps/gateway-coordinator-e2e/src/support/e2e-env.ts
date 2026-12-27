@@ -30,11 +30,11 @@ export const COORDINATOR_NODE_ENV = 'test';
 export const COORDINATOR_DATA_ENCRYPTION_KEY = 'gateway-coordinator-e2e-encryption-key';
 
 /**
- * The coordinator's two Redis connections and the logical database each
+ * The coordinator's three Redis connections and the logical database each
  * uses, as `apps/gateway-coordinator/src/app/configuration` gives them to
  * `makeRedisConfig`. Pinned so a developer's `.env` can't move one.
  */
-const REDIS_DATABASES = { REDIS_: 0, REDIS_BULLMQ_: 2 } as const;
+const REDIS_DATABASES = { REDIS_: 0, REDIS_WEBSOCKET_: 1, REDIS_BULLMQ_: 2 } as const;
 
 /**
  * Every Redis variable the coordinator reads, pointed at one server. Host,

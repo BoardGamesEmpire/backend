@@ -8,6 +8,7 @@ import { LiveEmitterModule } from '@bge/live-emitter';
 import { BullMQQueueDepthRecorderModule, createBullMQTelemetry, DbPoolMetricsRecorderModule } from '@bge/otel';
 import { WebhookQueueProducerModule } from '@bge/queue-webhooks';
 import { QUEUE_REDIS_CLIENT, RedisModule } from '@bge/redis';
+import { ServerLogsModule } from '@bge/server-logs';
 import { WebhooksModule } from '@bge/webhooks';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
@@ -49,6 +50,9 @@ import { baseLogger } from './lib/logger';
         useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
       },
     }),
+
+    // Publishes this process's log records while someone follows them (#876).
+    ServerLogsModule.forRoot({ logger: baseLogger, processRole: 'gateway-worker' }),
 
     // Publishes live topic frames, such as the import progress live topic,
     // through the sockets Redis stream the api's adapter reads: this process

@@ -49,6 +49,7 @@ import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT, createCacheModuleStore, QUEUE_REDIS_CLIENT, RedisModule } from '@bge/redis';
 import { SafeHttpModule } from '@bge/safe-http';
 import { SecureHttpModule } from '@bge/secure-http';
+import { ServerLogsModule } from '@bge/server-logs';
 import { StoreModule } from '@bge/store';
 import { PrivacyPolicyModule, SystemSettingsModule } from '@bge/system-settings';
 import { UpstreamAccountModule } from '@bge/upstream-account';
@@ -138,6 +139,9 @@ import { apiPluginModuleOptions } from './plugin-module.options';
         useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
       },
     }),
+
+    // Publishes this process's log records while someone follows them (#876).
+    ServerLogsModule.forRoot({ logger: baseLogger, processRole: 'api' }),
 
     CacheModule.registerAsync({
       isGlobal: true,
