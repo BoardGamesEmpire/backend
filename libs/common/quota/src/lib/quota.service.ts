@@ -1,5 +1,13 @@
 import type { Quota, QuotaPeriod } from '@bge/database';
-import { Action, DatabaseService, lockLiveHousehold, Prisma, QuotaScope, ResourceType } from '@bge/database';
+import {
+  Action,
+  DatabaseService,
+  lockLiveHousehold,
+  lockUserKeyShare,
+  Prisma,
+  QuotaScope,
+  ResourceType,
+} from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { DefaultPaginationQueryDto, PaginatedRows } from '@bge/shared';
@@ -521,7 +529,35 @@ export class QuotaService {
       updatedById: actorId,
     } satisfies Prisma.QuotaUncheckedUpdateInput;
 
+    // The route lets in anyone who may manage some quota, a household's owner
+    // for its members' included, so ask about this one, as it would be saved,
+    // before any answer that depends on its target. Those below differ by
+    // whether the user exists and whether the quota does (#1919). Its id is
+    // named when it exists, for a grant that covers a single quota.
+    const stored = await this.databaseService.quota.findUnique({ where: key });
+    const saved = { ...stored, scope, scopeId, resource, ...patch };
+    if (!this.abilityService.currentActorCan(Action.manage, ResourceType.Quota, saved)) {
+      throw new ForbiddenException(t('errors.quota.forbidden_manage'));
+    }
+
     const quota = await this.databaseService.$transaction(async (tx) => {
+      // Deleting an account locks its user's row, then reaches the quotas they
+      // created or changed. The row written below names the actor, so taking the
+      // quota first would leave the two waiting on each other (#1919).
+      await lockUserKeyShare(tx, actorId);
+
+      // A user's quota has no foreign key to them, so nothing else refuses one
+      // for a user who isn't there. Held until the commit, so their account
+      // can't be deleted, with the quotas it has, while this adds another. The
+      // answer is the one below: forbidden, never a 404.
+      if (scope === QuotaScope.User && scopeId !== DEFAULT_SCOPE_ID) {
+        await lockUserKeyShare(tx, scopeId);
+
+        if ((await tx.user.findUnique({ where: { id: scopeId }, select: { id: true } })) === null) {
+          throw new ForbiddenException(t('errors.quota.forbidden_manage'));
+        }
+      }
+
       // A quota bound to a household is that household's state. Resolution
       // above read it live without a lock, so a soft-delete can commit before
       // the write (#552); the share lock waits out one in flight and reports
