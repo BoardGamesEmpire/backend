@@ -5,6 +5,7 @@ import {
   InviteType,
   isPrismaDependentRecordNotFoundError,
   isPrismaForeignKeyConstraintError,
+  lockUserKeyShare,
   Prisma,
   ResourceType,
 } from '@bge/database';
@@ -63,11 +64,14 @@ export class HouseholdBanService {
    *
    * 1. Banning yourself is refused with 400, before anything is read.
    * 2. The caller must hold `create` on a ban from THIS household, asked of
-   *    the roster before the lock, so a caller with no say here is refused
-   *    without holding the household's row.
-   * 3. The household row is locked for a role transition. Removing a member
-   *    takes the same lock, and an admission's share lock waits on it, so an accept
-   *    queued behind the ban finds its invite revoked.
+   *    the roster before any lock, so a caller with no say here is refused
+   *    without holding the user's row or the household's.
+   * 3. The user's own row is held `FOR KEY SHARE`. Deleting their account
+   *    locks it, then reaches their invites; revoking those first would leave
+   *    each waiting on the other (#1655). Once the account is gone, step 5 is
+   *    404. Then the household row is locked for a role transition. Removing a
+   *    member takes the same lock, and an admission's share lock waits on it,
+   *    so an accept queued behind the ban finds its invite revoked.
    * 4. The question is asked again of the roster read under the lock, and
    *    that answer decides.
    * 5. The user must exist and be a registered user: 404 otherwise. A user already
@@ -81,8 +85,7 @@ export class HouseholdBanService {
    *    sent.
    * 7. The open invites to their address are withheld, never revoked, so no
    *    inviter learns whose address it was.
-   * 8. The ban is recorded. A user deleted since step 5 is 404, as one
-   *    never found is.
+   * 8. The ban is recorded.
    *
    * After commit a removed member's ability cache is evicted, and then come,
    * in order: the revoked invites; a removed member's membership end, with
@@ -100,6 +103,7 @@ export class HouseholdBanService {
     const initiatedAt = new Date();
     const { ban, removed, revoked, endedShares } = await this.db.$transaction(async (tx) => {
       await this.assertBanAuthority(tx, householdId, Action.create);
+      await lockUserKeyShare(tx, dto.userId);
       await lockHouseholdForRoleTransition(tx, householdId);
       await this.assertBanAuthority(tx, householdId, Action.create);
 
@@ -348,9 +352,10 @@ export class HouseholdBanService {
   }
 
   /**
-   * Inserts the ban. Nothing locks the user row read at step 5, so a user
-   * deleted since fails the insert's foreign key: 404, as a user never found
-   * is, rather than a 500.
+   * Inserts the ban. The banned user's row is held from step 3 of {@link ban},
+   * so they can't be deleted before this. Should the insert's foreign key fail
+   * all the same, the answer is 404, as for a user never found, rather than a
+   * 500.
    */
   private async recordBan(tx: Prisma.TransactionClient, data: Prisma.HouseholdBanUncheckedCreateInput) {
     try {

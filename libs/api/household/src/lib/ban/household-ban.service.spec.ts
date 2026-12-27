@@ -120,6 +120,9 @@ const dependentRecordNotFound = () =>
     clientVersion: 'test',
   });
 
+/** The hold on the named user's row that their account's deletion waits for (#1655). */
+const USER_LOCK_SQL = 'SELECT u.id FROM users u WHERE u.id = ? FOR KEY SHARE';
+
 const isShareLockSql = (value: unknown): boolean => /FOR SHARE/.test(rawQueryText(value));
 const isRoleTransitionLockSql = (value: unknown): boolean => /FOR NO KEY UPDATE/.test(rawQueryText(value));
 
@@ -281,7 +284,7 @@ describe('HouseholdBanService', () => {
         return Promise.resolve(ROSTER);
       }) as never);
       db.$queryRaw.mockImplementation(((query: unknown) => {
-        steps.push(isRoleTransitionLockSql(query) ? 'lock' : 'other lock');
+        steps.push(isRoleTransitionLockSql(query) ? 'lock' : rawQueryText(query));
         return Promise.resolve([{ id: 'hh-1' }]);
       }) as never);
       abilityService.assertCurrentActorCan.mockImplementation(() => {
@@ -290,8 +293,11 @@ describe('HouseholdBanService', () => {
 
       await service.ban('hh-1', DTO);
 
-      // The role-transition lock, which removing a member takes and an admission waits on.
-      expect(steps.slice(0, 5)).toEqual(['roster', 'check', 'lock', 'roster', 'check']);
+      // The user's own row before any other, because deleting their account
+      // locks it before it reaches the invites a ban revokes (#1655). Then the
+      // role-transition lock, which removing a member takes and an admission
+      // waits on.
+      expect(steps.slice(0, 6)).toEqual(['roster', 'check', USER_LOCK_SQL, 'lock', 'roster', 'check']);
       expect(abilityService.assertCurrentActorCan.mock.calls).toEqual([
         [Action.create, ResourceType.HouseholdBan, BAN_INSTANCE],
         [Action.create, ResourceType.HouseholdBan, BAN_INSTANCE],

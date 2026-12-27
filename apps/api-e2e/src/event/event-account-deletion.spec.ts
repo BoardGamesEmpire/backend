@@ -8,7 +8,7 @@ import { requireBaseUrl } from '../support/e2e-env';
 import type { BarrierConnection } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { inviteAndAccept } from './event-join';
+import { createEventInviteClient, inviteAndAccept } from './event-join';
 import { attendeesPath, createEventClient, EVENTS_PATH } from './event-request';
 
 /**
@@ -36,6 +36,7 @@ describe("an event write beside an account's deletion (#1655)", () => {
   });
 
   const { createdEventId } = createEventClient(baseUrl);
+  const { accept, invite, sentInvite } = createEventInviteClient(baseUrl);
 
   const holdAttendee = (attendeeId: string) => (holder: BarrierConnection) =>
     holder.query('SELECT id FROM event_attendees WHERE id = $1 FOR SHARE', [attendeeId]);
@@ -76,7 +77,45 @@ describe("an event write beside an account's deletion (#1655)", () => {
     ).toEqual({ cancelledById: null });
   });
 
+  it('they accept an invite', async () => {
+    const remove = await accountRemover(baseUrl, actors);
+    const [host, invitee] = [await actors.user(), await actors.user()];
+    const eventId = await createdEventId(host);
+    const sent = await sentInvite(host, eventId, { userId: invitee.user.id, role: SystemRole.EventParticipant });
+    const entryId = await arrangeCollectionEntry(db.client, invitee.user.id, Reach.Private);
+
+    const { removal, written } = await raceAccountDeletion({
+      hold: holdCollectionEntry(entryId),
+      remove: () => remove(invitee.user.id),
+      write: () => accept(invitee, sent.id),
+    });
+
+    expect([removal.status, written.status]).toEqual([200, 404]);
+    await expectRemoved(invitee);
+    expect(await db.client.eventAttendee.count({ where: { eventId } })).toBe(1);
+  });
+
   // The create stamps the old invite Expired before it inserts the new one.
+  it('a host invites them again after their invite ran out', async () => {
+    const remove = await accountRemover(baseUrl, actors);
+    const [host, invitee] = [await actors.user(), await actors.user()];
+    const eventId = await createdEventId(host);
+    const body = { userId: invitee.user.id, role: SystemRole.EventParticipant };
+    const { id } = await sentInvite(host, eventId, body);
+    await db.client.invite.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const entryId = await arrangeCollectionEntry(db.client, invitee.user.id, Reach.Private);
+
+    const { removal, written } = await raceAccountDeletion({
+      hold: holdCollectionEntry(entryId),
+      remove: () => remove(invitee.user.id),
+      write: () => invite(host, eventId, body),
+    });
+
+    expect([removal.status, written.status]).toEqual([200, 404]);
+    await expectRemoved(invitee);
+    expect(await db.client.invite.count({ where: { eventId } })).toBe(1);
+  });
+
   it('they vote on a date they opened', async () => {
     const remove = await accountRemover(baseUrl, actors);
     const [host, voter] = [await actors.user(), await actors.user()];

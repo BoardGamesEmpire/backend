@@ -1,4 +1,4 @@
-import { DatabaseService, InviteStatus, InviteType } from '@bge/database';
+import { DatabaseService, InviteStatus, InviteType, lockUserKeyShare } from '@bge/database';
 import { t } from '@bge/i18n';
 import type { InvitePartyView, InviteResponder, InviteTarget, RespondToInviteParams } from '@bge/invites';
 import { inviteNotOutstanding, InviteService } from '@bge/invites';
@@ -68,35 +68,41 @@ export class EventInviteResponder implements InviteResponder<EventInviteAcceptan
    * The acting user accepts an event invite and is seated on the event, in
    * one transaction:
    *
-   * 1. The invite's event is read, bound to the acting user as invitee, so a
+   * 1. The invitee's own row is held `FOR KEY SHARE`. Deleting their account
+   *    locks it, then reaches their invites and attendance; taking the invite
+   *    first would leave each waiting on the other (#1655). Once the account
+   *    is gone the invite names nobody: by id, step 2 answers its 404; by
+   *    token it is still found, and seating the user fails on their foreign
+   *    key, with nothing written.
+   * 2. The invite's event is read, bound to the acting user as invitee, so a
    *    stranger meets a 404 that names no event.
-   * 2. The event row is share-locked. The event's delete updates it before
+   * 3. The event row is share-locked. The event's delete updates it before
    *    it revokes the event's invites; accepting first and locking second
    *    would take the two in the other order, and Postgres would abort one.
    *    An event that isn't live answers 404, as the household accept answers
    *    for a deleted household, and the invite stays as the delete left it.
-   * 3. The lib reads the invite as it would accept it: 403 for the inviter,
+   * 4. The lib reads the invite as it would accept it: 403 for the inviter,
    *    409 once expired or settled.
-   * 4. Its sender must still be able to send it, offering that role, asked of
+   * 5. Its sender must still be able to send it, offering that role, asked of
    *    the event's roster and policy as read under the lock
    *    ({@link senderCouldStillSend}). If not, it is revoked instead, and the
    *    answer is the 409 a revoked invite gets. Unless the acting user is
-   *    already on the event: then the answer is step 5's, and nothing is
-   *    revoked, for step 5's reason.
-   * 5. Someone already on the event joins nothing, so the answer is 409 and
+   *    already on the event: then the answer is step 6's, and nothing is
+   *    revoked, for step 6's reason.
+   * 6. Someone already on the event joins nothing, so the answer is 409 and
    *    the rollback leaves the invite outstanding. Settling it would say
    *    nothing true.
-   * 6. The lib accepts.
-   * 7. The invitee is seated attending, in the role the invite offers, as
+   * 7. The lib accepts.
+   * 8. The invitee is seated attending, in the role the invite offers, as
    *    invited by the inviter's own attendee row, or by nobody when the
    *    inviter attends nothing (`seatUserWithin`). Someone a host removed
    *    earlier has their row revived rather than a second inserted (#551),
    *    and the nominations paused when they left resume. A concurrent write
-   *    that seated them first answers 409, as step 5 does.
+   *    that seated them first answers 409, as step 6 does.
    *
    * After commit the invitee's ability cache is evicted, so their event role
    * holds from their next request, and then the accepted invite and the new
-   * attendee are announced. An invite revoked at step 4 is committed and
+   * attendee are announced. An invite revoked at step 5 is committed and
    * announced before the 409 goes out.
    *
    * The attendee is answered with the games they offer, read after commit
@@ -111,6 +117,8 @@ export class EventInviteResponder implements InviteResponder<EventInviteAcceptan
     const lookup = inviteeLookup(target, inviteeId);
 
     const outcome = await this.db.$transaction(async (tx) => {
+      await lockUserKeyShare(tx, inviteeId);
+
       const { eventId } = await this.invites.findPartyScopeWithin(tx, lookup, InviteType.Event);
       await shareLiveEvent(tx, eventId);
 

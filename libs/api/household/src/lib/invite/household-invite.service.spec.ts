@@ -25,7 +25,13 @@ import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { QuotaRefusal, QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
-import { batchTransactionCall, createTestingModuleWithDb, paginationQuery, unwrapTransaction } from '@bge/testing';
+import {
+  batchTransactionCall,
+  createTestingModuleWithDb,
+  paginationQuery,
+  rawQueryText,
+  unwrapTransaction,
+} from '@bge/testing';
 import {
   BadRequestException,
   ConflictException,
@@ -83,6 +89,9 @@ const partyView = (overrides: Partial<InvitePartyView> = {}): InvitePartyView =>
 
 /** Prisma's delegate types want full rows; the service selects narrower ones. */
 const resolves = (value: unknown) => value as never;
+
+/** The hold on the named user's row that their account's deletion waits for (#1655). */
+const USER_LOCK_SQL = 'SELECT u.id FROM users u WHERE u.id = ? FOR KEY SHARE';
 
 /** The columns of a stored row that a read selects, as Prisma answers it. */
 const selected = (row: Readonly<Record<string, unknown>>, select: Readonly<Record<string, unknown>>) =>
@@ -245,8 +254,9 @@ describe('HouseholdInviteService', () => {
       // counter the other doubles use, so `invocationCallOrder` cannot order
       // them against each other.
       const steps: string[] = [];
-      db.$queryRaw.mockImplementation((() => {
-        steps.push('lock');
+      db.$queryRaw.mockImplementation(((query: unknown) => {
+        const sql = rawQueryText(query);
+        steps.push(sql === USER_LOCK_SQL ? 'user' : 'lock');
         return Promise.resolve([{ id: 'hh-1' }]);
       }) as never);
       db.household.findUnique.mockImplementation((() => {
@@ -264,8 +274,10 @@ describe('HouseholdInviteService', () => {
 
       await service.createInvite('hh-1', byId());
 
-      // The roster and the policy in one read, each time.
-      expect(steps).toEqual(['household', 'check', 'lock', 'household', 'check', 'insert']);
+      // The invitee's own row before the household's, because deleting their
+      // account locks it before it reaches the invite this may stamp expired
+      // (#1655). The roster and the policy in one read, each time.
+      expect(steps).toEqual(['household', 'check', 'user', 'lock', 'household', 'check', 'insert']);
       expect(db.household.findUnique).toHaveBeenCalledWith({
         where: { id: 'hh-1' },
         select: {
@@ -302,6 +314,15 @@ describe('HouseholdInviteService', () => {
       expect(invites.emit).not.toHaveBeenCalled();
     });
 
+    it("holds nobody's row for an invite by address, which names no account (#1655)", async () => {
+      inviterAddress('owner@example.test');
+
+      await service.createInvite('hh-1', byAddress());
+
+      expect(db.$queryRaw.mock.calls.map(([query]) => rawQueryText(query))).not.toContain(USER_LOCK_SQL);
+      expect(invites.createWithin).toHaveBeenCalledTimes(1);
+    });
+
     it('decides from the roster read under the lock, where a demotion that landed first is seen', async () => {
       const demoted = [rosterRow('owner-1', SystemRole.HouseholdGuest)];
       const isDemoted = (instance: unknown) =>
@@ -318,7 +339,7 @@ describe('HouseholdInviteService', () => {
 
       await expect(service.createInvite('hh-1', byId())).rejects.toBeInstanceOf(ForbiddenException);
 
-      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(db.$queryRaw).toHaveBeenCalledTimes(2);
       expect(invites.createWithin).not.toHaveBeenCalled();
     });
 

@@ -1,4 +1,4 @@
-import { Action, DatabaseService, InviteType, Prisma, ResourceType, SystemRole } from '@bge/database';
+import { Action, DatabaseService, InviteType, lockUserKeyShare, Prisma, ResourceType, SystemRole } from '@bge/database';
 import { SHOWN_NAME_SELECT, shownName } from '@bge/household';
 import { t } from '@bge/i18n';
 import type { InviteContextView, InviteDomainEvent, InvitePartyView } from '@bge/invites';
@@ -99,7 +99,8 @@ export class EventInviteService {
    *    revoke the invites they can no longer send, so each takes turns with
    *    this: an invite that lands first is there to be revoked, and one that
    *    comes second is judged without the role they lost (#1522). Their user
-   *    row is locked before either, for the reason `shareLiveEvent` gives.
+   *    row and the invitee's are held `FOR KEY SHARE` before either lock, for
+   *    the reasons `shareLiveEvent` gives.
    * 3. The event's roster and policy are read under the locks, so a role
    *    change or removal that landed first is seen.
    * 4. The acting user's authority is asked before anything about the
@@ -119,7 +120,10 @@ export class EventInviteService {
     const role = dto.role ?? SystemRole.EventParticipant;
 
     const { invite, events, softOverages } = await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${inviterId} FOR KEY SHARE`);
+      await lockUserKeyShare(tx, inviterId);
+      // Deleting the invitee's account locks their row, then reaches an invite
+      // that ran out, which the insert stamps before it names them (#1655).
+      await lockUserKeyShare(tx, dto.userId);
       await shareLiveEvent(tx, eventId);
       await tx.$queryRaw(
         Prisma.sql`SELECT id FROM event_attendees WHERE event_id = ${eventId} AND user_id = ${inviterId} FOR SHARE`,

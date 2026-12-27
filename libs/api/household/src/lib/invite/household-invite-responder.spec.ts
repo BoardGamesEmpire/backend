@@ -23,7 +23,7 @@ import { AbilityService, PermissionsService } from '@bge/permissions';
 import type { QuotaSoftOverageEvent } from '@bge/quota';
 import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb, unwrapTransaction } from '@bge/testing';
+import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { AddMemberResult, HouseholdMemberWithRelations } from '../member/household-member.service';
 import { HouseholdMemberService } from '../member/household-member.service';
@@ -178,7 +178,12 @@ describe('HouseholdInviteResponder', () => {
       // counters, so `invocationCallOrder` cannot compare them.
       const order: string[] = [];
       invites.findPartyScopeWithin.mockImplementation(async () => (order.push('read'), { householdId: HOUSEHOLD_ID }));
-      db.$queryRaw.mockImplementation((async () => (order.push('lock'), [{ id: HOUSEHOLD_ID }])) as never);
+      db.$queryRaw.mockImplementation(
+        (async (query: unknown) => (
+          order.push(/FROM (users|households)/.exec(rawQueryText(query))?.[1] ?? 'other'),
+          [{ id: HOUSEHOLD_ID }]
+        )) as never,
+      );
       invites.findAcceptableWithin.mockImplementation(async () => (order.push('offer'), offer));
       senderCan.mockImplementation(() => (order.push('sender'), true));
       invites.acceptWithin.mockImplementation(async () => (order.push('accept'), acceptance));
@@ -203,10 +208,12 @@ describe('HouseholdInviteResponder', () => {
         addedById: INVITER_ID,
       });
 
-      // The household row, then the invite, then the roster: the order a soft
-      // delete takes the first two in. The sender is asked about under the
-      // lock, and only once the lib would let the accept through (#747).
-      expect(order).toEqual(['read', 'lock', 'offer', 'sender', 'accept', 'admit']);
+      // The invitee's own row first: their account's deletion takes it, then
+      // reaches the invite (#1655). Then the household row, the invite and the
+      // roster: the order a soft delete takes the first two in. The sender is
+      // asked about under the lock, and only once the lib would let the accept
+      // through (#747).
+      expect(order).toEqual(['users', 'read', 'households', 'offer', 'sender', 'accept', 'admit']);
 
       expect(invite).toBe(acceptance.invite);
       expect(member).toBe(admission.member);
