@@ -15,6 +15,8 @@ import { LiveSubscriptions } from './live-subscriptions';
 import { LiveSweep } from './live-sweep.service';
 import { LiveTopicRegistry } from './live-topic.registry';
 import { LiveGateway } from './live.gateway';
+import { ServerLogsLiveTopic } from './server-logs.live-topic';
+import { ServerLogsRelay } from './server-logs.relay';
 import { SessionEndRelay } from './session-end.relay';
 import { SocketLivePublisher } from './socket-live.publisher';
 
@@ -57,6 +59,12 @@ import { SocketLivePublisher } from './socket-live.publisher';
  * on by exporting the module, and the recorder the gateway attaches to its
  * namespace, so this instance's followers are written to Redis. It needs
  * `SOCKETS_REDIS_CLIENT`, which AppModule configures.
+ *
+ * `ServerLogsLiveTopic` admits a server admin to the server's logs, and
+ * `ServerLogsRelay` sends them the records every process role publishes
+ * (#876). They live here and not in a feature module because the relay emits
+ * to its own sockets one by one, which needs the namespace. The relay takes
+ * its connection from `SOCKETS_REDIS_CLIENT` too.
  */
 @Global()
 @Module({
@@ -77,6 +85,8 @@ import { SocketLivePublisher } from './socket-live.publisher';
     LiveSubscriptions,
     LiveSweep,
     SessionEndRelay,
+    ServerLogsLiveTopic,
+    ServerLogsRelay,
     LiveTopicRegistry,
     SocketLivePublisher,
     { provide: LIVE_PUBLISHER, useExisting: SocketLivePublisher },

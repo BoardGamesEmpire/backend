@@ -36,6 +36,7 @@ import { Http } from '@status/codes';
 import { ClsModule } from 'nestjs-cls';
 import { I18nModule } from 'nestjs-i18n';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -233,6 +234,19 @@ export interface PresenceWrite {
 }
 
 /**
+ * The connection the server logs relay subscribes on (#876). A spec hands the
+ * relay a message with `emit('message', channel, message)`, as the driver does.
+ */
+export class FakeSubscriber extends EventEmitter {
+  readonly channels: string[] = [];
+  readonly disconnect = jest.fn();
+
+  async subscribe(channel: string): Promise<number> {
+    return this.channels.push(channel);
+  }
+}
+
+/**
  * The sockets database's client for the specs (#1538): just the calls live
  * presence makes, kept in memory, so a spec reads what the api wrote and what
  * `LIVE_PRESENCE` answers from it. `pipeline()` applies its commands when
@@ -245,11 +259,21 @@ export interface PresenceWrite {
  * write first drops the entries that have expired.
  */
 export class FakeSocketsClient {
+  /** What the relay reads the database's number from (#876). */
+  readonly options = { db: 1 };
+
   /** Key, then member, then the score: when the entry expires. */
   readonly sets = new Map<string, Map<string, number>>();
 
+  /** The duplicate the server logs relay asked for (#876). */
+  readonly subscriber = new FakeSubscriber();
+
   /** Every presence write, in the order it was sent. */
   readonly writes: PresenceWrite[] = [];
+
+  duplicate(): FakeSubscriber {
+    return this.subscriber;
+  }
 
   pipeline() {
     const commands: Array<() => unknown> = [];
@@ -402,9 +426,10 @@ export interface LiveHarness {
    * Connects a client to `namespace`, the live namespace by default, as
    * `userId`. {@link LiveHarness.reset} disconnects it, though it waits only
    * for the live namespace to let its sockets go. Another namespace is there
-   * only if `startLiveHarness({ imports })` mounted it (#1537).
+   * only if `startLiveHarness({ imports })` mounted it (#1537). It connects
+   * over WebSocket unless `transports` names others (#876).
    */
-  connectedAs(userId: string, namespace?: string): Promise<ClientSocket>;
+  connectedAs(userId: string, namespace?: string, transports?: string[]): Promise<ClientSocket>;
 
   /** Every frame `socket` receives from now on, in order. */
   framesOf(socket: ClientSocket): Frame[];
@@ -591,12 +616,12 @@ export async function startLiveHarness(overrides?: {
       await app.close();
     },
 
-    async connectedAs(userId, namespaceName = LIVE_NAMESPACE) {
+    async connectedAs(userId, namespaceName = LIVE_NAMESPACE, transports = ['websocket']) {
       const socket = io(`${baseUrl}/${namespaceName}`, {
         autoConnect: false,
         forceNew: true,
         reconnection: false,
-        transports: ['websocket'],
+        transports,
         auth: { token: tokenOf(userId) },
       });
       sockets.push(socket);

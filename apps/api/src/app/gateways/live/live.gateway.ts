@@ -38,6 +38,7 @@ import { LiveSignalInterval } from './live-signal-interval';
 import type { InFlightSubscribe } from './live-subscriptions';
 import { LiveSubscriptions } from './live-subscriptions';
 import { LiveTopicRegistry } from './live-topic.registry';
+import { ServerLogsRelay } from './server-logs.relay';
 import { SocketLivePublisher } from './socket-live.publisher';
 
 /**
@@ -141,6 +142,7 @@ export class LiveGateway extends AuthenticatedGateway {
     private readonly publisher: SocketLivePublisher,
     private readonly recheck: LiveRecheck,
     private readonly registry: LiveTopicRegistry,
+    private readonly serverLogs: ServerLogsRelay,
     private readonly signalInterval: LiveSignalInterval,
     private readonly subscriptions: LiveSubscriptions,
     translator: WsTranslator,
@@ -150,14 +152,16 @@ export class LiveGateway extends AuthenticatedGateway {
 
   /**
    * Authenticates the namespace's connections, then lets the publisher emit to
-   * it (#1533), the re-check find its sockets (#1534) and presence record who
-   * follows which live topic from its rooms (#1538).
+   * it (#1533), the re-check find its sockets (#1534), presence record who
+   * follows which live topic from its rooms (#1538) and the server's log
+   * records reach the sockets that follow them (#876).
    */
   override afterInit(namespace: Namespace): void {
     super.afterInit(namespace);
     this.publisher.attach(namespace);
     this.recheck.attach(namespace);
     this.presence.attach(namespace);
+    this.serverLogs.attach(namespace);
   }
 
   /** Numbers the connection's subscribes and unsubscribes as they arrive, so their handlers can tell their order (#1533). */
