@@ -33,6 +33,7 @@ import type { StoredCoverage } from './gateway-registry.service';
 import { coverageOverlaps, GatewayRegistryService } from './gateway-registry.service';
 import type { GatewayConfigEvent } from './interfaces';
 import { FakeDataGatewayTable } from './testing/fake-data-gateway-table';
+import { hashGatewayConfig } from './utils/hash-config';
 import { VocabularySectionQueue } from './vocabulary-section.queue';
 
 const {
@@ -940,6 +941,23 @@ describe('GatewayRegistryService', () => {
       // Two creates: the seed connect above + the eager reconnect.
       expect(factory.create).toHaveBeenCalledTimes(2);
       expect(service.isConnected('bgg')).toBe(true);
+    });
+
+    it("logs a config change without the DataGateway's credentials or their hash, old or new (#1963)", async () => {
+      interviewedRow('bgg');
+      stubFactory(makeDriver());
+      const options = { ...connectOpts, authType: AuthType.Bearer, authParameters: { token: 'sekret' } };
+      await service.connect(options);
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const configHash = hashGatewayConfig({ ...options, authParameters: { token: 'sekret-rotated' } });
+
+      await dispatch({ gatewayId: 'bgg', configHash, changeType: 'updated', timestamp: 0 });
+
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines).toContainEqual(expect.stringContaining('config changed'));
+      expect(lines.join('\n')).not.toContain('sekret');
+      expect(lines.join('\n')).not.toContain(configHash);
+      expect(lines.join('\n')).not.toContain(hashGatewayConfig(options));
     });
 
     it('has the next connect interview again after the connection changes, whatever the answers’ age and version', async () => {

@@ -1,8 +1,10 @@
+import { AuthType } from '@bge/database';
 import type { Redis } from '@bge/redis';
 import { Logger } from '@nestjs/common';
 import { GATEWAY_CONFIG_UPDATE_CHANNEL } from './constants/gateway-registry.constants';
 import { GatewayConfigEventsService } from './gateway-config-events.service';
 import type { GatewayConfigEvent } from './interfaces/gateway-config-event.interface';
+import { hashGatewayConfig } from './utils/hash-config';
 
 type MessageHandler = (channel: string, message: string) => Promise<void> | void;
 
@@ -15,6 +17,7 @@ interface MockSubscriber {
 
 describe('GatewayConfigEventsService', () => {
   let errorSpy: jest.SpyInstance;
+  let publish: jest.Mock;
   let subscriber: MockSubscriber;
   let service: GatewayConfigEventsService;
 
@@ -43,9 +46,10 @@ describe('GatewayConfigEventsService', () => {
       subscribe: jest.fn().mockResolvedValue(1),
       unsubscribe: jest.fn().mockResolvedValue(1),
     };
+    publish = jest.fn().mockResolvedValue(1);
     const redis = {
       duplicate: jest.fn().mockReturnValue(subscriber),
-      publish: jest.fn().mockResolvedValue(1),
+      publish,
     } as unknown as Redis;
 
     service = new GatewayConfigEventsService(redis);
@@ -53,6 +57,31 @@ describe('GatewayConfigEventsService', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('publish', () => {
+    // The hash is of a config that holds the credentials, and it goes to a
+    // Redis channel. A log line leaves the hash out too: it has no key, so
+    // whoever reads it could test guesses of a weak credential (#1963).
+    it("publishes a DataGateway's config hash without its credentials, and logs neither (#1963)", async () => {
+      const debugSpy = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const configHash = hashGatewayConfig({
+        connectionUrl: 'gateway.example',
+        connectionPort: 50051,
+        authType: AuthType.Bearer,
+        authParameters: { token: 'sekret' },
+      });
+
+      await service.publish({ ...validEvent, configHash });
+
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish.mock.calls[0][1]).not.toContain('sekret');
+      expect(JSON.parse(publish.mock.calls[0][1])).toMatchObject({ configHash });
+      expect(debugSpy).toHaveBeenCalledTimes(1);
+      expect(debugSpy.mock.calls[0][0]).not.toContain('sekret');
+      expect(debugSpy.mock.calls[0][0]).toContain(validEvent.gatewayId);
+      expect(debugSpy.mock.calls[0][0]).not.toContain(configHash);
+    });
   });
 
   describe('subscribe', () => {

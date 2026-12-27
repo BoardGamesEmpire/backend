@@ -52,7 +52,7 @@ export class GatewayConfigEventsService implements OnModuleDestroy {
   async publish(event: GatewayConfigEvent): Promise<void> {
     try {
       await this.redis.publish(GATEWAY_CONFIG_UPDATE_CHANNEL, JSON.stringify(event));
-      this.logger.debug(`Published ${event.changeType} for gateway ${event.gatewayId} (hash=${event.configHash})`);
+      this.logger.debug(`Published ${event.changeType} for gateway ${event.gatewayId}`);
     } catch (err) {
       this.logger.error(
         `Failed to publish config event for gateway ${event.gatewayId}: ${err instanceof Error ? err.message : err}`,

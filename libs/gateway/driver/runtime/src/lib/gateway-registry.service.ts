@@ -1379,9 +1379,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
     }
 
     if (cached && configChanged) {
-      this.logger.log(
-        `Gateway ${event.gatewayId} config changed (hash ${cached.configHash} → ${event.configHash}); invalidating local client`,
-      );
+      this.logger.log(`Gateway ${event.gatewayId} config changed; invalidating local client`);
       this.disconnect(event.gatewayId);
     }
   }
