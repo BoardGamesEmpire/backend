@@ -35,6 +35,7 @@ type FakeSocket = ReturnType<typeof socketOn>;
 
 describe('ServerLogsRelay (#876)', () => {
   let duplicate: jest.Mock;
+  let adapter: EventEmitter;
   let relay: ServerLogsRelay;
   let rooms: Map<string, Set<string>>;
   let sockets: Map<string, FakeSocket>;
@@ -43,7 +44,7 @@ describe('ServerLogsRelay (#876)', () => {
 
   /** Attaches the relay, and connects its connection to Redis. */
   const attach = (): void => {
-    relay.attach({ adapter: { rooms }, sockets } as unknown as Namespace);
+    relay.attach({ adapter: Object.assign(adapter, { rooms }), sockets } as unknown as Namespace);
     subscriber.emit('ready');
   };
 
@@ -65,6 +66,7 @@ describe('ServerLogsRelay (#876)', () => {
   const dataOf = (socket: FakeSocket) => socket.emit.mock.calls.map(([, frame]) => frame.data);
 
   beforeEach(() => {
+    adapter = new EventEmitter();
     rooms = new Map();
     sockets = new Map();
     subscriber = new FakeSubscriber();
@@ -172,6 +174,33 @@ describe('ServerLogsRelay (#876)', () => {
       { dropped: 0, level: 'info', records: [record('later')] },
       { dropped: 1, level: 'error', records: [record('after')] },
     ]);
+  });
+
+  it('forgets what a socket missed of a level it stops following, and of no other (#876)', () => {
+    attach();
+    const socket = following('a', 'info', 'error');
+    for (let count = 0; count < LIMIT; count++) {
+      receive(flush({ info: ['sent'] }));
+    }
+
+    receive(flush({ error: ['missed'], info: ['missed'] }));
+    adapter.emit('leave-room', liveTopicRoom(serverLogTopic('info')), 'a');
+    socket.conn.emit('drain');
+    receive(flush({ error: ['after'], info: ['after'] }));
+
+    expect(dataOf(socket).slice(LIMIT)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ dropped: 0, level: 'info' }),
+        expect.objectContaining({ dropped: 1, level: 'error' }),
+      ]),
+    );
+  });
+
+  it('takes a room that is no server log, and a socket already gone, in its stride (#876)', () => {
+    attach();
+
+    expect(() => adapter.emit('leave-room', 'a-socket-id', 'a-socket-id')).not.toThrow();
+    expect(() => adapter.emit('leave-room', liveTopicRoom(serverLogTopic('info')), 'gone')).not.toThrow();
   });
 
   // On an idle connection engine.io drains inside the emit.

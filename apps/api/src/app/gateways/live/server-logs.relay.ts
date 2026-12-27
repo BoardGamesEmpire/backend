@@ -78,6 +78,8 @@ export class ServerLogsRelay implements BeforeApplicationShutdown {
     });
     this.subscriber = subscriber;
 
+    namespace.adapter.on('leave-room', (room: string, id: string) => this.forgetMissed(namespace, room, id));
+
     // A duplicate has none of the client's listeners, and without one for
     // `error` the driver prints every failed reconnect to stderr.
     subscriber.on('error', () => undefined);
@@ -172,6 +174,15 @@ export class ServerLogsRelay implements BeforeApplicationShutdown {
     const frame: LiveFrame<ServerLogFrameData> = { data: { ...batch, dropped }, topic: serverLogTopic(level) };
     // The socket's own emit, not a room's, which would go through the adapter to the shared stream.
     socket.emit(ServerLogFrames.Records, frame);
+  }
+
+  /** A socket that follows a level again starts from nothing missed. */
+  private forgetMissed(namespace: Namespace, room: string, id: string): void {
+    const level = SERVER_LOG_LEVELS.find((each) => liveTopicRoom(serverLogTopic(each)) === room);
+    const socket = namespace.sockets.get(id);
+    if (level && socket) {
+      this.missed.get(socket)?.delete(level);
+    }
   }
 
   private missedBy(socket: Socket): Map<ServerLogLevel, number> {
