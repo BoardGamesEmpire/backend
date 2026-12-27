@@ -38,7 +38,9 @@ import { Prisma } from '../client';
  * Take it FIRST in the transaction. Every household writer that locks the row
  * does so before anything else, so a caller that took another lock and then
  * this one could close a cycle against a soft-delete holding the row. The
- * plugin runtime's household writers take it before the plugin row.
+ * plugin runtime's household writers take it before the plugin row. A user's
+ * key share (`lockUserKeyShare`) goes before it: a soft-delete takes no user
+ * row a key share would wait for (#1919).
  *
  * NOTE: raw SQL because Prisma exposes no row-locking clause. The identifiers
  * are pinned against the checked-in Prisma models by the household lib's

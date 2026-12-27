@@ -624,6 +624,7 @@ describe('QuotaService', () => {
       db.$transaction.mockImplementation((c) => c(db));
       db.quota.count.mockResolvedValue(1); // authorized by default
       db.$queryRaw.mockResolvedValue([{ id: HOUSEHOLD_ID }] as never); // the household share lock finds it live
+      db.user.findUnique.mockResolvedValue({ id: USER_ID } as never);
 
       registry.require.mockReturnValue({
         key: 'storage_bytes',
@@ -704,6 +705,47 @@ describe('QuotaService', () => {
 
       await expect(service.setQuota(QuotaScope.Server, null, 'storage_bytes', { limit: '1' })).rejects.toBeInstanceOf(
         ForbiddenException,
+      );
+    });
+
+    // Every answer past this point says something about the target: whether the
+    // user exists (#1919), or has a quota of their own.
+    it.each([
+      ['no quota yet, and no limit', null, {}],
+      ['no quota yet, and a limit', null, { limit: '1' }],
+      ['a quota already', { id: 'q_1', limit: 5n }, {}],
+    ])('forbids a caller who may not manage a target with %s, before it looks the user up', async (_n, row, dto) => {
+      db.quota.findUnique.mockResolvedValue(row as Quota | null);
+      ability.currentActorCan.mockReturnValue(false);
+
+      const refusal = service.setQuota(QuotaScope.User, USER_ID, 'storage_bytes', dto);
+
+      await expect(refusal).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(refusal).rejects.toThrow(/forbidden_manage/);
+      expect(db.user.findUnique).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('asks about the quota as it would be saved, by id when there is one', async () => {
+      db.householdMember.findUnique.mockResolvedValue({ householdId: HOUSEHOLD_ID } as HouseholdMember);
+      db.quota.findUnique.mockResolvedValue({ id: 'q_1', limit: 5n } as Quota);
+      db.quota.upsert.mockResolvedValue(
+        makeQuota({ scope: QuotaScope.HouseholdMember, scopeId: MEMBER_ID, householdId: HOUSEHOLD_ID, limit: 9n }),
+      );
+
+      await service.setQuota(QuotaScope.HouseholdMember, MEMBER_ID, 'storage_bytes', { limit: '9' });
+
+      expect(ability.currentActorCan).toHaveBeenCalledWith(
+        Action.manage,
+        ResourceType.Quota,
+        expect.objectContaining({
+          id: 'q_1',
+          scope: QuotaScope.HouseholdMember,
+          scopeId: MEMBER_ID,
+          resource: 'storage_bytes',
+          householdId: HOUSEHOLD_ID,
+          limit: 9n,
+        }),
       );
     });
 
@@ -962,17 +1004,15 @@ describe('QuotaService', () => {
       it.each([
         ['Household', QuotaScope.Household, HOUSEHOLD_ID],
         ['HouseholdMember', QuotaScope.HouseholdMember, MEMBER_ID],
-      ] as const)(
-        'locks the resolved household first in the transaction for a %s target',
-        async (_name, scope, scopeId) => {
-          await service.setQuota(scope, scopeId, 'storage_bytes', { limit: '4' });
+      ] as const)('locks the resolved household before the write for a %s target', async (_name, scope, scopeId) => {
+        await service.setQuota(scope, scopeId, 'storage_bytes', { limit: '4' });
 
-          const [query] = db.$queryRaw.mock.calls[0];
-          expect(rawQueryText(query)).toMatch(/FROM households h[\s\S]*FOR SHARE/);
-          expect(query).toEqual(expect.objectContaining({ values: [HOUSEHOLD_ID] }));
-          expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.quota.upsert.mock.invocationCallOrder[0]);
-        },
-      );
+        // The actor's own row comes first (#1919).
+        const [query] = db.$queryRaw.mock.calls[1];
+        expect(rawQueryText(query)).toMatch(/FROM households h[\s\S]*FOR SHARE/);
+        expect(query).toEqual(expect.objectContaining({ values: [HOUSEHOLD_ID] }));
+        expect(db.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(db.quota.upsert.mock.invocationCallOrder[0]);
+      });
 
       it('forbids once the lock finds the household gone, and writes and announces nothing', async () => {
         // Resolution ran before the transaction and saw the household live; the
@@ -997,7 +1037,55 @@ describe('QuotaService', () => {
 
         await service.setQuota(scope, scopeId, 'storage_bytes', { limit: '4' });
 
-        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.$queryRaw.mock.calls.map(([query]) => rawQueryText(query))).not.toContainEqual(
+          expect.stringContaining('households'),
+        );
+      });
+    });
+
+    // A user's quota has no foreign key to them, so the service is what keeps
+    // one from naming nobody (#1919).
+    describe('the users a quota names (#1919)', () => {
+      const lockedUsers = () =>
+        db.$queryRaw.mock.calls
+          .map(([query]) => query as Prisma.Sql)
+          .filter((query) => /FROM users u [\s\S]*FOR KEY SHARE$/.test(rawQueryText(query)))
+          .flatMap(({ values }) => values);
+
+      beforeEach(() => {
+        db.quota.upsert.mockResolvedValue(makeQuota({ scope: QuotaScope.User, scopeId: USER_ID, limit: 4n }));
+      });
+
+      it('holds the actor, then the user the quota is for, before it writes', async () => {
+        await service.setQuota(QuotaScope.User, USER_ID, 'storage_bytes', { limit: '4' });
+
+        expect(lockedUsers()).toEqual([ACTOR_ID, USER_ID]);
+        expect(db.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(db.quota.upsert.mock.invocationCallOrder[0]);
+      });
+
+      it('forbids a quota for a user who does not exist, and writes and announces nothing', async () => {
+        db.user.findUnique.mockResolvedValue(null);
+
+        const refusal = service.setQuota(QuotaScope.User, 'nobody', 'storage_bytes', { limit: '4' });
+
+        await expect(refusal).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(refusal).rejects.toThrow(/forbidden_manage/);
+        expect(db.user.findUnique).toHaveBeenCalledWith({ where: { id: 'nobody' }, select: { id: true } });
+        expect(db.quota.upsert).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["the users' default", QuotaScope.User, null],
+        ["the server's quota", QuotaScope.Server, null],
+        ["a household's quota", QuotaScope.Household, HOUSEHOLD_ID],
+      ] as const)('holds only the actor for %s, and looks no user up', async (_name, scope, scopeId) => {
+        db.household.findUnique.mockResolvedValue({ id: HOUSEHOLD_ID } as never);
+
+        await service.setQuota(scope, scopeId, 'storage_bytes', { limit: '4' });
+
+        expect(lockedUsers()).toEqual([ACTOR_ID]);
+        expect(db.user.findUnique).not.toHaveBeenCalled();
       });
     });
   });
