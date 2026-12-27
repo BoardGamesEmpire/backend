@@ -1,4 +1,5 @@
 import type { LoggerOptions, SerializedRequest, TransportTargetOptions } from 'pino';
+import { logTap } from './log-tap';
 
 /**
  * Default log level when `NODE_ENV === 'production'` and `LOG_LEVEL`
@@ -74,6 +75,10 @@ export function resolvePinoLevel(env: NodeJS.ProcessEnv): string {
  * - The request and response credential headers are redacted (see
  *   {@link CREDENTIAL_PATHS}), so every process role that builds on these
  *   options keeps them out of its log lines.
+ * - Each redacted line passes {@link logTap} on its way out, where a process
+ *   reads its own log while someone follows it (#876). Each transport target
+ *   carries the level itself, so raising the logger's level for that adds
+ *   nothing to stdout.
  *
  * Every env-derived value is read from the `env` parameter (default:
  * `process.env`). The function intentionally does not consult
@@ -120,6 +125,7 @@ export function buildBasePinoOptions(
   return {
     level,
     redact: { paths: CREDENTIAL_PATHS },
+    hooks: { streamWrite: (line) => logTap.write(line) },
     transport: {
       targets: transportTargets,
     },

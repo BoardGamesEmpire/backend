@@ -14,6 +14,7 @@ import {
   normalizeRequestPath,
   resolvePinoLevel,
 } from './base-pino.options';
+import { logTap } from './log-tap';
 
 /**
  * Narrows the loose `LoggerOptions['transport']` to the multi-target
@@ -557,5 +558,21 @@ describe('buildRequestSerializer, a withheld last segment (#1548)', () => {
     expect(req['url']).toBe('/api/games?search=catan');
     expect(req['params']).toEqual({ path: ['reactions', '🦩'] });
     expect(req['query']).toEqual({ again: '🦩' });
+  });
+});
+
+describe('the log tap on the base options', () => {
+  // A followed log goes to a browser, so it holds no more than stdout does.
+  it('taps lines after redaction (#876)', () => {
+    const destination = new Writable({ write: (_chunk, _encoding, done) => done() });
+    const tapped: string[] = [];
+    const detach = logTap.attach((line) => tapped.push(line));
+
+    pino(optionsWithoutTransport(), destination).info({ req: { headers: { authorization: 'secret' } } });
+    detach();
+
+    expect(tapped).toHaveLength(1);
+    expect(tapped[0]).toContain('[Redacted]');
+    expect(tapped[0]).not.toContain('secret');
   });
 });

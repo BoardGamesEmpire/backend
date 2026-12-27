@@ -1,4 +1,4 @@
-import { buildBasePinoOptions } from '@bge/logger';
+import { buildBasePinoOptions, logTap } from '@bge/logger';
 import type { Span, SpanContext } from '@opentelemetry/api';
 import type { LoggerOptions, TransportTargetOptions } from 'pino';
 
@@ -112,6 +112,20 @@ describe('buildOtelPinoOptions', () => {
       );
       expect(options.redact).toEqual(buildBasePinoOptions({}).redact);
     });
+  });
+
+  // Every process role builds its logger from these options, so without the
+  // hook none of them would have a log to follow.
+  it("keeps the base options' tap on each log line (#876)", () => {
+    const listener = jest.fn();
+    const detach = logTap.attach(listener);
+    const line = '{"level":30}\n';
+
+    const written = buildOtelPinoOptions({}).hooks?.streamWrite?.(line);
+    detach();
+
+    expect(written).toBe(line);
+    expect(listener).toHaveBeenCalledWith(line);
   });
 
   describe('OTel trace correlation', () => {
