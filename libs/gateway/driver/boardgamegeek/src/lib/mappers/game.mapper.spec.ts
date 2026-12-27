@@ -293,6 +293,7 @@ describe('publish year (#719)', () => {
       [-2200, -2200],
       [2017, 2017],
       [undefined, undefined],
+      [Number.NaN, undefined],
     ];
 
     for (const [yearpublished, expected] of cases) {
@@ -554,6 +555,39 @@ describe('thingToGameData — version-driven releases', () => {
     const releases = thingToGameData(thing).releases;
     expect(releases).toHaveLength(1);
     expect(releases[0].externalId).toBe(DEFAULT_EDITION_KEY);
+  });
+});
+
+// BGG dates a few ancient games before year 1. Postgres refuses the date that
+// would make, which would fail the whole import, so the year goes alone. A date
+// needs its four digits: `40-01-01` reads as 2040 (#870).
+describe('release years (#870)', () => {
+  const cases: [string, number, { releaseDate?: string; releaseYear?: number }][] = [
+    ['a year before year 1, with no date', -2200, { releaseYear: -2200 }],
+    ['a year of 1, padded in its date', 1, { releaseYear: 1, releaseDate: '0001-01-01' }],
+    ['a year of 40, padded in its date', 40, { releaseYear: 40, releaseDate: '0040-01-01' }],
+    ['a modern year, with its date', 2017, { releaseYear: 2017, releaseDate: '2017-01-01' }],
+    ["BGG's 0 as unknown", 0, {}],
+    ['a year BGG left out, which reads as NaN, as unknown', Number.NaN, {}],
+  ];
+
+  it.each(cases)('sends a version %s', (_case, yearpublished, { releaseYear, releaseDate }) => {
+    const [release] = thingToGameData(makeBggThing({ versions: [makeBggVersion({ yearpublished })] })).releases;
+
+    expect([release.releaseYear, release.releaseDate]).toEqual([releaseYear, releaseDate]);
+  });
+
+  it.each(cases)('dates the default release from the thing: %s', (_case, yearpublished, { releaseDate }) => {
+    const thing = makeBggThing({ versions: [], yearpublished });
+
+    expect(thingToGameData(thing).releases.map((release) => release.releaseDate)).toEqual([releaseDate]);
+    expect(thingToGameSearchData(thing).availableReleases.map((release) => release.releaseDate)).toEqual([releaseDate]);
+  });
+
+  it('gives the default release of a thing with no year no date', () => {
+    const [release] = thingToGameData(makeBggThing({ versions: [], yearpublished: undefined })).releases;
+
+    expect(release.releaseDate).toBeUndefined();
   });
 });
 

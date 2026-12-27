@@ -277,13 +277,6 @@ function decodeUrl(value: string | undefined): string | undefined {
 }
 
 /**
- * Coerces the BGG "0 means unknown" sentinel into undefined.
- */
-function coerceYear(year: number | undefined): number | undefined {
-  return typeof year === 'number' && year > 0 ? year : undefined;
-}
-
-/**
  * Coerces BGG's "0 means unknown" sentinel on a player count, play time,
  * minimum age or average rating into undefined (#869, #880).
  */
@@ -322,18 +315,24 @@ function toPlayTimes(thing: BggThing): Pick<proto.GameSearchData, 'minPlaytime' 
 }
 
 /**
- * A game's publish year as BGG sends it, with its "0 means unknown" sentinel
- * unset. Unlike coerceYear it keeps negative years, which BGG uses for games
- * from before the common era (#719). Sent as 0, an undated game would read as
- * a year, fail every publish-year range, and be stored with it on import.
+ * The year a game or an edition came out, unset when BGG doesn't know it: BGG
+ * writes that as 0, and a version with no year at all reads as NaN. Negative
+ * years are kept, since BGG uses them for games from before the common era
+ * (#719, #870). Sent as 0, an undated game would read as a year, fail every
+ * publish-year range, and be stored with it on import.
  */
 export function toPublishYear(year: number | undefined): number | undefined {
-  return year === 0 ? undefined : year;
+  return Number.isInteger(year) && year !== 0 ? year : undefined;
 }
 
+/**
+ * January 1st of a release's year, or nothing for a year before year 1, which
+ * Postgres refuses as a date, failing the import (#870). The year is padded to
+ * four digits, since `40-01-01` reads as 2040.
+ */
 function toReleaseDate(year: number | undefined): string | undefined {
-  const valid = coerceYear(year);
-  return valid !== undefined ? `${valid}-01-01` : undefined;
+  const known = toPublishYear(year);
+  return known !== undefined && known > 0 ? `${String(known).padStart(4, '0')}-01-01` : undefined;
 }
 
 /**
@@ -363,7 +362,7 @@ function toVersionRelease(version: BggVersion): proto.GameReleaseData {
     platform: TABLETOP_PLATFORM,
     status: proto.ReleaseStatus.RELEASE_STATUS_RELEASED,
     editionName: normalizeTitle(version.name),
-    releaseYear: coerceYear(version.yearpublished),
+    releaseYear: toPublishYear(version.yearpublished),
     releaseDate: toReleaseDate(version.yearpublished),
     // BGG versions are flat — no edition hierarchy.
     parentEditionExternalId: undefined,

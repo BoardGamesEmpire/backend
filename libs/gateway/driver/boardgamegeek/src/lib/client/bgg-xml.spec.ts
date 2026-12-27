@@ -109,6 +109,17 @@ describe('parseThings', () => {
     expect([thing.id, thing.versions?.[0].id, thing.links?.[0].id]).toEqual(['thing:1', 'version:9', 9]);
   });
 
+  it('reads a version with no year, or a year before year 1, without failing (#870)', () => {
+    const [thing] = parseThings(
+      thingXml(
+        '<versions><item type="boardgameversion" id="1"/>' +
+          '<item type="boardgameversion" id="2"><yearpublished value="-2200"/></item></versions>',
+      ),
+    );
+
+    expect(thing.versions?.map(({ yearpublished }) => yearpublished)).toEqual([Number.NaN, -2200]);
+  });
+
   it('leaves out a thing or a version with no valid id (#1567)', () => {
     const things = parseThings(
       '<items termsofuse=""><item type="boardgame"/><item type="boardgame" id="x"/>' +
