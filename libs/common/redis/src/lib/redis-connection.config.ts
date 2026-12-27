@@ -95,8 +95,9 @@ export interface BgeRedisModuleAsyncOptions {
 
   /**
    * The sockets database, for a process that publishes live topic frames
-   * without a Socket.IO server, and for the api and any process that reads or
-   * records a live topic's presence (#1538). Most processes configure none.
+   * without a Socket.IO server, for the api and any process that reads or
+   * records a live topic's presence (#1538), and for every process role, which
+   * publishes its server log through it (#876). A DataGateway configures none.
    */
   sockets?: BgeRedisAsyncConnectionOptions;
 }

@@ -132,7 +132,8 @@ import { apiPluginModuleOptions } from './plugin-module.options';
         inject: [ConfigService],
         useFactory: (config: ConfigService) => config.getOrThrow('redis.queue'),
       },
-      // The sockets database, where live presence is written and read (#1538).
+      // The sockets database, where live presence is written and read (#1538),
+      // and the server's log records are published (#876).
       // The adapter's own node-redis connection stays with `RedisIoAdapter`.
       sockets: {
         inject: [ConfigService],

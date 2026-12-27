@@ -48,6 +48,9 @@ export const QUEUE_REDIS_CLIENT = Symbol('QUEUE_REDIS_CLIENT');
  *   - live presence (`LivePresenceModule`, `LiveEmitterModule`): the api
  *     records which live topics its sockets follow, and any process reads
  *     whether a live topic has a follower (#1538)
+ *   - server logs: every process role publishes its records on a pub/sub
+ *     channel (`ServerLogsModule`), and the api subscribes on a duplicate of
+ *     this client (#876)
  *
  * Not the adapter's connection: `@socket.io/redis-streams-adapter` takes a
  * node-redis client, which stays with `RedisIoAdapter` in the api.

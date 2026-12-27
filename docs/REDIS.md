@@ -67,11 +67,11 @@ BGE uses **three logical databases**, each with its own purpose and isolation
 guarantees. They can live on the same Redis server (default), on three
 different servers, or any combination.
 
-| Database | Default `db:` | Purpose                                                                                                                                                                  | Client library                                                  |
-| -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| Cache    | `0`           | App-level cache, **sign-in sessions**, pub/sub for DataGateway config, outbound HTTP policy and plugin config updates, health checks, **rate limiting**                  | `iovalkey` (via `@bge/redis`)                                   |
-| Sockets  | `1`           | Socket.IO streams adapter for cross-instance WebSocket events, the live topic frames the worker and gateway worker publish to the same stream, and live presence (#1538) | `node-redis` (the api's adapter), `iovalkey` (frames, presence) |
-| Queue    | `2`           | BullMQ jobs (game imports, enrichment, fan-out)                                                                                                                          | `iovalkey`                                                      |
+| Database | Default `db:` | Purpose                                                                                                                                                                                                                | Client library                                                               |
+| -------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Cache    | `0`           | App-level cache, **sign-in sessions**, pub/sub for DataGateway config, outbound HTTP policy and plugin config updates, health checks, **rate limiting**                                                                | `iovalkey` (via `@bge/redis`)                                                |
+| Sockets  | `1`           | Socket.IO streams adapter for cross-instance WebSocket events, the live topic frames the worker and gateway worker publish to the same stream, live presence (#1538), and the pub/sub channel of the server log (#876) | `node-redis` (the api's adapter), `iovalkey` (frames, presence, server logs) |
+| Queue    | `2`           | BullMQ jobs (game imports, enrichment, fan-out)                                                                                                                                                                        | `iovalkey`                                                                   |
 
 Rate-limit counters share the cache connection rather than opening a fourth
 (#341). They are small, short-lived and namespaced under `bge:throttle:`, and a
@@ -220,7 +220,8 @@ at the `RedisModule.forRootAsync` level. This is not a feature-toggle mechanism
 — each role needs every connection the table below marks — but a way for each
 process role to configure only the connections it uses. The api's adapter keeps
 its own `node-redis` client on the sockets database; `SOCKETS_REDIS_CLIENT` is
-the `iovalkey` client beside it, which the api uses for live presence (#1538).
+the `iovalkey` client beside it, which the api uses for live presence (#1538) and
+for [server logs](#server-logs) (#876).
 
 A server runs four process roles: api, worker, gateway worker and
 coordinator. A process runs exactly one of them: the launcher refuses a
@@ -234,15 +235,17 @@ profile, running several roles in one process, is planned (#200).
 | api            | ✅ required | ✅ required (producer) | ✅      |
 | worker         | ✅ required | ✅ required            | ✅      |
 | gateway worker | ✅ required | ✅ required            | ✅      |
-| coordinator    | ✅ required | ✅ required (producer) | ❌      |
+| coordinator    | ✅ required | ✅ required (producer) | ✅      |
 
-Every role reads the same `REDIS_*` and `REDIS_BULLMQ_*` variables. The api,
-the worker and the gateway worker also read `REDIS_WEBSOCKET_*`: the worker and
-the gateway worker have no WebSocket server, so they publish the frames of live
-topics, such as an import's progress, to the Socket.IO stream the api reads
-(#1538). A variable left unset takes its default —
-`localhost`, `6379` and the database index shown above — so set the blocks in
-every role's environment, not only the api's.
+Every role reads the same `REDIS_*`, `REDIS_BULLMQ_*` and `REDIS_WEBSOCKET_*`
+variables. The worker and the gateway worker have no WebSocket server, so they
+publish the frames of live topics, such as an import's progress, to the Socket.IO
+stream the api reads (#1538). Every role publishes its
+[server log](#server-logs) through the sockets connection while someone follows
+it, and the coordinator uses that connection for nothing else (#876). A variable
+left unset takes its default — `localhost`, `6379` and the database index shown
+above — so set the blocks in every role's environment, not only the api's, and
+point every role at the same sockets database.
 
 For horizontal scaling, run more worker or gateway worker processes beside
 one or more api processes.
@@ -256,7 +259,8 @@ the cache as well: it backs the worker's cache store and carries the outbound
 HTTP policy's update channel, which webhook delivery follows. It configures the
 sockets database too, an `iovalkey` client that writes live topic frames to
 the Socket.IO stream, such as an import's progress, and can read live presence
-(#1538). It never subscribes to the stream.
+(#1538). It also publishes the worker's [server log](#server-logs) while someone
+follows it (#876). It never subscribes.
 
 The api queues to the worker too: each friendship change that can add or end
 an accepted friendship queues a rebuild, which runs a couple of seconds
@@ -285,14 +289,15 @@ calls the coordinator. It needs **all three** Redis connections:
   only the gateway worker runs them.
 - **Sockets** — it publishes the start of each import job it fetches, each
   job it fails and each batch it finishes to the import's live topic
-  (#1538). Like the worker's, the client only writes frames to the Socket.IO
-  stream and never subscribes.
+  (#1538). Like the worker's, the client never subscribes. It writes those
+  frames to the Socket.IO stream, and publishes the process's
+  [server log](#server-logs) while someone follows it (#876).
 
 ### Coordinator
 
 The coordinator is the BGE gRPC service that carries live DataGateway
 traffic for the api: searches, fetching one game, and starting imports. It
-needs **both** Redis connections:
+needs **all three** Redis connections:
 
 - **Cache** — for gateway registry pub/sub. The coordinator listens for
   DataGateway config events (added, changed, removed, disabled) on the cache
@@ -303,9 +308,9 @@ needs **both** Redis connections:
   uses the queue connection. After an interview, it enqueues that
   DataGateway's list jobs on `{bge.gateway.vocabulary}`, which the gateway
   worker runs.
-
-The coordinator does NOT use the sockets connection: it publishes no live
-topic frames, and only the api serves WebSocket clients.
+- **Sockets** — only to publish its [server log](#server-logs) while someone
+  follows it (#876). It publishes no live topic frames, and only the api serves
+  WebSocket clients.
 
 ### The worker and gateway worker are not optional
 
@@ -463,15 +468,16 @@ under 100. It is a fork of Redis 6 and rejects `PEXPIRE ... NX`, an option Redis
 
 BGE deliberately uses two different Node.js Redis client libraries:
 
-- **`iovalkey`** for cache, queue, health-check, rate-limit, sockets-publishing
-  and live presence connections. A
+- **`iovalkey`** for cache, queue, health-check, rate-limit, sockets-publishing,
+  live presence and server log connections. A
   Valkey-focused fork of `ioredis` with the same options and command surface —
   which is what BullMQ requires; the others consolidate on it.
 - **`node-redis`** for the Socket.IO streams adapter. Required by
   `@socket.io/redis-streams-adapter`; the api's adapter is the only user.
   The worker and the gateway worker write to the same stream through
   `@socket.io/redis-streams-emitter`, over an `iovalkey` client on the sockets
-  database (#1538). The api holds that client too, for live presence.
+  database (#1538). The api holds that client too, for live presence and server
+  logs.
 
 `iovalkey` is the package actually installed. `ioredis` appears in the tree only
 as a transitive dependency of BullMQ and `@nestjs/microservices`, so a library
@@ -497,11 +503,17 @@ configured per-process via `RedisModule.forRootAsync`:
   `maxRetriesPerRequest: null` per BullMQ requirements.
 - `SOCKETS_REDIS_CLIENT` — used by `@bge/live-emitter`: the publisher that
   writes live topic frames from the worker and gateway worker, and live
-  presence, which the api writes and any process reads (#1538). Registered
+  presence, which the api writes and any process reads (#1538). Every process
+  role also publishes its [server log](#server-logs) through it, and the api
+  subscribes on a duplicate of it (#876). Registered
   when `sockets` is passed to `forRootAsync`, on the database `REDIS_WEBSOCKET_*`
   points at. Configured with `maxRetriesPerRequest: 3` and a one-second command
   timeout, so a call fails fast, also when Redis holds the connection open but
   stops answering.
+
+The api's subscriber for server logs is a duplicate of `SOCKETS_REDIS_CLIENT`
+with no command timeout and no retry limit, since its subscribe may wait for
+Redis for as long as it takes. The api disconnects it itself at shutdown.
 
 A `RedisLifecycleManager` provider coordinates graceful `quit()` on the
 configured clients during application shutdown. Each client is injected as
@@ -578,6 +590,30 @@ fails answers true: a wasted publish costs less than frames dropped on a guess.
 `FLUSHDB` on the sockets database drops the entries. Each api instance writes
 its live topics' entries again at its next heartbeat, within 30 seconds.
 
+### Server logs
+
+A server admin can follow what all four process roles log, by level, while they
+run (#876). Nothing is stored: no key, stream or list in Redis, and no table,
+holds log text. A record nobody is there to receive is gone.
+
+- Each process asks every 2 seconds which levels are followed, from the live
+  presence entries of the six live topics `server:logs:<level>`. So a new
+  follower gets records within about 2 seconds, and one who left may be
+  published to until the next check. An api that dies without cleaning up counts
+  as following for up to 90 seconds. A check that fails means nobody follows.
+- While a level below a process's `LOG_LEVEL` is followed, the process logs at
+  that level. What it writes to stdout and to a collector doesn't change.
+- Records that match are gathered for 250 ms and published on the pub/sub channel
+  `bge:server-logs:<database>` of the sockets connection. A publish that fails
+  loses its records, and nothing logs it: the line would be one more record.
+- Each api instance subscribes to the channel and sends the records to its own
+  sockets that follow them. They are never written to the Socket.IO stream.
+
+Pub/sub reaches across all the databases of one Redis server, so the channel
+name carries the number of the sockets database. Two servers that share a Redis
+on different sockets databases keep their logs apart, and every role of one
+server has to use the same number.
+
 ### Future considerations
 
 **Optional WebSockets for lean deployments.** WebSockets are currently
@@ -611,8 +647,8 @@ Per-process connection counts depend on which connections are configured:
 
 | Process        | iovalkey (cache) | iovalkey (cache subscribers) | iovalkey (queue) | iovalkey (sockets) | node-redis (sockets) | BullMQ workers                 |
 | -------------- | ---------------- | ---------------------------- | ---------------- | ------------------ | -------------------- | ------------------------------ |
-| Main API       | 1                | 2                            | 1                | 1                  | 1                    | 0                              |
-| Coordinator    | 1                | 1                            | 1 producer       | 0                  | 0                    | 0                              |
+| Main API       | 1                | 2                            | 1                | 2                  | 1                    | 0                              |
+| Coordinator    | 1                | 1                            | 1 producer       | 1                  | 0                    | 0                              |
 | Worker         | 1                | 1                            | 1 producer       | 1                  | 0                    | 1 blocking per worker instance |
 | Gateway worker | 1                | 1                            | 1 producer       | 1                  | 0                    | 1 blocking per worker instance |
 
@@ -620,7 +656,9 @@ A subscriber is a dedicated connection: a client in subscribe mode can run no
 other commands, so each update channel a process listens on gets its own
 duplicate of the cache connection. The api listens for outbound HTTP policy
 and plugin config updates, the worker for outbound HTTP policy updates, and
-the coordinator and gateway worker for DataGateway config events.
+the coordinator and gateway worker for DataGateway config events. The api's
+second sockets connection is a subscriber too, for server logs, and a duplicate
+of the sockets one (#876).
 
 Default Redis `maxclients` is 10000 — well above typical needs even with
 many worker replicas. Check `CLIENT LIST` to see who's connected; the BGE

@@ -36,7 +36,8 @@ export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
  *     Configured with `maxRetriesPerRequest: null` per BullMQ requirements.
  *   - `SOCKETS_REDIS_CLIENT` — an iovalkey client on the sockets database, for
  *     publishing live topic frames from processes without a Socket.IO server,
- *     and for reading and recording a live topic's presence (#1538).
+ *     for reading and recording a live topic's presence (#1538), and for
+ *     publishing a process's log records while someone follows them (#876).
  *     Configured with `maxRetriesPerRequest: 3` and a command timeout of
  *     {@link SOCKETS_COMMAND_TIMEOUT_MS}: a frame and a presence entry are
  *     hints, so a call fails fast, also when Redis stops answering.
@@ -49,7 +50,8 @@ export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
  * by `RedisIoAdapter`. The sockets client here points at the same database but
- * only publishes frames and keeps presence entries; it never subscribes. See
+ * never subscribes: it publishes and keeps presence entries. What subscribes, as
+ * the api does for server logs, does so on a duplicate of its own. See
  * docs/REDIS.md for the full connection topology.
  */
 @Module({})
