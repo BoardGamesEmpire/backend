@@ -163,6 +163,9 @@
       "path": "./libs/common/live-emitter"
     },
     {
+      "path": "./libs/common/server-logs"
+    },
+    {
       "path": "./libs/api/quota"
     },
     {
