@@ -8,6 +8,7 @@ import { BullMQQueueDepthRecorderModule, createBullMQTelemetry, DbPoolMetricsRec
 import { PluginModule } from '@bge/plugin';
 import { QUEUE_REDIS_CLIENT, RedisModule } from '@bge/redis';
 import { SecureHttpModule } from '@bge/secure-http';
+import { ServerLogsModule } from '@bge/server-logs';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -42,9 +43,10 @@ import { coordinatorPluginModuleOptions } from './plugin-module.options';
     // process missed.
     ScheduleModule.forRoot(),
 
-    // Shared Redis clients (iovalkey via @bge/redis). Coordinator needs both:
+    // Shared Redis clients (iovalkey via @bge/redis). Coordinator needs all three:
     //   - cache: gateway registry pub/sub (config event invalidation)
     //   - queue: BullMQ producer side for coordinator-owned queues
+    //   - sockets: the server's live logs, whose records it publishes (#876)
     RedisModule.forRootAsync({
       cache: {
         inject: [ConfigService],
@@ -54,7 +56,14 @@ import { coordinatorPluginModuleOptions } from './plugin-module.options';
         inject: [ConfigService],
         useFactory: (config: ConfigService) => config.getOrThrow('redis.queue'),
       },
+      sockets: {
+        inject: [ConfigService],
+        useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
+      },
     }),
+
+    // Publishes this process's log records while someone follows them (#876).
+    ServerLogsModule.forRoot({ logger: baseLogger, processRole: 'coordinator' }),
 
     // BullMQ uses the shared queue connection. `telemetry` is wired
     // here at the root so every Queue/Worker registered downstream via

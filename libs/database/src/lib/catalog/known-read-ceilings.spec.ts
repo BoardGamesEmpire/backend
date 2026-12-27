@@ -64,6 +64,9 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     Admin: { 'read:audit_log': 'every row' },
     Moderator: { 'read:audit_log': 'every row' },
   },
+  ServerLog: {
+    Admin: { 'manage:server_log': 'every row' },
+  },
   Notification: {
     User: { 'read:notification:own': 'binds user.id' },
   },

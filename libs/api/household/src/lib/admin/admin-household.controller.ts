@@ -11,6 +11,13 @@ import { AdminHouseholdRowResponse } from './admin-household-row.response';
 import { AdminHouseholdService } from './admin-household.service';
 
 /**
+ * The staff households list as a request reaches it, global prefix included.
+ * Its query carries the name or slug someone searches for, so it stays out of
+ * logs and traces (#876).
+ */
+export const ADMIN_HOUSEHOLDS_PATH = '/api/admin/households';
+
+/**
  * The staff households list (#419): every household on the server, live or
  * deleted, for the admin dashboard. Mounted under `admin/`, apart from the
  * household routes, whose lists answer for the acting user's own households.

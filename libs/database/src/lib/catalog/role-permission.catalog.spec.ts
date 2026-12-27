@@ -245,6 +245,19 @@ describe('the shipped catalogs', () => {
       expect(ROLE_PERMISSION_CATALOG[SystemRole.AnonymousUser]).not.toContain('read:data_gateway:search');
     });
 
+    // Whoever follows the server's logs sees what every process writes about
+    // everyone, so it is Admin's alone: a Moderator's read of every type would
+    // reach it if the grant were a `read` they were also given (#876).
+    it("is held by Admin alone, so a Moderator's read of every type does not reach the server's logs (#876)", () => {
+      const entry = PERMISSION_CATALOG.find(({ slug }) => slug === 'manage:server_log');
+      const holders = Object.values(SystemRole).filter((role) =>
+        ROLE_PERMISSION_CATALOG[role].includes('manage:server_log'),
+      );
+
+      expect(entry?.action).toBe(Action.manage);
+      expect(holders).toEqual([SystemRole.Admin]);
+    });
+
     it('enumerate Admin rather than deriving it from the catalog', () => {
       const admin = ROLE_PERMISSION_CATALOG[SystemRole.Admin];
 

@@ -71,6 +71,9 @@
     },
     {
       "path": "../../libs/api/gateway-coordinator-client/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/common/server-logs/tsconfig.lib.json"
     }
   ]
 }

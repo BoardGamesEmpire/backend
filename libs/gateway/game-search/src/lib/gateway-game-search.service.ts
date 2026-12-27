@@ -172,9 +172,8 @@ export class GatewayGameSearchService {
    * alone (#869).
    */
   searchGames(request: proto.SearchGamesRequest): Observable<proto.SearchGameResult> {
-    this.logger.debug(
-      `Received search request with query '${request.query}' for gateways [${request.gatewayIds?.join(', ')}]`,
-    );
+    // No debug line here names the search text: an Admin can follow these lines (#876).
+    this.logger.debug(`Received search request for gateways [${request.gatewayIds?.join(', ')}]`);
 
     const resultFilter = toResultFilter(request.filter);
     const rawIds = request.gatewayIds ?? [];
@@ -207,7 +206,7 @@ export class GatewayGameSearchService {
 
     return targetIds$.pipe(
       mergeMap((ids) => from(ids)),
-      tap((id) => this.logger.debug(`Initiating search on gateway ${id} for query '${request.query}'`)),
+      tap((id) => this.logger.debug(`Initiating search on gateway ${id}`)),
       mergeMap((id) => this.searchGateway(id, request, resultFilter)),
     );
   }
@@ -244,15 +243,10 @@ export class GatewayGameSearchService {
           });
         }).pipe(
           tap((response) => {
-            // Guard the pretty-print: JSON.stringify of a multi-KB game payload
-            // would otherwise run on every response even when debug is disabled.
-            if (Logger.isLevelEnabled('debug')) {
-              this.logger.debug(
-                `Received fetchGame response from DataGateway ${gatewayId} with status ${
-                  response.status
-                } : ${JSON.stringify(response.game, null, 2)}`,
-              );
-            }
+            // Not the game itself: an Admin can follow this line (#876).
+            this.logger.debug(
+              `Received fetchGame response from DataGateway ${gatewayId} with status ${response.status}`,
+            );
           }),
           map((response: proto.FetchGameResponse) => ({ ...response, gatewayId })),
           catchError((err) => {
@@ -442,7 +436,7 @@ export class GatewayGameSearchService {
               }),
               mergeMap((cached) => {
                 if (cached === undefined) {
-                  this.logger.debug(`Cache miss for gateway ${gatewayId} and query '${request.query}'`);
+                  this.logger.debug(`Cache miss for gateway ${gatewayId}`);
                   // Asked by the route already read, so its row isn't read
                   // again, with the request its cache key was built from.
                   return this.fetchFromGateway(gatewayId, request, resultFilter, {
@@ -456,7 +450,7 @@ export class GatewayGameSearchService {
                   });
                 }
 
-                this.logger.debug(`Cache hit for gateway ${gatewayId} and query '${request.query}'`);
+                this.logger.debug(`Cache hit for gateway ${gatewayId}`);
                 return this.emitCachedResults(
                   gatewayId,
                   request.correlationId,

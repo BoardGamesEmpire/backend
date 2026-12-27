@@ -9,6 +9,12 @@ import { SearchQueryDto } from './dto/search-query.dto';
 import { SearchResponseDto } from './dto/search-response.dto';
 import { GameSearchService } from './game-search.service';
 
+/**
+ * The game search as a request reaches it, global prefix included. Its query
+ * carries what someone searches for, so it stays out of logs and traces (#876).
+ */
+export const GAME_SEARCH_PATH = '/api/games/search';
+
 @ApiBearerAuth()
 @ApiSecurity('api_key')
 @ApiTags('games/search')
@@ -52,7 +58,8 @@ export class GameSearchController {
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Game))
   @Get()
   search(@Query() dto: SearchQueryDto) {
-    this.logger.debug(`REST search: query="${dto.query}" gateways=[${dto.gatewayIds?.join(',') ?? ''}]`);
+    // Not the search text: an Admin can follow this line (#876).
+    this.logger.debug(`REST search: gateways=[${dto.gatewayIds?.join(',') ?? ''}]`);
     return this.gameSearchService.search(dto);
   }
 

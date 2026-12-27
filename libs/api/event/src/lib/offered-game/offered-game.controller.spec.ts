@@ -1,11 +1,12 @@
 import { ResourceType } from '@bge/database';
 import { PoliciesGuard } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
+import { PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import { ListOfferedGamesQueryDto } from './dto/list-offered-games.query.dto';
-import { OfferedGameController } from './offered-game.controller';
+import { OFFERED_GAMES_PATH, OfferedGameController } from './offered-game.controller';
 import { OfferedGameService } from './offered-game.service';
 import type { OfferedGameRow } from './offered-game.types';
 
@@ -29,6 +30,15 @@ describe('OfferedGameController (#1187)', () => {
 
   const query = (init: Record<string, unknown>) =>
     plainToInstance(ListOfferedGamesQueryDto, init, { enableImplicitConversion: true });
+
+  // The api withholds this path's query, the title searched for among it, from
+  // logs and traces, so it must be the address the read is served at.
+  it('serves the read at the path whose query the api withholds (#876)', () => {
+    const base = Reflect.getMetadata(PATH_METADATA, OfferedGameController);
+    const route = Reflect.getMetadata(PATH_METADATA, OfferedGameController.prototype.listOfferedGames);
+
+    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(OFFERED_GAMES_PATH);
+  });
 
   it('wraps the rows in the offeredGames envelope', async () => {
     const rows = [{ id: 'gl-1' }, { id: 'gl-2' }] as OfferedGameRow[];

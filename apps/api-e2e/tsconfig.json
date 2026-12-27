@@ -10,6 +10,9 @@
   "include": ["jest.config.ts", "src/**/*.ts"],
   "references": [
     {
+      "path": "../../libs/common/server-logs"
+    },
+    {
       "path": "../../libs/common/live-emitter"
     },
     {

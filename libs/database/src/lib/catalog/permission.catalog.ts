@@ -3273,6 +3273,20 @@ export const PERMISSION_CATALOG = [
     reason: 'View the persisted audit trail',
   }),
 
+  // --- Server logs ────────────────────────────────────────
+  // Following what the server's processes log, as it is written (#876). Not a
+  // `read`: `read:public_content` is a `read` on 'all', which the Moderator
+  // holds, and would answer a `read` check here. A log holds what every part
+  // of the server says about everyone, so this is for server admins alone.
+  // `ServerLog` has no table, so the grant takes no conditions.
+  permission({
+    action: Action.manage,
+    subject: ResourceType.ServerLog,
+    slug: 'manage:server_log',
+    riskLevel: RiskLevel.High,
+    reason: "Watch the server's logs as they are written",
+  }),
+
   // --- Quotas ─────────────────────────────────────────────
   permission({
     action: Action.manage,

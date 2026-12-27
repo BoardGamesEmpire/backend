@@ -115,7 +115,7 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
 
     // A line the driver logged in the plugin's process during the search
     // above, so the plugin's output, not only the coordinator's, was read.
-    expect(lines).toContainEqual(expect.stringMatching(/searchGames found \d+ results for query 'Tzolk'in'/));
+    expect(lines).toContainEqual(expect.stringMatching(/searchGames found \d+ results for correlationId=/));
 
     for (const value of Object.values(SECRETS)) {
       expect(output).not.toContain(value);

@@ -9,6 +9,12 @@ import { map } from 'rxjs/operators';
 import { ListOfferedGamesQueryDto } from './dto/list-offered-games.query.dto';
 import { OfferedGameService } from './offered-game.service';
 
+/**
+ * The offered games' route, global prefix included. Its query carries the title
+ * someone searches for, so it stays out of logs and traces (#876).
+ */
+export const OFFERED_GAMES_PATH = '/api/events/:eventId/offered-games';
+
 @ApiBearerAuth()
 @ApiSecurity('api_key')
 @ApiTags('event-offered-games')

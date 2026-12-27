@@ -338,12 +338,13 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'manage:feedback_report',
     'read:feedback_sink_dispatch',
 
-    // Operations surfaces: server-owned rows with no scope to bind to.
+    // Operations surfaces: the server's own, with no scope to bind to.
     'read:safe_http_policy',
     'manage:safe_http_policy',
     'manage:plugin',
     'read:plugin',
     'read:audit_log',
+    'manage:server_log',
     'manage:quota',
     'read:quota',
     'update:system_setting',

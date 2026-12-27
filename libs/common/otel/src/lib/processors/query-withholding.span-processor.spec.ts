@@ -66,6 +66,57 @@ describe('QueryWithholdingSpanProcessor (#935)', () => {
     expect(attributes).toEqual({ 'http.target': `${RETURN_PATH.toUpperCase()}/` });
   });
 
+  it("drops the query for a route that holds a parameter, and keeps its neighbours' (#876)", () => {
+    processor.withholdQueryFor(['/api/events/:eventId/offered-games']);
+
+    expect(exported({ 'url.path': '/api/events/e1/offered-games', 'url.query': 'q=catan' })).toEqual({
+      'url.path': '/api/events/e1/offered-games',
+    });
+    exporter.reset();
+    const neighbour = { 'url.path': '/api/events/e1/lineup', 'url.query': 'page=2' };
+    expect(exported(neighbour)).toEqual(neighbour);
+  });
+
+  // The HTTP instrumentation reads `url.path` through a URL parser, which
+  // resolves `%2E%2E`, while Express routes it as the route's parameter.
+  it.each([
+    ['a path', '/api/events/%2E%2E/offered-games'],
+    ['an absolute address', 'http://localhost:33333/api/events/%2E%2E/offered-games'],
+    ['a path with a trailing slash', '/api/events/%2E%2E/offered-games/'],
+  ])('drops the query when the parameter is a dot segment, in %s (#876)', (_, address) => {
+    processor.withholdQueryFor(['/api/events/:eventId/offered-games']);
+    const sent = `${address}?q=sekret-search`;
+    const path = address.replace('http://localhost:33333', '');
+
+    const server = exported({
+      'url.path': '/api/offered-games',
+      'url.query': 'q=sekret-search',
+      ...processor.incomingRequestAttributes(sent),
+    });
+    expect(server).toEqual({ 'url.path': path });
+
+    exporter.reset();
+    expect(exported({ 'http.url': sent })).toEqual({ 'http.url': address });
+  });
+
+  it('drops the query when an absolute address holds backslashes for slashes (#876)', () => {
+    processor.withholdQueryFor(['/api/events/:eventId/offered-games']);
+
+    const server = exported({
+      'url.path': '/api/offered-games',
+      'url.query': 'q=sekret-search',
+      ...processor.incomingRequestAttributes('http://localhost\\api\\events\\%2E%2E\\offered-games?q=sekret-search'),
+    });
+
+    expect(server).not.toHaveProperty(['url.query']);
+  });
+
+  it('answers no path of its own for a request whose query is kept (#876)', () => {
+    processor.withholdQueryFor(['/api/events/:eventId/offered-games']);
+
+    expect(processor.incomingRequestAttributes('/api/events/%2E%2E/lineup?page=2')).toEqual({});
+  });
+
   it("keeps another path's query", () => {
     processor.withholdQueryFor([RETURN_PATH]);
 

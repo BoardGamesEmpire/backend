@@ -2,6 +2,9 @@ enum ResourceType {
   // ─── System ─────────────────────────────────────────────
   SystemSetting
   AuditLog
+  /// The server's log records as its processes write them, followed as live
+  /// topics (#876). No table behind it.
+  ServerLog
   Notification
   SafeHttpPolicy
   PrivacyPolicy

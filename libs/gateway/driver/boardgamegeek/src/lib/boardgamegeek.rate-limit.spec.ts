@@ -14,12 +14,12 @@ const silent: DriverLogger = {
 
 type DriverOptions = ConstructorParameters<typeof BoardGameGeekDriver>[0];
 
-const driverOver = (fetch: DriverOptions['fetch']) =>
+const driverOver = (fetch: DriverOptions['fetch'], logger = silent) =>
   new BoardGameGeekDriver({
     fetch,
     apiKey: () => 'test-key',
     version: '0.0.0-test',
-    logger: silent,
+    logger,
     timing: { rateLimitRetryMs: 1 },
   });
 
@@ -59,6 +59,15 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
         { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
       ]);
       expect(fetch.requests).toHaveLength(2);
+    });
+
+    it('names the throttled search by its correlationId in the log, without its text (#876)', async () => {
+      const warn = jest.fn();
+
+      await search(driverOver(alwaysThrottled(), { ...silent, warn }));
+
+      expect(warn).toHaveBeenCalledWith('searchGames was throttled by BGG for correlationId=c');
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
     });
 
     it('answers a fetch RATE_LIMITED with the wait it used, and no game', async () => {

@@ -13,5 +13,5 @@ describeRequiredConfiguration('coordinator', {
     production: ['DATA_ENCRYPTION_KEY'],
     staging: ['DATA_ENCRYPTION_KEY'],
   },
-  malformed: { REDIS_PORT: 'not a port', REDIS_BULLMQ_PORT: 'not a port' },
+  malformed: { REDIS_PORT: 'not a port', REDIS_BULLMQ_PORT: 'not a port', REDIS_WEBSOCKET_PORT: 'not a port' },
 });

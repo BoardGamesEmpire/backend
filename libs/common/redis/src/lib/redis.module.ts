@@ -1,6 +1,7 @@
 import type { ModuleMetadata } from '@nestjs/common';
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 import type { Redis, RedisOptions } from 'iovalkey';
+import { logFirstError } from './log-first-error';
 import { createRedisClient } from './redis-client.factory';
 import {
   BgeRedisAsyncConnectionOptions,
@@ -36,7 +37,8 @@ export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
  *     Configured with `maxRetriesPerRequest: null` per BullMQ requirements.
  *   - `SOCKETS_REDIS_CLIENT` — an iovalkey client on the sockets database, for
  *     publishing live topic frames from processes without a Socket.IO server,
- *     and for reading and recording a live topic's presence (#1538).
+ *     for reading and recording a live topic's presence (#1538), and for
+ *     publishing a process's log records while someone follows them (#876).
  *     Configured with `maxRetriesPerRequest: 3` and a command timeout of
  *     {@link SOCKETS_COMMAND_TIMEOUT_MS}: a frame and a presence entry are
  *     hints, so a call fails fast, also when Redis stops answering.
@@ -49,7 +51,8 @@ export const SOCKETS_COMMAND_TIMEOUT_MS = 1_000;
  * Deliberately does NOT manage the Socket.IO streams adapter connection —
  * that adapter requires `node-redis` rather than iovalkey and remains owned
  * by `RedisIoAdapter`. The sockets client here points at the same database but
- * only publishes frames and keeps presence entries; it never subscribes. See
+ * never subscribes: it publishes and keeps presence entries. What subscribes, as
+ * the api does for server logs, does so on a duplicate of its own. See
  * docs/REDIS.md for the full connection topology.
  */
 @Module({})
@@ -65,18 +68,20 @@ export class RedisModule {
     const imports: ModuleMetadata['imports'] = [];
 
     if (options.cache) {
-      providers.push(this.buildClientProvider(CACHE_REDIS_CLIENT, options.cache, { maxRetriesPerRequest: 3 }));
+      providers.push(this.buildClientProvider(CACHE_REDIS_CLIENT, 'cache', options.cache, { maxRetriesPerRequest: 3 }));
       imports.push(...(options.cache.imports ?? []));
     }
 
     if (options.queue) {
-      providers.push(this.buildClientProvider(QUEUE_REDIS_CLIENT, options.queue, { maxRetriesPerRequest: null }));
+      providers.push(
+        this.buildClientProvider(QUEUE_REDIS_CLIENT, 'queue', options.queue, { maxRetriesPerRequest: null }),
+      );
       imports.push(...(options.queue.imports ?? []));
     }
 
     if (options.sockets) {
       providers.push(
-        this.buildClientProvider(SOCKETS_REDIS_CLIENT, options.sockets, {
+        this.buildClientProvider(SOCKETS_REDIS_CLIENT, 'sockets', options.sockets, {
           commandTimeout: SOCKETS_COMMAND_TIMEOUT_MS,
           maxRetriesPerRequest: 3,
         }),
@@ -115,9 +120,13 @@ export class RedisModule {
    *
    * Construction goes through `createRedisClient` rather than `new Redis(...)`
    * directly — see that function's docstring for the rationale.
+   *
+   * The client logs the first failure of an outage as `name`, and stays quiet
+   * until it is connected again ({@link logFirstError}).
    */
   private static buildClientProvider(
     token: symbol,
+    name: string,
     asyncOptions: BgeRedisAsyncConnectionOptions,
     overrides: Partial<RedisOptions> = {},
   ): Provider {
@@ -130,7 +139,10 @@ export class RedisModule {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- passes the caller's injected values through to its own factory (#1321)
       useFactory: async (...args: any[]): Promise<Redis> => {
         const config: BgeRedisConnectionConfig = await asyncOptions.useFactory(...args);
-        return createRedisClient(config, overrides);
+        const client = createRedisClient(config, overrides);
+        logFirstError(client, name);
+
+        return client;
       },
     };
   }

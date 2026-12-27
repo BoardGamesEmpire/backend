@@ -13,6 +13,13 @@ import { map } from 'rxjs/operators';
 import { UserAccessEnvelopeDto, UserAccessQueryDto, UserSearchQueryDto, UserSearchResultDto } from './dto';
 import { UserService } from './user.service';
 
+/**
+ * The user search as a request reaches it, global prefix included. Its query
+ * carries the name someone searches for, so it stays out of logs and traces
+ * (#876).
+ */
+export const USER_SEARCH_PATH = '/api/users/search';
+
 const PaginatedUsersResponse = PaginatedResponseDto(UserSearchResultDto, 'users');
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `image` is destructured only to leave it out

@@ -6,12 +6,12 @@ import { AbilityService, CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissi
 import { ListScopeNotComposedError } from '@bge/shared';
 import { createMockAbilityService, createTestingModuleWithDb, MOCK_ACTING_USER_ID } from '@bge/testing';
 import { ForbiddenException } from '@nestjs/common';
-import { HEADERS_METADATA } from '@nestjs/common/constants';
+import { HEADERS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { ClsServiceManager } from 'nestjs-cls';
 import { firstValueFrom } from 'rxjs';
 import { UserAccessQueryDto, UserSearchQueryDto } from './dto';
-import { UserController } from './user.controller';
+import { USER_SEARCH_PATH, UserController } from './user.controller';
 import { UserService } from './user.service';
 
 const searchQuery = (init: Partial<UserSearchQueryDto> = {}) =>
@@ -45,6 +45,15 @@ describe('UserController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeTruthy();
+  });
+
+  // The api withholds this path's query, the name searched for among it, from
+  // logs and traces, so it must be the address the search is served at.
+  it('serves the search at the path whose query the api withholds (#876)', () => {
+    const base = Reflect.getMetadata(PATH_METADATA, UserController);
+    const route = Reflect.getMetadata(PATH_METADATA, UserController.prototype.search);
+
+    expect(`/api/${base}/${route}`).toBe(USER_SEARCH_PATH);
   });
 
   it("answers /me with the acting user's own row, without the sign-in provider's picture (#695)", async () => {

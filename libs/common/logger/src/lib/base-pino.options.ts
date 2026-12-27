@@ -1,4 +1,5 @@
 import type { LoggerOptions, SerializedRequest, TransportTargetOptions } from 'pino';
+import { logTap } from './log-tap';
 
 /**
  * Default log level when `NODE_ENV === 'production'` and `LOG_LEVEL`
@@ -29,6 +30,25 @@ const CREDENTIAL_PATHS = [
   'req.headers.cookie',
   'req.headers["x-api-key"]',
   'res.headers["set-cookie"]',
+];
+
+/**
+ * The arguments of the Redis command on a logged error, censored on every log
+ * line (#876). The driver puts the command it sent on each error reply and
+ * aborted command, and pino's `err` serializer copies it, so a session, a
+ * cached value or the Redis password would be written with the failure. The
+ * command's name stays. A refused transaction carries its commands' errors in
+ * `previousErrors`, an `AggregateError` its own in `aggregateErrors`, and any
+ * other error may hold one in a field.
+ *
+ * Paths, not an `err` serializer of our own: pino-http puts its own in place of
+ * the logger's, so a request's log lines would miss it.
+ */
+const REDIS_ARGUMENT_PATHS = [
+  'err.command.args',
+  'err.*.command.args',
+  'err.aggregateErrors[*].command.args',
+  'err.previousErrors[*].command.args',
 ];
 
 /**
@@ -72,8 +92,13 @@ export function resolvePinoLevel(env: NodeJS.ProcessEnv): string {
  *   stays inside its record's `err` field, so a collector can parse it. No
  *   setting overrides the choice.
  * - The request and response credential headers are redacted (see
- *   {@link CREDENTIAL_PATHS}), so every process role that builds on these
- *   options keeps them out of its log lines.
+ *   {@link CREDENTIAL_PATHS}), and so are the arguments of a Redis command on
+ *   a logged error (see {@link REDIS_ARGUMENT_PATHS}), so every process role
+ *   that builds on these options keeps them out of its log lines.
+ * - Each redacted line passes {@link logTap} on its way out, where a process
+ *   reads its own log while someone follows it (#876). Each transport target
+ *   carries the level itself, so raising the logger's level for that adds
+ *   nothing to stdout.
  *
  * Every env-derived value is read from the `env` parameter (default:
  * `process.env`). The function intentionally does not consult
@@ -119,7 +144,8 @@ export function buildBasePinoOptions(
 
   return {
     level,
-    redact: { paths: CREDENTIAL_PATHS },
+    redact: { paths: [...CREDENTIAL_PATHS, ...REDIS_ARGUMENT_PATHS] },
+    hooks: { streamWrite: (line) => logTap.write(line) },
     transport: {
       targets: transportTargets,
     },
@@ -141,6 +167,12 @@ const WITHHELD_SEGMENT = '[withheld]';
 export type LastSegmentWithholder = (address: string) => string | undefined;
 
 /**
+ * Answers whether `address`, a path or an absolute URL, is a request to one of
+ * the routes it was built with.
+ */
+export type RouteMatcher = (address: string) => boolean;
+
+/**
  * Options for {@link buildRequestSerializer}.
  */
 export interface RequestSerializerOptions {
@@ -152,9 +184,9 @@ export interface RequestSerializerOptions {
   readonly pathsWithoutLastSegment?: readonly string[];
 
   /**
-   * Request paths, global prefix included (`/api/...`), whose query string
-   * never reaches a log line. The caller supplies them, so this lib imports
-   * no feature lib.
+   * Request paths or route patterns, global prefix included (`/api/...`),
+   * whose query string never reaches a log line. The caller supplies them, so
+   * this lib imports no feature lib. See {@link buildRouteMatcher}.
    */
   readonly pathsWithoutQuery: readonly string[];
 }
@@ -215,6 +247,22 @@ function routedPaths(address: string): readonly string[] {
 }
 
 /**
+ * Builds the matcher for a list of request paths and route patterns
+ * (`/api/things/:thingId/parts`). It matches as {@link buildLastSegmentWithholder}
+ * does, and ignores the query and the fragment.
+ */
+export function buildRouteMatcher(patterns: readonly string[]): RouteMatcher {
+  const routes = patterns.map(segmentsOf);
+
+  return (address) =>
+    routedPaths(address).some((reading) => {
+      const segments = segmentsOf(reading);
+
+      return routes.some((route) => reaches(route, segments));
+    });
+}
+
+/**
  * Builds the matcher for routes whose last segment holds what may be neither
  * logged nor traced, the emoji a reaction's route ends in (#1548). A segment of
  * a pattern that starts with `:` matches any segment that isn't empty, so a
@@ -233,26 +281,33 @@ function routedPaths(address: string): readonly string[] {
  * {@link normalizeRequestPath}).
  */
 export function buildLastSegmentWithholder(patterns: readonly string[]): LastSegmentWithholder {
-  const routes = patterns.map((pattern) => normalizeRequestPath(pattern).split('/'));
+  const routes = patterns.map(segmentsOf);
 
   return (address) => {
     if (routes.length === 0) {
       return undefined;
     }
 
-    const path = routedPaths(address).find((reading) => namesOne(routes, reading.toLowerCase().split('/')));
+    const path = routedPaths(address).find((reading) => {
+      const segments = segmentsOf(reading);
+
+      return routes.some((route) => route.at(-1) !== segments.at(-1) && reaches(route, segments));
+    });
 
     return path === undefined ? undefined : `${path.slice(0, path.lastIndexOf('/') + 1)}${WITHHELD_SEGMENT}`;
   };
 }
 
-/** Whether a path's `segments` are a request to one of `routes`, both in lower case. */
-function namesOne(routes: readonly (readonly string[])[], segments: readonly string[]): boolean {
-  return routes.some(
-    (route) =>
-      route.length === segments.length &&
-      route.at(-1) !== segments.at(-1) &&
-      route.every((part, at) => (part.startsWith(':') ? segments[at] !== '' : part === segments[at])),
+/** A path's segments, or a pattern's, as {@link reaches} compares them. */
+function segmentsOf(path: string): readonly string[] {
+  return normalizeRequestPath(path).split('/');
+}
+
+/** Whether a path's `segments` are a request to `route`. */
+function reaches(route: readonly string[], segments: readonly string[]): boolean {
+  return (
+    route.length === segments.length &&
+    route.every((part, at) => (part.startsWith(':') ? segments[at] !== '' : part === segments[at]))
   );
 }
 
@@ -275,7 +330,7 @@ export function buildRequestSerializer({
   pathsWithoutLastSegment = [],
   pathsWithoutQuery,
 }: RequestSerializerOptions): (req: SerializedRequest) => SerializedRequest {
-  const unlogged = new Set(pathsWithoutQuery.map(normalizeRequestPath));
+  const withholdsQuery = buildRouteMatcher(pathsWithoutQuery);
   const withholdLastSegment = buildLastSegmentWithholder(pathsWithoutLastSegment);
 
   return (req) => {
@@ -291,16 +346,14 @@ export function buildRequestSerializer({
       return req;
     }
 
-    // Node passes an absolute-form request target (`GET http://host/path`)
-    // through as `req.url`, and Express still routes it by its path, so the
-    // scheme and host go before the match, as `@bge/otel` does for spans.
-    const [target = req.url] = req.url.split('?', 1);
-    const path = URL.canParse(target) ? new URL(target).pathname : target;
-    if (!unlogged.has(normalizeRequestPath(path))) {
+    if (!withholdsQuery(req.url)) {
       return req;
     }
 
-    req.url = path;
+    // Node passes an absolute-form request target (`GET http://host/path`)
+    // through as `req.url`, so the scheme and host go as well.
+    const [target = req.url] = req.url.split('?', 1);
+    req.url = URL.canParse(target) ? new URL(target).pathname : target;
     Reflect.deleteProperty(req, 'query');
     return req;
   };

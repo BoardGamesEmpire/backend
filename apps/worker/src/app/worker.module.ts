@@ -12,6 +12,7 @@ import { FeedbackQueueConsumerModule } from '@bge/queue-feedback';
 import { MailQueueConsumerModule } from '@bge/queue-mail/consumer';
 import { WebhookQueueConsumerModule, WebhookQueueProducerModule } from '@bge/queue-webhooks';
 import { QUEUE_REDIS_CLIENT, RedisModule } from '@bge/redis';
+import { ServerLogsModule } from '@bge/server-logs';
 import { StorageModule } from '@bge/storage';
 import { WebhooksModule } from '@bge/webhooks';
 import { BullModule } from '@nestjs/bullmq';
@@ -56,6 +57,9 @@ import { baseLogger } from './lib/logger';
         useFactory: (config: ConfigService) => config.getOrThrow('redis.websocket'),
       },
     }),
+
+    // Publishes this process's log records while someone follows them (#876).
+    ServerLogsModule.forRoot({ logger: baseLogger, processRole: 'worker' }),
 
     // Publishes live topic frames, such as the import progress live topic,
     // through the sockets Redis stream the api's adapter reads: this process

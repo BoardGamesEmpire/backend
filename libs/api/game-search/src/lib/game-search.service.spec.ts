@@ -8,7 +8,7 @@ import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb, makeGame, MOCK_ACTING_USER_ID } from '@bge/testing';
 import * as proto from '@boardgamesempire/proto-gateway';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import type { Observable } from 'rxjs';
 import { concat, defer, EMPTY, finalize, firstValueFrom, from, NEVER, of, throwError, timer } from 'rxjs';
@@ -207,6 +207,21 @@ describe('GameSearchService', () => {
    * anonymous user does not hold. It is checked before either half starts:
    * a refusal is an authorization failure, never "no games found".
    */
+  describe('queryLocalGames debug line', () => {
+    it('leaves the search text out (#876)', async () => {
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+
+      try {
+        await service.queryLocalGames('sekret-search', service.localSearchScope(), 10, 5, {});
+
+        expect(debug).toHaveBeenCalledWith('Performing local search with limit=10 and offset=5');
+        expect(JSON.stringify(debug.mock.calls)).not.toContain('sekret-search');
+      } finally {
+        debug.mockRestore();
+      }
+    });
+  });
+
   describe('search (REST): asking the DataGateways', () => {
     const withDataGateways = () => plainToInstance(SearchQueryDto, { query: 'brass' });
 

@@ -168,9 +168,10 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   // Operations surfaces, install-wide for the same reason: the audit log,
   // operator-set quota caps, the outbound-request policy, the plugin registry,
   // the server's settings and the operator's privacy policy are all
-  // server-owned rows.
+  // server-owned rows, and the server's logs are its own output (#876).
   ['read:audit_log', SystemRole.Admin, Action.read, ResourceType.AuditLog],
   ['read:audit_log', SystemRole.Moderator, Action.read, ResourceType.AuditLog],
+  ['manage:server_log', SystemRole.Admin, Action.manage, ResourceType.ServerLog],
   ['read:quota', SystemRole.Admin, Action.read, ResourceType.Quota],
   ['manage:quota', SystemRole.Admin, Action.manage, ResourceType.Quota],
   ['read:safe_http_policy', SystemRole.Admin, Action.read, ResourceType.SafeHttpPolicy],

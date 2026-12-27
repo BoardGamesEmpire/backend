@@ -120,6 +120,7 @@ export type SubjectWhereInput = ForEverySubject<{
   RolePermission: Prisma.RolePermissionWhereInput;
   RuleVariant: Prisma.RuleVariantWhereInput;
   SafeHttpPolicy: Prisma.SafeHttpPolicyWhereInput;
+  ServerLog: never; // no model (#876)
   SessionPlayer: Prisma.SessionPlayerWhereInput;
   Store: Prisma.StoreWhereInput;
 
@@ -210,6 +211,7 @@ export type SubjectScalarField = ForEverySubject<{
   RolePermission: Prisma.RolePermissionScalarFieldEnum;
   RuleVariant: Prisma.RuleVariantScalarFieldEnum;
   SafeHttpPolicy: Prisma.SafeHttpPolicyScalarFieldEnum;
+  ServerLog: never; // no model (#876)
   SessionPlayer: Prisma.SessionPlayerScalarFieldEnum;
   Store: Prisma.StoreScalarFieldEnum;
 

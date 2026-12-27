@@ -2,6 +2,7 @@ import { Action, ResourceType } from '@bge/database';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, PoliciesGuard } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { firstValueFrom, of, throwError } from 'rxjs';
@@ -9,7 +10,7 @@ import { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import { FamiliesQueryDto } from './dto/families-query.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import type { SearchResponseDto } from './dto/search-response.dto';
-import { GameSearchController } from './game-search.controller';
+import { GAME_SEARCH_PATH, GameSearchController } from './game-search.controller';
 import { GameSearchService } from './game-search.service';
 
 describe('GameSearchController', () => {
@@ -55,6 +56,15 @@ describe('GameSearchController', () => {
     expect(controller).toBeDefined();
   });
 
+  // The api withholds this path's query, the search text among it, from logs and
+  // traces, so it must be the address the search is served at.
+  it('serves the search at the path whose query the api withholds (#876)', () => {
+    const base = Reflect.getMetadata(PATH_METADATA, GameSearchController);
+    const route = Reflect.getMetadata(PATH_METADATA, GameSearchController.prototype.search);
+
+    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(GAME_SEARCH_PATH);
+  });
+
   it('delegates to GameSearchService.search with the query DTO', async () => {
     const dto = makeDto();
     const response = makeResponse();
@@ -64,6 +74,21 @@ describe('GameSearchController', () => {
 
     expect(searchService.search).toHaveBeenCalledWith(dto);
     expect(searchService.search).toHaveBeenCalledTimes(1);
+  });
+
+  // An Admin can follow this line while the server runs (#876).
+  it('leaves the search text out of its debug line (#876)', async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    searchService.search.mockReturnValue(of(makeResponse()));
+
+    try {
+      await firstValueFrom(controller.search(makeDto({ query: 'sekret-search' })));
+
+      expect(debug).toHaveBeenCalledWith('REST search: gateways=[igdb-gw-1]');
+      expect(JSON.stringify(debug.mock.calls)).not.toContain('sekret-search');
+    } finally {
+      debug.mockRestore();
+    }
   });
 
   it('returns the SearchResponseDto from the service', async () => {

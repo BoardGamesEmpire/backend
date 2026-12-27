@@ -348,6 +348,21 @@ describe('BoardGameGeekDriver', () => {
       bggCaller.call.mockReturnValue(of([]));
     };
 
+    // An Admin can follow the coordinator's logs, which hold what a plugin's
+    // driver logs, and what someone searches for is theirs.
+    it.each([
+      ['answers', () => of([])],
+      ['fails', () => throwError(() => new Error('API down'))],
+    ])('names a search that %s by its correlationId, without its text (#876)', async (_, answered) => {
+      bggCaller.call.mockReturnValueOnce(answered());
+
+      await firstValueFrom(driver.searchGames({ correlationId: 'corr-1', query: 'sekret-text' }).pipe(toArray()));
+
+      const lines = [logger.info, logger.warn, logger.error].flatMap((level) => level.mock.calls.map(String));
+      expect(lines).toContainEqual(expect.stringMatching(/^searchGames .*correlationId=corr-1/));
+      expect(lines.join('\n')).not.toContain('sekret-text');
+    });
+
     it('emits one RESULT frame per item followed by a single SOURCE_DONE', async () => {
       answer([CATAN_SEARCH, GLOOMHAVEN_SEARCH]);
 
@@ -498,6 +513,7 @@ describe('BoardGameGeekDriver', () => {
         expect(gloomhaven?.thumbnailUrl).toBeUndefined();
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('BGG left out 174430'));
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
       });
 
       // The client passes a <link> with no attributes on as a string, which the mapper can't read.
@@ -515,6 +531,7 @@ describe('BoardGameGeekDriver', () => {
         expect(frames.at(-1)?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('174430'));
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
       });
 
       it("sends a stalled batch's results as search found them 12 seconds after the search began, and ends with SOURCE_DONE", async () => {
@@ -590,6 +607,7 @@ describe('BoardGameGeekDriver', () => {
         expect(sent.at(-1)?.thumbnailUrl).toBe('https://cf.geekdo.com/catan-thumb.jpg');
         expect(sent.slice(0, 20).filter((game) => game?.thumbnailUrl !== undefined)).toEqual([]);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('429 Too Many Requests'));
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('catan'));
       });
     });
 

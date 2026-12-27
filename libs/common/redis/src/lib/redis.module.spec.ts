@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import type { Redis, RedisOptions } from 'iovalkey';
+import type { EventEmitter } from 'node:events';
 import type { BgeRedisConnectionConfig, BgeRedisModuleAsyncOptions } from './redis-connection.config';
 import { RedisLifecycleManager } from './redis-lifecycle.service';
 import { RedisModule, SOCKETS_COMMAND_TIMEOUT_MS } from './redis.module';
@@ -19,7 +20,7 @@ import { CACHE_REDIS_CLIENT, QUEUE_REDIS_CLIENT, SOCKETS_REDIS_CLIENT } from './
 // `quit` is a jest.fn() so the lifecycle tests can verify shutdown calls.
 // ---------------------------------------------------------------------------
 
-interface FakeRedisClient {
+interface FakeRedisClient extends EventEmitter {
   disconnect: jest.Mock<void, []>;
   options: RedisOptions;
   quit: jest.Mock<Promise<'OK'>, []>;
@@ -35,12 +36,12 @@ jest.mock('./redis-client.factory', () => {
     (config: BgeRedisConnectionConfig, overrides: Partial<RedisOptions> = {}): FakeRedisClient => {
       const options = actual.toIoRedisOptions(config, overrides);
       constructorCalls.push(options);
-      return {
+      return Object.assign(new (jest.requireActual<typeof import('node:events')>('node:events').EventEmitter)(), {
         options,
-        status: 'ready',
+        status: 'ready' as const,
         quit: jest.fn().mockResolvedValue('OK'),
         disconnect: jest.fn(),
-      };
+      });
     },
   );
 
@@ -232,6 +233,67 @@ describe('RedisModule.forRootAsync — sockets (#1538)', () => {
 
     expect(constructorCalls).toHaveLength(3);
     expect(module.get(SOCKETS_REDIS_CLIENT)).not.toBe(module.get(CACHE_REDIS_CLIENT));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Connection failures
+// ---------------------------------------------------------------------------
+
+describe('RedisModule.forRootAsync — a connection that fails (#876)', () => {
+  let logged: jest.SpyInstance;
+
+  beforeEach(() => {
+    logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => logged.mockRestore());
+
+  it.each([
+    ['cache', CACHE_REDIS_CLIENT],
+    ['queue', QUEUE_REDIS_CLIENT],
+    ['sockets', SOCKETS_REDIS_CLIENT],
+  ])('logs the first failure of the %s client, then nothing until it is connected again', async (name, token) => {
+    const module = await buildTestModule({ ...both(), ...socketsOnly() });
+    const client = module.get<FakeRedisClient>(token);
+
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    client.emit('error', new Error('connect ECONNREFUSED'));
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged.mock.calls[0][0]).toContain(
+      `Redis ${name} connection to localhost:6379 failed: connect ECONNREFUSED`,
+    );
+
+    client.emit('ready');
+    client.emit('error', new Error('read ECONNRESET'));
+    expect(logged).toHaveBeenCalledTimes(2);
+    expect(logged.mock.calls[1][0]).toContain('read ECONNRESET');
+  });
+
+  // iovalkey's error for a refused AUTH holds the command it answers, password and all.
+  it('logs no credentials', async () => {
+    const module = await buildTestModule({
+      cache: { useFactory: () => makeConnectionConfig({ password: 'secret', username: 'secret-user' }) },
+    });
+    const refused = Object.assign(new Error('WRONGPASS invalid username-password pair'), {
+      command: { args: ['secret-user', 'secret'], name: 'auth' },
+    });
+
+    module.get<FakeRedisClient>(CACHE_REDIS_CLIENT).emit('error', refused);
+
+    expect(logged.mock.calls).toEqual([[expect.stringContaining('WRONGPASS')]]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('secret');
+  });
+
+  // What Node answers when `localhost` names both ::1 and 127.0.0.1 and neither listens.
+  it('names the code of an error that has no message', async () => {
+    const module = await buildTestModule(cacheOnly());
+
+    module
+      .get<FakeRedisClient>(CACHE_REDIS_CLIENT)
+      .emit('error', Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }));
+
+    expect(logged.mock.calls[0][0]).toContain('failed: ECONNREFUSED.');
   });
 });
 

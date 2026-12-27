@@ -14,6 +14,7 @@ import {
   normalizeRequestPath,
   resolvePinoLevel,
 } from './base-pino.options';
+import { logTap } from './log-tap';
 
 /**
  * Narrows the loose `LoggerOptions['transport']` to the multi-target
@@ -557,5 +558,87 @@ describe('buildRequestSerializer, a withheld last segment (#1548)', () => {
     expect(req['url']).toBe('/api/games?search=catan');
     expect(req['params']).toEqual({ path: ['reactions', '🦩'] });
     expect(req['query']).toEqual({ again: '🦩' });
+  });
+});
+
+describe('the log tap on the base options', () => {
+  // A followed log goes to a browser, so it holds no more than stdout does.
+  it('taps lines after redaction (#876)', () => {
+    const destination = new Writable({ write: (_chunk, _encoding, done) => done() });
+    const tapped: string[] = [];
+    const detach = logTap.attach((line) => tapped.push(line));
+
+    pino(optionsWithoutTransport(), destination).info({ req: { headers: { authorization: 'secret' } } });
+    detach();
+
+    expect(tapped).toHaveLength(1);
+    expect(tapped[0]).toContain('[Redacted]');
+    expect(tapped[0]).not.toContain('secret');
+  });
+});
+
+// The Redis driver puts the command it sent on every error it answers, and pino
+// writes each of an error's own fields to stdout.
+describe('a Redis error on a log line', () => {
+  const args = ['session:sekret-token', '{"email":"sekret@example.com"}'];
+  const replyError = () => Object.assign(new Error('OOM command not allowed'), { command: { name: 'set', args } });
+
+  const lineFor = (err: unknown): string => {
+    let line = '';
+    const destination = new Writable({
+      write: (chunk, _encoding, done) => {
+        line += String(chunk);
+        done();
+      },
+    });
+
+    pino(optionsWithoutTransport(), destination).error({ err }, 'failed');
+
+    return line;
+  };
+
+  it('names the command and leaves out its arguments (#876)', () => {
+    const line = lineFor(replyError());
+
+    expect(line).toContain('"command":{"name":"set","args":"[Redacted]"}');
+    expect(line).not.toContain('sekret');
+  });
+
+  // A refused transaction carries the errors of the commands queued in it.
+  it('leaves out the arguments of the errors behind a refused transaction (#876)', () => {
+    const line = lineFor(Object.assign(new Error('EXECABORT'), { previousErrors: [replyError()] }));
+
+    expect(line).toContain('"previousErrors":[{"command":{"name":"set","args":"[Redacted]"}}]');
+    expect(line).not.toContain('sekret');
+  });
+
+  it.each([
+    ['one of several errors', () => new AggregateError([replyError()], 'all failed')],
+    ['a field of another error', () => Object.assign(new Error('gave up'), { lastNodeError: replyError() })],
+  ])('leaves out the arguments of an error that is %s (#876)', (_, wrapped) => {
+    const line = lineFor(wrapped());
+
+    expect(line).toContain('"command":{"name":"set","args":"[Redacted]"}');
+    expect(line).not.toContain('sekret');
+  });
+
+  // pino's serializer copies an error's own fields, and leaves what is no error as it is.
+  const errorWith = (fields: object) => Object.assign(new Error('failed'), fields);
+  it.each([
+    ['no error', undefined, undefined],
+    ['a null error', null, null],
+    ['an error that is text', 'text', 'text'],
+    ['an error with no command', errorWith({ code: 'X' }), { code: 'X' }],
+    ['a field that is null, and one that is a list', errorWith({ a: null, b: ['x'] }), { a: null, b: ['x'] }],
+    ['a command with no arguments', errorWith({ command: { name: 'ping' } }), { command: { name: 'ping' } }],
+    ['no errors behind a transaction', errorWith({ previousErrors: [] }), { previousErrors: [] }],
+  ])('leaves a line with %s as it is (#876)', (_, err, logged) => {
+    const line = lineFor(err);
+    const record = JSON.parse(line) as { err?: unknown };
+
+    expect(line).not.toContain('[Redacted]');
+    expect(record.err).toEqual(
+      err instanceof Error ? { type: 'Error', message: 'failed', stack: err.stack, ...(logged as object) } : logged,
+    );
   });
 });

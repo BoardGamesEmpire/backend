@@ -282,6 +282,19 @@ describe('GameSearchGateway', () => {
 
         expect(client.join).toHaveBeenCalledWith(room('corr-1'));
       });
+
+      // An Admin can follow the server's logs, and what someone searches for is theirs.
+      it('logs the search by its correlationId, without its text (#876)', async () => {
+        const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+        coordinator.searchGames.mockReturnValue(of(makeSourceDone()));
+
+        await gateway.handleSearchStart(makeSocket(gateway), makeStartDto({ query: 'sekret-text' }));
+
+        const lines = log.mock.calls.map(([line]) => String(line));
+        expect(lines).toContainEqual(expect.stringMatching(/^Search start: .*correlationId=corr-1/));
+        expect(lines.join('\n')).not.toContain('sekret-text');
+        log.mockRestore();
+      });
     });
 
     describe('coordinator integration', () => {

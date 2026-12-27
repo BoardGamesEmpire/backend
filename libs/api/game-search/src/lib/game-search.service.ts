@@ -294,7 +294,8 @@ export class GameSearchService {
     offset: number,
     filter: GameSearchFilter,
   ): Promise<WsGameSearchResult[]> {
-    this.logger.debug(`Performing local search for query="${query}" with limit=${limit} and offset=${offset}`);
+    // Not the search text: an Admin can follow this line (#876).
+    this.logger.debug(`Performing local search with limit=${limit} and offset=${offset}`);
 
     const games = await this.db.game.findMany({
       where: {

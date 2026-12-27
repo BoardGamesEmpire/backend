@@ -19,12 +19,12 @@ const silent: DriverLogger = {
 const igdbAnswering = (reply: FakeFetchReply): FakeFetch =>
   createFakeFetch(({ url }) => (url.host === 'api.igdb.com' ? reply : { body: TOKEN }));
 
-const started = async (fetch: FakeFetch): Promise<IgdbDriver> => {
+const started = async (fetch: FakeFetch, logger = silent): Promise<IgdbDriver> => {
   const driver = new IgdbDriver({
     fetch,
     credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
     version: '0.0.0-test',
-    logger: silent,
+    logger,
     timing: { rateLimitRetryMs: 1 },
   });
   await driver.start();
@@ -48,6 +48,16 @@ describe('IgdbDriver when IGDB throttles past its retry (#1770)', () => {
       { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
     ]);
     expect(fetch.requests.filter(({ url }) => url.host === 'api.igdb.com')).toHaveLength(2);
+  });
+
+  it('names the throttled search by its correlationId in the log, without its text (#876)', async () => {
+    const warn = jest.fn();
+    const driver = await started(throttled(), { ...silent, warn });
+
+    await firstValueFrom(driver.searchGames({ correlationId: 'corr-1', query: 'sekret-text' }).pipe(toArray()));
+
+    expect(warn).toHaveBeenCalledWith('searchGames was throttled by IGDB for correlationId=corr-1');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('sekret-text'));
   });
 
   it('answers a fetch RATE_LIMITED with the configured wait, and no game', async () => {

@@ -456,6 +456,10 @@ _Avoid_: soft cap, soft limit
 The server's record of every change made to its data: what changed, who or what made it, and when. One record in it is an audit entry.
 _Avoid_: audit row, audit event; audit log for a single entry
 
+**Server log**:
+What the server's processes write about what they are doing, as opposed to the audit log.
+_Avoid_: audit log for this; log on its own where both could be meant
+
 ### Households
 
 **Household**:
