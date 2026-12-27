@@ -16,6 +16,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
 import { assertChatPostWithinRead } from '../chat/chat-policy';
 import { eventWebhookIds } from '../event.service';
 import { lockLiveEvent } from '../utils/lock-live-event.util';
@@ -85,7 +86,9 @@ export class EventPolicyService {
   /**
    * Changes an event's policy under its own grant (#796): `update:event_policy`
    * for the event's hosts, or its household variant for the household's owners
-   * and admins. An organizer may edit the event but not its policy.
+   * and admins. An organizer may edit the event but only one setting of its
+   * policy, who edits the event's plays, under
+   * `update:event_policy:play_editing` (#2008).
    *
    * The write takes the event's lock first, which date writes take too, so the
    * stored policy and the dates' overrides it is judged against can't change
@@ -123,7 +126,7 @@ export class EventPolicyService {
     try {
       const { event, existing, updated, columns, policy, lists } = await this.db.$transaction(async (tx) => {
         const event = await lockLiveEvent(tx, eventId);
-        const { updateCeiling, policy: existing } = await this.readPolicyToUpdate(tx, eventId);
+        const { updateCeiling, policy: existing } = await this.readPolicyToUpdate(tx, eventId, Object.keys(dto));
 
         const { columns, lists } = splitPolicyPatch(existing, dto);
 
@@ -228,7 +231,8 @@ export class EventPolicyService {
    * Changes a date's own policy (#796): the fields it overrides for that day.
    * It is the event's policy with overrides, so it takes the event policy's
    * grant, `update:event_policy` or its household variant. An organizer may
-   * edit the date but not its policy. `null` hands a field back to the
+   * edit the date but not its policy: the one setting they change on the
+   * event's is not a date's to override (#2008). `null` hands a field back to the
    * event's, and so does an empty list. The date's row is made on its first
    * write that changes something; until then the answer is `null`.
    *
@@ -265,7 +269,7 @@ export class EventPolicyService {
       const { event, eventPolicy, existing, updated, columns, lists, policy } = await this.db.$transaction(
         async (tx) => {
           const event = await lockLiveEvent(tx, eventId);
-          const { policy: eventPolicy } = await this.readPolicyToUpdate(tx, eventId);
+          const { policy: eventPolicy } = await this.readPolicyToUpdate(tx, eventId, Object.keys(dto));
 
           const occurrence = await tx.eventOccurrence.findUnique({
             where: { id: occurrenceId, eventId },
@@ -388,12 +392,31 @@ export class EventPolicyService {
    * Every event is created with its policy row, which goes only with the
    * event, so no row means no grant.
    *
+   * The ceiling covers each field the patch sends, so the row must fall under
+   * every one (#2008). Read with no field, it would take every update
+   * permission on the policy, and one bound to a single setting would then let
+   * its holder change the rest. A field no such permission covers, an allowed
+   * list or a date's own flag included, is left to the permissions bound to no
+   * field. The fields mostly yield the same clauses, so each is kept once.
+   *
+   * No fields would yield no clauses, and a read that filters on nothing.
+   * Both callers refuse an empty patch first, so it is a fault here and no
+   * answer for the caller.
+   *
    * The row is whole, whatever the caller may read: a patch is judged against
    * it, and the audit records what it replaced.
    */
-  private async readPolicyToUpdate(tx: Prisma.TransactionClient, eventId: string) {
-    // eslint-disable-next-line no-restricted-syntax -- the event's one policy row, not a collection read
-    const updateCeiling = this.abilityService.getCurrentResourceConditions(ResourceType.EventPolicy, Action.update);
+  private async readPolicyToUpdate(tx: Prisma.TransactionClient, eventId: string, fields: readonly string[]) {
+    assert(fields.length > 0, new Error(`No field to check the update of the policy of event ${eventId} for`));
+
+    const clauses = fields.flatMap((field) =>
+      // eslint-disable-next-line no-restricted-syntax -- the event's one policy row, not a collection read
+      this.abilityService.getCurrentResourceConditions(ResourceType.EventPolicy, Action.update, field),
+    );
+    const updateCeiling = clauses.filter(
+      (clause, index) => clauses.findIndex((kept) => isDeepStrictEqual(kept, clause)) === index,
+    );
+
     const row = await tx.eventPolicy.findUnique({
       where: { eventId, AND: updateCeiling },
       include: POLICY_VIEW_INCLUDE,

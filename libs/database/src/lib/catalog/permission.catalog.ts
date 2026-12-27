@@ -1756,6 +1756,18 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Medium,
     reason: 'Update event policy configuration',
   }),
+  // Bound to its column, so it lets an organizer change this setting and no
+  // other. That holds only because the policy routes check every field a patch
+  // sends: a check that names no field passes on any field-bound rule (#2008).
+  permission({
+    action: Action.update,
+    subject: ResourceType.EventPolicy,
+    fields: ['playEditing'],
+    conditions: { eventId: '{{ eventId }}' },
+    slug: 'update:event_policy:play_editing',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Set who edits the plays recorded at an event',
+  }),
   permission({
     action: Action.update,
     subject: ResourceType.EventPolicy,

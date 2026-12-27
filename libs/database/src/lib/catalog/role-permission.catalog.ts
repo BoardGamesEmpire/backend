@@ -628,6 +628,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // a date, though they don't confirm, decline or cancel one (#979, #1747).
     'update:event_occurrence:open',
     'update:event_occurrence',
+    // The one setting of the policy they change: who edits the event's plays (#2008).
+    'update:event_policy:play_editing',
     'update:event',
     // They edit every play and choose who else can, as the hosts do, and delete
     // none (#2008).

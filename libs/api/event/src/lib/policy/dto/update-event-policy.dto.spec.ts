@@ -83,6 +83,16 @@ describe('UpdateEventPolicyDto', () => {
     }
   });
 
+  // An event always says who edits its plays (#2008).
+  it('accepts each editing level for plays, and refuses null or one that does not exist (#2008)', async () => {
+    for (const playEditing of ['Locked', 'Players', 'Everyone']) {
+      await expect(propertiesWithErrors({ playEditing })).resolves.toEqual([]);
+    }
+
+    await expect(propertiesWithErrors({ playEditing: null })).resolves.toEqual(['playEditing']);
+    await expect(propertiesWithErrors({ playEditing: 'Hosts' })).resolves.toEqual(['playEditing']);
+  });
+
   // The lists are not columns, so there is nothing for null to clear (#1268).
   it('refuses null for each list (#1268)', async () => {
     await expect(

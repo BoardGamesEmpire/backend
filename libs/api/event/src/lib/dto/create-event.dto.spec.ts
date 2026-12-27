@@ -207,6 +207,17 @@ describe('CreateEventDto', () => {
     }
   });
 
+  it('accepts each editing level for plays on a policy, and refuses null or one that does not exist (#2008)', async () => {
+    const policy = (playEditing: unknown) => ({ title: 'Game night', policy: { playEditing } });
+
+    for (const level of ['Locked', 'Players', 'Everyone']) {
+      await expect(propertiesWithErrors(policy(level))).resolves.toEqual([]);
+    }
+
+    await expect(propertiesWithErrors(policy(null))).resolves.toEqual(['policy']);
+    await expect(propertiesWithErrors(policy('Hosts'))).resolves.toEqual(['policy']);
+  });
+
   // The number fields are checked whenever sent, as the policy edit checks
   // them: a type that reads no number used to skip every check, so a bad one
   // reached the database (#1274).

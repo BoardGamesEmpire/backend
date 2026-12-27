@@ -124,6 +124,7 @@
   "read:event_policy:public": "View the policy of events that anyone can see.",
   "read:event_policy:invitee": "View the policy of an event you have an open invite to.",
   "update:event_policy": "Edit the policy of an event you help run.",
+  "update:event_policy:play_editing": "Set who may edit new plays at an event you help run.",
   "update:event_policy:household": "Edit the policy of your household's events.",
   "read:event_chat_message": "Read the chat of an event you attend.",
   "create:event_chat_message": "Post in the chat of an event you attend.",

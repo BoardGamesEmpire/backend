@@ -132,6 +132,12 @@ describe('UpdateOccurrencePolicyDto', () => {
     }
   });
 
+  // A play may move from one of the event's dates to another, so its editing
+  // level is the event's to set and no date's (#2008).
+  it("refuses who edits the event's plays, which a date can't override (#2008)", async () => {
+    await expect(propertiesWithErrors({ playEditing: 'Everyone' })).resolves.toEqual(['playEditing']);
+  });
+
   // Each column is a 32-bit Int, so a larger number answers 400 naming the
   // field rather than failing the write as a 500 (#1444).
   it.each([
