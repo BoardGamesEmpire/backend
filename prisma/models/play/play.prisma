@@ -22,6 +22,20 @@ model Play {
   recordedBy   User?   @relation("PlaysRecorded", fields: [recordedById], references: [id], onDelete: SetNull)
   recordedById String? @map("recorded_by_id")
 
+  // Who can edit the shared record. Changing it, or either field below, is a
+  // permission of its own, so an editor can't widen who edits or sees the play
+  // (#2008).
+  editing         PlayEditing @default(Players)
+  // Whether only the people on the play see it, with whoever looks after it. It
+  // shuts out the events it was played at, its household and its reach, so a
+  // play-once game isn't spoiled for the table that plays it next.
+  audienceLimited Boolean     @default(false) @map("audience_limited")
+  // Who else sees it, measured from the players and game masters who accepted
+  // it and not from whoever recorded it.
+  reach           Reach       @default(Friends)
+
+  editors PlayEditor[]
+
   expansionsUsed PlayExpansion[]
   rulesUsed      RuleVariantUsage[]
 

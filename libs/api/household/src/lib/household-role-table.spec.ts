@@ -2,7 +2,10 @@ import {
   Action,
   MemberInvitePolicy,
   MemberSharePolicy,
+  PlayEditing,
+  PlayRole,
   QuotaScope,
+  Reach,
   ResourceType,
   ROLE_PERMISSION_CATALOG,
   SystemRole,
@@ -177,8 +180,26 @@ const householdEventAttendee = (role: SystemRole) =>
     event: { householdId: HOUSEHOLD },
     role: { role: { name: role } },
   });
-/** One of `hh-1`'s plays. */
-const householdPlay = () => subject(ResourceType.Play, { id: 'play-1', householdId: HOUSEHOLD });
+/**
+ * One of `hh-1`'s plays, as a play route asks about it (#2008). It is open to
+ * its players and at no event, and the actor neither recorded it nor is on it,
+ * so only their household role can answer.
+ */
+const householdPlay = (named: { audienceLimited?: boolean; editing?: PlayEditing } = {}) =>
+  subject(ResourceType.Play, {
+    id: 'play-1',
+    householdId: HOUSEHOLD,
+    recordedById: OTHER,
+    editing: PlayEditing.Players,
+    audienceLimited: false,
+    reach: Reach.Private,
+    currentSittingId: 'sitting-1',
+    currentSitting: { occurrenceId: null, occurrence: null },
+    sittings: [{ occurrenceId: null, occurrence: null }],
+    players: [],
+    editors: [],
+    ...named,
+  });
 
 const invitesAs = (policy: MemberInvitePolicy) => (ability: AppAbility, actor: HouseholdRoleName) =>
   same(
@@ -511,14 +532,49 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
     action: 'Record a household play',
     grantedBy: 'Household role',
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'No' },
-    ask: (ability) => yesNo(ability.can(Action.create, subject(ResourceType.Play, { householdId: HOUSEHOLD }))),
+    ask: (ability) =>
+      yesNo(ability.can(Action.create, subject(ResourceType.Play, { householdId: HOUSEHOLD, recordedById: ACTOR }))),
+  },
+  {
+    action: 'See household plays',
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'Yes' },
+    ask: (ability) => yesNo(ability.can(Action.read, householdPlay())),
+  },
+  {
+    action: 'See a household play limited to the people on it',
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'No', HouseholdGuest: 'No' },
+    ask: (ability) => yesNo(ability.can(Action.read, householdPlay({ audienceLimited: true }))),
+  },
+  {
+    action: "Edit a household play open to everyone, when it isn't at an event",
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'No' },
+    ask: (ability) => yesNo(ability.can(Action.update, householdPlay({ editing: PlayEditing.Everyone }), 'status')),
   },
   {
     action: 'Edit or delete a household play',
     grantedBy: 'Household role',
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'No', HouseholdGuest: 'No' },
+    // Locked, where only looking after the household's plays is enough.
     ask: (ability) =>
-      same(yesNo(ability.can(Action.update, householdPlay())), yesNo(ability.can(Action.delete, householdPlay()))),
+      same(
+        yesNo(ability.can(Action.update, householdPlay({ editing: PlayEditing.Locked }), 'status')),
+        yesNo(ability.can(Action.delete, householdPlay({ editing: PlayEditing.Locked }))),
+      ),
+  },
+  {
+    action: "Join a household play as a player, when it isn't at an event",
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'Yes' },
+    ask: (ability) =>
+      yesNo(
+        ability.can(
+          Action.create,
+          subject(ResourceType.PlayPlayer, { userId: ACTOR, role: PlayRole.Player, play: householdPlay() }),
+        ),
+      ),
   },
   {
     action: "Manage the household's plugins",
@@ -566,12 +622,6 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
           }),
         ),
       ),
-  },
-  {
-    action: 'Join a play as a player',
-    grantedBy: 'User',
-    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'Yes' },
-    ask: (ability) => yesNo(ability.can(Action.create, subject(ResourceType.PlayPlayer, { userId: ACTOR }))),
   },
   {
     action: 'Create and edit house rules',

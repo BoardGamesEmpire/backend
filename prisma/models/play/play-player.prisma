@@ -21,6 +21,11 @@ model PlayPlayer {
 
   role PlayRole @default(Player)
 
+  // Whether they accepted being on the play, which lets them edit it and lets
+  // their friends see it. A boolean and not a date: a permission check on a row
+  // loaded without the field has to refuse, and "not null" passes there (#2008).
+  accepted Boolean @default(false)
+
   // The key carries the play, so a side can only be one of the play's own. A
   // side with players on it can't be deleted: move them first.
   side   PlaySide? @relation(fields: [playId, sideId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)

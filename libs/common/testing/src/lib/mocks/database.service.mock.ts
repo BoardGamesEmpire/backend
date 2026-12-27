@@ -191,6 +191,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     platformGame: mockDelegate(),
     platformGatewayLink: mockDelegate(),
     play: mockDelegate(),
+    playEditor: mockDelegate(),
     playPlayer: mockDelegate(),
     playPresence: mockDelegate(),
     playSide: mockDelegate(),

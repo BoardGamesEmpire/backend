@@ -52,6 +52,16 @@ const WITHIN_EXTENDED_NETWORK_OF_ACTING_USER = {
   NOT: BLOCK_WITH_ACTING_USER,
 };
 
+/**
+ * "A play someone `user` matches played or ran, and accepted being on", which a
+ * play's reach is measured from: not from whoever recorded it, and not from
+ * someone named on it who hasn't accepted, or who only watched (#2008). Written
+ * out for the reason `ACCEPTED_FRIEND_OF_ACTING_USER` is.
+ */
+const playedBy = (user: object) => ({
+  players: { some: { accepted: true, role: { in: ['Player', 'GameMaster'] }, user: { is: user } } },
+});
+
 // Importing the catalog modules IS the positive integrity case: each runs its
 // assertions at module scope, so a shipped catalog that violated one would fail
 // this file at import. The negative cases live in catalog-integrity.spec.ts.
@@ -543,6 +553,10 @@ describe('the shipped catalogs', () => {
       ['read:list:friends', (reach: unknown) => ({ reach })],
       ['read:user:profile:friends', (reach: unknown) => ({ reach })],
       ['read:game:friends', (reach: unknown) => ({ reach })],
+      [
+        'read:play:friends',
+        (reach: unknown) => ({ reach, audienceLimited: false, ...playedBy(ACCEPTED_FRIEND_OF_ACTING_USER) }),
+      ],
     ])('let a friend read through %s at every rung from Friends up', (slug, at) => {
       const entry = PERMISSION_CATALOG.find((candidate) => candidate.slug === slug);
 
@@ -681,6 +695,16 @@ describe('the shipped catalogs', () => {
         { AND: [{ reach: 'FriendsOfFriends' }, { user: { is: FRIEND_OF_FRIEND_OF_ACTING_USER } }] },
         RiskLevel.Medium,
       ],
+      // Measured from the people who played it, and shut to everyone not on it
+      // when the play is limited (#2008).
+      [
+        'read:play:friends-of-friends',
+        {
+          audienceLimited: false,
+          AND: [{ reach: 'FriendsOfFriends' }, playedBy(FRIEND_OF_FRIEND_OF_ACTING_USER)],
+        },
+        RiskLevel.Medium,
+      ],
     ])('let a friend of a friend read through %s, with no block between them (#496)', (slug, conditions, risk) => {
       const entry = PERMISSION_CATALOG.find((candidate) => candidate.slug === slug);
 
@@ -768,6 +792,14 @@ describe('the shipped catalogs', () => {
         { AND: [{ reach: 'ExtendedNetwork' }, { user: { is: WITHIN_EXTENDED_NETWORK_OF_ACTING_USER } }] },
         RiskLevel.Medium,
       ],
+      [
+        'read:play:extended-network',
+        {
+          audienceLimited: false,
+          AND: [{ reach: 'ExtendedNetwork' }, playedBy(WITHIN_EXTENDED_NETWORK_OF_ACTING_USER)],
+        },
+        RiskLevel.Medium,
+      ],
     ])(
       'let a reader within three friendship steps read through %s, with no block between them (#497)',
       (slug, conditions, risk) => {
@@ -818,6 +850,8 @@ describe('the shipped catalogs', () => {
       ],
       ['read:game:extended-network', 'read:game:public', { deletedAt: null, reach: 'Public' }],
       ['read:game_collection:extended-network', 'read:game_collection:public', { deletedAt: null, reach: 'Public' }],
+      ['read:play:friends-of-friends', 'read:play:public', { audienceLimited: false, reach: 'Public' }],
+      ['read:play:extended-network', 'read:play:public', { audienceLimited: false, reach: 'Public' }],
     ])('let every reader of %s read Public items through %s', (rungSlug, publicSlug, conditions) => {
       const holders = (slug: string) =>
         Object.entries(ROLE_PERMISSION_CATALOG)

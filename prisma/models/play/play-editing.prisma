@@ -1,0 +1,9 @@
+/// Who can edit a play's shared record, narrowest first (#2008). Its chosen
+/// editors do at every level.
+enum PlayEditing {
+  Locked // whoever recorded it, the hosts and organizers of the event it is at now, its household's owners and admins
+  Players // those, and the players and game masters who accepted it
+  Everyone // those, and anyone whose role lets them record plays at that event, or in its household while it is at none
+
+  @@map("play_editing_levels")
+}
