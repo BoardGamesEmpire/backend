@@ -23,7 +23,8 @@ describe('platformsSeed', () => {
     ]);
   });
 
-  // A second run finds each by its slug and writes what is already there.
+  // A second run writes what is already there. A platform an import created
+  // under a seeded slug is taken over: it gets the shipped name and type.
   it('upserts each by slug, updating it to what it would create (#1569)', async () => {
     await platformsSeed(client, logger);
 

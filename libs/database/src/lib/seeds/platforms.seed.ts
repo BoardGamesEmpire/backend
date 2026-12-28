@@ -17,6 +17,11 @@ export const SEEDED_PLATFORMS = [
 
 /**
  * Seeds system-owned Platform records.
+ *
+ * A platform an import already created under a seeded slug is that platform,
+ * so the seed takes it over on purpose: its name, platform type and
+ * `isSystem` become the shipped ones, whatever its DataGateway sent. Its
+ * DataGateway links and platform games stay (#1569).
  */
 export async function platformsSeed(prisma: PrismaClient, logger: Logger) {
   for (const { slug, name, platformType } of SEEDED_PLATFORMS) {
