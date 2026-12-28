@@ -188,6 +188,10 @@ _Avoid_: full name, name on its own
 What a user shows others about themselves, such as about-me details and the games and ways of playing they like. Their settings are separate.
 _Avoid_: external profile (for an account at another service)
 
+**Closed profile**:
+A profile that isn't open to the person viewing it, by its reach. They see its owner's username, and nothing under that user. Closed describes the two people: one viewer can find a profile closed that another reads in full.
+_Avoid_: hidden profile, private profile (Private is one reach)
+
 **Avatar**:
 The picture that represents a user, set on their profile. A sign-in provider's picture only seeds it.
 _Avoid_: image, profile picture
