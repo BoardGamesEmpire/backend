@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { HttpResponseLike, RequestDescription } from '../support/wire';
 import { envelopeFailure, isRecord } from '../support/wire';
 
@@ -65,14 +66,30 @@ export function userProfile(response: HttpResponseLike, request: RequestDescript
   return profile as UserProfileWire;
 }
 
-/** `{ profile: { closed: true, userId, username } }`, a profile closed to the caller (#1909), and no key besides. */
-export function closedProfile(response: HttpResponseLike, request: RequestDescription): UserProfileWire {
-  const profile = userProfile(response, request);
-  if (!hasExactly(profile, ['closed', 'userId', 'username']) || profile['closed'] !== true) {
-    return fail("the closed profile is not exactly 'closed: true', 'userId' and 'username'", request, response);
+/**
+ * A profile closed to the caller (#1909): whose it is, and nothing more. Strict,
+ * so a field of the open profile on the wire fails the parse.
+ */
+export const closedProfileWireSchema = z
+  .object({ closed: z.literal(true), userId: z.string().min(1), username: z.string().min(1) })
+  .strict();
+
+export type ClosedProfileWire = z.infer<typeof closedProfileWireSchema>;
+
+const closedProfileEnvelopeSchema = z.object({ profile: closedProfileWireSchema });
+
+/** `GET /api/users/:id/profile` of a closed profile: `{ profile: { closed: true, userId, username } }` (#1909). */
+export function closedProfile(response: HttpResponseLike, request: RequestDescription): ClosedProfileWire {
+  const parsed = closedProfileEnvelopeSchema.safeParse(response.body);
+  if (!parsed.success) {
+    return fail(
+      `its 'profile' is not exactly 'closed: true', 'userId' and 'username' (${parsed.error.message})`,
+      request,
+      response,
+    );
   }
 
-  return profile;
+  return parsed.data.profile;
 }
 
 /** The keys `settings` carries, each one a setting that does something (#725). */

@@ -104,25 +104,23 @@ export function listCollectionsEnvelope(
   return { collections: rows, total };
 }
 
-/** How many games and expansions the caller may see (#1910). */
-export interface CollectionStatsWire {
-  readonly expansions: number;
-  readonly games: number;
-}
+/** How many games and expansions the caller may see (#1910). Strict, so a count added to the wire fails the parse. */
+export const collectionStatsWireSchema = z
+  .object({ expansions: z.number().int().nonnegative(), games: z.number().int().nonnegative() })
+  .strict();
+
+export type CollectionStatsWire = z.infer<typeof collectionStatsWireSchema>;
+
+const collectionStatsEnvelopeSchema = z.object({ stats: collectionStatsWireSchema });
 
 /** `GET /api/users/:userId/game-collections/stats`: `{ stats: { expansions, games } }` (#1910). */
 export function collectionStatsEnvelope(response: HttpResponseLike, request: RequestDescription): CollectionStatsWire {
-  const stats = isRecord(response.body) ? response.body['stats'] : undefined;
-  if (!isRecord(stats)) {
-    return fail("it carried no 'stats' object", request, response);
+  const parsed = collectionStatsEnvelopeSchema.safeParse(response.body);
+  if (!parsed.success) {
+    return fail(`its 'stats' is not a count of games and expansions (${parsed.error.message})`, request, response);
   }
 
-  const { expansions, games } = stats;
-  if (typeof expansions !== 'number' || typeof games !== 'number') {
-    return fail("its 'stats' has no numeric 'expansions' and 'games'", request, response);
-  }
-
-  return { expansions, games };
+  return parsed.data.stats;
 }
 
 /**
