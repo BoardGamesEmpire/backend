@@ -11,6 +11,8 @@ import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
+import { PluginAuthorClient } from './update-check/plugin-author.client';
+import { PluginUpdateChecker } from './update-check/plugin-update-checker';
 import { PluginUpdateSettingsService } from './update-check/plugin-update-settings.service';
 
 /**
@@ -50,9 +52,11 @@ import { PluginUpdateSettingsService } from './update-check/plugin-update-settin
     PluginArtifactStager,
     PluginArtifactStore,
     PluginArtifactSweepService,
+    PluginAuthorClient,
     PluginRegistryCatalog,
     PluginRegistryClient,
     PluginRegistrySourceService,
+    PluginUpdateChecker,
     PluginUpdateSettingsService,
   ],
   exports: [

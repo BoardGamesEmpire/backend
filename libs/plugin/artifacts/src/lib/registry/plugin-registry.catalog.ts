@@ -11,7 +11,7 @@ import type {
 } from '@boardgamesempire/plugin-manifest';
 import { listedReleases, offeredRelease, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
-import { channelsFor, toManifestChannels } from '../update-check/accepted-channels';
+import { channelsFor, readServerChannels } from '../update-check/accepted-channels';
 import { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
@@ -197,7 +197,7 @@ export class PluginRegistryCatalog {
     // channels come from that row too, which a server admin may have changed
     // while the index was read (#1101).
     const { index, source: fetched } = await this.client.fetchIndex(source);
-    const enabledChannels = channelsFor(fetched, await this.serverChannels());
+    const enabledChannels = channelsFor(fetched, await readServerChannels(this.db));
     const extraChannels = await this.extraChannels([fetched.slug]);
 
     return { source: fetched, enabledChannels, entries: toEntries(index, fetched, enabledChannels, extraChannels) };
@@ -216,7 +216,7 @@ export class PluginRegistryCatalog {
       where: { enabled: true },
       orderBy: SOURCE_ORDER,
     });
-    const serverChannels = await this.serverChannels();
+    const serverChannels = await readServerChannels(this.db);
     const extraChannels = await this.extraChannels(sources.map((source) => source.slug));
 
     const read = async (source: PluginRegistrySource): Promise<RegistryBrowseOutcome | null> => {
@@ -344,7 +344,7 @@ export class PluginRegistryCatalog {
     });
     const followed = plugin !== null && plugin.uninstalledAt === null && plugin.registrySlug === registrySlug;
     const enabled = new Set(
-      channelsFor(fetched, await this.serverChannels(), followed ? plugin.extraReleaseChannels : []),
+      channelsFor(fetched, await readServerChannels(this.db), followed ? plugin.extraReleaseChannels : []),
     );
 
     const listed = listedReleases(entry, enabled).find(
@@ -404,15 +404,5 @@ export class PluginRegistryCatalog {
     }
 
     return byRegistry;
-  }
-
-  /** The release channels the server accepts, as manifest values in `PLUGIN_RELEASE_CHANNELS` order. */
-  private async serverChannels(): Promise<PluginReleaseChannelValue[]> {
-    const { pluginReleaseChannels } = await this.db.systemSetting.findUniqueOrThrow({
-      where: { singleton: true },
-      select: { pluginReleaseChannels: true },
-    });
-
-    return toManifestChannels(pluginReleaseChannels);
   }
 }

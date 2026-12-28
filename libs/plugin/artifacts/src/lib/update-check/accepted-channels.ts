@@ -1,4 +1,4 @@
-import type { PluginRegistrySource, PluginReleaseChannel } from '@bge/database';
+import type { DatabaseService, PluginRegistrySource, PluginReleaseChannel } from '@bge/database';
 import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA, PRISMA_RELEASE_CHANNEL_TO_MANIFEST } from '@bge/plugin';
 import type { PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_RELEASE_CHANNELS } from '@boardgamesempire/plugin-manifest';
@@ -14,6 +14,21 @@ export const toManifestChannels = (channels: readonly PluginReleaseChannel[]): P
   const enabled = new Set(channels.map((channel) => PRISMA_RELEASE_CHANNEL_TO_MANIFEST[channel]));
 
   return PLUGIN_RELEASE_CHANNELS.filter((channel) => enabled.has(channel));
+};
+
+/**
+ * The release channels the server accepts, as manifest values in
+ * `PLUGIN_RELEASE_CHANNELS` order. Read fresh on each call.
+ */
+export const readServerChannels = async (
+  db: Pick<DatabaseService, 'systemSetting'>,
+): Promise<PluginReleaseChannelValue[]> => {
+  const { pluginReleaseChannels } = await db.systemSetting.findUniqueOrThrow({
+    where: { singleton: true },
+    select: { pluginReleaseChannels: true },
+  });
+
+  return toManifestChannels(pluginReleaseChannels);
 };
 
 /** A set of channels in the one order it is stored in, the more settled first, each once. */
