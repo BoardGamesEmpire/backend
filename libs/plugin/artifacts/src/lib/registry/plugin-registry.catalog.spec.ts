@@ -93,6 +93,8 @@ describe('PluginRegistryCatalog (#1097)', () => {
       authority as unknown as PluginGrantAuthorityService,
     );
     db.pluginRegistrySource.findUnique.mockResolvedValue(sourceRow() as never);
+    db.plugin.findMany.mockResolvedValue([]);
+    db.plugin.findUnique.mockResolvedValue(null);
     enable('stable');
   });
 
@@ -758,6 +760,120 @@ describe('PluginRegistryCatalog (#1097)', () => {
       await catalog.resolveRelease('bge-official', 'digest', '1.2.0');
 
       expect(authority.isServerAdmin).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a plugin's extra release channels (#1099)", () => {
+    // The plugin as installed from registry `alpha`, holding Beta on top of the server's Stable.
+    const installed = (overrides: Record<string, unknown> = {}) => ({
+      slug: 'digest',
+      registrySlug: 'alpha',
+      uninstalledAt: null,
+      extraReleaseChannels: ['Beta'],
+      ...overrides,
+    });
+    const source = (slug: string) => sourceRow({ id: slug, slug, name: slug, official: false });
+
+    beforeEach(() => {
+      enable('stable');
+      db.pluginRegistrySource.findUnique.mockImplementation((({ where }: { where: { slug: string } }) =>
+        Promise.resolve(source(where.slug))) as never);
+      serve(entry('digest'), entry('other'));
+    });
+
+    const resolveBeta = (registrySlug: string) => catalog.resolveRelease(registrySlug, 'digest', '1.3.0-beta.2');
+
+    it('installs a release on one of them from the registry the plugin follows (#1099)', async () => {
+      db.plugin.findUnique.mockResolvedValue(installed() as never);
+
+      await expect(resolveBeta('alpha')).resolves.toMatchObject({ channel: 'beta' });
+      expect(db.plugin.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: 'digest' } }));
+    });
+
+    it('reads the plugin after the index, so a change made while the index was read counts (#1099)', async () => {
+      const order: string[] = [];
+      client.fetchIndex.mockImplementation(async (row: unknown) => {
+        order.push('index');
+
+        return { index: indexOf([entry('digest')]), skipped: [], source: row };
+      });
+      db.plugin.findUnique.mockImplementation((() => {
+        order.push('plugin');
+
+        return Promise.resolve(installed());
+      }) as never);
+
+      await resolveBeta('alpha');
+
+      expect(order).toEqual(['index', 'plugin']);
+    });
+
+    it.each([
+      ['the same slug in another registry', 'bravo', installed()],
+      ['an uninstalled plugin', 'alpha', installed({ uninstalledAt: new Date(0) })],
+      ['a plugin from no registry', 'alpha', installed({ registrySlug: null })],
+      ['a plugin with no extra channel', 'alpha', installed({ extraReleaseChannels: [] })],
+      ['a plugin that is not installed', 'alpha', null],
+    ])('does not count them for %s (#1099)', async (_name, registrySlug, plugin) => {
+      db.plugin.findUnique.mockResolvedValue(plugin as never);
+
+      await expect(resolveBeta(registrySlug)).rejects.toBeInstanceOf(PluginRegistryReleaseNotOfferedError);
+    });
+
+    it("leaves the newest it names in a refusal to the plugin's channels (#1099)", async () => {
+      db.plugin.findUnique.mockResolvedValue(installed() as never);
+
+      await expect(catalog.resolveRelease('alpha', 'digest', '9.9.9')).rejects.toMatchObject({
+        offeredVersion: '1.3.0-beta.2',
+      });
+    });
+
+    const flags = (entries: { entry: { slug: string }; newest: string | null; releases: { enabled: boolean }[] }[]) =>
+      entries.map((listed) => [listed.entry.slug, listed.newest, listed.releases.map((each) => each.enabled)]);
+
+    it('marks them enabled for that plugin only, in a browse (#1099)', async () => {
+      db.plugin.findMany.mockResolvedValue([installed()] as never);
+
+      const browse = await catalog.browse('alpha', ADMIN);
+
+      expect(flags(browse.entries)).toEqual([
+        ['digest', 'beta', [true, true]],
+        ['other', 'stable', [true, false]],
+      ]);
+      expect(browse.enabledChannels).toEqual(['stable']);
+      expect(db.plugin.findMany).toHaveBeenCalledTimes(1);
+      expect(db.plugin.findMany).toHaveBeenCalledWith({
+        where: { registrySlug: { in: ['alpha'] }, uninstalledAt: null, extraReleaseChannels: { isEmpty: false } },
+        select: { slug: true, registrySlug: true, extraReleaseChannels: true },
+      });
+    });
+
+    it('marks them enabled in a read of every registry, for that slug in its own registry only (#1099)', async () => {
+      db.pluginRegistrySource.findMany.mockResolvedValue([source('alpha'), source('bravo')] as never);
+      db.plugin.findMany.mockResolvedValue([installed()] as never);
+      client.readSource.mockImplementation(async (row: unknown) => ({
+        kind: 'read',
+        index: indexOf([entry('digest')]),
+        skipped: [],
+        source: row,
+      }));
+
+      const outcomes = await catalog.browseAll(ADMIN);
+
+      expect(
+        outcomes.map((outcome) => [
+          outcome.source.slug,
+          outcome.enabledChannels,
+          outcome.kind === 'read' && flags(outcome.entries),
+        ]),
+      ).toEqual([
+        ['alpha', ['stable'], [['digest', 'beta', [true, true]]]],
+        ['bravo', ['stable'], [['digest', 'stable', [true]]]],
+      ]);
+      expect(db.plugin.findMany).toHaveBeenCalledTimes(1);
+      expect(db.plugin.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ registrySlug: { in: ['alpha', 'bravo'] } }) }),
+      );
     });
   });
 });

@@ -340,10 +340,10 @@ export class PluginArtifactReceiver {
   /**
    * Receives the release a registry entry lists (#1097). The server looks the
    * entry up in the registry's index, on the release channels enabled for the
-   * registry, and receives the release's link exactly as `receiveByLink`
-   * would, with the entry's checksum as the expected one. A checksum the server
-   * admin sent must be the entry's, and is compared before anything is
-   * downloaded.
+   * registry and on the installed plugin's extra ones (#1099), and receives the
+   * release's link exactly as `receiveByLink` would, with the entry's checksum
+   * as the expected one. A checksum the server admin sent must be the entry's,
+   * and is compared before anything is downloaded.
    *
    * The artifact must be what the entry lists: a manifest with another slug or
    * version is refused before it is placed, and no row is written. The row records the registry

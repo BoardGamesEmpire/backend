@@ -1,15 +1,11 @@
-import type { PluginRegistrySource } from '@bge/database';
-import { DatabaseService, isPrismaUniqueConstraintError, PluginReleaseChannel, Prisma } from '@bge/database';
-import {
-  cutText,
-  MANIFEST_RELEASE_CHANNEL_TO_PRISMA,
-  PluginGrantAuthorityService,
-  PluginInstallAuthorityError,
-} from '@bge/plugin';
-import { PLUGIN_RELEASE_CHANNELS, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
+import type { PluginRegistrySource, PluginReleaseChannel } from '@bge/database';
+import { DatabaseService, isPrismaUniqueConstraintError, Prisma } from '@bge/database';
+import { cutText, PluginGrantAuthorityService, PluginInstallAuthorityError } from '@bge/plugin';
+import { PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { carriesCredentials } from '../receive/plugin-artifact.receiver';
+import { inStoredOrder, sameChannels } from '../update-check/accepted-channels';
 import {
   PluginRegistrySourceAddedEvent,
   PluginRegistrySourceRemovedEvent,
@@ -34,15 +30,6 @@ const PLUGIN_REGISTRY_NAME_MAX_LENGTH = 200;
  */
 const sourceName = (name: string, slug: string): string =>
   cutText(name.replace(/\p{Cc}/gu, '').trim(), PLUGIN_REGISTRY_NAME_MAX_LENGTH).trimEnd() || slug;
-
-/** A set of channels in the one order it is stored in, the more settled first. */
-const inStoredOrder = (channels: readonly PluginReleaseChannel[]): PluginReleaseChannel[] =>
-  PLUGIN_RELEASE_CHANNELS.map((channel) => MANIFEST_RELEASE_CHANNEL_TO_PRISMA[channel]).filter((channel) =>
-    channels.includes(channel),
-  );
-
-const sameChannels = (a: readonly PluginReleaseChannel[], b: readonly PluginReleaseChannel[]): boolean =>
-  a.length === b.length && a.every((channel) => b.includes(channel));
 
 /** A server admin's change to a registry source (#1101). `undefined` leaves a field as it is. */
 export interface UpdatePluginRegistrySourceInput {

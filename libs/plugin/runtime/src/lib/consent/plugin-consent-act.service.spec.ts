@@ -120,6 +120,7 @@ describe('PluginConsentActService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: ACTIVE_SHA,
     registrySlug: null,

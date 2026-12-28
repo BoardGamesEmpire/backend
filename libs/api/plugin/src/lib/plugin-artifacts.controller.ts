@@ -163,7 +163,8 @@ export class PluginArtifactsController {
     status: Http.Conflict,
     description:
       'From a registry entry: the registry does not offer that version on the release channel named, or with none ' +
-      'named on any release channel enabled for the registry (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with ' +
+      'named on any release channel enabled for the registry or ' +
+      "one of the installed plugin's extra release channels (PLUGIN_REGISTRY_RELEASE_NOT_OFFERED, with " +
       '`offeredVersion`), or the registry is switched off on this server (PLUGIN_REGISTRY_SOURCE_DISABLED)',
   })
   @ApiResponse({ status: Http.PayloadTooLarge, description: 'The plugin artifact is over the size limit' })

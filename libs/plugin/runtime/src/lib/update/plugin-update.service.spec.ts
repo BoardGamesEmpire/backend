@@ -6,6 +6,7 @@ import {
   PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
+  PluginReleaseChannel,
   PluginScope,
   Prisma,
   RiskLevel,
@@ -93,6 +94,7 @@ describe('PluginUpdateService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'old-sha',
     registrySlug: null,
@@ -591,6 +593,17 @@ describe('PluginUpdateService', () => {
       expect(result.activated).toBe(true);
       const [claim] = db.plugin.updateMany.mock.calls[0];
       expect('executionModeOverride' in claim.data).toBe(false);
+    });
+
+    it("an update that activates keeps the plugin's extra release channels (#1099)", async () => {
+      db.plugin.findUnique.mockResolvedValue(makePlugin({ extraReleaseChannels: [PluginReleaseChannel.Beta] }));
+      await writeManifest(nextManifest());
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(true);
+      const [claim] = db.plugin.updateMany.mock.calls[0];
+      expect('extraReleaseChannels' in claim.data).toBe(false);
     });
 
     // A secret the new manifest stops declaring is withheld, never deleted, so
