@@ -14,7 +14,7 @@ import { AbilityService, resolveActingUserIdOrNull } from '@bge/permissions';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import assert from 'node:assert';
 import type { UpdateUserProfileDto } from '../dto/update-user-profile.dto';
-import type { ClosedProfileView, UserProfileView } from './profile-view';
+import type { ClosedProfileView, ProfileRow, UserProfileView } from './profile-view';
 import { CLOSED_PROFILE_SELECT, PROFILE_SELECT, toProfileView } from './profile-view';
 
 @Injectable()
@@ -48,7 +48,7 @@ export class UserProfileService {
     return profile;
   }
 
-  /** The acting user's own profile, owner-only fields included. It is never closed to them, so it is served or 404. */
+  /** The acting user's own profile, owner-only fields included ({@link readsAsOwner}). It is never closed to them, so it is served or 404. */
   async getOwnProfile(): Promise<UserProfileView> {
     const userId = this.abilityService.getActingUserId();
     const profile = await this.readOpenProfile(userId);
@@ -69,9 +69,7 @@ export class UserProfileService {
       select: PROFILE_SELECT,
     });
 
-    // An actor with no user behind it owns no profile, so it is served the
-    // shared fields rather than refused.
-    return row && toProfileView(row, row.userId === resolveActingUserIdOrNull(this.abilityService));
+    return row && toProfileView(row, this.readsAsOwner(row));
   }
 
   /**
@@ -126,8 +124,31 @@ export class UserProfileService {
   }
 
   /**
+   * Whether the actor is served the profile's owner-only fields: they act for
+   * its owner, and may read it by ownership alone (#1960).
+   *
+   * An API key acts for the user who made it, so the id alone would serve these
+   * fields to a key scoped to public profiles. The check asks whether the actor
+   * may read the profile whatever its reach, which none of the reads by reach
+   * can answer. It asks at every reach rather than naming none, because an
+   * operator can edit a condition: `{ reach: { not: 'Private' } }` matches a
+   * check that names no reach. It names the profile's id for a key scope pinned
+   * to that profile. An actor with no user behind it owns no profile, so it is
+   * served the shared fields rather than refused.
+   */
+  private readsAsOwner({ id, userId }: Pick<ProfileRow, 'id' | 'userId'>): boolean {
+    return (
+      userId === resolveActingUserIdOrNull(this.abilityService) &&
+      Object.values(Reach).every((reach) =>
+        this.abilityService.currentActorCan(Action.read, ResourceType.UserProfile, { id, userId, reach }),
+      )
+    );
+  }
+
+  /**
    * The acting user's edit to their own profile (#819). Answers with the
-   * profile as its owner sees it.
+   * profile as its owner sees it, or without the owner-only fields for an API
+   * key that may edit the profile and not read it as its owner does (#1960).
    *
    * The write names the caller's own row and binds their `UserProfile` update
    * conditions to it, so it can never reach another user's profile. A row the
@@ -152,7 +173,7 @@ export class UserProfileService {
         select: PROFILE_SELECT,
       });
 
-      return toProfileView(row, true);
+      return toProfileView(row, this.readsAsOwner(row));
     } catch (error) {
       if (!isPrismaDependentRecordNotFoundError(error)) {
         throw error;

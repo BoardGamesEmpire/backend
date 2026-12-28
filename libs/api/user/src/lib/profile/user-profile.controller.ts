@@ -15,7 +15,8 @@ const READ_DESCRIPTION =
   'A profile is open to its owner, to the friends, friends of friends or extended network its reach admits, and ' +
   'to every signed-in user when it is `Public`. Staff read every profile. An open profile carries ' +
   '`closed: false`. Dietary restrictions, accessibility needs, reach and searchable are served to the ' +
-  "profile's owner alone, and are absent for anyone else, staff included. A profile closed to you answers 200 " +
+  "profile's owner alone, and are absent for anyone else, staff included; an API key is served its owner's only " +
+  'when it holds `read:user:profile:own`. A profile closed to you answers 200 ' +
   'with `closed: true`, its owner’s id and username, and nothing else; their collection, households, events and ' +
   'lists then answer an empty page. 404 means a user with no profile, an id that names no user, a banned user, a ' +
   "profile that isn't open to you where one of you has blocked the other, or an API key without the key scope for " +
@@ -33,7 +34,8 @@ export class UserProfileController {
     summary: "Read the caller's own profile",
     description:
       'Your own profile, whatever its reach. It is never closed to you, so it always carries `closed: false`. ' +
-      'Dietary restrictions, accessibility needs, reach and searchable are included. See #819.',
+      'Dietary restrictions, accessibility needs, reach and searchable are included, except for an API key that ' +
+      `doesn't hold \`read:user:profile:own\`. See #819, #1960.`,
   })
   @ApiResponse({ status: Http.Ok, type: UserProfileEnvelopeDto })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
@@ -49,9 +51,11 @@ export class UserProfileController {
     summary: "Edit the caller's own profile",
     description:
       'Every field is optional, and one left out is left as it is. An empty body answers 400. Reach takes ' +
-      '`Public`, `Friends` or `Private`. The bio is Markdown, sanitized before it is stored. Blank or null clears ' +
+      'any of its five values. The bio is Markdown, sanitized before it is stored. Blank or null clears ' +
       'an optional text field. The avatar cannot be changed here yet (#829), and the game tastes wait on #831: ' +
-      'both are refused, as any unknown field is. Answers with the profile as its owner sees it. See #819.',
+      'both are refused, as any unknown field is. Answers with the profile as its owner sees it, but an API ' +
+      'key is served dietary restrictions, accessibility needs, reach and searchable only when it holds ' +
+      '`read:user:profile:own`. See #819, #1960.',
   })
   @ApiResponse({ status: Http.Ok, type: UserProfileEnvelopeDto })
   @ApiResponse({ status: Http.BadRequest, description: 'An empty body, or a field that fails validation' })

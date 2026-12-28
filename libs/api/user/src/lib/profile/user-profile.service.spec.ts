@@ -6,17 +6,22 @@ import {
   catalogPermission,
   createMockAbilityService,
   createTestingModuleWithDb,
+  makePermission,
   MOCK_ACTING_USER_ID,
 } from '@bge/testing';
 import { subject } from '@casl/ability';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UpdateUserProfileDto } from '../dto/update-user-profile.dto';
 import { makeProfileRow } from './profile-row.fixture';
-import { PROFILE_SELECT } from './profile-view';
+import { OWNER_ONLY_PROFILE_FIELDS, PROFILE_SELECT } from './profile-view';
 import { UserProfileService } from './user-profile.service';
 
 /** Stands in for the caller's `UserProfile` read conditions, so the assertions can tell them from the lookup's own. */
 const READ_COND = { id: 'within-the-read-conditions' };
+
+/** A `UserProfile` read under `conditions`, as an operator's edit to the catalog could leave one. */
+const readOf = (conditions: Prisma.JsonObject | null) =>
+  makePermission({ action: Action.read, subject: ResourceType.UserProfile, conditions });
 
 describe('UserProfileService', () => {
   let service: UserProfileService;
@@ -140,6 +145,59 @@ describe('UserProfileService', () => {
       await expect(service.getProfile(MOCK_ACTING_USER_ID)).resolves.toHaveProperty('dietaryRestrictions', 'No nuts');
     });
 
+    // An API key acts for its owner, so it is the profile's owner by id
+    // whatever its key scopes. The id is for a key scope pinned to this one
+    // profile.
+    it("leaves the owner-only fields out for a key that can't read its owner's profile by ownership (#1960)", async () => {
+      const row = makeProfileRow({ userId: MOCK_ACTING_USER_ID });
+      db.userProfile.findUnique.mockResolvedValue(row as never);
+      abilityService.currentActorCan.mockReturnValue(false);
+
+      const view = await service.getProfile(MOCK_ACTING_USER_ID);
+
+      for (const field of OWNER_ONLY_PROFILE_FIELDS) {
+        expect(view).not.toHaveProperty(field);
+      }
+
+      expect(view).toHaveProperty('displayName', 'Ada Lovelace');
+      expect(abilityService.currentActorCan).toHaveBeenCalledWith(
+        Action.read,
+        ResourceType.UserProfile,
+        expect.objectContaining({ id: row.id, userId: MOCK_ACTING_USER_ID }),
+      );
+    });
+
+    // An operator can edit a condition. A negated one matches a check that
+    // names no reach, and either of these one that names a single reach.
+    it.each([
+      { read: 'a Public reach', permission: catalogPermission('read:user:profile:public') },
+      { read: 'any reach but Private', permission: readOf({ reach: { not: Reach.Private } }) },
+      { read: 'any reach but Public', permission: readOf({ reach: { not: Reach.Public } }) },
+    ])('leaves the owner-only fields out for a caller that reads by $read (#1960)', async ({ permission }) => {
+      db.userProfile.findUnique.mockResolvedValue(makeProfileRow({ userId: MOCK_ACTING_USER_ID }) as never);
+      holding(permission);
+
+      const view = await service.getProfile(MOCK_ACTING_USER_ID);
+
+      for (const field of OWNER_ONLY_PROFILE_FIELDS) {
+        expect(view).not.toHaveProperty(field);
+      }
+    });
+
+    it.each([
+      { read: 'ownership', permission: catalogPermission('read:user:profile:own') },
+      { read: 'no condition at all', permission: readOf(null) },
+    ])('serves the owner-only fields to a caller that reads by $read (#1960)', async ({ permission }) => {
+      db.userProfile.findUnique.mockResolvedValue(makeProfileRow({ userId: MOCK_ACTING_USER_ID }) as never);
+      holding(permission);
+
+      const view = await service.getProfile(MOCK_ACTING_USER_ID);
+
+      for (const field of OWNER_ONLY_PROFILE_FIELDS) {
+        expect(view).toHaveProperty(field);
+      }
+    });
+
     // An actor with no user behind it owns no profile. It reads what its
     // rules admit, without the owner-only fields, rather than being refused.
     it('serves an actor with no user the shared fields alone', async () => {
@@ -230,6 +288,17 @@ describe('UserProfileService', () => {
       db.userProfile.count.mockResolvedValue(1);
 
       await expect(service.updateOwnProfile(edit({ location: 'London' }))).rejects.toThrow(ForbiddenException);
+    });
+
+    // A key may hold the edit and not the read (#1960).
+    it("leaves the owner-only fields out for a key that can't read its owner's profile by ownership (#1960)", async () => {
+      abilityService.currentActorCan.mockReturnValue(false);
+
+      const view = await service.updateOwnProfile(edit({ location: 'London' }));
+
+      for (const field of OWNER_ONLY_PROFILE_FIELDS) {
+        expect(view).not.toHaveProperty(field);
+      }
     });
 
     // Provisioning writes the profile after signup, detached from it, so a

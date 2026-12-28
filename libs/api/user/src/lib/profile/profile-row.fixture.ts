@@ -4,6 +4,7 @@ import type { ProfileRow } from './profile-view';
 /** A profile row as `PROFILE_SELECT` reads it, every field set, so a test can tell a served field from a left-out one. */
 export function makeProfileRow(overrides: Partial<ProfileRow> = {}): ProfileRow {
   return {
+    id: 'profile-ada',
     userId: 'u-ada',
     displayName: 'Ada Lovelace',
     avatarUrl: 'https://cdn.example/ada.png',

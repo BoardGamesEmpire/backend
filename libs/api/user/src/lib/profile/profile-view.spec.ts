@@ -48,6 +48,12 @@ describe('toProfileView', () => {
     expect(OWNER_ONLY_PROFILE_FIELDS).toEqual(['dietaryRestrictions', 'accessibilityNeeds', 'reach', 'isSearchable']);
   });
 
+  // The profile's own id is read for the permission check alone. A profile is
+  // addressed by its owner's id.
+  it("never serves the profile's own id", () => {
+    expect(toProfileView(makeProfileRow(), true)).not.toHaveProperty('id');
+  });
+
   it('leaves the row it was given as it was', () => {
     const row = makeProfileRow();
 
