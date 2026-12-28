@@ -1,4 +1,4 @@
-import { compare, gt, valid } from 'semver';
+import { compare, gt, satisfies, valid } from 'semver';
 
 /**
  * Plugin versions are ordered here and nowhere else, never with `>`,
@@ -50,4 +50,14 @@ export const newestVersion = <T>(items: readonly T[], versionOf: (item: T) => st
   }
 
   return newest;
+};
+
+/**
+ * Whether this server's version is inside a `bgeCompat` range, for a manifest
+ * and a release alike (#1099). A prerelease of the server counts: a
+ * prerelease is what runs before its release, and a plain range would refuse
+ * every plugin on it.
+ */
+export const satisfiesBgeCompat = (bgeVersion: string, range: string): boolean => {
+  return satisfies(bgeVersion, range, { includePrerelease: true });
 };

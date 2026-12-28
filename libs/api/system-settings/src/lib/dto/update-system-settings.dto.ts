@@ -430,7 +430,7 @@ export class UpdateSystemSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      'The plugin release channels the server accepts. Dev, Beta and Stable exist, and Stable alone is the default. A plugin release is offered only on a channel in this set, unless a registry source has its own set. The set cannot be empty, and a channel may be switched on before any release is published on it. Each channel is named once.',
+      "The plugin release channels the server accepts. Dev, Beta and Stable exist, and Stable alone is the default. A plugin release is offered only on a channel in this set, or in a registry source's own set where it has one, or on one of the installed plugin's extra release channels. The set cannot be empty, and a channel may be switched on before any release is published on it. Each channel is named once.",
     enum: PluginReleaseChannel,
     enumName: 'PluginReleaseChannel',
     isArray: true,

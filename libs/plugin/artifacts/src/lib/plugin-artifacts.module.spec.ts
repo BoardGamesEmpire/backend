@@ -30,6 +30,7 @@ import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
+import { PluginUpdateSettingsService } from './update-check/plugin-update-settings.service';
 
 /**
  * Stand-ins for what the api provides globally: the plugin runtime's exports
@@ -69,6 +70,7 @@ class ArtifactsConsumer {
     readonly registryCatalog: PluginRegistryCatalog,
     readonly registryClient: PluginRegistryClient,
     readonly registrySources: PluginRegistrySourceService,
+    readonly updateSettings: PluginUpdateSettingsService,
   ) {}
 }
 
@@ -132,6 +134,13 @@ describe('PluginArtifactsModule (#1094)', () => {
     const moduleRef = await compile(ConsumerModule);
 
     expect(moduleRef.get(ArtifactsConsumer).registrySources).toBeInstanceOf(PluginRegistrySourceService);
+    await moduleRef.close();
+  });
+
+  it('builds and exports the update settings service (#1099)', async () => {
+    const moduleRef = await compile(ConsumerModule);
+
+    expect(moduleRef.get(ArtifactsConsumer).updateSettings).toBeInstanceOf(PluginUpdateSettingsService);
     await moduleRef.close();
   });
 

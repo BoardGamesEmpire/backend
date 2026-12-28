@@ -11,6 +11,7 @@ import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
+import { PluginUpdateSettingsService } from './update-check/plugin-update-settings.service';
 
 /**
  * The server side of the install ingress (#1094): receiving a plugin artifact
@@ -18,8 +19,10 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
  * it as an update of an installed plugin (#1096), and the sweep that removes
  * what nothing needs from the plugins root. Beside them are the registry
  * client and catalog (#1097), which read a plugin registry's index and look up
- * the release an install from one of its entries names, and the registry
- * source service (#1101), which adds, changes and removes the sources.
+ * the release an install from one of its entries names, the registry source
+ * service (#1101), which adds, changes and removes the sources, and the update
+ * settings service (#1099), which keeps a server admin's settings for a
+ * plugin's updates.
  *
  * Its other collaborators come from global modules the host configures once.
  * The plugin runtime, `PluginModule.forRootAsync`, exports the installer, the
@@ -50,6 +53,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginRegistryCatalog,
     PluginRegistryClient,
     PluginRegistrySourceService,
+    PluginUpdateSettingsService,
   ],
   exports: [
     PluginArtifactReceiver,
@@ -59,6 +63,7 @@ import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.servic
     PluginRegistryCatalog,
     PluginRegistryClient,
     PluginRegistrySourceService,
+    PluginUpdateSettingsService,
   ],
 })
 export class PluginArtifactsModule {}

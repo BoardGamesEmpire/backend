@@ -1,4 +1,10 @@
-import { compareVersions, isCanonicalVersion, isNewerVersion, newestVersion } from './version-order.js';
+import {
+  compareVersions,
+  isCanonicalVersion,
+  isNewerVersion,
+  newestVersion,
+  satisfiesBgeCompat,
+} from './version-order.js';
 
 describe('version order (#318)', () => {
   it('ranks 1.10.0 above 1.9.0, which a string comparison gets backwards (#318)', () => {
@@ -65,5 +71,15 @@ describe('version order (#318)', () => {
     it.each(['v1.2.0', '1.2.0+build.7', ' 1.2.0 ', 'one.two', '=1.2.0'])('refuses %p (#318)', (version) => {
       expect(isCanonicalVersion(version)).toBe(false);
     });
+  });
+});
+
+describe('satisfiesBgeCompat (#1099)', () => {
+  it('counts a prerelease of this server, which a plain semver range would leave out (#1099)', () => {
+    expect(satisfiesBgeCompat('0.2.0-beta.1', '>=0.1.0')).toBe(true);
+  });
+
+  it('refuses a version outside the range (#1099)', () => {
+    expect(satisfiesBgeCompat('0.2.0', '>=1.0.0')).toBe(false);
   });
 });

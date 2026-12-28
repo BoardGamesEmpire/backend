@@ -8,7 +8,9 @@ import {
 } from './constants.js';
 import { isPlainJsonObject } from './is-plain-json-object.js';
 import { isWellFormedBcp47, localizedStringSchema } from './localized-string.js';
-import { isCanonicalVersion, newestVersion } from './version-order.js';
+import type { ChannelReleases, PluginRelease } from './release.js';
+import { httpUrlSchema, isReleaseChannel, pluginReleaseSchema, readRelease } from './release.js';
+import { newestVersion } from './version-order.js';
 
 /**
  * The plugin registry's `index.json` (#1097): one document holding the
@@ -28,23 +30,6 @@ import { isCanonicalVersion, newestVersion } from './version-order.js';
  * has a version this server cannot read, is refused whole.
  */
 
-const sha256Schema = z
-  .string()
-  .toLowerCase()
-  .regex(/^[0-9a-f]{64}$/, 'must be 64 hexadecimal characters');
-
-const isHttpUrl = (value: string): boolean => {
-  if (!URL.canParse(value)) {
-    return false;
-  }
-
-  const { protocol } = new URL(value);
-
-  return protocol === 'http:' || protocol === 'https:';
-};
-
-const httpUrlSchema = z.string().refine(isHttpUrl, { message: 'must be an http or https URL' });
-
 /**
  * Localized text, refined so a map has at least one key that is a well-formed
  * language tag. `resolveLocalizedString` throws on a map with none, so such an
@@ -55,22 +40,7 @@ const registryLocalizedStringSchema = localizedStringSchema.refine(
   { message: 'must have at least one key that is a well-formed language tag' },
 );
 
-/** A release before its version is judged, so a bad version is reported apart from a bad shape. */
-const releaseShapeSchema = z.object({
-  version: z.string().min(1),
-  tarballUrl: httpUrlSchema,
-  sha256: sha256Schema,
-});
-
-/**
- * One release of a plugin on one release channel. The version must be the
- * canonical form semver prints, as a manifest's must (#318).
- */
-export const registryReleaseSchema = releaseShapeSchema.extend({
-  version: z.string().refine(isCanonicalVersion, { message: 'must be a canonical semver version, like 1.2.0' }),
-});
-
-export type RegistryRelease = z.infer<typeof registryReleaseSchema>;
+export type RegistryRelease = PluginRelease;
 
 const registryEntryBaseSchema = z.object({
   slug: z.string().regex(PLUGIN_SLUG_PATTERN),
@@ -97,7 +67,7 @@ const registryEntryBaseSchema = z.object({
 
 /** A registry entry as the index lists it; the releases are keyed by release channel. */
 export const registryEntrySchema = registryEntryBaseSchema.extend({
-  releases: z.partialRecord(z.enum(PLUGIN_RELEASE_CHANNELS), registryReleaseSchema),
+  releases: z.partialRecord(z.enum(PLUGIN_RELEASE_CHANNELS), pluginReleaseSchema),
 });
 
 export type RegistryEntry = z.infer<typeof registryEntrySchema>;
@@ -144,9 +114,6 @@ export type RegistryIndexParse =
   | { kind: 'unsupported'; registrySchemaVersion: number }
   | { issues: string[]; kind: 'malformed' };
 
-const isReleaseChannel = (channel: string): channel is PluginReleaseChannelValue =>
-  PLUGIN_RELEASE_CHANNELS.some((known) => known === channel);
-
 const describeIssues = (error: z.ZodError): string[] =>
   error.issues.map((issue) => {
     const path = issue.path.map(String).join('.');
@@ -155,7 +122,7 @@ const describeIssues = (error: z.ZodError): string[] =>
   });
 
 interface SortedReleases {
-  readonly kept: Partial<Record<PluginReleaseChannelValue, RegistryRelease>>;
+  readonly kept: ChannelReleases;
   readonly skipped: RegistrySkip[];
 }
 
@@ -165,7 +132,7 @@ interface SortedReleases {
  * other releases stay (#1097).
  */
 const sortReleases = (slug: string, rawReleases: Record<string, unknown>): SortedReleases => {
-  const kept: Partial<Record<PluginReleaseChannelValue, RegistryRelease>> = {};
+  const kept: ChannelReleases = {};
   const skipped: RegistrySkip[] = [];
 
   for (const [channel, value] of Object.entries(rawReleases)) {
@@ -174,18 +141,13 @@ const sortReleases = (slug: string, rawReleases: Record<string, unknown>): Sorte
       continue;
     }
 
-    const shape = releaseShapeSchema.safeParse(value);
-    if (!shape.success) {
-      skipped.push({ kind: 'release', slug, channel, reason: 'malformed' });
+    const read = readRelease(value);
+    if (read.kind === 'skipped') {
+      skipped.push({ kind: 'release', slug, channel, reason: read.reason });
       continue;
     }
 
-    if (!isCanonicalVersion(shape.data.version)) {
-      skipped.push({ kind: 'release', slug, channel, reason: 'version-not-canonical' });
-      continue;
-    }
-
-    kept[channel] = shape.data;
+    kept[channel] = read.release;
   }
 
   return { kept, skipped };
@@ -279,7 +241,7 @@ export const parseRegistryIndex = (body: unknown): RegistryIndexParse => {
 };
 
 /** The channels an entry has releases on, in `PLUGIN_RELEASE_CHANNELS` order. */
-export const entryChannels = (entry: RegistryEntry): PluginReleaseChannelValue[] =>
+export const entryChannels = (entry: { releases: ChannelReleases }): PluginReleaseChannelValue[] =>
   PLUGIN_RELEASE_CHANNELS.filter((channel) => entry.releases[channel] !== undefined);
 
 /** A release an entry has, on the release channel it is on. */
@@ -298,7 +260,7 @@ export interface ListedRelease {
  * holds before switching it on (#1101).
  */
 export const listedReleases = (
-  entry: RegistryEntry,
+  entry: { releases: ChannelReleases },
   enabled: ReadonlySet<PluginReleaseChannelValue>,
 ): ListedRelease[] =>
   entryChannels(entry).flatMap((channel) => {
@@ -315,7 +277,7 @@ export const listedReleases = (
  * `newestVersion` keeps the first of equal versions, so `stable` wins a tie.
  */
 export const offeredRelease = (
-  entry: RegistryEntry,
+  entry: { releases: ChannelReleases },
   enabled: ReadonlySet<PluginReleaseChannelValue>,
 ): { channel: PluginReleaseChannelValue; release: RegistryRelease } | null => {
   const candidates = listedReleases(entry, enabled)

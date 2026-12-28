@@ -494,6 +494,7 @@ export class PluginLifecycleService {
           uninstalledAt: initiatedAt,
           restartRequired: true,
           ...CLEARED_STAGED_UPDATE,
+          extraReleaseChannels: [],
           // The server's own settings are the plugin row's, so a purge
           // resets them with the unit rows it deletes (#581). A plain
           // uninstall keeps the document for a reinstall (#697).

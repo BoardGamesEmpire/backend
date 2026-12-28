@@ -10,6 +10,7 @@ import {
   PluginExecutionMode,
   PluginGrantScope,
   PluginGrantStatus,
+  PluginReleaseChannel,
   ResourceType,
   RiskLevel,
   ROLE_PERMISSION_CATALOG,
@@ -42,7 +43,7 @@ import {
   PluginUpdatePluginNotFoundError,
   PluginUpdateTombstonedError,
 } from '@bge/plugin';
-import type { PluginArtifactStager, PluginRegistryCatalog } from '@bge/plugin-artifacts';
+import type { PluginArtifactStager, PluginRegistryCatalog, PluginUpdateSettingsService } from '@bge/plugin-artifacts';
 import { ListScopeNotComposedError } from '@bge/shared';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID, shippedReadReaches } from '@bge/testing';
@@ -207,6 +208,7 @@ describe('PluginsController (delegation)', () => {
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
   let stager: jest.Mocked<Pick<PluginArtifactStager, 'stage'>>;
   let catalog: jest.Mocked<Pick<PluginRegistryCatalog, 'outOfUse' | 'outOfUseAfterCommit'>>;
+  let updateSettings: jest.Mocked<Pick<PluginUpdateSettingsService, 'setExtraReleaseChannels'>>;
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentPendingFromRow' | 'presentForUnitBySlug'>
   >;
@@ -315,6 +317,13 @@ describe('PluginsController (delegation)', () => {
       slugField: 'slug',
     },
     {
+      route: 'setReleaseChannels',
+      call: (): Observable<unknown> => controller.setReleaseChannels('demo-sink', { extraReleaseChannels: [] }),
+      service: () => updateSettings.setExtraReleaseChannels,
+      notFound: PluginLifecycleNotFoundError,
+      slugField: 'slug',
+    },
+    {
       route: 'uninstall',
       call: (): Observable<unknown> => controller.uninstall('demo-sink', {}),
       service: () => lifecycle.uninstall,
@@ -380,6 +389,7 @@ describe('PluginsController (delegation)', () => {
         .fn()
         .mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null, warnings: [] }),
     };
+    updateSettings = { setExtraReleaseChannels: jest.fn().mockResolvedValue(PLUGIN) };
     catalog = {
       outOfUse: jest.fn().mockResolvedValue(null),
       outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
@@ -420,6 +430,7 @@ describe('PluginsController (delegation)', () => {
       stager as never,
       activity as never,
       catalog as never,
+      updateSettings as never,
     );
   });
 
@@ -529,6 +540,33 @@ describe('PluginsController (delegation)', () => {
     });
     expect(result).toEqual({
       message: expect.objectContaining({ key: 'success.plugin.execution_mode_updated', args: { slug: 'demo-sink' } }),
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
+    });
+  });
+
+  it('PATCH :slug/release-channels is guarded by manage:plugin and returns the row (#1099)', async () => {
+    const policies = Reflect.getMetadata(CHECK_POLICIES_KEY, PluginsController.prototype.setReleaseChannels) as Array<
+      (ability: AppAbility) => boolean
+    >;
+    const can = jest.fn().mockReturnValue(true);
+    policies[0]?.({ can } as unknown as AppAbility);
+
+    expect(policies).toHaveLength(1);
+    expect(can).toHaveBeenCalledWith(Action.manage, ResourceType.Plugin);
+    expect(Reflect.getMetadata('path', PluginsController.prototype.setReleaseChannels)).toBe(':slug/release-channels');
+    expect(Reflect.getMetadata('method', PluginsController.prototype.setReleaseChannels)).toBe(RequestMethod.PATCH);
+
+    const result = await firstValueFrom(
+      controller.setReleaseChannels('demo-sink', { extraReleaseChannels: [PluginReleaseChannel.Beta] }),
+    );
+
+    expect(updateSettings.setExtraReleaseChannels).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      actorId: MOCK_ACTING_USER_ID,
+      channels: [PluginReleaseChannel.Beta],
+    });
+    expect(result).toEqual({
+      message: expect.objectContaining({ key: 'success.plugin.release_channels_updated', args: { slug: 'demo-sink' } }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
   });
@@ -1350,6 +1388,7 @@ describe('PluginsController (delegation)', () => {
       ['updateConfig', Action.manage],
       ['readSettings', Action.manage],
       ['setExecutionMode', Action.manage],
+      ['setReleaseChannels', Action.manage],
       ['uninstall', Action.manage],
       ['stageUpdate', Action.manage],
       ['approveUpdate', Action.manage],
@@ -1397,6 +1436,7 @@ describe('PluginsController (delegation)', () => {
       ['updateConfig', ':slug/settings', RequestMethod.PATCH],
       ['readSettings', ':slug/settings', RequestMethod.GET],
       ['setExecutionMode', ':slug/execution-mode', RequestMethod.PATCH],
+      ['setReleaseChannels', ':slug/release-channels', RequestMethod.PATCH],
       ['uninstall', ':slug/uninstall', RequestMethod.POST],
       ['stageUpdate', ':slug/update/stage', RequestMethod.POST],
       ['approveUpdate', ':slug/update/approve', RequestMethod.POST],
@@ -1427,6 +1467,7 @@ describe('PluginsController (delegation)', () => {
         'updateConfig',
         'readSettings',
         'setExecutionMode',
+        'setReleaseChannels',
         'uninstall',
         'stageUpdate',
         'approveUpdate',
@@ -1454,7 +1495,7 @@ describe('PluginsController (delegation)', () => {
         .sort();
 
       expect(slugRoutes).toEqual([...reads, ...writes].map(({ route }) => route).sort());
-      expect(slugRoutes).toHaveLength(16);
+      expect(slugRoutes).toHaveLength(17);
     });
   });
 });

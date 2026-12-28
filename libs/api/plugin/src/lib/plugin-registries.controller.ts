@@ -99,7 +99,8 @@ export class PluginRegistriesController {
     summary: 'Browse the entries of every plugin registry',
     description:
       "Reads every switched-on registry's index now and lists their entries together, each naming its registry, " +
-      'with the releases on the release channels enabled for that registry. Two registries listing one plugin ' +
+      'with the releases on the release channels enabled for that registry, and those on ' +
+      "an installed plugin's extra release channels. Two registries listing one plugin " +
       'give two entries. A registry that cannot be read is listed with why and never fails the read: the ' +
       'answer is 200 even when every registry failed. To install, post the entry to `POST /plugins/artifacts` ' +
       'with the registry, the plugin, the version and, if it matters, the release channel.',

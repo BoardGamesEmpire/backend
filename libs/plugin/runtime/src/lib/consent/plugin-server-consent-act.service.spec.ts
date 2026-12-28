@@ -91,6 +91,7 @@ describe('PluginServerConsentActService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: SHA,
     registrySlug: null,

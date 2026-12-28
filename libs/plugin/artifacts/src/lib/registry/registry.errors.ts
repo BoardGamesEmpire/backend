@@ -184,8 +184,9 @@ export class PluginRegistryEntryNotFoundError extends Error {
 /**
  * The registry lists the plugin, but not this version as asked (#1097): on the
  * release channel named, or with none named on any channel enabled for the
- * registry (#1101). `offeredVersion` is the version it does offer on an enabled
- * channel, or null when it offers none; with a channel named it can be the one
+ * registry (#1101) or among the installed plugin's extra release channels
+ * (#1099). `offeredVersion` is the version it does offer on one of those
+ * channels, or null when it offers none; with a channel named it can be the one
  * asked for, on another channel.
  */
 export class PluginRegistryReleaseNotOfferedError extends Error {
@@ -198,7 +199,7 @@ export class PluginRegistryReleaseNotOfferedError extends Error {
     readonly offeredVersion: string | null,
   ) {
     super(
-      `Plugin registry '${registrySlug}' does not offer version ${quoteUntrustedText(version)} of ${quoteUntrustedText(slug)} on the release channel asked for, or with none asked for on any enabled one.`,
+      `Plugin registry '${registrySlug}' does not offer version ${quoteUntrustedText(version)} of ${quoteUntrustedText(slug)} on the release channel asked for, or with none asked for on any channel enabled for the registry or the plugin.`,
     );
   }
 }

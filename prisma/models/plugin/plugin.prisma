@@ -72,6 +72,13 @@ model Plugin {
   latestKnownChannel PluginReleaseChannel? @map("latest_known_channel")
   securityAdvisory   String?               @map("security_advisory")
 
+  /// Release channels this plugin accepts on top of the set that applies to it
+  /// (#1099): its registry source's own set, or the server's when the source has
+  /// none or the plugin came from no registry. They count for this plugin in
+  /// the registry it follows only, for installing from an entry as well as for
+  /// the update check, and are cleared by an uninstall and a reinstall.
+  extraReleaseChannels PluginReleaseChannel[] @default([]) @map("extra_release_channels")
+
   /// Staged update awaiting consent (#59 update flow): validated but not
   /// active. Cleared on approve (columns promote) or reject (discarded).
   /// The five columns are set and cleared as one set; the migration's

@@ -685,6 +685,9 @@ export class PluginInstallerService {
             restartRequired: true,
             loadFailed: false,
             loadError: null,
+            // What the old install accepted beyond the applicable release
+            // channels was a choice about that install (#1099).
+            extraReleaseChannels: [],
             // Stale signals about the uninstalled version.
             latestKnownVersion: null,
             latestKnownChannel: null,

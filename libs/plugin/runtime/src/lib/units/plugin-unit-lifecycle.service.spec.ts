@@ -80,6 +80,7 @@ describe('PluginUnitLifecycleService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'sha-1',
     registrySlug: null,

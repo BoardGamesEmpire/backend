@@ -63,6 +63,7 @@ describe('PluginLifecycleService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'sha-1',
     registrySlug: null,
@@ -1119,8 +1120,20 @@ describe('PluginLifecycleService', () => {
           pendingStagingId: null,
           pendingFromUrl: null,
           pendingRegistrySlug: null,
+          extraReleaseChannels: [],
         },
       });
+    });
+
+    it.each([
+      ['without purge', undefined],
+      ['with purge', true],
+    ])("every uninstall clears the plugin's extra release channels, %s (#1099)", async (_label, purgeData) => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ extraReleaseChannels: [] }) }),
+      );
     });
 
     it('purges every grant (durable denials included) and the declared-permission catalog — reinstall is fresh consent', async () => {

@@ -12,6 +12,7 @@ import {
   PluginConsentActKind,
   PluginGrantScope,
   PluginGrantStatus,
+  PluginReleaseChannel,
   PluginScope,
   RiskLevel,
   SERVER_SCOPE_SENTINEL,
@@ -82,6 +83,7 @@ describe('PluginInstallerService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'a'.repeat(64),
     registrySlug: null,
@@ -1159,6 +1161,16 @@ describe('PluginInstallerService', () => {
 
         const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
         expect(data['executionModeOverride']).toBeNull();
+      });
+
+      // What the old install accepted is no consent for the new one (#1099).
+      it('clears the extra release channels on reinstall over a tombstone (#1099)', async () => {
+        db.plugin.findUnique.mockResolvedValue(tombstoned({ extraReleaseChannels: [PluginReleaseChannel.Beta] }));
+
+        await service.install(input());
+
+        const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+        expect(data['extraReleaseChannels']).toEqual([]);
       });
 
       it('refuses when a concurrent reinstall cleared the tombstone first', async () => {

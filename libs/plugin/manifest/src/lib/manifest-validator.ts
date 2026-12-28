@@ -1,4 +1,4 @@
-import { inc, prerelease, satisfies, valid, validRange } from 'semver';
+import { inc, prerelease, valid, validRange } from 'semver';
 import type { PluginCategoryValue, PluginSettingsPart } from './constants.js';
 import {
   CRON_FIELD_PATTERN,
@@ -31,7 +31,7 @@ import type {
 import { outboundSettingFormatOf, parseOutboundDomain } from './outbound-domains.js';
 import { expandPluginPermissionSlug, PLUGIN_PERMISSION_DELIMITER } from './plugin-permission-slug.js';
 import { schemaIssueParams } from './schema-issue.js';
-import { isCanonicalVersion } from './version-order.js';
+import { isCanonicalVersion, satisfiesBgeCompat } from './version-order.js';
 
 export interface ManifestValidationOptions {
   /**
@@ -321,10 +321,7 @@ export const validatePluginManifest = (
       `'${manifest.bgeCompat}' is not a valid semver range`,
       { range: manifest.bgeCompat },
     );
-  } else if (
-    (options.enforceBgeCompat ?? true) &&
-    !satisfies(options.bgeVersion, manifest.bgeCompat, { includePrerelease: true })
-  ) {
+  } else if ((options.enforceBgeCompat ?? true) && !satisfiesBgeCompat(options.bgeVersion, manifest.bgeCompat)) {
     push(
       ManifestErrorCode.BGE_COMPAT_UNSATISFIED,
       'bgeCompat',

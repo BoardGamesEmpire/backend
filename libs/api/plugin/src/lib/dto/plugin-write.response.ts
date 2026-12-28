@@ -102,6 +102,14 @@ export class PluginRowDto implements Plugin {
   @ApiProperty({ type: String, nullable: true, description: 'Security advisory text for that release' })
   securityAdvisory!: string | null;
 
+  @ApiProperty({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    isArray: true,
+    description: 'Release channels this plugin accepts on top of the set that applies to it; empty adds none',
+  })
+  extraReleaseChannels!: PluginReleaseChannel[];
+
   @ApiProperty({ type: String, nullable: true, description: 'The staged update’s version; null when none is staged' })
   pendingVersion!: string | null;
 

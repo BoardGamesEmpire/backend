@@ -90,9 +90,10 @@ model SystemSetting {
 
   /// The plugin release channels the server accepts (#1097): a plugin release
   /// is offered only on a channel in this set, unless a registry source has its
-  /// own set, which replaces this one for that source (#1101). It is never empty (the
-  /// migration's CHECK refuses an empty set), and an enabled channel may have
-  /// no releases yet.
+  /// own set, which replaces this one for that source (#1101). A plugin's extra
+  /// release channels add to either set for that plugin (#1099). This set is
+  /// never empty (the migration's CHECK refuses an empty one), and an enabled
+  /// channel may have no releases yet.
   pluginReleaseChannels PluginReleaseChannel[] @default([Stable]) @map("plugin_release_channels")
 
   /// The largest file one upload may carry, in mebibytes (#62, #1251). A file

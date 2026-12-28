@@ -1528,7 +1528,7 @@ A permanent record of one thing that happened to a plugin, recorded as its cause
 _Avoid_: plugin event, audit entry, provenance timeline
 
 **Enabled release channels**:
-The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. A release is offered only on a switched-on channel, whatever its version says. A registry source may have its own set, which replaces the server's for that registry.
+The set of plugin release channels a server accepts: `dev`, `beta` and `stable`, each switched on or off by a server admin. Only `stable` is on at first, and the set is never empty. A channel can be switched on before any release is published on it. The release channel, never the version, decides whether a release is offered. A registry source may have its own set, which replaces the server's for that registry. A plugin may have extra release channels, which add to whichever of those sets applies to it and count only for that plugin, in the registry it follows.
 _Avoid_: channel floor, minimum channel, train
 
 **Update check**:
