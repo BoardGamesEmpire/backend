@@ -12,10 +12,10 @@ const mockDb = () => {
 };
 
 describe('markChatNotificationsRead (#1551)', () => {
-  it("marks the user's unread chat notifications of the messages passed, by their numbers", async () => {
+  it("marks the user's unread chat notifications up to the number, but none of a mention made after they read it", async () => {
     const { db, client } = mockDb();
 
-    await markChatNotificationsRead(client, { after: 3, eventId: 'event-1', through: 9, userId: 'mel' });
+    await markChatNotificationsRead(client, { eventId: 'event-1', through: 9, userId: 'mel' });
 
     expect(db.notification.updateMany.mock.calls).toEqual([
       [
@@ -26,8 +26,8 @@ describe('markChatNotificationsRead (#1551)', () => {
             type: TYPES,
             AND: [
               { payload: { path: ['eventId'], equals: 'event-1' } },
-              { payload: { path: ['chatMessageSequence'], gt: 3 } },
               { payload: { path: ['chatMessageSequence'], lte: 9 } },
+              { payload: { path: ['mentionedAfterRead'], equals: false } },
             ],
           },
           data: { read: true, readAt: expect.any(Date) },
@@ -36,14 +36,10 @@ describe('markChatNotificationsRead (#1551)', () => {
     ]);
   });
 
-  it.each([
-    [9, 9],
-    [9, 3],
-    [0, 0],
-  ])('asks nothing where no message is passed: after %i through %i', async (after, through) => {
+  it('asks nothing where there is no message to have read', async () => {
     const { db, client } = mockDb();
 
-    await markChatNotificationsRead(client, { after, eventId: 'event-1', through, userId: 'mel' });
+    await markChatNotificationsRead(client, { eventId: 'event-1', through: 0, userId: 'mel' });
 
     expect(db.notification.updateMany).not.toHaveBeenCalled();
   });

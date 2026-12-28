@@ -5,7 +5,8 @@ import { NotificationType } from '@bge/database';
  * What becomes of a chat message's notifications once they are written (#1551):
  * reading the chat marks them read, and deleting the message deletes the unread
  * ones. Joining, or being added back, moves a read position too and marks
- * nothing, since nobody read anything. Each write filters on the user and `read` first, so the
+ * nothing, since nobody read anything. The next read of the chat marks what
+ * that left. Each write filters on the user and `read` first, so the
  * `(userId, read, createdAt)` index serves it, then on the payload by its JSON
  * path.
  */
@@ -14,29 +15,31 @@ const CHAT_NOTIFICATION_TYPES = [NotificationType.EventChatMention, Notification
 
 type Notifications = Pick<Prisma.TransactionClient, 'notification'>;
 
-/** The chat messages a user's read position has just passed. */
+/** How far a user has read an event chat. */
 interface ChatMessagesRead {
-  /** Where the read position was: this message and those before it are not marked. */
-  readonly after: number;
-
   readonly eventId: string;
 
-  /** The last message passed, by its number. */
+  /** The last message read, by its number, or 0 for none. */
   readonly through: number;
 
   readonly userId: string;
 }
 
 /**
- * Marks read the user's unread chat notifications of messages above `after`, up
- * to and including `through`. Only what a read position has just passed counts,
- * so a mention edited into a message read long ago stays unread.
+ * Marks read the user's unread chat notifications of the messages up to and
+ * including `through`. A mention edited into a message they had read stays
+ * unread, since reading the chat again doesn't show it to them: its payload
+ * says so, in `mentionedAfterRead`.
+ *
+ * It looks at every message up to there, not only at those just passed. So a
+ * notification that an earlier marking failed on, or that being added back
+ * moved the read position past, is marked by the next one.
  */
 export async function markChatNotificationsRead(
   db: Notifications,
-  { after, eventId, through, userId }: ChatMessagesRead,
+  { eventId, through, userId }: ChatMessagesRead,
 ): Promise<void> {
-  if (through <= after) {
+  if (through <= 0) {
     return;
   }
 
@@ -48,8 +51,9 @@ export async function markChatNotificationsRead(
       // A number at a JSON path compares as a number, so 10 follows 2.
       AND: [
         { payload: { path: ['eventId'], equals: eventId } },
-        { payload: { path: ['chatMessageSequence'], gt: after } },
         { payload: { path: ['chatMessageSequence'], lte: through } },
+        // Written on every chat notification: one without it matches nothing here.
+        { payload: { path: ['mentionedAfterRead'], equals: false } },
       ],
     },
     data: { read: true, readAt: new Date() },

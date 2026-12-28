@@ -1,8 +1,16 @@
 import type { Prisma } from '@bge/database';
-import { EventChatAccess, EventParticipationStatus, NotificationType, SystemRole } from '@bge/database';
+import {
+  Action,
+  EventChatAccess,
+  EventParticipationStatus,
+  NotificationType,
+  ResourceType,
+  SystemRole,
+} from '@bge/database';
 import { NotificationsService } from '@bge/notifications-service';
-import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb } from '@bge/testing';
+import { AbilityService } from '@bge/permissions';
+import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
+import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import 'reflect-metadata';
 import { ChatEvents } from '../constants';
@@ -56,18 +64,29 @@ const PAYLOAD = {
   chatMessageSequence: 7,
   eventId: 'event-1',
   eventTitle: 'Game night',
+  mentionedAfterRead: false,
 };
 
 const mentionOf = (userId: string) => ({ userId, type: NotificationType.EventChatMention, payload: PAYLOAD });
+
+/** The mention of someone who had read the message before it named them. */
+const lateMentionOf = (userId: string) => ({
+  ...mentionOf(userId),
+  payload: { ...PAYLOAD, mentionedAfterRead: true },
+});
 const replyTo = (userId: string) => ({ userId, type: NotificationType.EventChatReply, payload: PAYLOAD });
 
 describe('ChatNotificationListener (#1551)', () => {
   let listener: ChatNotificationListener;
   let db: MockDatabaseService;
+  let abilityService: MockAbilityService;
   let notifications: jest.Mocked<Pick<NotificationsService, 'createMany'>>;
   let stored: StoredMessage | null;
   let attendees: Record<string, Attendee>;
   let deletedAccounts: Set<string>;
+
+  /** Whose own ability hides the message from them. */
+  let denied: Set<string>;
   let calls: string[];
 
   const sent = () => listener.handleSent(new ChatMessageSentEvent(SNAPSHOT, new Date()));
@@ -84,8 +103,8 @@ describe('ChatNotificationListener (#1551)', () => {
       userId,
       AND: [
         { payload: { path: ['eventId'], equals: 'event-1' } },
-        { payload: { path: ['chatMessageSequence'], gt: 6 } },
         { payload: { path: ['chatMessageSequence'], lte: 7 } },
+        { payload: { path: ['mentionedAfterRead'], equals: false } },
       ],
     });
 
@@ -112,11 +131,20 @@ describe('ChatNotificationListener (#1551)', () => {
     stored = message();
     attendees = {};
     deletedAccounts = new Set();
+    denied = new Set();
     calls = [];
     notifications = { createMany: jest.fn().mockResolvedValue(undefined) };
 
+    abilityService = createMockAbilityService({
+      userAbilityWithin: jest.fn(async (_tx: unknown, userId: string) => () => !denied.has(userId)) as never,
+    });
+
     const ctx = await createTestingModuleWithDb({
-      providers: [ChatNotificationListener, { provide: NotificationsService, useValue: notifications }],
+      providers: [
+        ChatNotificationListener,
+        { provide: AbilityService, useValue: abilityService },
+        { provide: NotificationsService, useValue: notifications },
+      ],
     });
 
     db = ctx.db;
@@ -338,6 +366,33 @@ describe('ChatNotificationListener (#1551)', () => {
       expect(told()).toEqual([mentionOf('mel')]);
     });
 
+    // The history leaves such a message out for them, so the notification would
+    // open nothing, and name an author they are not shown.
+    it('tells nothing to someone whose own ability hides the message, and records them', async () => {
+      stored = message({ mentionedUserIds: ['mel', 'sam'], replyTo: { authorId: 'pat' } });
+      attendees = { mel: {}, pat: {}, sam: {} };
+      denied = new Set(['mel', 'pat']);
+
+      await sent();
+
+      expect(told()).toEqual([mentionOf('sam')]);
+      expect(considered()).toEqual(['mel', 'pat', 'sam']);
+    });
+
+    it('asks that of this message, in the transaction, and only of who would be told', async () => {
+      stored = message({ mentionedUserIds: ['mel', 'sam'] });
+      attendees = { mel: {}, sam: { chatMutedAt: new Date('2026-12-24T10:00:00.000Z') } };
+      const can = jest.fn().mockReturnValue(true);
+      abilityService.userAbilityWithin.mockResolvedValue(can);
+
+      await sent();
+
+      expect(abilityService.userAbilityWithin.mock.calls).toEqual([[db, 'mel']]);
+      expect(can.mock.calls).toEqual([
+        [Action.read, ResourceType.EventChatMessage, { id: 'message-1', eventId: 'event-1' }],
+      ]);
+    });
+
     it('looks only at who has not been considered, and keeps who has', async () => {
       stored = message({ mentionedUserIds: ['mel', 'sam'], notifyConsideredUserIds: ['mel'] });
       attendees = { mel: {}, sam: {} };
@@ -424,7 +479,7 @@ describe('ChatNotificationListener (#1551)', () => {
 
       await edited();
 
-      expect(told()).toEqual([mentionOf('mel')]);
+      expect(told()).toEqual([lateMentionOf('mel')]);
     });
 
     it('tells nothing to someone who has muted the chat', async () => {
@@ -508,7 +563,7 @@ describe('ChatNotificationListener (#1551)', () => {
 
       await edited();
 
-      expect(told()).toEqual([mentionOf('mel'), mentionOf('sam')]);
+      expect(told()).toEqual([lateMentionOf('mel'), mentionOf('sam')]);
       expect(marked()).toEqual([thisMessageOf('sam')]);
     });
 

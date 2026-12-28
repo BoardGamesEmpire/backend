@@ -152,6 +152,7 @@ describe('event chat notifications (#1551)', () => {
         chatMessageSequence: reply.sequence,
         eventId,
         eventTitle,
+        mentionedAfterRead: false,
       });
     });
 
@@ -183,6 +184,34 @@ describe('event chat notifications (#1551)', () => {
 
       expect(messagesOf(await toldOf(third, 1))).toEqual([reply.id]);
       expect(await heldBy(stranger)).toEqual([]);
+      expect(await heldBy(participant)).toEqual([]);
+    });
+
+    // The history leaves the message out for them. No route writes a denial
+    // pinned to one message today. An edit names them, since the denial needs
+    // the message's id.
+    it('tells nobody of a message a direct denial hides from them', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const [{ person: third }, admin] = await Promise.all([joined(host, eventId), actors.admin()]);
+      const message = await chat.sent(host, eventId, 'Dice?');
+      const { id: permissionId } = await db.client.permission.findUniqueOrThrow({
+        where: { slug: 'read:event' },
+        select: { id: true },
+      });
+      await db.client.userPermission.create({
+        data: {
+          userId: participant.user.id,
+          permissionId,
+          resourceType: ResourceType.EventChatMessage,
+          resourceId: message.id,
+          inverted: true,
+          grantedById: admin.user.id,
+        },
+      });
+
+      await chat.edited(host, eventId, message.id, `Dice? ${mention(participant)} ${mention(third)}`);
+
+      expect(messagesOf(await toldOf(third, 1))).toEqual([message.id]);
       expect(await heldBy(participant)).toEqual([]);
     });
 
@@ -314,7 +343,7 @@ describe('event chat notifications (#1551)', () => {
       expect(await storedFor(participant)).toEqual([expect.objectContaining({ read: true, stamped: true })]);
     });
 
-    // Only what the position has just passed counts.
+    // They read it before it named them, so no read position covers it.
     it('keeps a mention edited into a message read long ago unread, when newer messages are read', async () => {
       const { host, participant, eventId } = await hostAndParticipant();
       const old = await chat.sent(host, eventId, 'Snacks?');
@@ -327,6 +356,39 @@ describe('event chat notifications (#1551)', () => {
       await chat.markedRead(participant, eventId, newer.sequence);
 
       expect(await unreadNumbersOf(participant)).toEqual([old.sequence]);
+    });
+
+    // Being added back moves their position past what they never read, and
+    // marks nothing. Reading the chat then does, though it moves no further.
+    it('marks what someone added back had not read, once they read the chat', async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const named = await chat.sent(host, eventId, mention(participant));
+      await toldOf(participant, 1);
+      await chat.removeAttendee(host, eventId, attendeeId).expect(200);
+      const last = await chat.sent(host, eventId, 'Said while they were away');
+      await inviteAndAccept(baseUrl, host, participant, eventId);
+      expect(await unreadNumbersOf(participant)).toEqual([named.sequence]);
+
+      await chat.markedRead(participant, eventId, last.sequence);
+
+      expect(await unreadNumbersOf(participant)).toEqual([]);
+    });
+
+    // As a marking that failed, or a delete whose notifications could not be
+    // taken back, leaves one.
+    it('marks one left unread behind the read position, when the chat is marked read again', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const message = await chat.sent(host, eventId, mention(participant));
+      await toldOf(participant, 1);
+      await chat.markedRead(participant, eventId, message.sequence);
+      await db.client.notification.updateMany({
+        where: { userId: participant.user.id, type: { in: CHAT_TYPES } },
+        data: { read: false, readAt: null },
+      });
+
+      await chat.markedRead(participant, eventId, message.sequence);
+
+      expect(await unreadNumbersOf(participant)).toEqual([]);
     });
 
     it("takes a deleted message's unread notification away, and keeps a read one", async () => {

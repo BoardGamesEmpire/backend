@@ -80,6 +80,7 @@ describe('NotificationsService', () => {
             chatMessageSequence: 7,
             eventId: 'event-1',
             eventTitle: 'Game night',
+            mentionedAfterRead: false,
           },
         },
       ],

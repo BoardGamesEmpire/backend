@@ -1,7 +1,8 @@
-import { DatabaseService, NotificationType, Prisma } from '@bge/database';
+import { Action, DatabaseService, NotificationType, Prisma, ResourceType } from '@bge/database';
 import { SHOWN_NAME_SELECT, shownName } from '@bge/household';
 import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
+import { AbilityService } from '@bge/permissions';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { chatReaders } from '../chat-readers';
@@ -67,7 +68,10 @@ async function lockAccounts(tx: Prisma.TransactionClient, userIds: ReadonlySet<s
  *
  * The write has committed and been answered by then, so a failure is one error
  * log, naming ids. One that stops the telling writes nothing, so a later edit
- * of the message tries again.
+ * of the message tries again. One that leaves a notification unread, of a
+ * message read or deleted, is made good when its holder next reads the chat,
+ * which marks it read. A mention edited in after they read the message is the
+ * exception: it waits for them to open it.
  */
 @Injectable()
 export class ChatNotificationListener {
@@ -75,6 +79,7 @@ export class ChatNotificationListener {
 
   constructor(
     private readonly db: DatabaseService,
+    private readonly abilityService: AbilityService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -142,8 +147,8 @@ export class ChatNotificationListener {
   }
 
   /**
-   * Marks the message's notification read for whoever among those told has
-   * reached the message since their read position was looked at, however they
+   * Marks chat notifications read, up to this message, for whoever among those
+   * told has reached it since their read position was looked at, however they
    * were told. Someone already at or past it then is left out: only a mention
    * edited in can have told them, and it stays unread.
    *
@@ -166,13 +171,38 @@ export class ChatNotificationListener {
     for (const { userId } of reached) {
       // The read keeps only the rows of the users asked for. The types don't know.
       if (userId !== null) {
-        await markChatNotificationsRead(this.db, { after: sequence - 1, eventId, through: sequence, userId });
+        await markChatNotificationsRead(this.db, { eventId, through: sequence, userId });
       }
     }
   }
 
   private failed(action: string, eventId: string, messageId: string, error: unknown): void {
     logFailure(this.logger, `Failed to ${action} eventId=${eventId} messageId=${messageId}`, error);
+  }
+
+  /**
+   * Which of these users' own abilities read the message (#1551). `chatReaders`
+   * applies none, and a direct denial can hide the message, or the chat, from
+   * someone it admits: the history would leave out what they were told of. One
+   * under a ban reads nothing. Each is read on the transaction, since a second
+   * connection could wait for one while this holds the message's row.
+   */
+  private async whoseAbilityReads(
+    tx: Prisma.TransactionClient,
+    message: { readonly eventId: string; readonly id: string },
+    userIds: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    const readers = new Set<string>();
+
+    for (const userId of userIds) {
+      const can = await this.abilityService.userAbilityWithin(tx, userId);
+
+      if (can(Action.read, ResourceType.EventChatMessage, message)) {
+        readers.add(userId);
+      }
+    }
+
+    return readers;
   }
 
   /**
@@ -184,11 +214,12 @@ export class ChatNotificationListener {
    * The candidates are who it mentions and the author of the message it
    * replies to, for a send and an edit alike. So the send records that author,
    * told or not, and an edit handled after it finds nothing to say about the
-   * reply. Whoever can't read the chat now, or has muted it, is told nothing.
-   * Nor is one who has read past the message, of a reply or of a send. An edit
-   * tells a mention to someone who has, since they read it before it named
-   * them. One small gap is accepted: a mention that an edit handled first
-   * tells of isn't held back by a read position already past it.
+   * reply. Whoever can't read the chat or the message now, or has muted the
+   * chat, is told nothing. Nor is one who has read past the message, of a reply
+   * or of a send. An edit tells a mention to someone who has, since they read
+   * it before it named them, and the payload says so, which keeps it unread as
+   * they read on. One small gap is accepted: a mention that an edit handled
+   * first tells of isn't held back by a read position already past it.
    *
    * `revision` stays as it is, since nothing served changes.
    */
@@ -221,37 +252,38 @@ export class ChatNotificationListener {
       where: { eventId, userId: { in: [...readers] } },
       select: { userId: true, chatState: { select: { chatMutedAt: true, lastReadSequence: true } } },
     });
-    const accounts = await lockAccounts(tx, readers);
-    const payload = {
-      authorId: author.id,
-      authorName: shownName(author),
-      chatMessageId: messageId,
-      chatMessageSequence: sequence,
-      eventId,
-      eventTitle: message.event.title,
-    };
-
-    const readAlready = new Set(
-      states.filter(({ chatState }) => (chatState?.lastReadSequence ?? 0) >= sequence).map(({ userId }) => userId),
-    );
-    const inputs = states.flatMap(({ chatState, userId }) => {
+    const toTell = states.flatMap(({ chatState, userId }) => {
       const isReply = userId === repliedTo;
-      const hasReadIt = readAlready.has(userId);
+      const hasReadIt = (chatState?.lastReadSequence ?? 0) >= sequence;
 
       // The read keeps only the readers' rows, which have a user. The types don't know.
-      if (
-        userId === null ||
-        !accounts.has(userId) ||
-        (chatState?.chatMutedAt ?? null) !== null ||
-        (hasReadIt && (isReply || sent))
-      ) {
+      if (userId === null || (chatState?.chatMutedAt ?? null) !== null || (hasReadIt && (isReply || sent))) {
         return [];
       }
 
-      const type = isReply ? NotificationType.EventChatReply : NotificationType.EventChatMention;
-
-      return [{ userId, type, payload }];
+      return [{ hasReadIt, isReply, userId }];
     });
+    const able = await this.whoseAbilityReads(
+      tx,
+      { id: messageId, eventId },
+      toTell.map(({ userId }) => userId),
+    );
+    const accounts = await lockAccounts(tx, able);
+    const told = toTell.filter(({ userId }) => accounts.has(userId));
+
+    const inputs = told.map(({ hasReadIt, isReply, userId }) => ({
+      userId,
+      type: isReply ? NotificationType.EventChatReply : NotificationType.EventChatMention,
+      payload: {
+        authorId: author.id,
+        authorName: shownName(author),
+        chatMessageId: messageId,
+        chatMessageSequence: sequence,
+        eventId,
+        eventTitle: message.event.title,
+        mentionedAfterRead: hasReadIt,
+      },
+    }));
 
     await this.notifications.createMany(inputs, tx);
     await tx.eventChatMessage.update({
@@ -260,6 +292,6 @@ export class ChatNotificationListener {
       select: { id: true },
     });
 
-    return { sequence, userIds: inputs.map(({ userId }) => userId).filter((userId) => !readAlready.has(userId)) };
+    return { sequence, userIds: told.filter(({ hasReadIt }) => !hasReadIt).map(({ userId }) => userId) };
   }
 }

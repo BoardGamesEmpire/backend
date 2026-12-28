@@ -58,6 +58,7 @@ const CHAT_MESSAGE = {
   authorName: 'Ann',
   chatMessageId: 'message-1',
   chatMessageSequence: 7,
+  mentionedAfterRead: false,
 };
 const CHAT_MESSAGE_TARGET = {
   kind: 'event',

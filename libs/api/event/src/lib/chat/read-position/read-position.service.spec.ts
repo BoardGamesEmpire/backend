@@ -164,70 +164,49 @@ describe('ReadPositionService (#1550)', () => {
     });
   });
 
-  // Reading the chat marks its notifications read, of the messages the
-  // position has just passed and no other (#1551).
-  describe('the notifications the position passes', () => {
+  // Reading the chat marks its notifications read, up to where the caller has
+  // read (#1551).
+  describe('the notifications of what has been read', () => {
     /** The `where` of each marking. */
     const marked = () => db.notification.updateMany.mock.calls.map(([args]) => args?.where);
 
-    const passed = (after: number, through: number) =>
+    const upTo = (through: number) =>
       expect.objectContaining({
         userId: 'user-1',
         AND: [
           { payload: { path: ['eventId'], equals: 'event-1' } },
-          { payload: { path: ['chatMessageSequence'], gt: after } },
           { payload: { path: ['chatMessageSequence'], lte: through } },
+          { payload: { path: ['mentionedAfterRead'], equals: false } },
         ],
       });
 
-    /** Where the read position was before the raise. */
-    const standingAt = (lastReadSequence: number) =>
-      db.eventChatState.findUnique.mockResolvedValue({ lastReadSequence } as never);
+    it('are marked up to the number', async () => {
+      await raise(5);
 
-    beforeEach(() => {
-      standingAt(3);
-    });
-
-    it('marks above where the position was, up to where it now is', async () => {
-      await raise(9);
-
-      expect(marked()).toEqual([passed(3, 9)]);
-      expect(db.eventChatState.findUnique).toHaveBeenCalledWith({
-        where: { attendeeId: 'attendee-1' },
-        select: { lastReadSequence: true },
-      });
+      expect(marked()).toEqual([upTo(5)]);
     });
 
     // Past the latest, a message arriving meanwhile would be marked unseen.
     it("never marks past the latest message's number", async () => {
       await raise(999);
 
-      expect(marked()).toEqual([passed(3, 9)]);
+      expect(marked()).toEqual([upTo(9)]);
     });
 
-    it.each([3, 2])('marks nothing for a raise to %i, which passes no message', async (sequence) => {
-      await raise(sequence);
-
-      expect(marked()).toEqual([]);
-    });
-
-    it('marks from the first message for a reader with no chat state', async () => {
-      db.eventChatState.findUnique.mockResolvedValue(null);
+    // A marking that failed before, or a position that being added back moved,
+    // leaves some behind.
+    it('are marked though the raise moves nothing', async () => {
+      db.eventChatState.createMany.mockResolvedValue({ count: 0 });
+      db.eventChatState.updateMany.mockResolvedValue({ count: 0 });
 
       await raise(5);
 
-      expect(marked()).toEqual([passed(0, 5)]);
+      expect(marked()).toEqual([upTo(5)]);
     });
 
-    // Read first, or there is no telling what was passed; marked last, so a
-    // notification committed before the mark is not missed.
-    it('reads the position before raising it, and marks once it is raised', async () => {
+    // Marked last, so a notification committed before the mark is not missed.
+    it('are marked once the position is raised', async () => {
       const order: string[] = [];
-      db.eventChatState.findUnique.mockImplementation((async () => {
-        order.push('read position');
-
-        return { lastReadSequence: 3 };
-      }) as never);
       db.eventChatState.createMany.mockImplementation((async () => {
         order.push('raise');
 
@@ -241,7 +220,7 @@ describe('ReadPositionService (#1550)', () => {
 
       await raise(5);
 
-      expect(order).toEqual(['read position', 'raise', 'mark']);
+      expect(order).toEqual(['raise', 'mark']);
     });
 
     it('marks nothing when the raise fails', async () => {

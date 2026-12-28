@@ -123,9 +123,6 @@ interface DeletedMessage {
 interface WrittenMessage {
   readonly id: string;
 
-  /** The author's read position before the send moved it, or 0 for none or where it wrote nothing. */
-  readonly readBefore: number;
-
   /** Null where the send wrote nothing, answering a message its key already holds. */
   readonly sent: ChatMessageSnapshot | null;
 }
@@ -174,8 +171,8 @@ export class ChatMessageService {
    * A send that wrote a message emits `ChatMessageSentEvent`. A repeat, and a
    * send that answers the message its key already names, emit nothing (#1546).
    *
-   * Sending moves the author's read position to their message, so the chat
-   * notifications it passes are marked read, as a raise marks them (#1551).
+   * Sending moves the author's read position to their message, so their chat
+   * notifications up to it are marked read, as a raise marks them (#1551).
    * That follows the commit, here and in no listener: no domain event carries
    * a read position. A failure to mark is logged, and the send still answers.
    */
@@ -208,11 +205,11 @@ export class ChatMessageService {
           text: await prepareText(this.db, eventId, dto.body),
         };
 
-        const { id, sent, readBefore } = await this.db.$transaction((tx) => writeMessage(tx, actor, message));
+        const { id, sent } = await this.db.$transaction((tx) => writeMessage(tx, actor, message));
 
         if (sent !== null) {
           this.announce(ChatMessageSentEvent.eventName, new ChatMessageSentEvent(sent, initiatedAt), id);
-          await this.markPassed(eventId, authorId, readBefore, sent.sequence);
+          await this.markRead(eventId, authorId, sent.sequence);
         }
 
         return this.readMessage(id);
@@ -453,10 +450,10 @@ export class ChatMessageService {
     emitAfterCommit(this.eventEmitter, this.logger, name, event, `message ${messageId}`);
   }
 
-  /** Marks read the chat notifications of the messages a send has just moved its author past (#1551). */
-  private async markPassed(eventId: string, userId: string, after: number, through: number): Promise<void> {
+  /** Marks read an author's chat notifications up to the message they have just sent (#1551). */
+  private async markRead(eventId: string, userId: string, through: number): Promise<void> {
     try {
-      await markChatNotificationsRead(this.db, { after, eventId, through, userId });
+      await markChatNotificationsRead(this.db, { eventId, through, userId });
     } catch (error) {
       logFailure(this.logger, `Failed to mark chat notifications read eventId=${eventId} userId=${userId}`, error);
     }
@@ -623,7 +620,7 @@ async function writeMessage(
     });
 
     if (sent !== null) {
-      return { id: sent.id, sent: null, readBefore: 0 };
+      return { id: sent.id, sent: null };
     }
   }
 
@@ -632,11 +629,6 @@ async function writeMessage(
   const { body, mentionIds } = await textUnderLock(tx, eventId, text);
   const replyToId = await replyTarget(tx, message.replyTo);
   const occurrenceTag = await occurrenceTagOf(tx, eventId, message.occurrenceId);
-  // Read before the counter is locked, so nothing is added under its lock.
-  const chatState = await tx.eventChatState.findUnique({
-    where: { attendeeId: reader.attendeeId },
-    select: { lastReadSequence: true },
-  });
   const sequence = await nextChatSequence(tx, eventId);
 
   const { id } = await tx.eventChatMessage.create({
@@ -658,7 +650,6 @@ async function writeMessage(
   return {
     id,
     sent: { id, eventId, authorId, sequence, deletedAt: null },
-    readBefore: chatState?.lastReadSequence ?? 0,
   };
 }
 

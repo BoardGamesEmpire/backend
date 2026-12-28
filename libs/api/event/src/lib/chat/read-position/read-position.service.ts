@@ -13,8 +13,8 @@ import { latestChatSequence, raiseReadPosition } from './read-position';
  * An attendee marking an event chat as read up to a chat message (#1550).
  *
  * A read position is its owner's alone, so nothing here emits a domain event
- * or a live frame, writes an audit row or logs a number. A raise does mark the
- * chat notifications it passes as read (#1551). Anyone who reads the
+ * or a live frame, writes an audit row or logs a number. It does mark the chat
+ * notifications of what has been read as read (#1551). Anyone who reads the
  * chat may move theirs: it posts nothing, so it works in a cancelled or
  * archived event and under a host mute.
  */
@@ -41,10 +41,13 @@ export class ReadPositionService {
    * higher than any committed one, so reading the counter without that lock is
    * safe. `shareLiveEvent`'s notes say what the write itself locks.
    *
-   * The chat notifications the position passes are then marked read (#1551),
-   * up to the number the position was raised to and never the request's: a
-   * message arriving meanwhile would be marked read unseen. A failure to mark
-   * is logged, and the raise stands.
+   * The chat notifications up to that number are then marked read (#1551), and
+   * never up to the request's: a message arriving meanwhile would be marked
+   * read unseen. A failure to mark is logged, and the raise stands. The next
+   * request marks what it left, whether or not it raises anything. The two are
+   * not one transaction: a notification written meanwhile would be missed both
+   * here and by `ChatNotificationListener`, which looks for a raise that has
+   * committed.
    */
   async raise(actor: Actor | null, eventId: string, sequence: number): Promise<ChatStandingDto> {
     const userId = requireChatUserId(actor);
@@ -55,11 +58,6 @@ export class ReadPositionService {
     }
 
     const through = Math.min(sequence, await latestChatSequence(this.db, eventId));
-    // Read before the raise, so that what the raise passes is known.
-    const before = await this.db.eventChatState.findUnique({
-      where: { attendeeId },
-      select: { lastReadSequence: true },
-    });
 
     try {
       await raiseReadPosition(this.db, attendeeId, through);
@@ -73,14 +71,14 @@ export class ReadPositionService {
       throw error;
     }
 
-    await this.markPassed(eventId, userId, before?.lastReadSequence ?? 0, through);
+    await this.markRead(eventId, userId, through);
 
     return this.standings.requireStanding(actor, eventId);
   }
 
-  private async markPassed(eventId: string, userId: string, after: number, through: number): Promise<void> {
+  private async markRead(eventId: string, userId: string, through: number): Promise<void> {
     try {
-      await markChatNotificationsRead(this.db, { after, eventId, through, userId });
+      await markChatNotificationsRead(this.db, { eventId, through, userId });
     } catch (error) {
       logFailure(this.logger, `Failed to mark chat notifications read eventId=${eventId} userId=${userId}`, error);
     }

@@ -43,7 +43,8 @@ export class ReadPositionController {
       'never moves back, so requests that arrive out of order leave the higher number. The position is private: no ' +
       'one else is served it, and nothing is pushed to anyone. Anyone who reads the chat may call it, in a ' +
       'cancelled or archived event and under a host mute included. The caller’s unread notifications of the chat ' +
-      'messages the position passes are marked read, so refetch the unread count.',
+      'messages up to there are marked read, so refetch the unread count. One of a mention edited into a message ' +
+      'they had read stays unread.',
   })
   @ApiResponse({ status: Http.Ok, type: ReadPositionResponseDto, description: 'Where the caller now stands' })
   @ApiResponse({ status: Http.BadRequest, description: 'Invalid body' })

@@ -222,7 +222,8 @@ enum NotificationType {
    * too gets this one alone.
    * The message's author is never told of their own.
    * Payload of both: { authorId, authorName, chatMessageId,
-   * chatMessageSequence, eventId, eventTitle }, and never message text.
+   * chatMessageSequence, eventId, eventTitle, mentionedAfterRead }, and never
+   * message text.
    */
   EventChatMention
   EventChatReply

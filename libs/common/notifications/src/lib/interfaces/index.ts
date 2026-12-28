@@ -151,6 +151,13 @@ export interface EventChatMessagePayload extends EventRefPayload {
 
   /** The message's place in its event chat, so a client can open the chat there. */
   chatMessageSequence: number;
+
+  /**
+   * Whether the recipient had read past the message when an edit made it
+   * mention them. Reading on in the chat doesn't mark such a notification read,
+   * since they haven't seen the mention. False for a reply.
+   */
+  mentionedAfterRead: boolean;
 }
 
 /** A user was invited to an event; sent to the invitee once their inbox lists the invite (#742). */

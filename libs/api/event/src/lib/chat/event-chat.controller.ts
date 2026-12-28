@@ -110,7 +110,8 @@ export class EventChatController {
       `policy’s \`chatPostAccess\`: ${CHAT_ACCESS_LEVELS_DESCRIPTION} Spectators post only where the policy’s ` +
       '`chatSpectatorsMayPost` is set. Hosts, co-hosts and event moderators post whatever levels the policy ' +
       'sets and with the chat turned off, unless the event is cancelled or archived. A send marks as read the ' +
-      'caller’s unread notifications of the chat messages it passes; nothing is pushed, so refetch the unread count.',
+      'caller’s unread notifications of the chat messages before it, but for one of a mention edited into a message ' +
+      'they had read; nothing is pushed, so refetch the unread count.',
   })
   @ApiResponse({ status: Http.Created, type: ChatMessageResponseDto, description: 'Message sent' })
   @ApiResponse({

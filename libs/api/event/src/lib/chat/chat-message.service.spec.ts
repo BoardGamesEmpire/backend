@@ -1321,48 +1321,26 @@ describe('ChatMessageService.send (#1545)', () => {
     /** The `where` of each marking, which is made outside the transaction. */
     const marked = () => db.notification.updateMany.mock.calls.map(([args]) => args?.where);
 
-    const passed = (after: number, through: number) =>
+    const upTo = (through: number) =>
       expect.objectContaining({
         userId: 'user-1',
         AND: [
           { payload: { path: ['eventId'], equals: 'event-1' } },
-          { payload: { path: ['chatMessageSequence'], gt: after } },
           { payload: { path: ['chatMessageSequence'], lte: through } },
+          { payload: { path: ['mentionedAfterRead'], equals: false } },
         ],
       });
 
     beforeEach(() => {
-      tx.eventChatState.findUnique.mockImplementation(step('tx: read position', { lastReadSequence: 5 }));
       db.notification.updateMany.mockImplementation(step('db: mark read', { count: 1 }));
     });
 
-    it("marks from the author's read position to the new message's number, after the commit", async () => {
+    it("are marked up to the new message's number, after the commit", async () => {
       await send();
 
-      expect(marked()).toEqual([passed(5, 8)]);
+      expect(marked()).toEqual([upTo(8)]);
       expect(tx.notification.updateMany).not.toHaveBeenCalled();
       expect(order.indexOf('db: mark read')).toBeGreaterThan(order.indexOf('transaction ends'));
-      expect(tx.eventChatState.findUnique).toHaveBeenCalledWith({
-        where: { attendeeId: 'attendee-1' },
-        select: { lastReadSequence: true },
-      });
-    });
-
-    // Every other send to the event waits on the counter's lock, so nothing is
-    // read under it.
-    it('reads that position before the chat counter is locked', async () => {
-      await send();
-
-      expect(order.indexOf('tx: read position')).toBeGreaterThan(-1);
-      expect(order.indexOf('tx: read position')).toBeLessThan(order.indexOf('tx: counter'));
-    });
-
-    it('marks from the first message for an author who has no chat state', async () => {
-      tx.eventChatState.findUnique.mockResolvedValue(null);
-
-      await send();
-
-      expect(marked()).toEqual([passed(0, 8)]);
     });
 
     it('marks nothing for a send repeated with its key', async () => {
