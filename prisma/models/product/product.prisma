@@ -1,0 +1,80 @@
+/// Something a user can own that is neither a game nor an edition of one, such
+/// as an RPG book, a dice tower or a deck of cards (#1571). A product with a
+/// parent is a version of it: one printing or format.
+///
+/// The migration's CHECKs hold what one row can prove: a product is not its own
+/// parent, only a version has version facts, and a version has no platform or
+/// game type of its own. The rules that need a second row are `@bge/product`'s.
+model Product {
+  id String @id @default(cuid(2))
+
+  title       String
+  subtitle    String?
+  description String?
+  image       String?
+  thumbnail   String?
+  publishYear Int?    @map("publish_year")
+
+  kind     ProductKind
+  // The product's own, not its games'. Null on a version, which reads its
+  // parent's.
+  gameType GameType?   @map("game_type")
+
+  // Restrict, since setting it to null would leave a Plays link with no
+  // platform.
+  platform   Platform? @relation(fields: [platformId], references: [id], onDelete: Restrict)
+  platformId String?   @map("platform_id")
+
+  // Set when a version is made and never changed, so a version can't nest.
+  parent   Product?  @relation("ProductVersions", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId String?   @map("parent_id")
+  versions Product[] @relation("ProductVersions")
+
+  // Version facts, on versions only.
+  format      String?
+  isbn13      String?
+  isbn10      String?
+  pageCount   Int?    @map("page_count")
+  productCode String? @map("product_code")
+
+  // Aggregates from a DataGateway, as on Game.
+  averageRating Float? @map("average_rating")
+  bayesRating   Float? @map("bayes_rating")
+  ratingsCount  Int?   @map("ratings_count")
+
+  gameLinks  ProductGame[]
+  sources    ProductSource[]
+  languages  ProductLanguage[]
+  publishers ProductPublisher[]
+  designers  ProductDesigner[]
+  artists    ProductArtist[]
+
+  // Access control. A version's reach and creator are its parent's.
+  reach       Reach   @default(Private)
+  createdBy   User?   @relation("ProductsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  createdById String? @map("created_by_id")
+
+  updatedBy   User?   @relation("ProductsUpdated", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedById String? @map("updated_by_id")
+
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([parentId])
+  @@index([platformId])
+  @@index([createdById])
+  @@map("products")
+}
+
+/// What shape a product is, as `ContentType` does for games.
+enum ProductKind {
+  Book
+  Accessory
+  Sealed
+  CardPrinting
+  Deck
+  Other
+
+  @@map("product_kinds")
+}

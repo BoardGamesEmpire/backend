@@ -26,6 +26,7 @@ export const PLUGIN_UNIT_CONSENT_PUBLIC_READS: ReadonlySet<string> = new Set([
   'read:game:public',
   'read:game_collection:public',
   'read:media_object:public',
+  'read:product:public',
   'read:job',
   'read:plugin:installed',
   'read:user:searchable',

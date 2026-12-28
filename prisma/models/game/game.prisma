@@ -62,6 +62,7 @@ model Game {
   // campaigns    Campaign[]
   ruleVariants  RuleVariant[]
   platformGames PlatformGame[]
+  productLinks  ProductGame[]
 
   // Access control
   reach       Reach   @default(Public)

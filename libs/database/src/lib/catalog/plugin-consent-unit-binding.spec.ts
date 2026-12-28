@@ -509,6 +509,7 @@ describe('bindsConsentUnit (#591)', () => {
       'read:job',
       'read:media_object:public',
       'read:plugin:installed',
+      'read:product:public',
       'read:user:profile:public',
       'read:user:searchable',
     ]);

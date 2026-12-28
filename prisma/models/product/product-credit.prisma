@@ -1,0 +1,54 @@
+/// Who published, designed or drew a product, on the records games use (#1571).
+model ProductPublisher {
+  id String @id @default(cuid(2))
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String  @map("product_id")
+
+  publisher   Publisher @relation(fields: [publisherId], references: [id])
+  publisherId String    @map("publisher_id")
+
+  role PublisherRole @default(Primary)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([productId, publisherId])
+  @@map("product_publishers")
+}
+
+model ProductDesigner {
+  id String @id @default(cuid(2))
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String  @map("product_id")
+
+  designer   Designer @relation(fields: [designerId], references: [id])
+  designerId String   @map("designer_id")
+
+  role DesignerRole @default(Primary)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([productId, designerId])
+  @@map("product_designers")
+}
+
+model ProductArtist {
+  id String @id @default(cuid(2))
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String  @map("product_id")
+
+  artist   Artist @relation(fields: [artistId], references: [id])
+  artistId String @map("artist_id")
+
+  role ArtistRole @default(Primary)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([productId, artistId])
+  @@map("product_artists")
+}
