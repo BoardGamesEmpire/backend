@@ -70,6 +70,17 @@
   "game_release": {
     "not_found": "Release with ID {id} not found"
   },
+  "product": {
+    "not_found": "Product with ID {id} not found.",
+    "platform_required": "A product that plays a game needs a platform. Choose the platform it is played on, or change its link to the game.",
+    "version_not_nestable": "This is already a version of another product, so it can't have versions of its own. Add the version to the main product.",
+    "version_has_no_links": "A version belongs to the same games as its main product. Change the main product's games instead.",
+    "version_follows_parent": "A version has the same kind, game type, platform and reach as its main product. Change them on the main product.",
+    "game_not_found": "Game with ID {id} not found.",
+    "platform_not_found": "Platform with ID {id} not found.",
+    "language_not_found": "Language with ID {id} not found.",
+    "game_linked_twice": "A product can be linked to a game only once. Choose one role for the game with ID {id}."
+  },
   "store": {
     "not_found": "Store with ID {id} not found",
     "name_taken": "There is already a store named {name}, counting names that differ only in capital letters as the same. Choose another name.",
