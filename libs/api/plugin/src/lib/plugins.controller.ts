@@ -23,7 +23,7 @@ import {
   restartProcessRoles,
 } from '@bge/plugin';
 import type { PluginArtifactStagingResult } from '@bge/plugin-artifacts';
-import { PluginArtifactStager, PluginRegistryCatalog } from '@bge/plugin-artifacts';
+import { PluginArtifactStager, PluginRegistryCatalog, PluginUpdateSettingsService } from '@bge/plugin-artifacts';
 import { paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
@@ -53,6 +53,7 @@ import {
   serverConsentActResponse,
   ServerConsentActResponseDto,
   SetPluginExecutionModeDto,
+  SetPluginReleaseChannelsDto,
   StagePluginUpdateDto,
   StagePluginUpdateResponseDto,
   ToggleConsentDto,
@@ -111,6 +112,7 @@ export class PluginsController {
     private readonly stager: PluginArtifactStager,
     private readonly activityReader: PluginActivityReader,
     private readonly catalog: PluginRegistryCatalog,
+    private readonly updateSettings: PluginUpdateSettingsService,
   ) {}
 
   // ─── Installed-plugin inventory (#354) ────────────────────────────────────
@@ -429,6 +431,40 @@ export class PluginsController {
         )
         .then((plugin) => this.withServerSecrets(plugin)),
     ).pipe(map((plugin) => ({ message: t('success.plugin.execution_mode_updated', { slug }), plugin })));
+  }
+
+  @ApiOperation({
+    summary: 'Set the release channels a plugin accepts beyond those that apply to it',
+    description:
+      "A plugin's extra release channels add to its registry source's own set, or to the server's when the " +
+      'source has none or the plugin came from no registry (#1099). They count for this plugin in the ' +
+      'registry it follows only: installing from an entry takes a release on one of them, and browsing marks ' +
+      'it enabled. An empty list clears them. The set already stored writes nothing and records nothing. An ' +
+      'update keeps them, an uninstall and a reinstall clear them.',
+  })
+  @ApiOkResponse({ type: PluginRowResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'A body without the list, or with one naming a channel twice or a channel that is not one',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @Patch(':slug/release-channels')
+  setReleaseChannels(@Param('slug') slug: string, @Body() dto: SetPluginReleaseChannelsDto) {
+    return from(
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError)
+        .then(() =>
+          this.updateSettings.setExtraReleaseChannels({
+            slug,
+            actorId: this.abilityService.getActingUserId(),
+            channels: dto.extraReleaseChannels,
+          }),
+        )
+        .then((plugin) => this.withServerSecrets(plugin)),
+    ).pipe(map((plugin) => ({ message: t('success.plugin.release_channels_updated', { slug }), plugin })));
   }
 
   @ApiOperation({

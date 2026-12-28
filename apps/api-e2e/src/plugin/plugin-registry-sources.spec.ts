@@ -326,6 +326,48 @@ describe('registry sources and the read of every registry (#1101)', () => {
     expect(await db.client.pluginArtifact.count({ where: { slug: stable.slug } })).toBe(0);
   });
 
+  // The registry's Beta is off, so only the plugin's own setting lets it in.
+  it("installs a release on a plugin's extra release channel from its registry, and audits who set it (#1099)", async () => {
+    const admin = await actors.admin();
+    serveAs(first, FIRST);
+    await add(admin, indexUrlOf(first)).expect(201);
+    const stable = await buildArtifact({ manifest: { version: '1.2.0' } });
+    const beta = await buildArtifact({ slug: stable.slug, manifest: { version: '1.3.0-beta.1' } });
+    serveAs(first, FIRST, [entryOf(stable, { stable: releaseOf(first, stable), beta: releaseOf(first, beta) })]);
+    // Installed from the registry, so the plugin follows it.
+    await postEntry(admin, { registrySlug: FIRST, slug: stable.slug, version: stable.version }).expect(200);
+    await install(admin, { sha256: stable.sha256 }).expect(201);
+    const entry = { registrySlug: FIRST, slug: stable.slug, version: beta.version };
+    const setChannels = (actor: SessionActor, extraReleaseChannels: PluginReleaseChannel[]) =>
+      request(baseUrl)
+        .patch(`/api/plugins/${stable.slug}/release-channels`)
+        .set(actor.headers)
+        .send({ extraReleaseChannels });
+
+    const refused = await postEntry(admin, entry).expect(409);
+
+    expectErrorEnvelope(refused, { status: 409, code: 'PLUGIN_REGISTRY_RELEASE_NOT_OFFERED' });
+    await setChannels(await actors.user(), [PluginReleaseChannel.Beta]).expect(403);
+
+    const saved = await setChannels(admin, [PluginReleaseChannel.Beta]).expect(200);
+    expect(saved.body.plugin).toMatchObject({ slug: stable.slug, extraReleaseChannels: ['Beta'] });
+
+    const posted = await postEntry(admin, entry).expect(200);
+    expect(posted.body.artifact.sha256).toBe(beta.sha256);
+
+    // Browsing marks it installable for this plugin; the registry's own channels are as they were.
+    const own = await readOne(admin, FIRST).expect(200);
+    expect(own.body.enabledChannels).toEqual(['Stable']);
+    expect(own.body.entries[0].releases).toContainEqual(expect.objectContaining({ channel: 'Beta', enabled: true }));
+
+    // The same set again writes nothing, so it is audited once.
+    await setChannels(admin, [PluginReleaseChannel.Beta]).expect(200);
+    const plugin = await db.client.plugin.findUniqueOrThrow({ where: { slug: stable.slug } });
+    expect(await auditRowsOf('plugin_update_settings.changed', plugin.id)).toEqual([
+      expect.objectContaining({ actorUserId: admin.user.id, subject: 'Plugin', action: 'update' }),
+    ]);
+  });
+
   it('takes a version that is on two channels from the channel named, and stable without one', async () => {
     const admin = await actors.admin();
     serveAs(first, FIRST);

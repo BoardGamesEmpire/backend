@@ -110,14 +110,16 @@ export class PluginRegistryReleaseDto {
   sha256!: string;
 
   @ApiProperty({
-    description: 'Whether the channel is enabled for this registry. Only a release on an enabled channel installs',
+    description:
+      "Whether the channel is enabled for this registry, or is one of the installed plugin's extra release " +
+      'channels (#1099). Only a release that is enabled installs',
   })
   enabled!: boolean;
 
   @ApiProperty({
     description:
-      'True for the newest release among those on an enabled channel; false on every release when none is ' +
-      'on one. Of two channels with the same version, the more settled one is marked',
+      'True for the newest release among the enabled ones; false on every release when none is enabled. Of ' +
+      'two channels with the same version, the more settled one is marked',
   })
   newest!: boolean;
 }
