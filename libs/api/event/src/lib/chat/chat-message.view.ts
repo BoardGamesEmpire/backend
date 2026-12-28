@@ -1,4 +1,3 @@
-import { storedMentionIds } from '@bge/content-format';
 import type { Prisma } from '@bge/database';
 import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-role.constant';
 import type {
@@ -37,6 +36,7 @@ export const CHAT_MESSAGE_SELECT = {
   sequence: true,
   revision: true,
   body: true,
+  mentionedUserIds: true,
   clientRequestId: true,
   occurrenceId: true,
   occurrenceTagged: true,
@@ -90,14 +90,18 @@ const MENTIONED_ATTENDEE_SELECT = {
  * the reader may not read, carries no text and no author: only its id, its
  * place in the chat and its revision, so a reply still shows what it answers.
  *
- * The users a message mentions are found in its stored text, outside code, as
- * the send kept them: a user whose id code spells is not mentioned, and a
- * mention is kept only for a user who could read the chat. They are named in
- * one read for all the rows, which asks nothing when no message names anyone.
- * Names come only from the event's own attendees, those a host has removed
- * included, so a mention of someone removed since still shows a name, and an
- * id that is no attendee's names nobody. The text of a message replied to is
- * served as it is stored, and the users it mentions are not named.
+ * The users a message mentions are the ids stored with it, in the order its
+ * text names them, so no Markdown is parsed here (#1954). The send or edit
+ * that stored them kept a mention only for a user who could read the chat,
+ * and none for an id that code spells. For a message older than the column,
+ * the migration read the ids by pattern, so they can hold one that only code
+ * spells, until an edit changes the text. The users are named in one read for
+ * all the rows, which asks nothing when no message names anyone. Names come
+ * only from the event's own attendees, those a host has removed included, so
+ * a mention of someone removed since still shows a name, and an id that is no
+ * attendee's names nobody. A deleted message names nobody. The text of a
+ * message replied to is served as it is stored, and the users it mentions are
+ * not named.
  */
 export async function toChatMessageDtos(
   db: Pick<Prisma.TransactionClient, 'eventAttendee'>,
@@ -105,7 +109,7 @@ export async function toChatMessageDtos(
   rows: readonly ChatMessageRow[],
   unreadable: ReadonlySet<string> = new Set(),
 ): Promise<ChatMessageDto[]> {
-  const mentioned = rows.map((row) => storedMentionIds(shownBody(row) ?? ''));
+  const mentioned = rows.map(shownMentionIds);
   const attendees = await mentionedAttendees(db, eventId, mentioned.flat());
 
   return rows.map((row, index) => ({
@@ -129,6 +133,11 @@ export async function toChatMessageDtos(
 /** A message's text, or null once it is deleted, whatever its row still holds. */
 function shownBody(message: Pick<ChatMessageRow, 'body' | 'deletedAt'>): string | null {
   return message.deletedAt === null ? message.body : null;
+}
+
+/** The ids of the users a message mentions, or none once it is deleted, whatever its row still holds. */
+function shownMentionIds(message: Pick<ChatMessageRow, 'deletedAt' | 'mentionedUserIds'>): readonly string[] {
+  return message.deletedAt === null ? message.mentionedUserIds : [];
 }
 
 /**

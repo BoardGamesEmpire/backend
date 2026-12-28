@@ -5,7 +5,7 @@ import request from 'supertest';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { Barrier, BarrierConnection, PendingStatement } from '../support/lock-barrier';
 import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
-import { readShippedSql } from '../support/shipped-sql';
+import { readShippedSource, readShippedSql } from '../support/shipped-sql';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { createEventClient, EVENTS_PATH } from './event-request';
@@ -363,5 +363,47 @@ describe('event chat storage (#1543)', () => {
         occurrenceStartDate: startDate,
       });
     });
+  });
+
+  // The column's migration fills it from the text of the messages already
+  // there (#1954). The statement is the shipped one, cut out of the migration,
+  // so no copy of it can drift. It covers the whole table: the suite truncates
+  // between tests and runs one worker, so these rows are all there are.
+  it('fills the mentioned ids of the messages already stored, as the shipped migration does (#1954)', async () => {
+    const migration = readShippedSource('prisma/migrations/20261225120000_event_chat_message_mentions/migration.sql');
+    const [update, ...others] = migration.match(/^UPDATE [\s\S]*?;/gm) ?? [];
+
+    if (update === undefined || others.length > 0) {
+      throw new Error('The migration no longer holds exactly one UPDATE');
+    }
+
+    const host = await actors.user();
+    const eventId = await createdEventId(host);
+    const stored = async (sequence: number, body: string, deletedAt: Date | null = null) =>
+      (await db.client.eventChatMessage.create({ data: { eventId, sequence, body, deletedAt } })).id;
+
+    const repeated = await stored(1, '<@b> <@a> <@b>');
+    const other = await stored(2, 'hi <@a>, and <@c>');
+    const nobody = await stored(3, 'no one, not even @a or <@a|A>');
+    // A delete erases the text. This row still holds some, so only the
+    // statement's own guard can leave it empty.
+    const deleted = await stored(4, '<@a>', new Date());
+
+    const before = await db.client.eventChatMessage.findMany({ where: { eventId }, orderBy: { sequence: 'asc' } });
+    expect(before.map(({ mentionedUserIds }) => mentionedUserIds)).toEqual([[], [], [], []]);
+
+    await db.client.$executeRawUnsafe(update);
+
+    const after = await db.client.eventChatMessage.findMany({ where: { eventId }, orderBy: { sequence: 'asc' } });
+    expect(after.map(({ id, mentionedUserIds }) => [id, mentionedUserIds])).toEqual([
+      [repeated, ['b', 'a']],
+      [other, ['a', 'c']],
+      [nobody, []],
+      [deleted, []],
+    ]);
+    // No message has changed, so no client is told it has.
+    expect(after.map(({ revision, updatedAt }) => [revision, updatedAt])).toEqual(
+      before.map(({ revision, updatedAt }) => [revision, updatedAt]),
+    );
   });
 });

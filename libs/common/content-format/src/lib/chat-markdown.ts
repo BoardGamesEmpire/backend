@@ -53,13 +53,27 @@ type Keep = (id: string) => boolean;
 
 const nobody: Keep = () => false;
 
+/** A chat message as it's stored, rendered for whoever can read the chat. */
+export interface RenderedChatMessage {
+  /** The text to store. Empty when nothing is left. */
+  readonly body: string;
+
+  /** Distinct ids of the users `body` mentions, in the order it names them. */
+  readonly mentionIds: readonly string[];
+}
+
 /** A chat message's Markdown, read once, to be rendered for whoever can read the chat. */
 export interface ChatMarkdown {
   /** Distinct user ids the cleaned text names outside code, in order. */
   readonly mentionIds: readonly string[];
 
-  /** The text to store, with a mention kept only for a user in `readers`. Empty when nothing is left. */
-  render(readers: ReadonlySet<string>): string;
+  /**
+   * The message to store, with a mention kept only for a user in `readers`,
+   * and the ids of the users it keeps one of. They're answered together so
+   * that they're stored together, and a read parses nothing to know who is
+   * mentioned (#1954).
+   */
+  render(readers: ReadonlySet<string>): RenderedChatMessage;
 }
 
 /** A chat message as the tree of what one may hold. */
@@ -126,7 +140,8 @@ export function prepareChatMarkdown(markdown: string): ChatMarkdown {
   const mentionIds = namedIn(tree);
   const named: ReadonlySet<string> = new Set(mentionIds);
 
-  // A read finds mentions by pattern, so sent text is stored only if it spells each of them, every time, and nobody else.
+  // A client finds mentions in stored text by pattern, so sent text is stored
+  // only if it spells each of them, every time, and nobody else.
   const isStorableAsSent = spelled !== null && areSameMentions(spelled, tokensIn(tree));
 
   return {
@@ -138,37 +153,22 @@ export function prepareChatMarkdown(markdown: string): ChatMarkdown {
       const resolved = resolveMentions(rendered, keep);
 
       if (rendered.children.length === 0) {
-        return '';
+        return { body: '', mentionIds: [] };
       }
 
+      // With its tokens resolved, those left in the tree's text are the mentions kept.
       if (isStorableAsSent && !encoded && !resolved) {
-        return markdown;
+        return { body: markdown, mentionIds: namedIn(rendered) };
       }
 
-      return write(rendered, keep) ?? writeAsPlainText(markdown);
+      const written = write(rendered, keep);
+
+      // Plain text keeps no mention, whoever the message named.
+      return written === null
+        ? { body: writeAsPlainText(markdown), mentionIds: [] }
+        : { body: written, mentionIds: namedIn(rendered) };
     },
   };
-}
-
-/**
- * The ids of the users stored text mentions, each once, in order: those it
- * spells as `<@id>` outside code, as a send kept them (#1545). Code spells a
- * mention of nobody, so text with `<@id>` in it is parsed to find its code,
- * and other text isn't parsed at all.
- *
- * What a send stores was read back this way before it was stored, so it is
- * within the bound on what is parsed, and these are its mentions exactly.
- * Text over the bound, or deeper than the tree code can recurse, names
- * nobody.
- */
-export function storedMentionIds(body: string): readonly string[] {
-  if (!body.match(STORED)) {
-    return [];
-  }
-
-  const ids = isTooCostlyToParse(body) ? null : withinStack(() => storedOutsideCode(body, codeIn(parseMarkdown(body))));
-
-  return [...new Set(ids)];
 }
 
 function readMessage(markdown: string): Message {
@@ -459,7 +459,7 @@ function write(tree: Root, keep: Keep): string | null {
 
 /**
  * Whether Markdown, no more than is parsed, reads as a chat message that
- * names the users in `kept` and nobody else: by pattern, as a read finds
+ * names the users in `kept` and nobody else: by pattern, as a client finds
  * them, and as the message it would be if it were sent again, cleaned and
  * with no token left to resolve.
  */

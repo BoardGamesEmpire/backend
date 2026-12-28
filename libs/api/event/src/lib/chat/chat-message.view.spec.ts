@@ -5,6 +5,19 @@ import { ATTENDEE_USER_AND_ROLE_INCLUDE } from '../constants/attendee-user-and-r
 import type { ChatMessageRow } from './chat-message.view';
 import { CHAT_MESSAGE_SELECT, toChatMessageDtos } from './chat-message.view';
 
+// Every export of the Markdown library throws, so a view that reads any of a
+// message's text as Markdown fails here (#1954).
+jest.mock('@bge/content-format', () =>
+  Object.fromEntries(
+    Object.keys(jest.requireActual<typeof import('@bge/content-format')>('@bge/content-format')).map((name) => [
+      name,
+      jest.fn(() => {
+        throw new Error(`The view read Markdown, through ${name}`);
+      }),
+    ]),
+  ),
+);
+
 const SENT = new Date('2026-11-26T12:00:00.000Z');
 const EDITED = new Date('2026-11-26T12:05:00.000Z');
 const DELETED = new Date('2026-11-26T12:10:00.000Z');
@@ -30,6 +43,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   sequence: 7,
   revision: 1,
   body: 'hello',
+  mentionedUserIds: [],
   clientRequestId: null,
   occurrenceId: null,
   occurrenceTagged: false,
@@ -73,6 +87,7 @@ describe('CHAT_MESSAGE_SELECT (#1545)', () => {
         'editedAt',
         'eventId',
         'id',
+        'mentionedUserIds',
         'occurrenceId',
         'occurrenceLabel',
         'occurrenceStartDate',
@@ -191,6 +206,13 @@ describe('toChatMessageDtos (#1545)', () => {
     expect(page.map(({ id }) => id)).toEqual(['message-9', 'message-8']);
   });
 
+  // A reader is served whom a message names as `mentions`, never the column.
+  it('does not serve the column of mentioned ids (#1954)', async () => {
+    const [message] = await view(row({ body: 'hi <@ana>', mentionedUserIds: ['ana'] }));
+
+    expect(message).not.toHaveProperty('mentionedUserIds');
+  });
+
   describe('reactions (#1548)', () => {
     const reaction = (emoji: string, userId: string) => ({ emoji, userId });
 
@@ -243,7 +265,7 @@ describe('toChatMessageDtos (#1545)', () => {
     it('has no mentions, and none are looked up for it', async () => {
       attending(attendee('ana', 'ana'));
 
-      const [message] = await view(row({ body: 'hi <@ana>', deletedAt: DELETED }));
+      const [message] = await view(row({ body: 'hi <@ana>', mentionedUserIds: ['ana'], deletedAt: DELETED }));
 
       expect(message.mentions).toEqual([]);
       expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
@@ -377,6 +399,10 @@ describe('toChatMessageDtos (#1545)', () => {
   });
 
   describe('mentions', () => {
+    /** A message naming `mentionedUserIds`, with text that spells each of them as a send stores it. */
+    const naming = (mentionedUserIds: string[], overrides: Partial<ChatMessageRow> = {}): ChatMessageRow =>
+      row({ body: mentionedUserIds.map((id) => `<@${id}>`).join(' '), mentionedUserIds, ...overrides });
+
     it('reads nothing when no message names anyone', async () => {
       await view(row(), row({ id: 'message-2', body: 'no one here, not even @ana' }));
 
@@ -387,7 +413,7 @@ describe('toChatMessageDtos (#1545)', () => {
     // event, and leaves out no attendee a host removed: a mention of someone
     // removed since still shows their name.
     it("reads the page's names once, from the event's attendees, removed ones included", async () => {
-      await view(row({ body: 'hi <@ana>' }), row({ id: 'message-2', body: '<@bo> and <@ana>' }));
+      await view(naming(['ana']), naming(['bo', 'ana'], { id: 'message-2' }));
 
       expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
       expect(db.eventAttendee.findMany).toHaveBeenCalledWith({
@@ -396,10 +422,10 @@ describe('toChatMessageDtos (#1545)', () => {
       });
     });
 
-    it('names each mentioned attendee by username and display name, in the order the text names them', async () => {
+    it('names each mentioned attendee by username and display name, in the order the column lists them', async () => {
       attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'), attendee('cy', 'cy', null));
 
-      const [message] = await view(row({ body: '<@cy> <@bo> <@ana> and <@bo> again' }));
+      const [message] = await view(naming(['cy', 'bo', 'ana']));
 
       expect(message.mentions).toEqual([
         { userId: 'cy', username: 'cy', displayName: null },
@@ -412,8 +438,8 @@ describe('toChatMessageDtos (#1545)', () => {
       attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'));
 
       const [first, second, third] = await view(
-        row({ body: 'hi <@ana>' }),
-        row({ id: 'message-2', body: 'hi <@bo>' }),
+        naming(['ana']),
+        naming(['bo'], { id: 'message-2' }),
         row({ id: 'message-3', body: 'hi' }),
       );
 
@@ -427,7 +453,7 @@ describe('toChatMessageDtos (#1545)', () => {
     it('leaves out an id that is no attendee of the event', async () => {
       attending(attendee('ana', 'ana', 'Ana B'));
 
-      const [message] = await view(row({ body: '<@stranger> <@ana>' }));
+      const [message] = await view(naming(['stranger', 'ana']));
 
       expect(askedFor()).toEqual({ in: ['stranger', 'ana'] });
       expect(message.mentions).toEqual([{ userId: 'ana', username: 'ana', displayName: 'Ana B' }]);
@@ -436,28 +462,21 @@ describe('toChatMessageDtos (#1545)', () => {
     it('leaves out an attendee row with no user', async () => {
       attending({ user: null }, attendee('ana', 'ana'));
 
-      const [message] = await view(row({ body: '<@ana>' }));
+      const [message] = await view(naming(['ana']));
 
       expect(message.mentions).toEqual([{ userId: 'ana', username: 'ana', displayName: null }]);
     });
 
-    // A send stores code as it was sent and keeps no mention in it, so an
-    // attendee whose id code spells, one who can't read the chat among them,
-    // is not mentioned (#1545).
-    it('names nobody whose id code spells', async () => {
+    // A send settles whom a message mentions, and stores their ids beside the
+    // text. The view takes its word: an id the text spells in code, or one the
+    // column doesn't list, names nobody (#1954).
+    it('names who the column lists, not who the text spells', async () => {
       attending(attendee('ana', 'ana', 'Ana B'), attendee('bo', 'bo'));
 
-      const [message] = await view(row({ body: 'Ping `<@bo>`\n\n```\n<@bo>\n```\n\nand <@ana>' }));
+      const [message] = await view(row({ body: '`<@bo>` <@bo> and <@ana>', mentionedUserIds: ['ana'] }));
 
       expect(askedFor()).toEqual({ in: ['ana'] });
       expect(message.mentions.map(({ userId }) => userId)).toEqual(['ana']);
-    });
-
-    it('asks nothing for a message whose only ids are in code', async () => {
-      const [message] = await view(row({ body: 'Ping `<@bo>`' }));
-
-      expect(message.mentions).toEqual([]);
-      expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
     });
 
     it('names nobody for the text of the message replied to', async () => {
@@ -468,11 +487,27 @@ describe('toChatMessageDtos (#1545)', () => {
       expect(message.mentions).toEqual([]);
       expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
     });
+
+    // A code span holding a token, then as many emphasis runs as are parsed:
+    // text that once cost a parse for every message of every page (#1954).
+    it('parses no Markdown, however the text is written (#1954)', async () => {
+      attending(attendee('ana', 'ana'));
+      const costly = `\`<@a>\` ${'a~'.repeat(1_990)}`;
+      const rows = Array.from({ length: 100 }, (_, n) =>
+        row({ id: `message-${n}`, sequence: n, body: costly, mentionedUserIds: n === 0 ? ['ana'] : [] }),
+      );
+
+      const page = await view(...rows);
+
+      expect(page).toHaveLength(100);
+      expect(page.every(({ body }) => body === costly)).toBe(true);
+      expect(page.map(({ mentions }) => mentions.length)).toEqual([1, ...Array<number>(99).fill(0)]);
+    });
   });
 
   // The view is the same for every reader, so it reads nobody's access.
   it('reads nothing but the mentioned attendees', async () => {
-    await view(row({ body: 'hi <@ana>', replyTo: parent() }));
+    await view(row({ body: 'hi <@ana>', mentionedUserIds: ['ana'], replyTo: parent() }));
 
     expect(db.eventAttendee.findMany).toHaveBeenCalledTimes(1);
     expect(db.eventAttendee.findFirst).not.toHaveBeenCalled();

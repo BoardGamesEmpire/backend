@@ -119,6 +119,7 @@ const row = (overrides: Partial<ChatMessageRow> = {}): ChatMessageRow => ({
   sequence: 7,
   revision: 2,
   body: 'the quick brown fox',
+  mentionedUserIds: [],
   clientRequestId: null,
   occurrenceId: null,
   occurrenceTagged: false,

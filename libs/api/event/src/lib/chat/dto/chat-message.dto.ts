@@ -201,7 +201,9 @@ export class ChatMessageDto {
       'The users the message mentions, in the order its text first names them, with the names to show for each. ' +
       'A mention is kept only for a user who could read the event chat when it was sent, and a `<@id>` in code ' +
       "mentions nobody. Only the event's attendees are named, those removed since included, and at most " +
-      `${MAX_CHAT_MENTIONS} for one message. Empty for a deleted message.`,
+      `${MAX_CHAT_MENTIONS} for one message. Empty for a deleted message. A message last changed before the server ` +
+      'stored mentions may also list users whose `<@id>` only its code spells, and so more than that, until an edit ' +
+      'changes its text.',
   })
   mentions!: ChatMentionDto[];
 

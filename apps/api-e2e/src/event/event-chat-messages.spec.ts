@@ -414,6 +414,55 @@ describe('event chat messages (#1545)', () => {
       ]);
     });
 
+    const mentionedIn = ({ mentions }: ChatMessageWire): string[] => mentions.map(({ userId }) => userId);
+
+    // The ids are stored with the text, so that reading parses nothing (#1954).
+    it("serves the mentions a send stored, and an edit's in their place (#1954)", async () => {
+      const host = await actors.user();
+      const [first, second] = await Promise.all([actors.user(), actors.user()]);
+      const eventId = await createdEventId(host);
+      await inviteAndAccept(baseUrl, host, first, eventId);
+      await inviteAndAccept(baseUrl, host, second, eventId);
+      const both = [second.user.id, first.user.id];
+
+      const sent = await chat.sent(host, eventId, `<@${second.user.id}> <@${first.user.id}> <@${second.user.id}>`);
+      expect((await storedMessage(sent.id)).mentionedUserIds).toEqual(both);
+      expect(mentionedIn(sent)).toEqual(both);
+      expect((await chat.page(host, eventId)).messages.map(mentionedIn)).toEqual([both]);
+
+      const edited = await chat.edited(host, eventId, sent.id, `Only <@${first.user.id}> now`);
+      expect((await storedMessage(sent.id)).mentionedUserIds).toEqual([first.user.id]);
+      expect(mentionedIn(edited)).toEqual([first.user.id]);
+      expect((await chat.page(host, eventId)).messages.map(mentionedIn)).toEqual([[first.user.id]]);
+    });
+
+    it('keeps a mention spelled only in code out of the row and the answer (#1954)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const text = `\`<@${participant.user.id}>\``;
+
+      const sent = await chat.sent(host, eventId, text);
+
+      const row = await storedMessage(sent.id);
+      expect(row.body).toBe(text);
+      expect(row.mentionedUserIds).toEqual([]);
+      expect(mentionedIn(sent)).toEqual([]);
+      expect((await chat.page(host, eventId)).messages.map(mentionedIn)).toEqual([[]]);
+    });
+
+    it('holds and serves no mention once the message is deleted (#1954)', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const sent = await chat.sent(host, eventId, `Bring dice, <@${participant.user.id}>`);
+      // Control: the row holds the id before the delete.
+      expect((await storedMessage(sent.id)).mentionedUserIds).toEqual([participant.user.id]);
+
+      const removal = await chat.delete(host, eventId, sent.id).expect(200);
+
+      expect((await storedMessage(sent.id)).mentionedUserIds).toEqual([]);
+      const placeholder = chatMessageEnvelope(removal, 'DELETE /api/events/:eventId/chat/messages/:messageId');
+      expect(mentionedIn(placeholder)).toEqual([]);
+      expect((await chat.page(host, eventId)).messages.map(mentionedIn)).toEqual([[]]);
+    });
+
     it(`mentions up to ${MAX_MENTIONS} users, each counted once, and refuses one more`, async () => {
       const host = await actors.user();
       const eventId = await createdEventId(host);
