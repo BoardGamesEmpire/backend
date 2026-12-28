@@ -42,6 +42,8 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import type { PluginUnitStateCode } from '../units/plugin-unit-state';
 import { derivePluginUnitState } from '../units/plugin-unit-state';
+import type { PluginUpdateCheckReading } from '../update-check/update-check-reading';
+import { updateCheckReadingOf } from '../update-check/update-check-reading';
 import {
   PluginInventoryManifestError,
   PluginInventoryNotFoundError,
@@ -236,6 +238,12 @@ export interface PluginInventoryEntry extends PluginInventoryIdentity {
 
   /** The Server unit's own standing (#1336). */
   readonly unit: PluginInventoryServerUnitState;
+
+  /**
+   * The update check's settings, and what the last check found (#1099). Shows
+   * a release only while it is newer than {@link version}.
+   */
+  readonly updateCheck: PluginUpdateCheckReading;
 
   /** Currently ACTIVE manifest version. */
   readonly version: string;
@@ -437,6 +445,18 @@ const SERVER_SELECT = {
   // Read only to decide whether an update is staged; never served.
   pendingSha256: true,
   pendingStagingId: true,
+  // What the update check reading is worked out from (#1099).
+  updateCheckEnabled: true,
+  extraReleaseChannels: true,
+  lastUpdateCheckAt: true,
+  latestKnownVersion: true,
+  latestKnownChannel: true,
+  latestKnownUrl: true,
+  latestKnownSha256: true,
+  latestKnownRegistrySlug: true,
+  latestKnownReleaseNotes: true,
+  securityAdvisory: true,
+  updateCheckProblems: true,
 } satisfies Prisma.PluginSelect;
 
 /**
@@ -1010,6 +1030,7 @@ export class PluginInventoryService {
       restartProcessRoles: restartProcessRoles(row),
       installedAt: row.installedAt,
       provenance: this.provenanceOf(row),
+      updateCheck: updateCheckReadingOf(row, validated?.manifest ?? null),
       // A staged row without a checksum is no staged update, as approval and the
       // pending read treat it (#696). The database sets the five staged columns
       // together or not at all (plugins_staged_update_all_or_nothing, #357), so

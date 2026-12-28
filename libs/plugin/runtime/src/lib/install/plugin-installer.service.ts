@@ -41,6 +41,7 @@ import { PluginDirectoryResolverService } from '../loader/plugin-directory-resol
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { MANIFEST_CATEGORY_TO_PRISMA } from '../registry/plugin-category.map';
+import { CLEARED_UPDATE_CHECK_RESULT } from '../update-check/update-check-reading';
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
   collectAttendanceOnlyViolations,
@@ -686,13 +687,12 @@ export class PluginInstallerService {
             loadFailed: false,
             loadError: null,
             // What the old install accepted beyond the applicable release
-            // channels was a choice about that install (#1099).
+            // channels, and that it was checked for updates, were choices about
+            // that install, and what its check found is about its version
+            // (#1099).
             extraReleaseChannels: [],
-            // Stale signals about the uninstalled version.
-            latestKnownVersion: null,
-            latestKnownChannel: null,
-            securityAdvisory: null,
-            lastUpdateCheckAt: null,
+            updateCheckEnabled: false,
+            ...CLEARED_UPDATE_CHECK_RESULT,
             // Cleared by uninstall already; kept here so the row cannot
             // resurrect a staged update even if that invariant slips.
             ...CLEARED_STAGED_UPDATE,

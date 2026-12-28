@@ -16,6 +16,10 @@ import { PLUGIN_SECRET_STATUS_AFTER_COMMIT_DESCRIPTION, PluginSecretStatusDto } 
  * The plugin's row as a write left it: the server settings PATCH, enable,
  * disable, or the update approval or rejection. Every column, as stored, and
  * the status of each server secret beside its settings document (#581).
+ *
+ * The update check's columns are what the last check stored, newer than the
+ * plugin's version or not. Show the inventory's `updateCheck` instead, which
+ * offers a release only while it is newer (#1099).
  */
 export class PluginRowDto implements Plugin {
   @ApiProperty()
@@ -101,6 +105,28 @@ export class PluginRowDto implements Plugin {
 
   @ApiProperty({ type: String, nullable: true, description: 'Security advisory text for that release' })
   securityAdvisory!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Link to that release’s plugin artifact' })
+  latestKnownUrl!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'SHA-256 of that release’s plugin artifact' })
+  latestKnownSha256!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The registry source that lists that release; null when the plugin’s author gave it',
+  })
+  latestKnownRegistrySlug!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Release notes for that release' })
+  latestKnownReleaseNotes!: string | null;
+
+  @ApiProperty({
+    type: [String],
+    description: 'Stable codes for what kept the last check from asking a source; empty when every source answered',
+  })
+  updateCheckProblems!: string[];
 
   @ApiProperty({
     enum: PluginReleaseChannel,

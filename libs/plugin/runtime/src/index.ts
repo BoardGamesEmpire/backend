@@ -97,6 +97,7 @@ export * from './lib/testing/plugin-module-options.fixture';
 export * from './lib/units/plugin-unit-lifecycle.service';
 export * from './lib/units/plugin-unit-state';
 export * from './lib/units/unit.errors';
+export * from './lib/update-check/update-check-reading';
 export * from './lib/update/escalation-comparator';
 export * from './lib/update/plugin-update.service';
 export * from './lib/update/update-escalation.types';
