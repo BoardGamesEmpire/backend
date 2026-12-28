@@ -12,6 +12,7 @@ import {
   readBaseGameLinksOnPlatform,
   readWishlistedPlatformGames,
   ResourceType,
+  showsProfileTo,
 } from '@bge/database';
 import type { CodedHttpException } from '@bge/i18n';
 import { t } from '@bge/i18n';
@@ -159,8 +160,9 @@ export class GameCollectionService {
    * reaches Public entries only, through those same conditions rather than a
    * branch of its own (#484). Tombstones are never exposed through this view.
    *
-   * The scope is the path user's live entries; the viewer's ceiling is what
-   * clips them (#514), so the viewer need not be a user at all. The medium
+   * The scope is the path user's live entries while their profile is open to
+   * the viewer (#1909); the viewer's ceiling is what clips them (#514), so the
+   * viewer need not be a user at all. The medium
    * and store (#933) filters are caller input and sit beside the composed
    * clause, so they only narrow what the viewer may see.
    *
@@ -176,9 +178,14 @@ export class GameCollectionService {
     targetUserId: string,
     query: ListUserGameCollectionsQueryDto,
   ): Promise<PaginatedRows<GameCollectionDto>> {
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
     const where = {
       AND: [
-        this.scopeComposer.compose(ResourceType.GameCollection, Action.read, { userId: targetUserId, deletedAt: null }),
+        this.scopeComposer.compose(ResourceType.GameCollection, Action.read, {
+          userId: targetUserId,
+          deletedAt: null,
+          user: { is: showsProfileTo(viewerId) },
+        }),
         { ...(query.medium ? { medium: query.medium } : {}), ...ownedCopyFromStore(query.storeId) },
       ],
     } satisfies Prisma.GameCollectionWhereInput;

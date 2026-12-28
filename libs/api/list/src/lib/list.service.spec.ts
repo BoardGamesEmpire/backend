@@ -1,4 +1,4 @@
-import { Action, ListKind, Prisma, Reach, ResourceType } from '@bge/database';
+import { Action, ListKind, Prisma, Reach, ResourceType, showsProfileTo } from '@bge/database';
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
@@ -106,19 +106,37 @@ describe('ListService', () => {
   });
 
   describe('listForUser', () => {
+    /** The path user's lists, while their profile is open to the acting user (#1909). */
+    const SCOPE = { userId: 'user-2', user: { is: showsProfileTo(ME) } };
+
     it("lists another user's lists under the viewer's ceiling, with that user as the scope (#1241)", async () => {
       db.list.findMany.mockResolvedValue([row({ userId: 'user-2' })]);
       db.list.count.mockResolvedValue(1);
 
       await service.listForUser('user-2', paginationQuery({ limit: 20 }));
 
-      expect(compose).toHaveBeenCalledWith(ResourceType.List, Action.read, { userId: 'user-2' });
+      expect(compose).toHaveBeenCalledWith(ResourceType.List, Action.read, SCOPE);
       expect(db.list.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { userId: 'user-2', AND: [COND] },
+          where: { ...SCOPE, AND: [COND] },
           orderBy: [{ position: 'asc' }, { id: 'asc' }],
         }),
       );
+    });
+
+    it('answers an actor with no user, to whom only a Public profile is open (#1909)', async () => {
+      db.list.findMany.mockResolvedValue([]);
+      db.list.count.mockResolvedValue(0);
+      abilityService.getActingUserId.mockImplementation(() => {
+        throw new ForbiddenException();
+      });
+
+      await service.listForUser('user-2', paginationQuery({ limit: 20 }));
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.List, Action.read, {
+        ...SCOPE,
+        user: { is: showsProfileTo(null) },
+      });
     });
   });
 

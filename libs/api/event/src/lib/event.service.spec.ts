@@ -17,6 +17,7 @@ import {
   QuotaScope,
   Reach,
   ResourceType,
+  showsProfileTo,
   VoteThresholdType,
 } from '@bge/database';
 import { uniqueViolationWithoutMeta } from '@bge/database/testing';
@@ -627,7 +628,8 @@ describe('EventService', () => {
   // ones they attend, which would say where they go (#560).
   describe('getUserEvents (#485)', () => {
     const NOW = new Date('2026-11-01T12:00:00Z');
-    const SCOPE = { createdById: 'user-2' };
+    /** The path user's events, while their profile is open to the acting user (#1909). */
+    const SCOPE = { createdById: 'user-2', createdBy: { is: showsProfileTo(MOCK_ACTING_USER_ID) } };
     let groupBy: jest.Mock;
 
     const list = (init: Record<string, unknown> = {}) =>
@@ -707,6 +709,11 @@ describe('EventService', () => {
 
       expect(rows.map(({ id, attendance }) => ({ id, attendance }))).toEqual([{ id: 'event-1', attendance: null }]);
       expect(db.eventAttendee.findMany).not.toHaveBeenCalled();
+      // With no user, only a Public profile is open to it (#1909).
+      expect(compose).toHaveBeenCalledWith(ResourceType.Event, Action.read, {
+        ...SCOPE,
+        createdBy: { is: showsProfileTo(null) },
+      });
     });
   });
 

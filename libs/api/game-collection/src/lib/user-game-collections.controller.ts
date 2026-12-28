@@ -37,8 +37,9 @@ export class UserGameCollectionsController {
     description:
       'The entries the caller may see. A signed-in viewer sees what the owner shares with a household they ' +
       'share (whatever its reach, unless the owner excluded it), what reaches the owner\u2019s friends when ' +
-      'they are one, and what is `Public`. An anonymous (guest) session sees `Public` entries only. A ' +
-      'session is required.',
+      'they are one, and what is `Public`. An anonymous (guest) session sees `Public` entries only. While the ' +
+      'owner’s profile is closed to you the page is empty, whatever you share with them, and staff get the same ' +
+      '(#1909). A session is required.',
   })
   @ApiParam({ name: 'userId', type: String })
   @ApiResponse({ status: Http.Ok, type: PaginatedGameCollectionResponse })

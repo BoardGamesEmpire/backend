@@ -43,7 +43,8 @@ export class UserEventsController {
       'The upcoming events the user created that you may read: not cancelled, archived or deleted, with a ' +
       'confirmed date that hasn’t ended, soonest first, then by id. Events the user only attends are left out, ' +
       'and so are events still choosing a date and past events. A user who shows you none, or an id that names ' +
-      'no user, gives an empty list, which says nothing about what else they have. Each row is a `GET /events` ' +
+      'no user, gives an empty list, which says nothing about what else they have. So does a user whose profile ' +
+      'is closed to you, whatever you share with them, and staff get the same (#1909). Each row is a `GET /events` ' +
       'row. Its `attendance` is yours, not the user’s: `null` when you don’t attend or were removed, or when ' +
       'you don’t have permission to read attendees, so `null` alone doesn’t mean you can join. Paginated: ' +
       `\`?page=\` (1-based) and \`?limit=\`, with a \`pagination\` envelope. ${LIST_ROW_PARTS_DESCRIPTION} ${ATTENDANCE_CHAT_DESCRIPTION} ${OCCURRENCE_LIVE_DESCRIPTION} ${EVENT_LIVE_STATUS_DESCRIPTION}`,

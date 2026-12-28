@@ -11,6 +11,7 @@ import {
   Prisma,
   Reach,
   ResourceType,
+  showsProfileTo,
   SystemRole,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
@@ -722,7 +723,9 @@ export class HouseholdService {
    * One page of another user's households (#485), at
    * `GET /users/:id/households`: the live households `userId` is a member of,
    * clipped by the actor's `Household` read ceiling, the way
-   * `GET /users/:userId/lists` clips another user's lists (#1241).
+   * `GET /users/:userId/lists` clips another user's lists (#1241). While that
+   * user's profile is closed to the actor there are none, even the ones they
+   * share: the household's own page still lists them both (#1909).
    *
    * The memberships are read first, under the `HouseholdMember` read ceiling:
    * a membership is a roster row read from the other end, so under the
@@ -742,9 +745,14 @@ export class HouseholdService {
     userId: string,
     pagination: PaginationQueryDto,
   ): Promise<PaginatedRows<HouseholdWithRelations>> {
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+
     return this.paginateHouseholds(async (tx) => {
       const memberships = await tx.householdMember.findMany({
-        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, { userId }),
+        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, {
+          userId,
+          user: { is: showsProfileTo(viewerId) },
+        }),
         select: { householdId: true },
       });
 

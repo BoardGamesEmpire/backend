@@ -5,9 +5,10 @@ import {
   ListKind,
   Prisma,
   ResourceType,
+  showsProfileTo,
 } from '@bge/database';
 import { logFailure } from '@bge/logger';
-import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
+import { AbilityService, resolveActingUserIdOrNull, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { CreateListDto, ListDto, ReorderListsDto, UpdateListDto } from './dto';
@@ -62,12 +63,19 @@ export class ListService {
 
   /**
    * Another user's lists, clipped to what the acting user may see through the
-   * list reach rules. The scope is the path user's lists; the viewer's ceiling
-   * does the clipping. Anonymous users hold no list permission, so the policy
-   * guard refuses them before this runs (#1241).
+   * list reach rules. The scope is the path user's lists while their profile is
+   * open to the viewer (#1909); the viewer's ceiling does the clipping.
+   * Anonymous users hold no list permission, so the policy guard refuses them
+   * before this runs (#1241).
    */
   async listForUser(targetUserId: string, query: PaginationQueryDto): Promise<PaginatedRows<ListDto>> {
-    return this.paginate(this.scopeComposer.compose(ResourceType.List, Action.read, { userId: targetUserId }), query);
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+    const where = this.scopeComposer.compose(ResourceType.List, Action.read, {
+      userId: targetUserId,
+      user: { is: showsProfileTo(viewerId) },
+    });
+
+    return this.paginate(where, query);
   }
 
   /**
