@@ -11,6 +11,7 @@ import {
   STUB_LANGUAGES,
   STUB_MECHANICS,
   STUB_PLATFORMS,
+  STUB_PRODUCTS,
 } from '../fixtures/catalog';
 import { StubGatewayDriver } from './stub-gateway.driver';
 
@@ -58,6 +59,9 @@ describe('StubGatewayDriver', () => {
           proto.Capability.CAPABILITY_LIST_MECHANICS,
           proto.Capability.CAPABILITY_FETCH_GAMES,
           proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+          proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+          proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+          proto.Capability.CAPABILITY_FETCH_PRODUCT,
         ],
         coverage: {
           platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
@@ -412,5 +416,102 @@ describe('StubGatewayDriver', () => {
         ]);
       },
     );
+  });
+
+  describe('products (#1572)', () => {
+    const [book, accessory, notebook] = STUB_PRODUCTS;
+    const titles = (frames: readonly proto.GatewayProductResult[]) =>
+      frames.flatMap((frame) => (frame.product ? [frame.product.title] : []));
+    const searchProducts = (
+      query: string,
+      options: { filter?: proto.SearchFilter; limit?: number; productKinds?: proto.ProductKind[] } = {},
+    ) =>
+      collect(
+        new StubGatewayDriver().searchProducts({ correlationId: 'products-1', query, productKinds: [], ...options }),
+      );
+    const gameProducts = (limit: number, offset: number, gameExternalId = STUB_BASE_GAME.externalId) =>
+      collect(
+        new StubGatewayDriver().fetchProductsForGame({
+          correlationId: 'products-2',
+          gameExternalId,
+          limit,
+          offset,
+          productKinds: [],
+        }),
+      );
+
+    it('has a book that plays a game with one version, an accessory that supports it and a product with no links', () => {
+      expect(book).toMatchObject({
+        kind: proto.ProductKind.PRODUCT_KIND_BOOK,
+        gameLinks: [{ gameExternalId: STUB_BASE_GAME.externalId, role: proto.ProductGameRole.PRODUCT_GAME_ROLE_PLAYS }],
+      });
+      expect(book.versions).toHaveLength(1);
+      expect(accessory).toMatchObject({
+        kind: proto.ProductKind.PRODUCT_KIND_ACCESSORY,
+        gameLinks: [
+          { gameExternalId: STUB_BASE_GAME.externalId, role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS },
+        ],
+      });
+      expect(notebook.gameLinks).toEqual([]);
+    });
+
+    it('searches products by title, ignoring case, narrowed by kind, with a total counted before the kinds', async () => {
+      await expect(searchProducts('STUB').then(titles)).resolves.toEqual(STUB_PRODUCTS.map((product) => product.title));
+
+      const frames = await searchProducts('stub', { productKinds: [proto.ProductKind.PRODUCT_KIND_ACCESSORY] });
+
+      expect(titles(frames)).toEqual([accessory.title]);
+      expect(frames.at(-1)).toEqual({
+        correlationId: 'products-1',
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: STUB_PRODUCTS.length,
+        filteredAfterPaging: false,
+      });
+    });
+
+    it('narrows its products by publish year, and by nothing else products ignore', async () => {
+      const filter = {
+        platformTypes: [],
+        contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+        gameTypes: [],
+        excludedGameTypes: [],
+        playerCount: { min: 99 },
+        publishYear: { min: 2021 },
+      };
+
+      await expect(searchProducts('stub', { filter }).then(titles)).resolves.toEqual([accessory.title]);
+    });
+
+    it("pages a game's products, those that link to it", async () => {
+      await expect(gameProducts(1, 1).then(titles)).resolves.toEqual([accessory.title]);
+      await expect(gameProducts(20, 0, 'constructor').then(titles)).resolves.toEqual([]);
+      expect((await gameProducts(20, 50)).at(-1)).toMatchObject({ total: 2 });
+    });
+
+    // Over gRPC a 0 `int32` arrives missing (#1572).
+    it('sends none of a game’s products for a limit that arrives missing', async () => {
+      const request = { correlationId: 'products-2', gameExternalId: STUB_BASE_GAME.externalId, productKinds: [] };
+
+      const frames = await collect(
+        new StubGatewayDriver().fetchProductsForGame(request as unknown as proto.FetchProductsForGameRequest),
+      );
+
+      expect(titles(frames)).toEqual([]);
+      expect(frames.at(-1)).toMatchObject({ total: 2 });
+    });
+
+    it('fetches a product with its versions, and answers a version’s id NOT_FOUND', async () => {
+      const fetch = (externalId: string) =>
+        firstValueFrom(driver.fetchProduct({ correlationId: 'product-1', externalId }));
+
+      await expect(fetch(book.externalId)).resolves.toEqual({
+        correlationId: 'product-1',
+        status: proto.ResultStatus.RESULT_STATUS_RESULT,
+        product: book,
+      });
+      await expect(fetch(book.versions[0].externalId)).resolves.toMatchObject({
+        status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+      });
+    });
   });
 });

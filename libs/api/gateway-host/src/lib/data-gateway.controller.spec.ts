@@ -63,6 +63,24 @@ const RPCS: ReadonlyArray<[Rpc, object, object[]]> = [
     { correlationId: 'c', username: 'Ada' },
     [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT, account: { externalId: 'Ada' } }],
   ],
+  [
+    'searchProducts',
+    { correlationId: 'c', query: 'dice', productKinds: [] },
+    [
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT },
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+    ],
+  ],
+  [
+    'fetchProductsForGame',
+    { correlationId: 'c', gameExternalId: '13', limit: 20, offset: 0, productKinds: [] },
+    [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 5 }],
+  ],
+  [
+    'fetchProduct',
+    { correlationId: 'c', externalId: '13' },
+    [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT }],
+  ],
 ];
 
 /**
@@ -93,6 +111,9 @@ describe('DataGatewayController', () => {
       listCategories: jest.fn(),
       listMechanics: jest.fn(),
       findUpstreamAccount: jest.fn(),
+      searchProducts: jest.fn(),
+      fetchProductsForGame: jest.fn(),
+      fetchProduct: jest.fn(),
       dispose: jest.fn(),
     };
 

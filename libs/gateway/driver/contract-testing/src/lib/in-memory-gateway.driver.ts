@@ -49,6 +49,13 @@ export interface InMemoryGatewayFixtures {
    */
   filterableAxes?: proto.SearchFilterAxis[];
 
+  /**
+   * When set, the product lists cut their page before narrowing it by
+   * `product_kinds` and say so with `filtered_after_paging`, as a DataGateway
+   * whose upstream can't filter by kind does (#1572).
+   */
+  filterKindsAfterPaging?: boolean;
+
   /** fetchGame resolves against these by `externalId`. */
   games?: proto.GameData[];
 
@@ -64,6 +71,23 @@ export interface InMemoryGatewayFixtures {
   /** listPlatforms returns these. */
   platforms?: proto.PlatformData[];
 
+  /** fetchProduct resolves against these by `externalId`, never by a version's. */
+  products?: proto.ProductData[];
+
+  /**
+   * fetchProductsForGame lists these per game external ID, narrowed and paged
+   * as productSearchResults are. A game it has no list for answers SOURCE_DONE
+   * with a `total` of 0 (#1572).
+   */
+  productsByGameExternalId?: Record<string, proto.ProductSearchData[]>;
+
+  /**
+   * searchProducts streams the page asked for of these for ANY query, narrowed
+   * by its filter on the axes this driver declares and by its product kinds,
+   * then SOURCE_DONE with `total`, counted before the kinds (#1572).
+   */
+  productSearchResults?: proto.ProductSearchData[];
+
   /**
    * searchGames streams these (as RESULT frames) for ANY query, then
    * SOURCE_DONE, leaving out those its filter excludes on an axis it
@@ -72,16 +96,17 @@ export interface InMemoryGatewayFixtures {
   searchResults?: proto.GameSearchData[];
 
   /**
-   * External IDs fetchGame and fetchGames answer throttled, each with the
-   * milliseconds to wait: RATE_LIMITED and no game (#925).
+   * External IDs fetchGame, fetchGames and fetchProduct answer throttled, each
+   * with the milliseconds to wait: RATE_LIMITED and nothing else (#925).
    */
   throttledExternalIds?: Record<string, number>;
 
   /**
-   * When set, searchGames, fetchExpansions and fetchFamilyGames answer
-   * throttled, with this many milliseconds to wait: one RATE_LIMITED frame
-   * instead of results. A search still ends with SOURCE_DONE, and an
-   * expansion list or a family's page is that frame alone (#925).
+   * When set, searchGames, fetchExpansions, fetchFamilyGames, searchProducts
+   * and fetchProductsForGame answer throttled, with this many milliseconds to
+   * wait: one RATE_LIMITED frame instead of results. A search still ends with
+   * SOURCE_DONE, and an expansion list, a family's page or a game's products
+   * are that frame alone (#925).
    */
   throttledStreamRetryAfterMs?: number;
 
@@ -318,6 +343,58 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       : { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs };
   }
 
+  private throttledProductFrame(request: { correlationId: string }): proto.GatewayProductResult | undefined {
+    const retryAfterMs = this.fixtures.throttledStreamRetryAfterMs;
+
+    return retryAfterMs === undefined
+      ? undefined
+      : {
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs,
+          filteredAfterPaging: false,
+        };
+  }
+
+  /**
+   * One page of a product list: the RESULT frames, then SOURCE_DONE. The kinds
+   * narrow before the page is cut unless the fixtures say after, and `total`
+   * counts the products before them either way (#1572). An unset `limit`
+   * cuts nothing off. Over gRPC an unset offset or list of kinds arrives
+   * missing.
+   */
+  private productPage(
+    request: proto.SearchProductsRequest | proto.FetchProductsForGameRequest,
+    products: readonly proto.ProductSearchData[],
+    limit: number | undefined,
+  ): Observable<proto.GatewayProductResult> {
+    const matching = products.filter((product) => this.productMatchesFilter(product, request.filter));
+    const kinds = request.productKinds ?? [];
+    const ofAskedKind = (product: proto.ProductSearchData) => !kinds.length || kinds.includes(product.kind);
+    const offset = request.offset ?? 0;
+    const cut = (list: readonly proto.ProductSearchData[]) =>
+      list.slice(offset, limit === undefined ? undefined : offset + limit);
+    const afterPaging = this.fixtures.filterKindsAfterPaging === true;
+    const page = afterPaging ? cut(matching).filter(ofAskedKind) : cut(matching.filter(ofAskedKind));
+
+    return concat(
+      from(
+        page.map((product): proto.GatewayProductResult => ({
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_RESULT,
+          product,
+          filteredAfterPaging: false,
+        })),
+      ),
+      of<proto.GatewayProductResult>({
+        correlationId: request.correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: matching.length,
+        filteredAfterPaging: afterPaging && kinds.length > 0,
+      }),
+    );
+  }
+
   /** One game from the fixtures, as fetchGame answers it and fetchGames answers each id. */
   private lookUp(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
     const retryAfterMs = this.fixtures.throttledExternalIds?.[request.externalId];
@@ -407,6 +484,71 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
         status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
         total: games.length,
       }),
+    );
+  }
+
+  searchProducts(request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
+    const refused = this.refused<proto.GatewayProductResult>(proto.Capability.CAPABILITY_SEARCH_PRODUCTS);
+    if (refused) {
+      return refused;
+    }
+
+    const throttled = this.throttledProductFrame(request);
+    if (throttled) {
+      return from<proto.GatewayProductResult[]>([
+        throttled,
+        {
+          correlationId: request.correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+          filteredAfterPaging: false,
+        },
+      ]);
+    }
+
+    return this.productPage(request, this.fixtures.productSearchResults ?? [], request.limit);
+  }
+
+  fetchProductsForGame(request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    const refused = this.refused<proto.GatewayProductResult>(proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME);
+    if (refused) {
+      return refused;
+    }
+
+    const throttled = this.throttledProductFrame(request);
+    if (throttled) {
+      return of(throttled);
+    }
+
+    const lists = this.fixtures.productsByGameExternalId;
+    // An own key only, as for a family's games (#1450).
+    const products = lists && Object.hasOwn(lists, request.gameExternalId) ? lists[request.gameExternalId] : [];
+
+    // Over gRPC a limit of 0 arrives missing, and still asks for no products (#1572).
+    return this.productPage(request, products, request.limit ?? 0);
+  }
+
+  fetchProduct(request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
+    const refused = this.refused<proto.FetchProductResponse>(proto.Capability.CAPABILITY_FETCH_PRODUCT);
+    if (refused) {
+      return refused;
+    }
+
+    const retryAfterMs = this.fixtures.throttledExternalIds?.[request.externalId];
+    if (retryAfterMs !== undefined) {
+      return of<proto.FetchProductResponse>({
+        correlationId: request.correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs,
+      });
+    }
+
+    // Products only: a version's external ID finds nothing (#1572).
+    const product = this.fixtures.products?.find((candidate) => candidate.externalId === request.externalId);
+
+    return of<proto.FetchProductResponse>(
+      product
+        ? { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_RESULT, product }
+        : { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND },
     );
   }
 
@@ -527,6 +669,27 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
         playerCountMatches(filter?.playerCount, game.minPlayers, game.maxPlayers)) &&
       (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLAY_TIME) ||
         playTimeMatches(filter?.playTime, game.minPlaytime, game.maxPlaytime))
+    );
+  }
+
+  /**
+   * Whether a product matches a filter, judged on the axes this driver
+   * declares and that apply to products: platform type, game type and publish
+   * year (#1572).
+   */
+  private productMatchesFilter(product: proto.ProductSearchData, filter: proto.SearchFilter | undefined): boolean {
+    const declares = (axis: proto.SearchFilterAxis): boolean => this.filterableAxes.includes(axis);
+
+    return (
+      (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE) || gameTypeMatches(filter, product.gameType)) &&
+      (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLATFORM_TYPE) ||
+        listMatches(
+          filter?.platformTypes,
+          product.platform ? [product.platform.platformType] : [],
+          proto.PlatformType.PLATFORM_TYPE_UNSPECIFIED,
+        )) &&
+      (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR) ||
+        yearMatches(filter?.publishYear, product.yearPublished))
     );
   }
 

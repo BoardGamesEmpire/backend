@@ -117,6 +117,11 @@ describeOnSupportedNode('a data-gateway plugin in a separate process (#197)', ()
       knownUsername: IN_MEMORY_GATEWAY_KNOWN.username,
       unknownUsername: 'nobody-by-this-name',
       searchQuery: IN_MEMORY_GATEWAY_KNOWN.searchQuery,
+      productSearchQuery: IN_MEMORY_GATEWAY_KNOWN.productSearchQuery,
+      knownProductExternalId: IN_MEMORY_GATEWAY_KNOWN.productExternalId,
+      unknownProductExternalId: 'no-such-product',
+      knownProductVersionExternalId: IN_MEMORY_GATEWAY_KNOWN.productVersionExternalId,
+      knownProductGameExternalId: IN_MEMORY_GATEWAY_KNOWN.externalId,
     }),
     async (ctx) => {
       await ctx.driver.dispose();

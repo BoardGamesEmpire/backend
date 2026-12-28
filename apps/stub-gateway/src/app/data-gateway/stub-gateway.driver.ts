@@ -13,6 +13,7 @@ import {
   STUB_LANGUAGES,
   STUB_MECHANICS,
   STUB_PLATFORMS,
+  STUB_PRODUCTS,
 } from '../fixtures/catalog';
 
 /** The most external IDs one FetchGames call takes (#925). */
@@ -87,6 +88,23 @@ function toSearchData(game: proto.GameData): proto.GameSearchData {
   };
 }
 
+/** How a product list describes a product: the fields a real gateway fills there. */
+function toProductSearchData(product: proto.ProductData): proto.ProductSearchData {
+  return {
+    externalId: product.externalId,
+    title: product.title,
+    subtitle: product.subtitle,
+    kind: product.kind,
+    gameType: product.gameType,
+    platform: product.platform,
+    yearPublished: product.yearPublished,
+    averageRating: product.averageRating,
+    summary: product.description,
+    gameLinks: product.gameLinks,
+    versions: product.versions,
+  };
+}
+
 /**
  * Answers every RPC from the fixtures in `../fixtures/catalog`, the way the
  * real gateways answer them: results stream one frame per game and end with
@@ -124,6 +142,9 @@ export class StubGatewayDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_LIST_MECHANICS,
         proto.Capability.CAPABILITY_FETCH_GAMES,
         proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+        proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+        proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+        proto.Capability.CAPABILITY_FETCH_PRODUCT,
       ],
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
@@ -247,6 +268,77 @@ export class StubGatewayDriver implements DataGatewayDriver {
    */
   findUpstreamAccount(_request: proto.FindUpstreamAccountRequest): Observable<proto.FindUpstreamAccountResponse> {
     return unsupportedOperation('FindUpstreamAccount');
+  }
+
+  /** Each product whose title contains the query, ignoring case (#1572). */
+  searchProducts(request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
+    const query = request.query.trim().toLowerCase();
+
+    return this.productPage(
+      request,
+      STUB_PRODUCTS.filter((product) => product.title.toLowerCase().includes(query)),
+      request.limit,
+    );
+  }
+
+  /** The products that link to the game (#1572). */
+  fetchProductsForGame(request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    return this.productPage(
+      request,
+      STUB_PRODUCTS.filter((product) =>
+        product.gameLinks.some((link) => link.gameExternalId === request.gameExternalId),
+      ),
+      // Over gRPC a limit of 0 arrives missing, and still asks for no products (#1572).
+      request.limit ?? 0,
+    );
+  }
+
+  /** A product by its own external ID, so a version's answers NOT_FOUND (#1572). */
+  fetchProduct(request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
+    const product = STUB_PRODUCTS.find((candidate) => candidate.externalId === request.externalId);
+
+    return of(
+      product
+        ? { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_RESULT, product }
+        : {
+            correlationId: request.correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+            message: `No product found for externalId '${request.externalId}'`,
+          },
+    );
+  }
+
+  /**
+   * A product list's page: narrowed by publish year, the one declared axis
+   * that applies to products, then by kind, then paged. The last frame's
+   * `total` counts the products before the kinds (#1572).
+   */
+  private productPage(
+    request: proto.SearchProductsRequest | proto.FetchProductsForGameRequest,
+    products: readonly proto.ProductData[],
+    limit: number | undefined,
+  ): Observable<proto.GatewayProductResult> {
+    const inRange = products.filter((product) => inYearRange(request.filter?.publishYear, product.yearPublished));
+    const kinds = request.productKinds ?? [];
+    const offset = request.offset ?? 0;
+    const page = inRange
+      .filter((product) => kinds.length === 0 || kinds.includes(product.kind))
+      .slice(offset, limit === undefined ? undefined : offset + limit);
+
+    return from<proto.GatewayProductResult[]>([
+      ...page.map((product) => ({
+        correlationId: request.correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_RESULT,
+        product: toProductSearchData(product),
+        filteredAfterPaging: false,
+      })),
+      {
+        correlationId: request.correlationId,
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        total: inRange.length,
+        filteredAfterPaging: false,
+      },
+    ]);
   }
 
   private stream(

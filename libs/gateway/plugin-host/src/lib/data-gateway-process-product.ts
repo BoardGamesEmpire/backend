@@ -205,6 +205,9 @@ class ProcessDriver {
       listCategories: (request) => this.call('listCategories', request),
       listMechanics: (request) => this.call('listMechanics', request),
       findUpstreamAccount: (request) => this.call('findUpstreamAccount', request),
+      searchProducts: (request) => this.call('searchProducts', request),
+      fetchProductsForGame: (request) => this.call('fetchProductsForGame', request),
+      fetchProduct: (request) => this.call('fetchProduct', request),
       dispose: () => this.dispose(),
     };
   }

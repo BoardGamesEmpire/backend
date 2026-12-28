@@ -4,6 +4,7 @@ import {
   grpcStatusError,
   InvalidExternalIdError,
   invalidUpstreamAccountKey,
+  unsupportedOperation,
   upstreamAccountKeyOf,
 } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
@@ -520,6 +521,19 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
 
       return { status: proto.ResultStatus.RESULT_STATUS_ERROR, message };
     }
+  }
+
+  /** Products aren't mapped yet, so the driver declares none of the three and answers UNIMPLEMENTED (#1572). */
+  searchProducts(_request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
+    return unsupportedOperation('SearchProducts');
+  }
+
+  fetchProductsForGame(_request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    return unsupportedOperation('FetchProductsForGame');
+  }
+
+  fetchProduct(_request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
+    return unsupportedOperation('FetchProduct');
   }
 
   /**

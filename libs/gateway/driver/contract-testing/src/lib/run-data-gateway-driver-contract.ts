@@ -29,16 +29,46 @@ export interface DataGatewayDriverContractContext {
   knownFamilyExternalId?: string;
 
   /**
+   * A product's external ID fetchProduct resolves. Required when the run
+   * names FetchProduct (#1572).
+   */
+  knownProductExternalId?: string;
+
+  /**
+   * A game external ID fetchProductsForGame lists products of. Required when
+   * the run names FetchProductsForGame (#1572).
+   */
+  knownProductGameExternalId?: string;
+
+  /**
+   * A version's external ID, which fetchProduct must answer NOT_FOUND. A run
+   * that knows of none leaves it out (#1572).
+   */
+  knownProductVersionExternalId?: string;
+
+  /**
    * A username findUpstreamAccount finds. Required when the run names
    * FindUpstreamAccount (#1226).
    */
   knownUsername?: string;
+
+  /**
+   * A query searchProducts streams at least one RESULT frame for. Required
+   * when the run names SearchProducts (#1572).
+   */
+  productSearchQuery?: string;
 
   /** A query expected to stream at least one RESULT frame. */
   searchQuery: string;
 
   /** An externalId the driver is guaranteed NOT to resolve. */
   unknownExternalId: string;
+
+  /**
+   * A product external ID fetchProduct is guaranteed NOT to resolve. Required
+   * when the run names FetchProduct (#1572).
+   */
+  unknownProductExternalId?: string;
 
   /**
    * A username findUpstreamAccount is guaranteed NOT to find. Required when
@@ -113,6 +143,144 @@ const KNOWN_UPSTREAMS: readonly proto.Upstream[] = [
   proto.Upstream.UPSTREAM_IGDB,
   proto.Upstream.UPSTREAM_STEAM,
 ];
+
+/** The filter axes that apply to a product list; a filter's other fields are ignored (#1572). */
+const PRODUCT_FILTER_AXES: readonly proto.SearchFilterAxis[] = [
+  proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLATFORM_TYPE,
+  proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE,
+  proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR,
+];
+
+/** A filter naming only what products ignore, which would keep next to nothing if it applied (#1572). */
+const IGNORED_BY_PRODUCTS: proto.SearchFilter = {
+  ...NO_LISTS,
+  contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+  playerCount: { min: 99, includeUnknown: false },
+  playTime: { max: 1, includeUnknown: false },
+};
+
+/** Every kind a product can be. */
+const PRODUCT_KINDS: readonly proto.ProductKind[] = [
+  proto.ProductKind.PRODUCT_KIND_BOOK,
+  proto.ProductKind.PRODUCT_KIND_ACCESSORY,
+  proto.ProductKind.PRODUCT_KIND_SEALED,
+  proto.ProductKind.PRODUCT_KIND_CARD_PRINTING,
+  proto.ProductKind.PRODUCT_KIND_DECK,
+  proto.ProductKind.PRODUCT_KIND_OTHER,
+];
+
+/** Every role a product can have for a game. */
+const PRODUCT_GAME_ROLES: readonly proto.ProductGameRole[] = [
+  proto.ProductGameRole.PRODUCT_GAME_ROLE_PLAYS,
+  proto.ProductGameRole.PRODUCT_GAME_ROLE_ADDS,
+  proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS,
+  proto.ProductGameRole.PRODUCT_GAME_ROLE_COMPONENT,
+];
+
+/** Every game type a product can be. */
+const GAME_TYPES: readonly proto.GameType[] = [
+  proto.GameType.GAME_TYPE_BOARD_GAME,
+  proto.GameType.GAME_TYPE_VIDEO_GAME,
+  proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+  proto.GameType.GAME_TYPE_TRADING_CARD_GAME,
+  proto.GameType.GAME_TYPE_TRADITIONAL_CARD_GAME,
+];
+
+/** What a product list case asks for; `limit` is 20 and `offset` 0 unless set. */
+interface ProductPageRequest {
+  filter?: proto.SearchFilter;
+  limit?: number;
+  offset?: number;
+  productKinds?: proto.ProductKind[];
+}
+
+/** One of the two operations that stream products. */
+interface ProductList {
+  list: (ctx: DataGatewayDriverContractContext, page: ProductPageRequest) => Promise<proto.GatewayProductResult[]>;
+  name: string;
+  operation: proto.Capability;
+}
+
+const searchProductList: ProductList = {
+  operation: proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+  name: 'searchProducts',
+  list: (ctx, { filter, limit = 20, offset = 0, productKinds = [] }) => {
+    expect(ctx.productSearchQuery).toBeDefined();
+
+    return lastValueFrom(
+      ctx.driver
+        .searchProducts({
+          correlationId: 'contract-search-products',
+          query: ctx.productSearchQuery ?? '',
+          filter,
+          limit,
+          offset,
+          productKinds,
+        })
+        .pipe(toArray()),
+    );
+  },
+};
+
+const gameProductList: ProductList = {
+  operation: proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+  name: 'fetchProductsForGame',
+  list: (ctx, { filter, limit = 20, offset = 0, productKinds = [] }) => {
+    expect(ctx.knownProductGameExternalId).toBeDefined();
+
+    return lastValueFrom(
+      ctx.driver
+        .fetchProductsForGame({
+          correlationId: 'contract-game-products',
+          gameExternalId: ctx.knownProductGameExternalId ?? '',
+          filter,
+          limit,
+          offset,
+          productKinds,
+        })
+        .pipe(toArray()),
+    );
+  },
+};
+
+/** The products a list sent, one for each RESULT frame. */
+const productsOf = (frames: readonly proto.GatewayProductResult[]) =>
+  frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT).map((frame) => frame.product);
+
+const productIdsOf = (frames: readonly proto.GatewayProductResult[]) =>
+  productsOf(frames)
+    .map((product) => product?.externalId)
+    .sort();
+
+/** The total a list's SOURCE_DONE carries, if it carries one. */
+const totalOf = (frames: readonly proto.GatewayProductResult[]) =>
+  frames.find((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE)?.total ?? undefined;
+
+/** A product has an external id, a title and a kind other than unspecified (#1572). */
+const expectWellFormedProduct = (product: proto.ProductData | proto.ProductSearchData | undefined): void => {
+  expect(product?.externalId?.trim()).toBeTruthy();
+  expect(product?.title?.trim()).toBeTruthy();
+  expect(PRODUCT_KINDS).toContain(product?.kind ?? proto.ProductKind.PRODUCT_KIND_UNSPECIFIED);
+};
+
+/**
+ * Every game link names a game and a role, and a product names each game at
+ * most once (#1572). Over gRPC a repeated field with no entry may be missing.
+ */
+const expectWellFormedGameLinks = (
+  products: readonly (proto.ProductData | proto.ProductSearchData | undefined)[],
+): void => {
+  for (const product of products) {
+    const links = product?.gameLinks ?? [];
+
+    for (const link of links) {
+      expect(link.gameExternalId?.trim()).toBeTruthy();
+      expect(PRODUCT_GAME_ROLES).toContain(link.role ?? proto.ProductGameRole.PRODUCT_GAME_ROLE_UNSPECIFIED);
+    }
+
+    expect(new Set(links.map((link) => link.gameExternalId)).size).toBe(links.length);
+  }
+};
 
 type Setup = () => DataGatewayDriverContractContext | Promise<DataGatewayDriverContractContext>;
 type Teardown = (ctx: DataGatewayDriverContractContext) => void | Promise<void>;
@@ -562,6 +730,237 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
             expect(frames.filter((frame) => frame.status === proto.ResultStatus.RESULT_STATUS_RESULT)).toEqual([]);
             expect(last.total ?? 0).toBeGreaterThanOrEqual(0);
           }
+        },
+      );
+    });
+
+    for (const { operation, name, list } of [searchProductList, gameProductList]) {
+      describe(`the products ${name} sends`, () => {
+        itWhenDeclared(operation, `${name} sends products with an external id, a title and a kind`, async () => {
+          for (const product of productsOf(await list(ctx, {}))) {
+            expectWellFormedProduct(product);
+          }
+        });
+
+        itWhenDeclared(operation, `${name} sends at most limit products`, async () => {
+          expect(productsOf(await list(ctx, { limit: 1 })).length).toBeLessThanOrEqual(1);
+        });
+
+        // Every kind is asked for, so a driver that ignores the filter fails
+        // whatever its products are (#1572).
+        itWhenDeclared(operation, `${name} sends only the product kinds asked for`, async () => {
+          for (const kind of PRODUCT_KINDS) {
+            for (const product of productsOf(await list(ctx, { productKinds: [kind] }))) {
+              expect(product?.kind).toBe(kind);
+            }
+          }
+        });
+
+        // A page may be cut before the kinds narrow it, but then it must say
+        // so: a short or empty page is otherwise the whole answer (#1572).
+        itWhenDeclared(
+          operation,
+          `${name} sends a product of an asked kind it has, or says it narrowed after paging`,
+          async () => {
+            const unfiltered = await list(ctx, {});
+
+            expect(unfiltered.some((frame) => frame.filteredAfterPaging === true)).toBe(false);
+
+            for (const kind of new Set(productsOf(unfiltered).map((product) => product?.kind))) {
+              expect(kind).toBeDefined();
+
+              const frames = await list(ctx, { productKinds: kind === undefined ? [] : [kind], limit: 1 });
+              const statuses = frames.map((frame) => frame.status);
+
+              // A throttled or failed answer says nothing about the kinds.
+              if (
+                statuses.includes(proto.ResultStatus.RESULT_STATUS_RATE_LIMITED) ||
+                statuses.includes(proto.ResultStatus.RESULT_STATUS_ERROR) ||
+                statuses[statuses.length - 1] !== proto.ResultStatus.RESULT_STATUS_SOURCE_DONE
+              ) {
+                continue;
+              }
+
+              const narrowedAfterPaging = frames.some((frame) => frame.filteredAfterPaging ?? false);
+
+              expect(productsOf(frames).length > 0 || narrowedAfterPaging).toBe(true);
+            }
+          },
+        );
+
+        itWhenDeclared(operation, `${name} answers an offset past the end with no products and no error`, async () => {
+          const frames = await list(ctx, { offset: 100_000 });
+          const statuses = frames.map((frame) => frame.status);
+
+          // A game's throttled products are a lone frame; a search still ends with SOURCE_DONE.
+          if (
+            operation === proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME &&
+            statuses.length === 1 &&
+            statuses[0] === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED
+          ) {
+            return;
+          }
+
+          expect(productsOf(frames)).toEqual([]);
+          expect(statuses).not.toContain(proto.ResultStatus.RESULT_STATUS_ERROR);
+          expect(statuses[statuses.length - 1]).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+        });
+
+        itWhenDeclared(operation, `${name} filtered on each declared axis ends as it does unfiltered`, async () => {
+          const { coverage } = await firstValueFrom(ctx.driver.describe({ correlationId: 'contract-coverage' }));
+          const unfiltered = await list(ctx, {});
+
+          for (const axis of ctx.filterableAxes.filter((declared) => PRODUCT_FILTER_AXES.includes(declared))) {
+            const frames = await list(ctx, { filter: filterOn(axis, coverage) });
+
+            expect(frames[frames.length - 1]?.status).toBe(unfiltered[unfiltered.length - 1]?.status);
+          }
+        });
+
+        itWhenDeclared(operation, `${name} ignores the filter fields that don't apply to products`, async () => {
+          expect(productIdsOf(await list(ctx, { filter: IGNORED_BY_PRODUCTS }))).toEqual(
+            productIdsOf(await list(ctx, {})),
+          );
+        });
+
+        // A product with no game type matches any list of exclusions (#1572).
+        itWhenDeclared(operation, `${name} keeps products with no game type under exclusions`, async () => {
+          const unclassified = productsOf(await list(ctx, {}))
+            .filter(
+              (product) =>
+                (product?.gameType ?? proto.GameType.GAME_TYPE_UNSPECIFIED) === proto.GameType.GAME_TYPE_UNSPECIFIED,
+            )
+            .map((product) => product?.externalId);
+          const sent = productIdsOf(await list(ctx, { filter: { ...NO_LISTS, excludedGameTypes: [...GAME_TYPES] } }));
+
+          expect(sent).toEqual(expect.arrayContaining(unclassified));
+        });
+
+        // Over gRPC an unset enum or boolean arrives missing (#1572).
+        itWhenDeclared(operation, `${name} sends total and filtered_after_paging on SOURCE_DONE alone`, async () => {
+          const frames = await list(ctx, { productKinds: [proto.ProductKind.PRODUCT_KIND_BOOK] });
+
+          for (const frame of frames.filter((sent) => sent.status !== proto.ResultStatus.RESULT_STATUS_SOURCE_DONE)) {
+            expect(frame.total ?? undefined).toBeUndefined();
+            expect(frame.filteredAfterPaging ?? false).toBe(false);
+          }
+        });
+
+        // Only offset + limit >= total ends a list, so total can't count
+        // what the kinds left (#1572).
+        itWhenDeclared(operation, `${name} counts total before the product kinds`, async () => {
+          const total = totalOf(await list(ctx, {}));
+
+          if (total === undefined) {
+            return;
+          }
+
+          for (const kind of PRODUCT_KINDS) {
+            const narrowed = totalOf(await list(ctx, { productKinds: [kind] }));
+
+            expect(narrowed ?? total).toBe(total);
+          }
+        });
+
+        itWhenDeclared(operation, `${name} names each game once in a product's links, with a role`, async () => {
+          expectWellFormedGameLinks(productsOf(await list(ctx, {})));
+        });
+      });
+    }
+
+    describe('when it declares product search', () => {
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+        'searchProducts streams at least one RESULT frame and terminates with SOURCE_DONE',
+        async () => {
+          const frames = await searchProductList.list(ctx, {});
+
+          expect(productsOf(frames).length).toBeGreaterThanOrEqual(1);
+          expect(frames[frames.length - 1]?.status).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
+        },
+      );
+    });
+
+    describe("when it declares a game's products", () => {
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+        'fetchProductsForGame terminates with SOURCE_DONE or ERROR, or answers a lone RATE_LIMITED frame',
+        async () => {
+          const statuses = (await gameProductList.list(ctx, {})).map((frame) => frame.status);
+
+          if (statuses.length === 1 && statuses[0] === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED) {
+            return;
+          }
+
+          expect([proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, proto.ResultStatus.RESULT_STATUS_ERROR]).toContain(
+            statuses[statuses.length - 1],
+          );
+        },
+      );
+
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+        'fetchProductsForGame sends a total that covers the page',
+        async () => {
+          const offset = 1;
+          const frames = await gameProductList.list(ctx, { limit: 2, offset });
+          const sent = productsOf(frames).length;
+          const total = totalOf(frames);
+
+          if (total !== undefined && sent > 0) {
+            expect(total).toBeGreaterThanOrEqual(offset + sent);
+          }
+        },
+      );
+    });
+
+    describe('when it declares fetch product', () => {
+      const fetchProduct = (externalId: string | undefined) =>
+        firstValueFrom(
+          ctx.driver.fetchProduct({ correlationId: 'contract-fetch-product', externalId: externalId ?? '' }),
+        );
+
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_PRODUCT,
+        'fetchProduct answers a known id with that product',
+        async () => {
+          expect(ctx.knownProductExternalId).toBeDefined();
+
+          const response = await fetchProduct(ctx.knownProductExternalId);
+
+          expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_RESULT);
+          expect(response.product?.externalId).toBe(ctx.knownProductExternalId);
+          expectWellFormedProduct(response.product);
+          expectWellFormedGameLinks([response.product]);
+        },
+      );
+
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_PRODUCT,
+        'fetchProduct answers an unknown id NOT_FOUND with no product',
+        async () => {
+          expect(ctx.unknownProductExternalId).toBeDefined();
+
+          const response = await fetchProduct(ctx.unknownProductExternalId);
+
+          expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+          expect(response.product).toBeUndefined();
+        },
+      );
+
+      // A version is never answered as if it were a product (#1572).
+      itWhenDeclared(
+        proto.Capability.CAPABILITY_FETCH_PRODUCT,
+        "fetchProduct answers a version's id NOT_FOUND",
+        async () => {
+          if (ctx.knownProductVersionExternalId === undefined) {
+            return;
+          }
+
+          const response = await fetchProduct(ctx.knownProductVersionExternalId);
+
+          expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+          expect(response.product).toBeUndefined();
         },
       );
     });

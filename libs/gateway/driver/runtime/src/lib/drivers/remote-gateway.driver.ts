@@ -8,10 +8,14 @@ import type {
   FetchGameResponse,
   FetchGamesRequest,
   FetchGamesResponse,
+  FetchProductRequest,
+  FetchProductResponse,
+  FetchProductsForGameRequest,
   FindUpstreamAccountRequest,
   FindUpstreamAccountResponse,
   GatewayPingRequest,
   GatewayPingResponse,
+  GatewayProductResult,
   GatewaySearchRequest,
   GatewaySearchResult,
   GatewayServiceClient,
@@ -25,6 +29,7 @@ import type {
   ListMechanicsResponse,
   ListPlatformsRequest,
   ListPlatformsResponse,
+  SearchProductsRequest,
 } from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import type { ClientGrpcProxy } from '@nestjs/microservices';
@@ -104,6 +109,18 @@ export class RemoteGatewayDriver implements DataGatewayDriver {
 
   findUpstreamAccount(request: FindUpstreamAccountRequest): Observable<FindUpstreamAccountResponse> {
     return this.client.findUpstreamAccount(request);
+  }
+
+  searchProducts(request: SearchProductsRequest): Observable<GatewayProductResult> {
+    return this.client.searchProducts(request);
+  }
+
+  fetchProductsForGame(request: FetchProductsForGameRequest): Observable<GatewayProductResult> {
+    return this.client.fetchProductsForGame(request);
+  }
+
+  fetchProduct(request: FetchProductRequest): Observable<FetchProductResponse> {
+    return this.client.fetchProduct(request);
   }
 
   /**

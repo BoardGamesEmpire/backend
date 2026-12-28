@@ -1,6 +1,7 @@
 import type { DriverLogger } from '@boardgamesempire/gateway-driver-contract';
 import { createFakeFetch } from '@boardgamesempire/gateway-driver-contract-testing';
 import * as proto from '@boardgamesempire/proto-gateway';
+import type { Observable } from 'rxjs';
 import { firstValueFrom, NEVER, of, throwError, timer } from 'rxjs';
 import { map, takeUntil, toArray } from 'rxjs/operators';
 import { BggCaller } from './bgg-caller';
@@ -322,6 +323,40 @@ describe('BoardGameGeekDriver', () => {
         proto.ResultStatus.RESULT_STATUS_ERROR,
       ]);
       expect(answers[1].game).toBeUndefined();
+    });
+  });
+
+  // Neither official driver declares a product capability yet, so the server
+  // never asks; a request that asks anyway is told UNIMPLEMENTED (#1572).
+  describe('products (#1572)', () => {
+    it.each([
+      ['SearchProducts', () => driver.searchProducts({ correlationId: 'c', query: 'dice', productKinds: [] })],
+      [
+        'FetchProductsForGame',
+        () =>
+          driver.fetchProductsForGame({
+            correlationId: 'c',
+            gameExternalId: '13',
+            limit: 20,
+            offset: 0,
+            productKinds: [],
+          }),
+      ],
+      ['FetchProduct', () => driver.fetchProduct({ correlationId: 'c', externalId: '13' })],
+    ])('answers %s UNIMPLEMENTED without asking BGG', async (operation, call: () => Observable<unknown>) => {
+      await expect(firstValueFrom(call())).rejects.toMatchObject({
+        code: 12,
+        message: `${operation} is not served by this DataGateway`,
+      });
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it('does not declare them', async () => {
+      const { capabilities } = await firstValueFrom(driver.describe({}));
+
+      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_SEARCH_PRODUCTS);
+      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME);
+      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_FETCH_PRODUCT);
     });
   });
 

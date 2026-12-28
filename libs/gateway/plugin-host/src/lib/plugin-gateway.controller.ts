@@ -138,6 +138,23 @@ export class PluginGatewayController implements proto.GatewayServiceController {
     );
   }
 
+  searchProducts(request: proto.SearchProductsRequest, metadata?: Metadata): Observable<proto.GatewayProductResult> {
+    return this.answer(metadata, DataGatewayCapability.SearchProducts, (driver) => driver.searchProducts(request));
+  }
+
+  fetchProductsForGame(
+    request: proto.FetchProductsForGameRequest,
+    metadata?: Metadata,
+  ): Observable<proto.GatewayProductResult> {
+    return this.answer(metadata, DataGatewayCapability.FetchProductsForGame, (driver) =>
+      driver.fetchProductsForGame(request),
+    );
+  }
+
+  fetchProduct(request: proto.FetchProductRequest, metadata?: Metadata): Observable<proto.FetchProductResponse> {
+    return this.answer(metadata, DataGatewayCapability.FetchProduct, (driver) => driver.fetchProduct(request));
+  }
+
   /**
    * The answer of `call`, made on the driver of the plugin DataGateway the
    * metadata names, once the gateway registry routes it for `capability`.

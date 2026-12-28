@@ -36,6 +36,9 @@ export const DATA_GATEWAY_DRIVER_OPERATIONS = [
   'listCategories',
   'listMechanics',
   'findUpstreamAccount',
+  'searchProducts',
+  'fetchProductsForGame',
+  'fetchProduct',
 ] as const satisfies readonly (keyof GatewayServiceClient)[];
 
 type ListedOperation = (typeof DATA_GATEWAY_DRIVER_OPERATIONS)[number];

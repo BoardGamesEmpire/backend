@@ -93,6 +93,12 @@ describe('stored enums', () => {
     );
   });
 
+  it('stores each product capability (#1572)', () => {
+    expect(toStoredCapability(proto.Capability.CAPABILITY_SEARCH_PRODUCTS)).toBe('SearchProducts');
+    expect(toStoredCapability(proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME)).toBe('FetchProductsForGame');
+    expect(toStoredCapability(proto.Capability.CAPABILITY_FETCH_PRODUCT)).toBe('FetchProduct');
+  });
+
   it('stores publish year as a filterable axis (#719)', () => {
     expect(toStoredSearchFilterAxis(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR)).toBe(
       SearchFilterAxis.PublishYear,

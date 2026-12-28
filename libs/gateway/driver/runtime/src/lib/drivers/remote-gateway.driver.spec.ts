@@ -12,11 +12,15 @@ const CALLS = [
   'fetchGame',
   'fetchGames',
   'fetchExpansions',
+  'fetchFamilyGames',
   'listLanguages',
   'listPlatforms',
   'listCategories',
   'listMechanics',
   'findUpstreamAccount',
+  'searchProducts',
+  'fetchProductsForGame',
+  'fetchProduct',
 ] as const satisfies readonly (keyof GatewayServiceClient)[];
 
 describe('RemoteGatewayDriver', () => {

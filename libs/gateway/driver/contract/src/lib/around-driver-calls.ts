@@ -36,6 +36,9 @@ export function aroundDriverCalls(
     listCategories: (request) => around('listCategories', () => driver.listCategories(request)),
     listMechanics: (request) => around('listMechanics', () => driver.listMechanics(request)),
     findUpstreamAccount: (request) => around('findUpstreamAccount', () => driver.findUpstreamAccount(request)),
+    searchProducts: (request) => around('searchProducts', () => driver.searchProducts(request)),
+    fetchProductsForGame: (request) => around('fetchProductsForGame', () => driver.fetchProductsForGame(request)),
+    fetchProduct: (request) => around('fetchProduct', () => driver.fetchProduct(request)),
     dispose: () => driver.dispose(),
   };
 

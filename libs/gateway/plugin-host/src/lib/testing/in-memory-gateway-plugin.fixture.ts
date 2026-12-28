@@ -19,6 +19,7 @@ const {
   SEARCH_FILTER_AXIS_PUBLISH_YEAR: PUBLISH_YEAR_AXIS,
   SEARCH_FILTER_AXIS_PLAYER_COUNT: PLAYER_COUNT_AXIS,
   SEARCH_FILTER_AXIS_PLAY_TIME: PLAY_TIME_AXIS,
+  SEARCH_FILTER_AXIS_GAME_TYPE: GAME_TYPE_AXIS,
 } = proto.SearchFilterAxis;
 
 /** Every operation the driver serves, as the contract's run names them. */
@@ -33,6 +34,9 @@ export const IN_MEMORY_GATEWAY_CAPABILITIES: readonly proto.Capability[] = [
   proto.Capability.CAPABILITY_FETCH_GAMES,
   proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
   proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+  proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+  proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+  proto.Capability.CAPABILITY_FETCH_PRODUCT,
 ];
 
 export const IN_MEMORY_GATEWAY_FILTERABLE_AXES: readonly proto.SearchFilterAxis[] = [
@@ -41,12 +45,16 @@ export const IN_MEMORY_GATEWAY_FILTERABLE_AXES: readonly proto.SearchFilterAxis[
   PUBLISH_YEAR_AXIS,
   PLAYER_COUNT_AXIS,
   PLAY_TIME_AXIS,
+  GAME_TYPE_AXIS,
 ];
 
-/** The one game and family the driver holds, and the upstream account it finds. */
+/** The game, family and products the driver holds, and the upstream account it finds. */
 export const IN_MEMORY_GATEWAY_KNOWN = {
   externalId: 'bgg-13',
   familyExternalId: 'family-1',
+  productExternalId: 'rulebook',
+  productSearchQuery: 'catan',
+  productVersionExternalId: 'rulebook-v1',
   searchQuery: 'catan',
   username: 'Ada',
 } as const;
@@ -87,6 +95,34 @@ const searchHit: proto.GameSearchData = {
   crossReferences: [{ upstream: proto.Upstream.UPSTREAM_STEAM, id: '544730' }],
 };
 
+/** A product of `kind` that supports the game, with one version. */
+const product = (externalId: string, kind: proto.ProductKind, gameType: proto.GameType): proto.ProductData => ({
+  externalId,
+  title: externalId,
+  kind,
+  gameType,
+  designers: [],
+  artists: [],
+  publishers: [],
+  gameLinks: [
+    {
+      gameExternalId: IN_MEMORY_GATEWAY_KNOWN.externalId,
+      role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS,
+    },
+  ],
+  versions: [{ externalId: `${externalId}-v1`, title: externalId, languages: [], publishers: [] }],
+});
+
+// The dice have no game type, so a list under exclusions shows they are kept (#1572).
+const products: proto.ProductData[] = [
+  product(
+    IN_MEMORY_GATEWAY_KNOWN.productExternalId,
+    proto.ProductKind.PRODUCT_KIND_BOOK,
+    proto.GameType.GAME_TYPE_BOARD_GAME,
+  ),
+  product('dice', proto.ProductKind.PRODUCT_KIND_ACCESSORY, proto.GameType.GAME_TYPE_UNSPECIFIED),
+];
+
 const plugin: PluginFactory = () => {
   // A new driver on every call, as the driver factory contract asks (#1083).
   const driverFactory: DataGatewayDriverFactory = () =>
@@ -101,6 +137,9 @@ const plugin: PluginFactory = () => {
       ],
       categories: [{ externalId: '1009', name: 'Abstract Strategy' }],
       mechanics: [{ externalId: '2082', name: 'Worker Placement' }],
+      products,
+      productSearchResults: products,
+      productsByGameExternalId: { [IN_MEMORY_GATEWAY_KNOWN.externalId]: products },
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: [BASE_GAME, EXPANSION],

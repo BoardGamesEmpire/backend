@@ -101,6 +101,9 @@ enum DataGatewayCapability {
   FetchGames
   FindUpstreamAccount
   FetchFamilyGames
+  SearchProducts
+  FetchProductsForGame
+  FetchProduct
 
   @@map("data_gateway_capabilities")
 }
