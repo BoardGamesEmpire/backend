@@ -51,7 +51,11 @@ const ROW_FIELDS = ['id', 'type', 'message', 'read', 'payload', 'createdAt'];
 /** Every target kind, and the fields it always has and may have (#1608). */
 const TARGETS: Record<NotificationTarget['kind'], { model: string; optional: string[]; required: string[] }> = {
   game: { model: 'GameNotificationTargetDto', required: ['gameId'], optional: [] },
-  event: { model: 'EventNotificationTargetDto', required: ['eventId'], optional: ['occurrenceId', 'nominationId'] },
+  event: {
+    model: 'EventNotificationTargetDto',
+    required: ['eventId'],
+    optional: ['occurrenceId', 'nominationId', 'chatMessageId', 'chatMessageSequence'],
+  },
   household: { model: 'HouseholdNotificationTargetDto', required: ['householdId'], optional: [] },
   householdInvites: {
     model: 'HouseholdInvitesNotificationTargetDto',
@@ -204,6 +208,15 @@ describe('the OpenAPI notification row (#1608)', () => {
     expect(target.properties?.['kind']).toMatchObject({ type: 'string', enum: [kind] });
     expect([...(target.required ?? [])].sort()).toEqual(['kind', ...required].sort());
     expect(Object.keys(target.properties ?? {}).sort()).toEqual(['kind', ...required, ...optional].sort());
+  });
+
+  // The one number among a target's fields (#1551).
+  it('documents the chat message sequence of an event target as a whole number from 1', () => {
+    expect(schema('EventNotificationTargetDto').properties?.['chatMessageSequence']).toMatchObject({
+      type: 'integer',
+      format: 'int32',
+      minimum: 1,
+    });
   });
 
   it('resolves every $ref in the document', () => {

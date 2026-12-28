@@ -46,6 +46,6 @@ export class EventChatDto {
   })
   lastMessageAt!: Date;
 
-  @ApiProperty({ type: ChatStandingDto, description: "The caller's read position and unread count." })
+  @ApiProperty({ type: ChatStandingDto, description: "The caller's read position, unread count and chat mute." })
   chat!: ChatStandingDto;
 }

@@ -1317,6 +1317,48 @@ describe('ChatMessageService.send (#1545)', () => {
 
   // What the live topic publishes a new message from (#1546). A repeat that
   // wrote nothing is announced by no one, as asserted beside each above.
+  describe('the notifications its author reads past (#1551)', () => {
+    /** The `where` of each marking, which is made outside the transaction. */
+    const marked = () => db.notification.updateMany.mock.calls.map(([args]) => args?.where);
+
+    const upTo = (through: number) =>
+      expect.objectContaining({
+        userId: 'user-1',
+        AND: [
+          { payload: { path: ['eventId'], equals: 'event-1' } },
+          { payload: { path: ['chatMessageSequence'], lte: through } },
+          { payload: { path: ['mentionedAfterRead'], equals: false } },
+        ],
+      });
+
+    beforeEach(() => {
+      db.notification.updateMany.mockImplementation(step('db: mark read', { count: 1 }));
+    });
+
+    it("are marked up to the new message's number, after the commit", async () => {
+      await send();
+
+      expect(marked()).toEqual([upTo(8)]);
+      expect(tx.notification.updateMany).not.toHaveBeenCalled();
+      expect(order.indexOf('db: mark read')).toBeGreaterThan(order.indexOf('transaction ends'));
+    });
+
+    it('marks nothing for a send repeated with its key', async () => {
+      keyed = [row({ clientRequestId: 'key-1' })];
+
+      await send({ clientRequestId: 'key-1' });
+
+      expect(marked()).toEqual([]);
+    });
+
+    it('answers the message though the marking fails, logging it by ids alone', async () => {
+      db.notification.updateMany.mockRejectedValue(new Error('connection lost'));
+
+      await expect(send()).resolves.toMatchObject({ id: 'message-8' });
+      expect(logged).toContain('Failed to mark chat notifications read eventId=event-1 userId=user-1: connection lost');
+    });
+  });
+
   describe('the domain event (#1546)', () => {
     it('is emitted once, with the ids, the sequence and no deletion', async () => {
       await send({ clientRequestId: 'key-1' });
@@ -2784,6 +2826,19 @@ describe('ChatMessageService.edit and remove (#1545)', () => {
   });
 
   describe('remove', () => {
+    // The record of who was told is the notification listener's, read once the
+    // delete has committed. A list read here, before the write, can be stale
+    // (#1551).
+    it('neither reads nor writes who has been considered for a notification', async () => {
+      await remove();
+
+      expect(tx.eventChatMessage.updateMany).toHaveBeenCalledTimes(1);
+      expect(
+        JSON.stringify([tx.eventChatMessage.findUnique.mock.calls, tx.eventChatMessage.updateMany.mock.calls]),
+      ).not.toContain('notifyConsideredUserIds');
+      expect(tx.notification.deleteMany).not.toHaveBeenCalled();
+    });
+
     /** The placeholder a deleted message is served as. */
     const placeholder = () => row({ body: null, deletedAt: NOW });
 

@@ -1,8 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
- * Where one attendee stands in an event chat (#1550): their read position and
- * their unread count. It is served only to that attendee.
+ * Where one attendee stands in an event chat (#1550): their read position,
+ * their unread count and their chat mute (#1551). It is served only to that
+ * attendee.
  */
 export class ChatStandingDto {
   @ApiProperty({
@@ -24,4 +25,15 @@ export class ChatStandingDto {
       'out. A message the caller may not read is not counted.',
   })
   unreadCount!: number;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the caller muted this event chat for themselves, or null if it is not muted. A chat mute stops the ' +
+      'chat’s notifications for them and nothing else: they still read and post, and the unread count still counts. ' +
+      'It has no end time.',
+  })
+  chatMutedAt!: Date | null;
 }

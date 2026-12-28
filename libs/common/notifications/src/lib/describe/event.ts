@@ -1,7 +1,7 @@
 import { EventParticipationStatus, NotificationType, SystemRole } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
-import type { OccurrenceChangePayload } from '../interfaces';
+import type { EventChatMessagePayload, OccurrenceChangePayload } from '../interfaces';
 import type { NotificationDescribers, NotificationDescription } from './notification-description';
 import { describeAs, present, unreadableField } from './notification-description';
 
@@ -35,6 +35,14 @@ function describeOccurrenceChange(
   };
 }
 
+/** A chat message's notification opens the event's chat at the message (#1551). */
+function describeChatMessage(titleKey: I18nPath): (payload: EventChatMessagePayload) => NotificationDescription {
+  return ({ authorName, chatMessageId, chatMessageSequence, eventId, eventTitle }) =>
+    describeAs(t(titleKey, { authorName, eventTitle }), {
+      target: { kind: 'event', eventId, chatMessageId, chatMessageSequence },
+    });
+}
+
 export const EVENT_DESCRIBERS = {
   [NotificationType.EventAttendeeRemoved]: ({ eventTitle }) =>
     describeAs(t('notifications.event_attendee_removed.title', { eventTitle })),
@@ -47,6 +55,10 @@ export const EVENT_DESCRIBERS = {
       target: { kind: 'event', eventId },
     });
   },
+
+  [NotificationType.EventChatMention]: describeChatMessage('notifications.event_chat_mention.title'),
+
+  [NotificationType.EventChatReply]: describeChatMessage('notifications.event_chat_reply.title'),
 
   [NotificationType.EventCreated]: ({ eventId, eventTitle }) =>
     describeAs(t('notifications.event_created.title', { eventTitle }), { target: { kind: 'event', eventId } }),

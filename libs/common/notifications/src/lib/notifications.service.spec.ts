@@ -63,6 +63,36 @@ describe('NotificationsService', () => {
     expect(db.notification.create).not.toHaveBeenCalled();
   });
 
+  // A listener that records whom it has considered writes the two together, so
+  // the batch commits or rolls back with that record (#1551).
+  it("writes a batch through the caller's transaction when given one", async () => {
+    const tx = { notification: { createMany: jest.fn().mockResolvedValue({ count: 1 }) } };
+
+    await service.createMany(
+      [
+        {
+          userId: 'user-1',
+          type: NotificationType.EventChatMention,
+          payload: {
+            authorId: 'user-2',
+            authorName: 'Riley',
+            chatMessageId: 'message-1',
+            chatMessageSequence: 7,
+            eventId: 'event-1',
+            eventTitle: 'Game night',
+            mentionedAfterRead: false,
+          },
+        },
+      ],
+      tx as never,
+    );
+
+    expect(tx.notification.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ userId: 'user-1', type: NotificationType.EventChatMention })],
+    });
+    expect(db.notification.createMany).not.toHaveBeenCalled();
+  });
+
   it('persists a batch of typed creates', async () => {
     db.notification.createMany.mockResolvedValue({ count: 1 } as never);
 

@@ -8,6 +8,8 @@ import { Module } from '@nestjs/common';
 import { EventAttendeeController } from './attendee/event-attendee.controller';
 import { EventAttendeeService } from './attendee/event-attendee.service';
 import { ChatMessageService } from './chat/chat-message.service';
+import { OwnChatMuteController } from './chat/chat-mute-own/own-chat-mute.controller';
+import { OwnChatMuteService } from './chat/chat-mute-own/own-chat-mute.service';
 import { EventChatController } from './chat/event-chat.controller';
 import { ChatListController } from './chat/list/chat-list.controller';
 import { ChatListService } from './chat/list/chat-list.service';
@@ -15,6 +17,7 @@ import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
 import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
 import { ChatMuteController } from './chat/mute/chat-mute.controller';
 import { ChatMuteService } from './chat/mute/chat-mute.service';
+import { ChatNotificationListener } from './chat/notify/chat-notification.listener';
 import { ChatReactionController } from './chat/reaction/chat-reaction.controller';
 import { ChatReactionService } from './chat/reaction/chat-reaction.service';
 import { ChatStandingService } from './chat/read-position/chat-standing.service';
@@ -61,6 +64,7 @@ import { UserEventsController } from './user-events.controller';
   // ReadPositionController for ReadPositionService (#1550), and
   // ChatListController for ChatListService (#1874). ChatStandingService reads
   // the actor itself, for the reads that serve an unread count (#1550).
+  // OwnChatMuteController reads it for OwnChatMuteService (#1551).
   imports: [
     AuditContextModule,
     DatabaseModule,
@@ -88,6 +92,7 @@ import { UserEventsController } from './user-events.controller';
     ChatReactionController,
     ReadPositionController,
     ChatListController,
+    OwnChatMuteController,
   ],
   providers: [
     EventService,
@@ -109,8 +114,10 @@ import { UserEventsController } from './user-events.controller';
     ChatStandingService,
     ReadPositionService,
     ChatListService,
+    OwnChatMuteService,
     EventChatLiveListener,
     EventChatLiveTopic,
+    ChatNotificationListener,
   ],
   // EventInviteResponder is the event's side of the party routes under
   // `/invites`, which `@bge/party-invite` serves for every kind of invite

@@ -42,6 +42,21 @@ export class EventNotificationTargetDto implements TargetOf<'event'> {
 
   @ApiPropertyOptional({ description: "The nomination it is about, on the event. Left out when it's about none." })
   nominationId?: string;
+
+  @ApiPropertyOptional({
+    description: "The chat message it is about, in the event chat. Left out when it's about none.",
+  })
+  chatMessageId?: string;
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    format: 'int32',
+    minimum: 1,
+    description:
+      'The `sequence` of that chat message, its place in the event chat, so a client can open the chat there. Given ' +
+      'with `chatMessageId`, and left out with it.',
+  })
+  chatMessageSequence?: number;
 }
 
 export class HouseholdNotificationTargetDto implements TargetOf<'household'> {

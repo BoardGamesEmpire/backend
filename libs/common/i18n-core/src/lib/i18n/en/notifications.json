@@ -59,6 +59,12 @@
     "title": "Ownership of {householdName} passed to you from {previousOwnerName}",
     "title_unnamed": "Ownership of {householdName} passed to you from the previous owner"
   },
+  "event_chat_mention": {
+    "title": "{authorName} mentioned you in {eventTitle}"
+  },
+  "event_chat_reply": {
+    "title": "{authorName} replied to you in {eventTitle}"
+  },
   "event_created": {
     "title": "New event: {eventTitle}"
   },

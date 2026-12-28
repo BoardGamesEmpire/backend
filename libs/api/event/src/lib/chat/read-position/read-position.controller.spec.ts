@@ -53,7 +53,7 @@ describe('ReadPositionController (#1550)', () => {
   });
 
   it("passes the caller's actor, the event and the number, and answers the standing with its text", async () => {
-    const chat = { lastReadSequence: 7, unreadCount: 2 };
+    const chat = { lastReadSequence: 7, unreadCount: 2, chatMutedAt: null };
     service.raise.mockResolvedValue(chat);
 
     const result = await firstValueFrom(controller.setReadPosition('event-1', { sequence: 7 }));

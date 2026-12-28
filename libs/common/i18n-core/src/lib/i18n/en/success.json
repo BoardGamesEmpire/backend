@@ -75,7 +75,9 @@
     "reaction_removed": "Reaction removed",
     "muted": "Host mute set",
     "unmuted": "Host mute lifted",
-    "read_position_set": "Marked as read"
+    "read_position_set": "Marked as read",
+    "chat_muted": "Event chat muted",
+    "chat_unmuted": "Event chat unmuted"
   },
   "event_check_in": {
     "checked_in": "Checked in",

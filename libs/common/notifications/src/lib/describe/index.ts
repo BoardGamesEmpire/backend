@@ -50,18 +50,30 @@ export function describeNotification<T extends NotificationType>(
 
 /**
  * True when every arg is text, a number or a marker, every arg of a nested
- * marker is text or a number, and every value in the target is a string
- * (#1608). Anything else, such as null or an object, would show as that word or
- * as `[object Object]`. Args are looked at as far as `renderI18nMessage` renders
- * them: one level into an arg that is a marker.
+ * marker is text or a number, and every value in the target is one a client can
+ * open with (#1608). Anything else, such as null or an object, would show as
+ * that word or as `[object Object]`. Args are looked at as far as
+ * `renderI18nMessage` renders them: one level into an arg that is a marker.
  */
 function isComplete({ message: { body, title }, target }: NotificationDescription): boolean {
   const args = [title, body].flatMap((marker) => Object.values(marker?.args ?? {}));
   const values = args.flatMap((arg) => (isI18nMessage(arg) ? Object.values(arg.args ?? {}) : [arg]));
-  const ids: unknown[] = Object.values(target ?? {});
 
   return (
     values.every((value) => typeof value === 'string' || typeof value === 'number') &&
-    ids.every((id) => typeof id === 'string')
+    Object.entries(target ?? {}).every(([key, value]) => isTargetValue(key, value))
   );
+}
+
+/**
+ * Every target value is an id or a kind, and so a string, but for a chat
+ * message's place in its chat: a whole number of at least 1, as the first
+ * message's is (#1551).
+ */
+function isTargetValue(key: string, value: unknown): boolean {
+  if (key === 'chatMessageSequence') {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+  }
+
+  return typeof value === 'string';
 }

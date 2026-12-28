@@ -139,6 +139,27 @@ export interface EventRefPayload {
   eventTitle: string;
 }
 
+/**
+ * A chat message that mentions the recipient, or replies to one of theirs
+ * (#1551). `authorName` is the author's name as it is shown, never an address.
+ * It names the message and holds none of its text.
+ */
+export interface EventChatMessagePayload extends EventRefPayload {
+  authorId: string;
+  authorName: string;
+  chatMessageId: string;
+
+  /** The message's place in its event chat, so a client can open the chat there. */
+  chatMessageSequence: number;
+
+  /**
+   * Whether the recipient had read past the message when an edit made it
+   * mention them. Reading on in the chat doesn't mark such a notification read,
+   * since they haven't seen the mention. False for a reply.
+   */
+  mentionedAfterRead: boolean;
+}
+
 /** A user was invited to an event; sent to the invitee once their inbox lists the invite (#742). */
 export interface EventInviteReceivedPayload extends EventRefPayload {
   inviteId: string;
@@ -415,6 +436,8 @@ export type NotificationPayloadMap = {
   [NotificationType.DataGatewayCapabilitiesLost]: DataGatewayCapabilitiesLostPayload;
   [NotificationType.EventAttendeeRemoved]: EventRefPayload;
   [NotificationType.EventCancelled]: EventCancelledPayload;
+  [NotificationType.EventChatMention]: EventChatMessagePayload;
+  [NotificationType.EventChatReply]: EventChatMessagePayload;
   [NotificationType.EventCreated]: EventRefPayload;
   [NotificationType.EventDeleted]: EventRefPayload;
   [NotificationType.EventInviteAccepted]: EventInviteAnsweredPayload;

@@ -121,12 +121,24 @@ describe('unread counts in an event chat (#1550)', () => {
     const { host, participant, eventId } = await hostAndParticipant();
     await sendAs(host, eventId, 2);
 
-    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 0, unreadCount: 2 });
+    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 0,
+      unreadCount: 2,
+      chatMutedAt: null,
+    });
 
     await chat.sent(participant, eventId, 'Read, and answered');
 
-    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 0 });
-    expect(await standingOf(host, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 2, unreadCount: 1 });
+    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 3,
+      unreadCount: 0,
+      chatMutedAt: null,
+    });
+    expect(await standingOf(host, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 2,
+      unreadCount: 1,
+      chatMutedAt: null,
+    });
   });
 
   // Stands in for a send that commits while the count is being read: the read
@@ -139,7 +151,11 @@ describe('unread counts in an event chat (#1550)', () => {
     await db.client.eventChatMessage.update({ where: { id: orphaned.id }, data: { authorId: null } });
     await db.client.eventChatState.update({ where: { attendeeId }, data: { lastReadSequence: 1 } });
 
-    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 1, unreadCount: 1 });
+    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 1,
+      unreadCount: 1,
+      chatMutedAt: null,
+    });
   });
 
   it('never moves back', async () => {
@@ -149,10 +165,12 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 5)).toEqual<ChatStandingWire>({
       lastReadSequence: 5,
       unreadCount: 1,
+      chatMutedAt: null,
     });
     expect(await chat.markedRead(participant, eventId, 2)).toEqual<ChatStandingWire>({
       lastReadSequence: 5,
       unreadCount: 1,
+      chatMutedAt: null,
     });
 
     await Promise.all([3, 6, 4].map((sequence) => chat.markedRead(participant, eventId, sequence)));
@@ -178,11 +196,16 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 1000)).toEqual<ChatStandingWire>({
       lastReadSequence: 3,
       unreadCount: 0,
+      chatMutedAt: null,
     });
 
     await chat.sent(host, eventId, 'One more');
 
-    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 1 });
+    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 3,
+      unreadCount: 1,
+      chatMutedAt: null,
+    });
   });
 
   // No route writes a denial pinned to one message today. It leaves the message
@@ -213,9 +236,17 @@ describe('unread counts in an event chat (#1550)', () => {
     // since, so their next request loads it with the denial in it.
     expect(await permissionsCacheHas(PermissionsService.userGraphCacheKey(denied.user.id))).toBe(false);
 
-    expect(await standingOf(denied, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 0, unreadCount: 2 });
+    expect(await standingOf(denied, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 0,
+      unreadCount: 2,
+      chatMutedAt: null,
+    });
     // Control: an attendee like them in every other way has all three to read.
-    expect(await standingOf(attendee, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 0, unreadCount: 3 });
+    expect(await standingOf(attendee, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 0,
+      unreadCount: 3,
+      chatMutedAt: null,
+    });
 
     const { messages } = await chat.page(denied, eventId);
     expect(messages.map(({ sequence }) => sequence).sort()).toEqual([1, 3]);
@@ -227,7 +258,11 @@ describe('unread counts in an event chat (#1550)', () => {
 
     await chat.delete(host, eventId, second.id).expect(200);
 
-    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 0, unreadCount: 2 });
+    expect(await standingOf(participant, eventId)).toEqual<ChatStandingWire>({
+      lastReadSequence: 0,
+      unreadCount: 2,
+      chatMutedAt: null,
+    });
   });
 
   it('works under a host mute, and in a cancelled and an archived event', async () => {
@@ -238,6 +273,7 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 1)).toEqual<ChatStandingWire>({
       lastReadSequence: 1,
       unreadCount: 2,
+      chatMutedAt: null,
     });
 
     await chat.transition(host, eventId, 'cancel').expect(200);
@@ -245,6 +281,7 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 2)).toEqual<ChatStandingWire>({
       lastReadSequence: 2,
       unreadCount: 1,
+      chatMutedAt: null,
     });
 
     await chat.transition(host, eventId, 'archive').expect(200);
@@ -252,6 +289,7 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 3)).toEqual<ChatStandingWire>({
       lastReadSequence: 3,
       unreadCount: 0,
+      chatMutedAt: null,
     });
   });
 
@@ -262,7 +300,11 @@ describe('unread counts in an event chat (#1550)', () => {
 
     expectErrorEnvelope(await chat.markRead(participant, eventId, 1), { status: 403, code: 'EVENT_CHAT_OFF' });
     expect(await storedReadPosition(attendeeId)).toBeNull();
-    expect(await chat.markedRead(host, eventId, 1)).toEqual<ChatStandingWire>({ lastReadSequence: 1, unreadCount: 0 });
+    expect(await chat.markedRead(host, eventId, 1)).toEqual<ChatStandingWire>({
+      lastReadSequence: 1,
+      unreadCount: 0,
+      chatMutedAt: null,
+    });
   });
 
   it("refuses an API key, a stranger, a removed attendee and an elevated user who doesn't attend", async () => {
@@ -293,6 +335,7 @@ describe('unread counts in an event chat (#1550)', () => {
     expect(await chat.markedRead(participant, eventId, 1)).toEqual<ChatStandingWire>({
       lastReadSequence: 1,
       unreadCount: 0,
+      chatMutedAt: null,
     });
   });
 
@@ -313,7 +356,7 @@ describe('unread counts in an event chat (#1550)', () => {
       await sendAs(host, eventId, 2);
       await chat.markedRead(participant, eventId, 1);
 
-      const standing: ChatStandingWire = { lastReadSequence: 1, unreadCount: 1 };
+      const standing: ChatStandingWire = { lastReadSequence: 1, unreadCount: 1, chatMutedAt: null };
       expect((await attendanceOnEvent(participant, eventId))?.chat).toEqual(standing);
 
       for (const path of [EVENTS_PATH, householdEventsPath(household.id), `/api/users/${host.user.id}/events`]) {
@@ -324,6 +367,7 @@ describe('unread counts in an event chat (#1550)', () => {
       expect((await attendanceOnEvent(host, eventId))?.chat).toEqual<ChatStandingWire>({
         lastReadSequence: 2,
         unreadCount: 0,
+        chatMutedAt: null,
       });
     });
 
@@ -365,6 +409,7 @@ describe('unread counts in an event chat (#1550)', () => {
       expect((await attendanceOnEvent(participant, eventId))?.chat).toEqual<ChatStandingWire>({
         lastReadSequence: 0,
         unreadCount: 1,
+        chatMutedAt: null,
       });
     });
 
@@ -384,6 +429,7 @@ describe('unread counts in an event chat (#1550)', () => {
       expect((await attendanceOnEvent(participant, eventId))?.chat).toEqual<ChatStandingWire>({
         lastReadSequence: 0,
         unreadCount: 1,
+        chatMutedAt: null,
       });
 
       for (const attendance of [
@@ -441,13 +487,21 @@ describe('unread counts in an event chat (#1550)', () => {
 
       await inviteAndAccept(baseUrl, host, joiner, eventId);
 
-      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 0 });
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({
+        lastReadSequence: 3,
+        unreadCount: 0,
+        chatMutedAt: null,
+      });
       const { messages } = await chat.page(joiner, eventId);
       expect(messages.map(({ sequence }) => sequence).sort()).toEqual([1, 2, 3]);
 
       await sendAs(host, eventId, 1);
 
-      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 3, unreadCount: 1 });
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({
+        lastReadSequence: 3,
+        unreadCount: 1,
+        chatMutedAt: null,
+      });
     });
 
     it('starts someone removed and added back with nothing unread, whatever was sent meanwhile', async () => {
@@ -463,11 +517,19 @@ describe('unread counts in an event chat (#1550)', () => {
 
       await inviteAndAccept(baseUrl, host, joiner, eventId);
 
-      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 5, unreadCount: 0 });
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({
+        lastReadSequence: 5,
+        unreadCount: 0,
+        chatMutedAt: null,
+      });
 
       await sendAs(host, eventId, 1);
 
-      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({ lastReadSequence: 5, unreadCount: 1 });
+      expect(await standingOf(joiner, eventId)).toEqual<ChatStandingWire>({
+        lastReadSequence: 5,
+        unreadCount: 1,
+        chatMutedAt: null,
+      });
     });
   });
 
@@ -482,6 +544,6 @@ describe('unread counts in an event chat (#1550)', () => {
     });
 
     expect(auditRows).toBe(0);
-    expect(result).toEqual<ChatStandingWire>({ lastReadSequence: 2, unreadCount: 0 });
+    expect(result).toEqual<ChatStandingWire>({ lastReadSequence: 2, unreadCount: 0, chatMutedAt: null });
   });
 });

@@ -14,8 +14,8 @@ export interface EventAttendance {
   readonly attendeeId: string;
 
   /**
-   * The acting user's own read position and unread count in the event chat, or
-   * `null` when they can't read it, an API key included (#1550).
+   * The acting user's own read position, unread count and chat mute in the event
+   * chat, or `null` when they can't read it, an API key included (#1550, #1551).
    */
   readonly chat: ChatStandingDto | null;
 

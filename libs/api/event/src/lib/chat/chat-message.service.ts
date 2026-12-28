@@ -3,6 +3,7 @@ import { emitAfterCommit } from '@bge/actor-context';
 import type { ChatMarkdown, RenderedChatMessage } from '@bge/content-format';
 import { prepareChatMarkdown } from '@bge/content-format';
 import { Action, createOrReplay, DatabaseService, normalizeClientRequestId, Prisma, ResourceType } from '@bge/database';
+import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { DEFAULT_PAGE_SIZE } from '@bge/shared';
 import { Injectable, Logger } from '@nestjs/common';
@@ -41,6 +42,7 @@ import {
   ChatMessageRemovedEvent,
   ChatMessageSentEvent,
 } from './events/chat.events';
+import { markChatNotificationsRead } from './notify/chat-notifications';
 
 /** The occurrence tag's columns, as a message is written with them (#1543). */
 type OccurrenceTag = Pick<
@@ -168,6 +170,11 @@ export class ChatMessageService {
    *
    * A send that wrote a message emits `ChatMessageSentEvent`. A repeat, and a
    * send that answers the message its key already names, emit nothing (#1546).
+   *
+   * Sending moves the author's read position to their message, so their chat
+   * notifications up to it are marked read, as a raise marks them (#1551).
+   * That follows the commit, here and in no listener: no domain event carries
+   * a read position. A failure to mark is logged, and the send still answers.
    */
   async send(actor: Actor | null, eventId: string, dto: SendChatMessageDto): Promise<ChatMessageDto> {
     const initiatedAt = new Date();
@@ -202,6 +209,7 @@ export class ChatMessageService {
 
         if (sent !== null) {
           this.announce(ChatMessageSentEvent.eventName, new ChatMessageSentEvent(sent, initiatedAt), id);
+          await this.markRead(eventId, authorId, sent.sequence);
         }
 
         return this.readMessage(id);
@@ -442,6 +450,15 @@ export class ChatMessageService {
     emitAfterCommit(this.eventEmitter, this.logger, name, event, `message ${messageId}`);
   }
 
+  /** Marks read an author's chat notifications up to the message they have just sent (#1551). */
+  private async markRead(eventId: string, userId: string, through: number): Promise<void> {
+    try {
+      await markChatNotificationsRead(this.db, { eventId, through, userId });
+    } catch (error) {
+      logFailure(this.logger, `Failed to mark chat notifications read eventId=${eventId} userId=${userId}`, error);
+    }
+  }
+
   /**
    * Whether every rule on reading a chat message is conditioned on the event
    * at most, so that all the messages of one chat get the same answer (#1546).
@@ -630,7 +647,10 @@ async function writeMessage(
 
   await markReadThrough(tx, reader.attendeeId, sequence);
 
-  return { id, sent: { id, eventId, authorId, sequence, deletedAt: null } };
+  return {
+    id,
+    sent: { id, eventId, authorId, sequence, deletedAt: null },
+  };
 }
 
 /**

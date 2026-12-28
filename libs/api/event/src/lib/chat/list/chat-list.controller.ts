@@ -36,7 +36,7 @@ export class ChatListController {
       'chat the caller can’t read, one turned off or one their RSVP may not read included, is left out of the list ' +
       'and of `total`. Hosts, co-hosts and event moderators read the chat whatever `chatReadAccess` is, and while it ' +
       'is turned off, so it stays in their list. Each entry carries when the latest message was sent, no text, and ' +
-      'the caller’s read position and unread count. Editing, deleting or reacting to a message does not move a chat ' +
+      'the caller’s read position, unread count and chat mute. Editing, deleting or reacting to a message does not move a chat ' +
       'up. Nothing is pushed when the list changes. Paginated: `?page=` (1-based) and `?limit=`, with a `pagination` ' +
       'envelope.',
   })

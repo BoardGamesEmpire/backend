@@ -109,7 +109,9 @@ export class EventChatController {
       'moderators are not held to a host mute or to the policy’s levels. Who may post is the event ' +
       `policy’s \`chatPostAccess\`: ${CHAT_ACCESS_LEVELS_DESCRIPTION} Spectators post only where the policy’s ` +
       '`chatSpectatorsMayPost` is set. Hosts, co-hosts and event moderators post whatever levels the policy ' +
-      'sets and with the chat turned off, unless the event is cancelled or archived.',
+      'sets and with the chat turned off, unless the event is cancelled or archived. A send marks as read the ' +
+      'caller’s unread notifications of the chat messages before it, but for one of a mention edited into a message ' +
+      'they had read; nothing is pushed, so refetch the unread count.',
   })
   @ApiResponse({ status: Http.Created, type: ChatMessageResponseDto, description: 'Message sent' })
   @ApiResponse({
@@ -188,7 +190,8 @@ export class EventChatController {
       'event moderator may delete anyone’s. Neither needs to post, so it works under a host mute and in a ' +
       'cancelled or archived event. A message already deleted answers its placeholder again, to someone who may ' +
       'delete it. A delete of someone else’s message is moderation, and is written to the audit log with no ' +
-      'text.',
+      'text. Unread notifications of the message are then removed; nothing is pushed, so a client refetches its ' +
+      'unread count.',
   })
   @ApiParam({ name: 'messageId', type: String })
   @ApiResponse({ status: Http.Ok, type: ChatMessageResponseDto, description: 'Message deleted, as a placeholder' })

@@ -4,6 +4,7 @@ import { EventChatAccess, EventParticipationStatus, Prisma, SystemRole } from '@
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import { ChatStandingService } from './chat-standing.service';
@@ -87,7 +88,7 @@ describe('ReadPositionService (#1550)', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('raises the read position and answers the standing read back', async () => {
-    await expect(raise(5)).resolves.toEqual({ lastReadSequence: 5, unreadCount: 4 });
+    await expect(raise(5)).resolves.toEqual({ lastReadSequence: 5, unreadCount: 4, chatMutedAt: null });
 
     expect(raisedTo()).toEqual([{ attendeeId: 'attendee-1', lastReadSequence: 5 }]);
     expect(db.eventAttendee.findMany.mock.calls[0][0]?.where).toMatchObject({
@@ -160,6 +161,86 @@ describe('ReadPositionService (#1550)', () => {
       abilityService.currentActorCan.mockReturnValueOnce(true).mockReturnValue(false);
 
       await expect(raise(5)).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_READ_NOT_ALLOWED'));
+    });
+  });
+
+  // Reading the chat marks its notifications read, up to where the caller has
+  // read (#1551).
+  describe('the notifications of what has been read', () => {
+    /** The `where` of each marking. */
+    const marked = () => db.notification.updateMany.mock.calls.map(([args]) => args?.where);
+
+    const upTo = (through: number) =>
+      expect.objectContaining({
+        userId: 'user-1',
+        AND: [
+          { payload: { path: ['eventId'], equals: 'event-1' } },
+          { payload: { path: ['chatMessageSequence'], lte: through } },
+          { payload: { path: ['mentionedAfterRead'], equals: false } },
+        ],
+      });
+
+    it('are marked up to the number', async () => {
+      await raise(5);
+
+      expect(marked()).toEqual([upTo(5)]);
+    });
+
+    // Past the latest, a message arriving meanwhile would be marked unseen.
+    it("never marks past the latest message's number", async () => {
+      await raise(999);
+
+      expect(marked()).toEqual([upTo(9)]);
+    });
+
+    // A marking that failed before, or a position that being added back moved,
+    // leaves some behind.
+    it('are marked though the raise moves nothing', async () => {
+      db.eventChatState.createMany.mockResolvedValue({ count: 0 });
+      db.eventChatState.updateMany.mockResolvedValue({ count: 0 });
+
+      await raise(5);
+
+      expect(marked()).toEqual([upTo(5)]);
+    });
+
+    // Marked last, so a notification committed before the mark is not missed.
+    it('are marked once the position is raised', async () => {
+      const order: string[] = [];
+      db.eventChatState.createMany.mockImplementation((async () => {
+        order.push('raise');
+
+        return { count: 1 };
+      }) as never);
+      db.notification.updateMany.mockImplementation((async () => {
+        order.push('mark');
+
+        return { count: 1 };
+      }) as never);
+
+      await raise(5);
+
+      expect(order).toEqual(['raise', 'mark']);
+    });
+
+    it('marks nothing when the raise fails', async () => {
+      db.eventChatState.createMany.mockRejectedValue(new Error('connection lost'));
+
+      await expect(raise(5)).rejects.toThrow('connection lost');
+
+      expect(marked()).toEqual([]);
+    });
+
+    it('answers the standing though the marking fails, logging it by ids alone', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      db.notification.updateMany.mockRejectedValue(new Error('connection lost'));
+
+      await expect(raise(5)).resolves.toMatchObject({ lastReadSequence: 5 });
+
+      expect(logged.mock.calls.map(([line]) => line)).toEqual([
+        'Failed to mark chat notifications read eventId=event-1 userId=user-1: connection lost',
+      ]);
+      logged.mockRestore();
     });
   });
 

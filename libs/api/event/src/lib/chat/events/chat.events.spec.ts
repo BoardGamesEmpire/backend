@@ -26,6 +26,7 @@ const message: EventChatMessage = {
   revision: 2,
   body: TEXT,
   mentionedUserIds: ['user-3'],
+  notifyConsideredUserIds: ['user-3'],
   replyToId: null,
   occurrenceId: null,
   occurrenceTagged: true,

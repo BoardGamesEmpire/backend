@@ -1,0 +1,75 @@
+import { NotificationType } from '@bge/database';
+import { createMockDatabaseService } from '@bge/testing';
+import { deleteUnreadChatNotifications, markChatNotificationsRead } from './chat-notifications';
+
+const TYPES = { in: [NotificationType.EventChatMention, NotificationType.EventChatReply] };
+
+/** The database mock, given as the one delegate these write through. */
+const mockDb = () => {
+  const db = createMockDatabaseService();
+
+  return { db, client: db as never };
+};
+
+describe('markChatNotificationsRead (#1551)', () => {
+  it("marks the user's unread chat notifications up to the number, but none of a mention made after they read it", async () => {
+    const { db, client } = mockDb();
+
+    await markChatNotificationsRead(client, { eventId: 'event-1', through: 9, userId: 'mel' });
+
+    expect(db.notification.updateMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            userId: 'mel',
+            read: false,
+            type: TYPES,
+            AND: [
+              { payload: { path: ['eventId'], equals: 'event-1' } },
+              { payload: { path: ['chatMessageSequence'], lte: 9 } },
+              { payload: { path: ['mentionedAfterRead'], equals: false } },
+            ],
+          },
+          data: { read: true, readAt: expect.any(Date) },
+        },
+      ],
+    ]);
+  });
+
+  it('asks nothing where there is no message to have read', async () => {
+    const { db, client } = mockDb();
+
+    await markChatNotificationsRead(client, { eventId: 'event-1', through: 0, userId: 'mel' });
+
+    expect(db.notification.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteUnreadChatNotifications (#1551)', () => {
+  it("deletes the given users' unread chat notifications of the message", async () => {
+    const { db, client } = mockDb();
+
+    await deleteUnreadChatNotifications(client, 'message-1', ['mel', 'pat']);
+
+    expect(db.notification.deleteMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            userId: { in: ['mel', 'pat'] },
+            read: false,
+            type: TYPES,
+            payload: { path: ['chatMessageId'], equals: 'message-1' },
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('asks nothing for nobody', async () => {
+    const { db, client } = mockDb();
+
+    await deleteUnreadChatNotifications(client, 'message-1', []);
+
+    expect(db.notification.deleteMany).not.toHaveBeenCalled();
+  });
+});

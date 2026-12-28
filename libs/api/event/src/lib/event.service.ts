@@ -159,8 +159,9 @@ export class EventService {
    * gets it through its role. An actor who can't read the row, such as a key with
    * no read on attendees, gets `null`.
    *
-   * That attendance carries `chat`, the caller's own read position and unread
-   * count in the event chat, or `null` where they can't read it (#1550).
+   * That attendance carries `chat`, the caller's own read position, unread
+   * count and chat mute in the event chat, or `null` where they can't read it
+   * (#1550, #1551).
    *
    * Rows, count, parts and attendance come from one REPEATABLE READ snapshot,
    * so an event created or soft-deleted between the statements cannot make

@@ -2,6 +2,7 @@ import { NotificationType, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import type {
   EventCancelledPayload,
+  EventChatMessagePayload,
   EventRefPayload,
   EventRsvpChangedPayload,
   EventRsvpReceivedPayload,
@@ -285,6 +286,47 @@ describe('describeNotification (#1608)', () => {
       );
 
       expect(() => describeNotification(NotificationType.GameNominationPassed, payload)).toThrow(TypeError);
+    });
+
+    // The one target value that is a number, and only where it is one a chat
+    // message can have (#1551).
+    describe.each([NotificationType.EventChatMention, NotificationType.EventChatReply])('%s', (type) => {
+      const chatPayload = (override: Record<string, unknown>): EventChatMessagePayload =>
+        JSON.parse(
+          JSON.stringify({
+            ...EVENT,
+            authorId: 'user-1',
+            authorName: 'Ann',
+            chatMessageId: 'message-1',
+            chatMessageSequence: 7,
+            ...override,
+          }),
+        );
+
+      // Control: the payload the others change is one that is described.
+      it('opens a whole number of at least 1', () => {
+        expect(describeNotification(type, chatPayload({ chatMessageSequence: 1 })).target).toEqual({
+          kind: 'event',
+          eventId: 'event-1',
+          chatMessageId: 'message-1',
+          chatMessageSequence: 1,
+        });
+      });
+
+      it.each<[string, unknown]>([
+        ['text', '7'],
+        ['a fraction', 1.5],
+        ['zero', 0],
+        ['negative', -1],
+        ['null', null],
+        ['missing', undefined],
+      ])('refuses a chat message sequence that is %s (#1551)', (_what, chatMessageSequence) => {
+        expect(() => describeNotification(type, chatPayload({ chatMessageSequence }))).toThrow(TypeError);
+      });
+
+      it.each(['eventId', 'chatMessageId'])('still refuses a numeric %s (#1551)', (field) => {
+        expect(() => describeNotification(type, chatPayload({ [field]: 7 }))).toThrow(TypeError);
+      });
     });
 
     it('names the type in the error, and nothing from the payload', () => {

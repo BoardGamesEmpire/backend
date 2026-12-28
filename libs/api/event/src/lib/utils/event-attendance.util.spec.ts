@@ -24,7 +24,7 @@ const attendanceRow = (overrides: Partial<EventAttendanceRow> = {}): EventAttend
 /** Reads no standing for any event, as for an actor who can read no event chat. */
 const NO_STANDINGS: ReadChatStandings = () => Promise.resolve(new Map());
 
-const STANDING = { lastReadSequence: 4, unreadCount: 2 };
+const STANDING = { lastReadSequence: 4, unreadCount: 2, chatMutedAt: null };
 
 describe('toEventAttendance (#867)', () => {
   it("maps an attendee row to the acting user's attendance, with the role by name", () => {

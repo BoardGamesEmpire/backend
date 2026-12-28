@@ -416,7 +416,9 @@ describe('EventService', () => {
       tx.eventPolicy.findMany.mockResolvedValue([]);
       tx.eventAttendee.findMany.mockResolvedValue([ownAttendeeRow('event-2')] as never);
       db.$transaction.mockImplementation((cb) => cb(tx));
-      chatStandings.read.mockResolvedValue(new Map([['event-2', { lastReadSequence: 3, unreadCount: 1 }]]));
+      chatStandings.read.mockResolvedValue(
+        new Map([['event-2', { lastReadSequence: 3, unreadCount: 1, chatMutedAt: null }]]),
+      );
 
       const { rows } = await read();
 
@@ -426,7 +428,7 @@ describe('EventService', () => {
       expect(eventIds).toEqual(['event-2']);
       expect(rows.map(({ id, attendance }) => [id, attendance?.chat])).toEqual([
         ['event-1', undefined],
-        ['event-2', { lastReadSequence: 3, unreadCount: 1 }],
+        ['event-2', { lastReadSequence: 3, unreadCount: 1, chatMutedAt: null }],
       ]);
     });
 
@@ -906,12 +908,14 @@ describe('EventService', () => {
 
     it("serves the caller's standing in the event chat on their attendance (#1550)", async () => {
       db.eventAttendee.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([ownAttendeeRow('event-1')] as never);
-      chatStandings.read.mockResolvedValue(new Map([['event-1', { lastReadSequence: 3, unreadCount: 1 }]]));
+      chatStandings.read.mockResolvedValue(
+        new Map([['event-1', { lastReadSequence: 3, unreadCount: 1, chatMutedAt: null }]]),
+      );
 
       const detail = await service.getEventById('event-1');
 
       expect(chatStandings.read).toHaveBeenCalledWith(db, ['event-1']);
-      expect(detail.attendance?.chat).toEqual({ lastReadSequence: 3, unreadCount: 1 });
+      expect(detail.attendance?.chat).toEqual({ lastReadSequence: 3, unreadCount: 1, chatMutedAt: null });
     });
 
     // `EventAttendee.userId` is nullable, so a where on `userId: null` would
