@@ -33,6 +33,8 @@ import { appendRatingChangeIfChanged } from './collection-rating.service';
 import { COPY_REVISION_SELECT, recordCopyRevisions } from './collection-revisions';
 import type { GameCollectionRow, GameCollectionWithRelations } from './collection-row';
 import { changedSince, COLLECTION_INCLUDE, OWNED_COPY, ownedCopyFromStore, readOwnerCopies } from './collection-row';
+import type { CollectionStats } from './collection-stats';
+import { countCollection, COUNTED_ENTRY_SELECT } from './collection-stats';
 import { CollectionWriteService, writeEntryUnder } from './collection-write.service';
 import {
   CreateGameCollectionDto,
@@ -178,14 +180,9 @@ export class GameCollectionService {
     targetUserId: string,
     query: ListUserGameCollectionsQueryDto,
   ): Promise<PaginatedRows<GameCollectionDto>> {
-    const viewerId = resolveActingUserIdOrNull(this.abilityService);
     const where = {
       AND: [
-        this.scopeComposer.compose(ResourceType.GameCollection, Action.read, {
-          userId: targetUserId,
-          deletedAt: null,
-          user: { is: showsProfileTo(viewerId) },
-        }),
+        this.userEntriesScope(targetUserId),
         { ...(query.medium ? { medium: query.medium } : {}), ...ownedCopyFromStore(query.storeId) },
       ],
     } satisfies Prisma.GameCollectionWhereInput;
@@ -193,6 +190,39 @@ export class GameCollectionService {
     const { rows, total } = await this.paginate(where, query, false);
 
     return { rows: await this.rowsWithOnWishlist(rows), total };
+  }
+
+  /**
+   * How many games and expansions of another user's collection the acting user
+   * may see (#1910): a count of the entries {@link listForUser} would give them
+   * with no filter, so two viewers can get different numbers. A user who shows
+   * them nothing counts zero.
+   *
+   * It reads each entry rather than grouping in the database, since what an
+   * entry counts as depends on the game's other entries too.
+   */
+  async statsForUser(targetUserId: string): Promise<CollectionStats> {
+    const entries = await this.db.gameCollection.findMany({
+      where: this.userEntriesScope(targetUserId),
+      select: COUNTED_ENTRY_SELECT,
+    });
+
+    return countCollection(entries);
+  }
+
+  /**
+   * The path user's live entries the acting user may see, while that user's
+   * profile is open to them (#1909). The list and the stats both read it, so
+   * the two can't disagree on what is visible.
+   */
+  private userEntriesScope(targetUserId: string): Prisma.GameCollectionWhereInput {
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+
+    return this.scopeComposer.compose(ResourceType.GameCollection, Action.read, {
+      userId: targetUserId,
+      deletedAt: null,
+      user: { is: showsProfileTo(viewerId) },
+    });
   }
 
   /**

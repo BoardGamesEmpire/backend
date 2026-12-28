@@ -10,10 +10,13 @@ const PAGINATION = paginationQuery({ limit: 20 });
 
 describe('UserGameCollectionsController', () => {
   let controller: UserGameCollectionsController;
-  let service: jest.Mocked<Pick<GameCollectionService, 'listForUser'>>;
+  let service: jest.Mocked<Pick<GameCollectionService, 'listForUser' | 'statsForUser'>>;
 
   beforeEach(() => {
-    service = { listForUser: jest.fn().mockResolvedValue({ rows: [], total: 0 }) };
+    service = {
+      listForUser: jest.fn().mockResolvedValue({ rows: [], total: 0 }),
+      statsForUser: jest.fn().mockResolvedValue({ expansions: 1, games: 2 }),
+    };
     controller = new UserGameCollectionsController(service as never);
   });
 
@@ -29,6 +32,14 @@ describe('UserGameCollectionsController', () => {
       collections: [],
       pagination: { page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false },
     });
+  });
+
+  it("answers the path user's stats under their own key (#1910)", async () => {
+    await expect(firstValueFrom(controller.getUserCollectionStats('user-2'))).resolves.toEqual({
+      stats: { expansions: 1, games: 2 },
+    });
+
+    expect(service.statsForUser).toHaveBeenCalledWith('user-2');
   });
 
   // The service composes the `GameCollection` scope; the envelope is where the

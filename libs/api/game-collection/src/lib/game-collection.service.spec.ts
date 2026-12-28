@@ -536,6 +536,40 @@ describe('GameCollectionService', () => {
     });
   });
 
+  describe('statsForUser (#1910)', () => {
+    const counted = (gameId: string, contentType: ContentType) => ({
+      platformGame: { contentType: null, game: { contentType }, gameId },
+    });
+
+    // The numbers are the list's: the same rows, under the same clause. The
+    // clause is the read's own top-level `where`, the one place a deny-all
+    // ceiling is enforced.
+    it('counts the entries the list would show the same viewer', async () => {
+      db.gameCollection.findMany.mockResolvedValue([
+        counted('g1', ContentType.BaseGame),
+        counted('g1', ContentType.BaseGame),
+        counted('g2', ContentType.Expansion),
+      ] as never);
+
+      await expect(service.statsForUser('user-2')).resolves.toStrictEqual({ games: 1, expansions: 1 });
+
+      const scope = { userId: 'user-2', deletedAt: null, user: { is: showsProfileTo(ME) } };
+      expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, scope);
+      expect(db.gameCollection.findMany).toHaveBeenCalledWith({
+        where: { ...scope, AND: [COND] },
+        select: {
+          platformGame: { select: { contentType: true, game: { select: { contentType: true } }, gameId: true } },
+        },
+      });
+    });
+
+    it('answers zeros when the viewer sees nothing', async () => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+
+      await expect(service.statsForUser('user-2')).resolves.toStrictEqual({ games: 0, expansions: 0 });
+    });
+  });
+
   /**
    * #514. `GET /users/:userId/game-collections` declares the path user's live
    * entries, and the viewer's ceiling decides which of them they may see:

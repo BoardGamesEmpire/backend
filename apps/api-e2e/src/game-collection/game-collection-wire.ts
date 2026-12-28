@@ -104,6 +104,27 @@ export function listCollectionsEnvelope(
   return { collections: rows, total };
 }
 
+/** How many games and expansions the caller may see (#1910). */
+export interface CollectionStatsWire {
+  readonly expansions: number;
+  readonly games: number;
+}
+
+/** `GET /api/users/:userId/game-collections/stats`: `{ stats: { expansions, games } }` (#1910). */
+export function collectionStatsEnvelope(response: HttpResponseLike, request: RequestDescription): CollectionStatsWire {
+  const stats = isRecord(response.body) ? response.body['stats'] : undefined;
+  if (!isRecord(stats)) {
+    return fail("it carried no 'stats' object", request, response);
+  }
+
+  const { expansions, games } = stats;
+  if (typeof expansions !== 'number' || typeof games !== 'number') {
+    return fail("its 'stats' has no numeric 'expansions' and 'games'", request, response);
+  }
+
+  return { expansions, games };
+}
+
 /**
  * A collection row's embedded platform game (#1070). An absent platform game or
  * game would make every fact on it read as missing, and an absent `baseGames`
