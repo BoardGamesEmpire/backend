@@ -42,6 +42,7 @@ model DataGateway {
   coveragePlatformTypes       PlatformType[]          @default([]) @map("coverage_platform_types")
   coverageContentTypes        ContentType[]           @default([]) @map("coverage_content_types")
   filterableAxes              SearchFilterAxis[]      @default([]) @map("filterable_axes")
+  coverageGameTypes           GameType[]              @default([]) @map("coverage_game_types")
   acceptedLanguageCodeFormats LanguageCodeFormat[]    @default([]) @map("accepted_language_code_formats")
   responseLanguageCodeFormat  LanguageCodeFormat?     @map("response_language_code_format")
   passthroughSearchLanguage   Boolean?                @map("passthrough_search_language")
@@ -121,6 +122,7 @@ enum SearchFilterAxis {
   PublishYear
   PlayerCount
   PlayTime
+  GameType
 
   @@map("search_filter_axes")
 }

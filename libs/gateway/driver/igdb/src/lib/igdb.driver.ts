@@ -158,12 +158,17 @@ export class IgdbDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_LIST_CATEGORIES,
       ],
 
-      coverage: { platformTypes: [...IGDB_PLATFORM_TYPES], contentTypes: [...IGDB_CONTENT_TYPES] },
+      coverage: {
+        platformTypes: [...IGDB_PLATFORM_TYPES],
+        contentTypes: [...IGDB_CONTENT_TYPES],
+        gameTypes: [proto.GameType.GAME_TYPE_VIDEO_GAME],
+      },
 
       /**
-       * Search narrows by both coverage axes, through IGDB's game types and
+       * Search narrows by platform type and content type, through IGDB's game types and
        * platform types, and by publish year, through each game's first
-       * release date, its year read in UTC (see toSearchNarrowing).
+       * release date, its year read in UTC (see toSearchNarrowing). Not by game type: every
+       * result is a video game, so there is nothing to narrow (#1568).
        */
       filterableAxes: [
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLATFORM_TYPE,

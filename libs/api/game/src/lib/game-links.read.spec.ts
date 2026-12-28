@@ -150,6 +150,10 @@ describe('readGameLinks', () => {
     }
   });
 
+  it("selects each linked game's game type (#1568)", () => {
+    expect(LINKED_GAME_SELECT).toMatchObject({ gameType: true });
+  });
+
   it('reads in title order, then id (#1392)', async () => {
     const worksWith = [{ id: 'w1', title: 'A', thumbnail: null, contentType: ContentType.BaseGame }];
     db.gameSource.findMany.mockResolvedValue([gatewayLink('gw-bgg', '13')] as never);

@@ -8,6 +8,7 @@ const ENTRY_GAME_SELECT = {
   image: true,
   thumbnail: true,
   contentType: true,
+  gameType: true,
   publishYear: true,
 } as const satisfies Prisma.GameSelect;
 

@@ -14,6 +14,7 @@ import type {
 } from '@bge/game-search';
 import {
   GameSearchService,
+  resolveGameTypeFilter,
   SearchCancelDto,
   SearchEvents,
   SearchStartDto,
@@ -142,7 +143,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         this.runGatewaySearch(client, dto, search, requestedLanguage),
       ]);
     } finally {
-      this.completeSearch(client, dto.correlationId, search);
+      this.completeSearch(client, dto, search);
     }
   }
 
@@ -152,13 +153,17 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
    * no longer registered was cancelled — the cancel already left its room —
    * and the id may since belong to a new search, so neither is touched.
    */
-  private completeSearch(client: Socket, correlationId: string, search: Subscription): void {
+  private completeSearch(client: Socket, dto: SearchStartDto, search: Subscription): void {
+    const { correlationId } = dto;
     const { activeSearches } = this.getClientData(client);
     if (activeSearches.get(correlationId) !== search) {
       return;
     }
 
-    this.emit<WsSearchDonePayload>(client, correlationId, SearchEvents.SearchDone, { correlationId });
+    this.emit<WsSearchDonePayload>(client, correlationId, SearchEvents.SearchDone, {
+      correlationId,
+      filter: resolveGameTypeFilter(dto),
+    });
     activeSearches.delete(correlationId);
     client.leave(this.searchRoom(client, correlationId));
     this.logger.debug(`Search completed: correlationId=${correlationId}`);

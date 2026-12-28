@@ -107,6 +107,11 @@ const UNIMPLEMENTED = 12;
 /** The batch limit an in-memory driver declares unless its fixtures set one. */
 const DEFAULT_FETCH_GAMES_MAX_IDS = 50;
 
+/** Whether a game type passes both of the filter's game type lists (#1570). */
+const gameTypeMatches = (filter: proto.SearchFilter | undefined, gameType: proto.GameType): boolean =>
+  listMatches(filter?.gameTypes, [gameType], proto.GameType.GAME_TYPE_UNSPECIFIED) &&
+  (gameType === proto.GameType.GAME_TYPE_UNSPECIFIED || !filter?.excludedGameTypes.includes(gameType));
+
 /**
  * Whether a list in a search's filter lets a game through: it names nothing,
  * or it names one of the game's values. A game's unspecified value matches
@@ -250,7 +255,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       of<proto.DescribeResponse>({
         correlationId: request.correlationId ?? 'in-memory',
         capabilities: [...this.capabilities],
-        coverage: this.fixtures.coverage ?? { platformTypes: [], contentTypes: [] },
+        coverage: this.fixtures.coverage ?? { platformTypes: [], contentTypes: [], gameTypes: [] },
         filterableAxes: [...this.filterableAxes],
         languageCodeFormats: {
           acceptedRequestFormats: [proto.LanguageCodeFormat.LANGUAGE_CODE_FORMAT_IETF_BCP_47],
@@ -509,6 +514,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
     return (
       (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE) ||
         listMatches(filter?.contentTypes, [game.contentType], proto.ContentType.CONTENT_TYPE_UNSPECIFIED)) &&
+      (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE) || gameTypeMatches(filter, game.gameType)) &&
       (!declares(proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLATFORM_TYPE) ||
         listMatches(
           filter?.platformTypes,

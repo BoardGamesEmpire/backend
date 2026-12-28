@@ -569,6 +569,7 @@ function makeGateway(overrides: Partial<DataGatewayWithSections> = {}): DataGate
     capabilities: [],
     coveragePlatformTypes: [],
     coverageContentTypes: [],
+    coverageGameTypes: [],
     filterableAxes: [],
     acceptedLanguageCodeFormats: [],
     responseLanguageCodeFormat: null,

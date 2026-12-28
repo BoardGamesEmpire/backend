@@ -1019,6 +1019,8 @@ export class GatewayGameSearchService {
       request.offset ?? '',
       request.filter?.platformTypes.join(',') ?? '',
       request.filter?.contentTypes.join(',') ?? '',
+      request.filter?.gameTypes.join(',') ?? '',
+      request.filter?.excludedGameTypes.join(',') ?? '',
       request.filter?.publishYear?.min ?? '',
       request.filter?.publishYear?.max ?? '',
       request.filter?.publishYear?.includeUnknown ? 'u' : '',

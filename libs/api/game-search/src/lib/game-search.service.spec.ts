@@ -1,7 +1,7 @@
 import type { Actor } from '@bge/actor-context';
 import { AuditContextService } from '@bge/actor-context';
 import { GatewayCoordinatorClientService } from '@bge/coordinator';
-import { Action, ContentType, FamilyType, PlatformType, ResourceType } from '@bge/database';
+import { Action, ContentType, FamilyType, GameType, PlatformType, ResourceType } from '@bge/database';
 import { gameListScope, GameService } from '@bge/game';
 import { CodedHttpException, LocaleResolutionService, SEARCH_LANGUAGE_INVALID, t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
@@ -28,7 +28,7 @@ const TITLE_BRASS = { title: { contains: 'brass', mode: 'insensitive' } };
 
 /** What the global pipe hands the controller: an instance, so `pageSize` resolves. */
 const localOnly = (overrides: Partial<SearchQueryDto> = {}): SearchQueryDto =>
-  plainToInstance(SearchQueryDto, { query: 'brass', includeExternal: false, ...overrides });
+  plainToInstance(SearchQueryDto, { query: 'brass', includeExternal: false, excludedGameTypes: [], ...overrides });
 
 const userlessActor = () => {
   throw new ForbiddenException(t('errors.actor_context.not_user_attributable.plugin'));
@@ -131,7 +131,7 @@ describe('GameSearchService', () => {
   describe('queryLocalGames', () => {
     it('matches the title only within the scope it is given', async () => {
       // The title filter narrows the scope; it never widens it.
-      await service.queryLocalGames('brass', service.localSearchScope(), 10, 5, {});
+      await service.queryLocalGames('brass', service.localSearchScope(), 10, 5, { excludedGameTypes: [] });
 
       expect(db.game.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { AND: [COMPOSED, TITLE_BRASS] }, take: 10, skip: 5 }),
@@ -142,6 +142,7 @@ describe('GameSearchService', () => {
       await service.queryLocalGames('brass', service.localSearchScope(), 10, 5, {
         platformTypes: [PlatformType.Tabletop, PlatformType.Portable],
         contentTypes: [ContentType.Expansion],
+        excludedGameTypes: [],
       });
 
       expect(db.game.findMany).toHaveBeenCalledWith(
@@ -166,6 +167,7 @@ describe('GameSearchService', () => {
       await service.queryLocalGames('brass', service.localSearchScope(), 10, 5, {
         platformTypes: [],
         contentTypes: [],
+        excludedGameTypes: [],
       });
 
       expect(db.game.findMany).toHaveBeenCalledWith(
@@ -189,6 +191,20 @@ describe('GameSearchService', () => {
       expect(both).toMatchObject({ minPlayTime: 60, maxPlayTime: 120 });
       expect(minimumOnly).toMatchObject({ minPlayTime: 45 });
       expect(minimumOnly?.maxPlayTime).toBeUndefined();
+    });
+
+    it('carries each game’s game type, null when it has none (#1568)', async () => {
+      db.game.findMany.mockResolvedValue([
+        makeGame({ gameType: GameType.TradingCardGame }),
+        makeGame({ id: 'g2', gameType: null }),
+      ]);
+
+      const results = await service.queryLocalGames('brass', service.localSearchScope(), 10, 0, {});
+
+      expect(db.game.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ gameType: true }) }),
+      );
+      expect(results.map(({ gameType }) => gameType)).toEqual([GameType.TradingCardGame, null]);
     });
 
     it('takes only a scope that localSearchScope built', async () => {
@@ -335,10 +351,30 @@ describe('GameSearchService', () => {
       );
     });
 
-    it('sends the coordinator the filter in proto terms, and none when the caller sent none', async () => {
+    it('leaves tabletop RPGs and trading card games out of both halves when the caller named no game type (#1570)', async () => {
+      coordinator.searchGames.mockReturnValue(EMPTY);
+
+      const { filter } = await firstValueFrom(service.search(plainToInstance(SearchQueryDto, { query: 'brass' })));
+
+      const excludedGameTypes = [GameType.TabletopRolePlayingGame, GameType.TradingCardGame];
+      expect(filter).toEqual({ gameTypes: [], excludedGameTypes });
+      expect(coordinator.searchGames.mock.calls[0][0].filter?.excludedGameTypes).toEqual([
+        proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+        proto.GameType.GAME_TYPE_TRADING_CARD_GAME,
+      ]);
+      expect(db.game.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [COMPOSED, TITLE_BRASS, { OR: [{ gameType: null }, { gameType: { notIn: excludedGameTypes } }] }],
+          },
+        }),
+      );
+    });
+
+    it('sends the coordinator the filter in proto terms, and none when the search narrows nothing', async () => {
       coordinator.searchGames.mockReturnValue(EMPTY);
       const external = (overrides: Partial<SearchQueryDto>) =>
-        plainToInstance(SearchQueryDto, { query: 'brass', includeLocal: false, ...overrides });
+        plainToInstance(SearchQueryDto, { query: 'brass', includeLocal: false, excludedGameTypes: [], ...overrides });
 
       await firstValueFrom(
         service.search(external({ platformTypes: [PlatformType.Portable], contentTypes: [ContentType.DLC] })),
@@ -351,6 +387,8 @@ describe('GameSearchService', () => {
           filter: {
             platformTypes: [proto.PlatformType.PLATFORM_TYPE_PORTABLE],
             contentTypes: [proto.ContentType.CONTENT_TYPE_DLC],
+            gameTypes: [],
+            excludedGameTypes: [],
           },
         }),
       );
@@ -369,6 +407,7 @@ describe('GameSearchService', () => {
             playerCountMin: 5,
             playTimeMax: 90,
             playTimeIncludeUnknown: true,
+            excludedGameTypes: [],
           }),
         ),
       );
@@ -378,6 +417,8 @@ describe('GameSearchService', () => {
           filter: {
             platformTypes: [],
             contentTypes: [],
+            gameTypes: [],
+            excludedGameTypes: [],
             playerCount: { min: 5 },
             playTime: { max: 90, includeUnknown: true },
           },
@@ -426,6 +467,7 @@ describe('GameSearchService', () => {
         externalId,
         title,
         contentType: proto.ContentType.CONTENT_TYPE_EXPANSION,
+        gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
         availablePlatforms: [],
         availableReleases: [],
         baseGameExternalIds: [],
@@ -698,6 +740,7 @@ describe('GameSearchService', () => {
         externalId,
         title: 'Catan',
         contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
         designers: [],
         artists: [],
         publishers: [],
@@ -727,6 +770,7 @@ describe('GameSearchService', () => {
         externalId,
         title: `game ${externalId}`,
         contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
         availablePlatforms: [],
         availableReleases: [],
         baseGameExternalIds: [],
@@ -1444,6 +1488,7 @@ describe('GameSearchService', () => {
         externalId: 'ext-1',
         title: 'Brass',
         contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
         availablePlatforms: [],
         availableReleases: [],
         baseGameExternalIds: [],
@@ -1466,6 +1511,14 @@ describe('GameSearchService', () => {
 
     // #862: the coordinator sends each summary as Markdown (#714), and the
     // mapping used to drop it, so neither REST nor the WebSocket carried one.
+    it.each([
+      ['its stored form', proto.GameType.GAME_TYPE_VIDEO_GAME, GameType.VideoGame],
+      ['null when unspecified', proto.GameType.GAME_TYPE_UNSPECIFIED, null],
+      ['null for a value this server predates', 99 as unknown as proto.GameType, null],
+    ])('carries a DataGateway result’s game type as %s (#1568)', (_label, sent, expected) => {
+      expect(service.mapProtoGame(resultWith({ gameType: sent })).gameType).toBe(expected);
+    });
+
     it('carries a DataGateway result’s Markdown summary', () => {
       expect(service.mapProtoGame(resultWith({ summary: '**Trade** and build' })).summary).toBe('**Trade** and build');
     });
@@ -1486,6 +1539,7 @@ describe('GameSearchService', () => {
             externalId: '13',
             title: 'Catan',
             contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+            gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
             availablePlatforms: [],
             availableReleases: [],
             baseGameExternalIds: [],

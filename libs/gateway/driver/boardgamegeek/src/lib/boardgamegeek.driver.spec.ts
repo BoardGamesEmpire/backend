@@ -634,20 +634,26 @@ describe('BoardGameGeekDriver', () => {
           BggThingType.BoardGame,
           BggThingType.BoardGameExpansion,
         ]);
-        await expect(typesAskedFor({ platformTypes: [], contentTypes: [] })).resolves.toEqual([
-          BggThingType.BoardGame,
-          BggThingType.BoardGameExpansion,
-        ]);
+        await expect(
+          typesAskedFor({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [] }),
+        ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion]);
       });
 
       it('asks BGG for both thing types whatever the filter, and keeps only the content types named (#777)', async () => {
         await expect(
-          typesAskedFor({ platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION] }),
+          typesAskedFor({
+            platformTypes: [],
+            contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+            gameTypes: [],
+            excludedGameTypes: [],
+          }),
         ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion]);
         await expect(
           typesAskedFor({
             platformTypes: [],
             contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME, proto.ContentType.CONTENT_TYPE_DLC],
+            gameTypes: [],
+            excludedGameTypes: [],
           }),
         ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion]);
       });
@@ -673,7 +679,12 @@ describe('BoardGameGeekDriver', () => {
             .searchGames({
               correlationId: 'c',
               query: 'catan',
-              filter: { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME] },
+              filter: {
+                platformTypes: [],
+                contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME],
+                gameTypes: [],
+                excludedGameTypes: [],
+              },
             })
             .pipe(toArray()),
         );
@@ -702,7 +713,12 @@ describe('BoardGameGeekDriver', () => {
             .searchGames({
               correlationId: 'c',
               query: 'big box',
-              filter: { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_BUNDLE] },
+              filter: {
+                platformTypes: [],
+                contentTypes: [proto.ContentType.CONTENT_TYPE_BUNDLE],
+                gameTypes: [],
+                excludedGameTypes: [],
+              },
             })
             .pipe(toArray()),
         );
@@ -748,7 +764,12 @@ describe('BoardGameGeekDriver', () => {
             .searchGames({
               correlationId: 'c',
               query: 'dominion',
-              filter: { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_BUNDLE] },
+              filter: {
+                platformTypes: [],
+                contentTypes: [proto.ContentType.CONTENT_TYPE_BUNDLE],
+                gameTypes: [],
+                excludedGameTypes: [],
+              },
             })
             .pipe(toArray()),
         );
@@ -766,7 +787,12 @@ describe('BoardGameGeekDriver', () => {
             .searchGames({
               correlationId: 'c',
               query: 'catan',
-              filter: { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_DLC] },
+              filter: {
+                platformTypes: [],
+                contentTypes: [proto.ContentType.CONTENT_TYPE_DLC],
+                gameTypes: [],
+                excludedGameTypes: [],
+              },
             })
             .pipe(toArray()),
         );
@@ -798,7 +824,13 @@ describe('BoardGameGeekDriver', () => {
             .searchGames({
               correlationId: 'c',
               query: 'catan',
-              filter: { platformTypes: [], contentTypes: [], publishYear: { min: 2000, includeUnknown: true } },
+              filter: {
+                platformTypes: [],
+                contentTypes: [],
+                gameTypes: [],
+                excludedGameTypes: [],
+                publishYear: { min: 2000, includeUnknown: true },
+              },
             })
             .pipe(toArray()),
         );

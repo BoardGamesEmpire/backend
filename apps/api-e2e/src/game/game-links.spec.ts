@@ -94,7 +94,7 @@ describe('works-with links, contents and bundles on the game detail (#1392, #139
   const linkTo = (game: { contentType: ContentType; id: string; title: string }) => ({
     gameId: game.id,
     isStandalone: false,
-    game: { id: game.id, title: game.title, thumbnail: null, contentType: game.contentType },
+    game: { id: game.id, title: game.title, thumbnail: null, contentType: game.contentType, gameType: null },
     platformIds: [],
   });
 

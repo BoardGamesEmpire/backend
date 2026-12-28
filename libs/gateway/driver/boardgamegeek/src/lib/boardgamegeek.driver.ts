@@ -190,6 +190,8 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: toContentTypes([...DEFAULT_BGG_SEARCH_TYPES, ...FETCH_GAME_TYPES, ...EXPANSION_BATCH_TYPES]),
+        // Every thing it asks for is a board game; RPG lines come later (#1568, #1575).
+        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
       },
 
       /**

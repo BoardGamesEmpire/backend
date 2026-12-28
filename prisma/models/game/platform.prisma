@@ -6,8 +6,9 @@ model Platform {
   abbreviation String?
   platformType PlatformType @map("platform_type")
 
-  /// True for system-seeded singletons (Tabletop). These are never
-  /// created or deleted by import pipelines.
+  /// True for the platforms the server seeds: the tabletop and the virtual
+  /// tabletops. Imports never delete these. If an import created one before
+  /// the seed ran, the seed takes it over.
   isSystem Boolean @default(false) @map("is_system")
 
   logoUrl String? @map("logo_url")
@@ -64,6 +65,7 @@ enum PlatformType {
   PC
   Mobile
   Arcade
+  VirtualTabletop
   Other
 
   @@map("platform_types")

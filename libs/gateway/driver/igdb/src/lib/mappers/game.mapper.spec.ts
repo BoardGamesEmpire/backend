@@ -128,6 +128,8 @@ describe('game.mapper', () => {
     const filter = (overrides: Partial<proto.SearchFilter>): proto.SearchFilter => ({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       ...overrides,
     });
 
@@ -164,6 +166,8 @@ describe('game.mapper', () => {
           filter({
             platformTypes: [proto.PlatformType.PLATFORM_TYPE_OTHER, proto.PlatformType.PLATFORM_TYPE_PC],
             contentTypes: [proto.ContentType.CONTENT_TYPE_MOD],
+            gameTypes: [],
+            excludedGameTypes: [],
           }),
         ),
       ).toEqual({ gameTypes: [GameType.Mod] });

@@ -1,4 +1,4 @@
-import { PlatformType } from '@bge/database';
+import { GameType, PlatformType } from '@bge/database';
 import { GAME_SEARCH_MAX_GATEWAY_IDS, TransformCutPast, TransformList } from '@bge/shared';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import type { SearchableContentType } from '../search-filter';
@@ -38,6 +38,28 @@ export class SearchQueryDto extends SearchFieldsDto {
   })
   @TransformList()
   override contentTypes?: SearchableContentType[];
+
+  @ApiPropertyOptional({
+    description:
+      'Comma-separated game types to find; a game with no game type is then not found. Naming this list, even ' +
+      'empty, turns off the default, which leaves out tabletop RPGs and trading card games.',
+    enum: GameType,
+    enumName: 'GameType',
+    isArray: true,
+  })
+  @TransformList()
+  override gameTypes?: GameType[];
+
+  @ApiPropertyOptional({
+    description:
+      'Comma-separated game types to leave out. A search that names neither this list nor gameTypes leaves out ' +
+      'tabletop RPGs and trading card games; `excludedGameTypes=` searches everything.',
+    enum: GameType,
+    enumName: 'GameType',
+    isArray: true,
+  })
+  @TransformList()
+  override excludedGameTypes?: GameType[];
 
   // `limit` (capped at 100, local page size 20 when absent) and `offset` (bounded
   // by DEFAULT_MAX_OFFSET, default 0) are inherited from

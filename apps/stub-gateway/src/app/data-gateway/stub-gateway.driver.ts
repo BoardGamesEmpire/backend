@@ -72,6 +72,7 @@ function toSearchData(game: proto.GameData): proto.GameSearchData {
     externalId: game.externalId,
     title: game.title,
     contentType: game.contentType,
+    gameType: game.gameType,
     yearPublished: game.yearPublished,
     averageRating: game.averageRating,
     minPlayers: game.minPlayers,
@@ -127,6 +128,7 @@ export class StubGatewayDriver implements DataGatewayDriver {
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: [proto.ContentType.CONTENT_TYPE_BASE_GAME, proto.ContentType.CONTENT_TYPE_EXPANSION],
+        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
       },
       filterableAxes: [
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE,

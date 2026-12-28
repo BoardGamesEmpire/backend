@@ -55,6 +55,7 @@ const game: proto.GameData = {
   externalId: IN_MEMORY_GATEWAY_KNOWN.externalId,
   title: 'Catan',
   contentType: BASE_GAME,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
   designers: [],
   artists: [],
   publishers: [],
@@ -79,6 +80,7 @@ const searchHit: proto.GameSearchData = {
   externalId: IN_MEMORY_GATEWAY_KNOWN.externalId,
   title: 'Catan',
   contentType: BASE_GAME,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
   baseGameExternalIds: [],
   availablePlatforms: [],
   availableReleases: [],
@@ -99,7 +101,11 @@ const plugin: PluginFactory = () => {
       ],
       categories: [{ externalId: '1009', name: 'Abstract Strategy' }],
       mechanics: [{ externalId: '2082', name: 'Worker Placement' }],
-      coverage: { platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP], contentTypes: [BASE_GAME, EXPANSION] },
+      coverage: {
+        platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
+        contentTypes: [BASE_GAME, EXPANSION],
+        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
+      },
       filterableAxes: [...IN_MEMORY_GATEWAY_FILTERABLE_AXES],
       upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
       upstreamAccountsByUsername: {

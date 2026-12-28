@@ -94,6 +94,7 @@ describe('GatewayPluginHostModule', () => {
                   disabledCapabilities: [],
                   coveragePlatformTypes: [],
                   coverageContentTypes: [],
+                  coverageGameTypes: [],
                   filterableAxes: [],
                   contentFormat: null,
                 }

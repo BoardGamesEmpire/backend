@@ -4,7 +4,7 @@ import type { Prisma } from '@bge/database';
 import { Action, DatabaseService, ResourceType } from '@bge/database';
 import type { DataGatewayLink } from '@bge/game';
 import { gameListScope, GameService } from '@bge/game';
-import { toStoredFamilyType } from '@bge/gateway-registry';
+import { toStoredFamilyType, toStoredGameType } from '@bge/gateway-registry';
 import { LocaleResolutionService, searchLanguageTag, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, everyAbilityCan, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
@@ -19,10 +19,10 @@ import type { FamiliesQueryDto } from './dto/families-query.dto';
 import type { FamiliesResponseDto, FamilyAnswerDto, FamilyHeaderDto } from './dto/families-response.dto';
 import type { WsGameSearchResult } from './dto/search-outbound.dto';
 import type { SearchQueryDto } from './dto/search-query.dto';
-import type { SearchResponseDto } from './dto/search-response.dto';
+import type { GameSearchResponseDto, SearchResponseDto } from './dto/search-response.dto';
 import type { SearchGamesResponse } from './interfaces';
 import type { GameSearchFilter } from './search-filter';
-import { localFilterConditions, toProtoSearchFilter } from './search-filter';
+import { localFilterConditions, resolveGameTypeFilter, toProtoSearchFilter } from './search-filter';
 
 /**
  * Marks a `where` as {@link GameSearchService.localSearchScope}'s. Declared and
@@ -72,7 +72,7 @@ export class GameSearchService {
     private readonly localeResolution: LocaleResolutionService,
   ) {}
 
-  search(dto: SearchQueryDto): Observable<SearchResponseDto> {
+  search(dto: SearchQueryDto): Observable<GameSearchResponseDto> {
     const correlationId = crypto.randomUUID();
 
     // All checked here, outside each half's catchError: a refusal must not
@@ -90,7 +90,10 @@ export class GameSearchService {
       dto.includeExternal !== false ? this.searchExternal(correlationId, dto, requestedLanguage) : of(null);
 
     return forkJoin({ local: local$, external: external$ }).pipe(
-      map(({ local, external }) => this.buildResponse(correlationId, local, external)),
+      map(({ local, external }) => ({
+        ...this.buildResponse(correlationId, local, external),
+        filter: resolveGameTypeFilter(dto),
+      })),
     );
   }
 
@@ -309,6 +312,7 @@ export class GameSearchService {
         id: true,
         title: true,
         contentType: true,
+        gameType: true,
         publishYear: true,
         thumbnail: true,
         averageRating: true,
@@ -375,6 +379,7 @@ export class GameSearchService {
       externalId: game.id,
       title: game.title,
       contentType: game.contentType,
+      gameType: game.gameType,
       yearPublished: game.publishYear ?? undefined,
       thumbnailUrl: game.thumbnail || undefined,
       sourceUrl: game.gameSources?.[0]?.sourceUrl || undefined,
@@ -796,6 +801,7 @@ export class GameSearchService {
       externalId: game.externalId,
       title: game.title,
       contentType: game.contentType.toString(),
+      gameType: toStoredGameType(game.gameType) ?? null,
       yearPublished: game.yearPublished,
       thumbnailUrl: game.thumbnailUrl,
       sourceUrl: game.sourceUrl,

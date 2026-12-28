@@ -331,6 +331,10 @@ describe('GameCollectionService', () => {
     // A platform game's own content type is one of its overrides, so a row
     // sends it beside its players, play time and images, a value or null
     // (#1391).
+    it("sends the game type of a row's game (#1568)", () => {
+      expect(COLLECTION_INCLUDE.platformGame.select.game.select).toMatchObject({ gameType: true });
+    });
+
     it("sends the platform game's own content type beside its other overrides (#1391)", () => {
       expect(COLLECTION_INCLUDE.platformGame.select).toMatchObject({
         image: true,

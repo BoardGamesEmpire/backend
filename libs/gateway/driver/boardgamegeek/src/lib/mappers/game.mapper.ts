@@ -410,6 +410,7 @@ export function searchItemToGameSearchData(item: BggThingSearchItem, thing?: Bgg
     externalId: item.id,
     title,
     contentType: usualContentType(item.type),
+    gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
     yearPublished: toPublishYear(item.yearpublished),
     sourceUrl: toSourceUrl({ id: item.id, type: item.type }),
     availablePlatforms: [TABLETOP_PLATFORM],
@@ -448,6 +449,7 @@ export function thingToGameSearchData(thing: BggThing): proto.GameSearchData {
     externalId: thing.id,
     title,
     contentType: toContentType(thing),
+    gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
     yearPublished: toPublishYear(thing.yearpublished),
     thumbnailUrl: decodeUrl(thing.thumbnail),
     sourceUrl: toSourceUrl(thing),
@@ -496,6 +498,7 @@ export function thingToGameData(thing: BggThing): proto.GameData {
     externalId: thing.id,
     title,
     contentType: toContentType(thing),
+    gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
 
     description: decodeDescription(thing.description),
     yearPublished: toPublishYear(thing.yearpublished),

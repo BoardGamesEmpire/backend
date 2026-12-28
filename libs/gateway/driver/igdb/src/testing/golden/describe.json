@@ -30,6 +30,9 @@
       "CONTENT_TYPE_REMASTER",
       "CONTENT_TYPE_EXPANDED_EDITION",
       "CONTENT_TYPE_PORT"
+    ],
+    "gameTypes": [
+      "GAME_TYPE_VIDEO_GAME"
     ]
   },
   "filterableAxes": [

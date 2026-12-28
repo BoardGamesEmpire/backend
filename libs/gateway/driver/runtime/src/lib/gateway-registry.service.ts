@@ -1,5 +1,12 @@
 import { SystemActorScope } from '@bge/actor-context';
-import type { ContentFormat, ContentType, LanguageCodeFormat, PlatformType, SearchFilterAxis } from '@bge/database';
+import type {
+  ContentFormat,
+  ContentType,
+  GameType,
+  LanguageCodeFormat,
+  PlatformType,
+  SearchFilterAxis,
+} from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { SearchLanguageFormats } from '@bge/language';
 import type { DataGatewayDriver } from '@boardgamesempire/gateway-driver-contract';
@@ -72,6 +79,7 @@ interface RoutingRow {
   capabilities: DataGatewayCapability[];
   contentFormat: ContentFormat | null;
   coverageContentTypes: ContentType[];
+  coverageGameTypes: GameType[];
   coveragePlatformTypes: PlatformType[];
   disabledCapabilities: DataGatewayCapability[];
   enabled: boolean;
@@ -91,6 +99,7 @@ const ROUTING_FIELDS = {
   disabledCapabilities: true,
   coveragePlatformTypes: true,
   coverageContentTypes: true,
+  coverageGameTypes: true,
   filterableAxes: true,
   contentFormat: true,
   acceptedLanguageCodeFormats: true,
@@ -98,7 +107,7 @@ const ROUTING_FIELDS = {
 } as const;
 
 /** A DataGateway's coverage, as its row stores it. */
-export type StoredCoverage = Pick<RoutingRow, 'coveragePlatformTypes' | 'coverageContentTypes'>;
+export type StoredCoverage = Pick<RoutingRow, 'coveragePlatformTypes' | 'coverageContentTypes' | 'coverageGameTypes'>;
 
 /**
  * How a search reaches one DataGateway now, by its row. One that may not
@@ -202,14 +211,24 @@ function routingRefusal(row: RoutingRow | null, capability?: DataGatewayCapabili
  * DataGateway's coverage overlaps the search's filter. It does when, on each
  * axis the filter names, it covers a value named there (#713). Coverage empty
  * on an axis covers nothing on it, so overlaps no filter that names it.
+ *
+ * Game types (#1570) can also be left out: a filter naming them needs one
+ * covered that it doesn't also leave out, and one leaving types out skips a
+ * DataGateway only when every type it covers is among them. A DataGateway
+ * that declares none may hold untyped games, so an exclusion alone asks it.
  */
 export function coverageOverlaps(coverage: StoredCoverage, filter: CoverageFilter): boolean {
   const covers = <T>(covered: readonly T[], named: ReadonlySet<T> | undefined): boolean =>
     named === undefined || covered.some((value) => named.has(value));
 
+  const { gameTypes, excludedGameTypes } = filter;
+  const kept = coverage.coverageGameTypes.filter((type) => !excludedGameTypes?.has(type));
+
   return (
     covers(coverage.coveragePlatformTypes, filter.platformTypes) &&
-    covers(coverage.coverageContentTypes, filter.contentTypes)
+    covers(coverage.coverageContentTypes, filter.contentTypes) &&
+    covers(kept, gameTypes) &&
+    (kept.length > 0 || coverage.coverageGameTypes.length === 0)
   );
 }
 

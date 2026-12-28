@@ -6,6 +6,7 @@ const game = (yearPublished?: number): proto.GameSearchData => ({
   externalId: 'g',
   title: 'G',
   contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
   yearPublished,
   availablePlatforms: [],
   availableReleases: [],
@@ -13,7 +14,8 @@ const game = (yearPublished?: number): proto.GameSearchData => ({
   crossReferences: [],
 });
 
-const range = (publishYear: proto.IntRange) => toResultFilter({ platformTypes: [], contentTypes: [], publishYear });
+const range = (publishYear: proto.IntRange) =>
+  toResultFilter({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], publishYear });
 
 /** A game for `minPlayers` to `maxPlayers` players, either of which may be missing. */
 const forPlayers = (minPlayers?: number, maxPlayers?: number): proto.GameSearchData => ({
@@ -29,9 +31,11 @@ const playing = (minPlaytime?: number, maxPlaytime?: number): proto.GameSearchDa
   maxPlaytime,
 });
 
-const players = (playerCount: proto.IntRange) => toResultFilter({ platformTypes: [], contentTypes: [], playerCount });
+const players = (playerCount: proto.IntRange) =>
+  toResultFilter({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], playerCount });
 
-const minutes = (playTime: proto.IntRange) => toResultFilter({ platformTypes: [], contentTypes: [], playTime });
+const minutes = (playTime: proto.IntRange) =>
+  toResultFilter({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], playTime });
 
 /** What the gRPC loader can hand over for an unset field. */
 const unset = null as unknown as undefined;
@@ -61,18 +65,32 @@ describe('the publish-year filter (#719)', () => {
   });
 
   it('reads a range with no bound as no year filter, whatever it says of unknown ones', () => {
-    const filter = toResultFilter({ platformTypes: [], contentTypes: [], publishYear: { includeUnknown: true } });
+    const filter = toResultFilter({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      publishYear: { includeUnknown: true },
+    });
 
     expect(filter.publishYear).toBeUndefined();
     expect(matchesFilter(game(undefined), filter)).toBe(true);
   });
 
   it('sends the publish year only to a DataGateway that narrows by it', () => {
-    const filter = { platformTypes: [], contentTypes: [], publishYear: { min: 1990, includeUnknown: false } };
+    const filter = {
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      publishYear: { min: 1990, includeUnknown: false },
+    };
 
     expect(filterFor(filter, [SearchFilterAxis.PublishYear])).toEqual({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       publishYear: { min: 1990 },
     });
     expect(filterFor(filter, [SearchFilterAxis.ContentType])).toBeUndefined();
@@ -82,10 +100,34 @@ describe('the publish-year filter (#719)', () => {
     const axes = [SearchFilterAxis.PublishYear];
 
     expect(
-      filterFor({ platformTypes: [], contentTypes: [], publishYear: { max: 2000, includeUnknown: true } }, axes),
-    ).toEqual({ platformTypes: [], contentTypes: [], publishYear: { max: 2000, includeUnknown: true } });
+      filterFor(
+        {
+          platformTypes: [],
+          contentTypes: [],
+          gameTypes: [],
+          excludedGameTypes: [],
+          publishYear: { max: 2000, includeUnknown: true },
+        },
+        axes,
+      ),
+    ).toEqual({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      publishYear: { max: 2000, includeUnknown: true },
+    });
     expect(
-      filterFor({ platformTypes: [], contentTypes: [], publishYear: { includeUnknown: true } }, axes),
+      filterFor(
+        {
+          platformTypes: [],
+          contentTypes: [],
+          gameTypes: [],
+          excludedGameTypes: [],
+          publishYear: { includeUnknown: true },
+        },
+        axes,
+      ),
     ).toBeUndefined();
   });
 });
@@ -157,6 +199,8 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     const filter: proto.SearchFilter = {
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { min: 4, includeUnknown: false },
       playTime: { max: 60, includeUnknown: true },
     };
@@ -164,11 +208,15 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     expect(filterFor(filter, [SearchFilterAxis.PlayerCount])).toEqual({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { min: 4, max: 4 },
     });
     expect(filterFor(filter, [SearchFilterAxis.PlayTime])).toEqual({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playTime: { max: 60, includeUnknown: true },
     });
     expect(filterFor(filter, [SearchFilterAxis.PublishYear])).toBeUndefined();
@@ -180,7 +228,10 @@ describe("the filters a DataGateway can't apply (#869)", () => {
   it('sends a player count given by one bound as both bounds, and a play time as given', () => {
     const axes = [SearchFilterAxis.PlayerCount, SearchFilterAxis.PlayTime];
     const sent = (playerCount: proto.IntRange, playTime?: proto.IntRange) =>
-      filterFor({ platformTypes: [], contentTypes: [], playerCount, playTime }, axes);
+      filterFor(
+        { platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], playerCount, playTime },
+        axes,
+      );
 
     expect(sent({ min: 5 })?.playerCount).toEqual({ min: 5, max: 5 });
     expect(sent({ max: 5 })?.playerCount).toEqual({ min: 5, max: 5 });
@@ -189,6 +240,8 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     expect(sent({ min: 3, max: 5 }, { min: 30 })).toEqual({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { min: 3, max: 5 },
       playTime: { min: 30 },
     });
@@ -198,6 +251,8 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     const filter = toResultFilter({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { min: 4 },
       playTime: { max: 60 },
     });
@@ -211,6 +266,8 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     const filter = toResultFilter({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { min: 4, includeUnknown: true },
       playTime: { max: 60, includeUnknown: true },
     });
@@ -222,6 +279,8 @@ describe("the filters a DataGateway can't apply (#869)", () => {
     const filter = toResultFilter({
       platformTypes: [],
       contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
       playerCount: { includeUnknown: true },
       playTime: { includeUnknown: false },
     });
@@ -232,5 +291,46 @@ describe("the filters a DataGateway can't apply (#869)", () => {
 
   it('never names publish year', () => {
     expect(unfilterableAxes(range({ min: 1990 }), [])).toEqual([]);
+  });
+});
+
+describe('the game type filter (#1570)', () => {
+  const { GAME_TYPE_BOARD_GAME: boardGame, GAME_TYPE_TRADING_CARD_GAME: tradingCardGame } = proto.GameType;
+  const unspecified = proto.GameType.GAME_TYPE_UNSPECIFIED;
+  const filter = (lists: Partial<proto.SearchFilter>): proto.SearchFilter => ({
+    platformTypes: [],
+    contentTypes: [],
+    gameTypes: [],
+    excludedGameTypes: [],
+    ...lists,
+  });
+  const matches = (gameType: proto.GameType, lists: Partial<proto.SearchFilter>): boolean =>
+    matchesFilter({ ...game(), gameType }, toResultFilter(filter(lists)));
+
+  it('sends both lists, sorted and once each, only to a DataGateway that declares the axis', () => {
+    const asked = filter({ gameTypes: [tradingCardGame, boardGame, boardGame], excludedGameTypes: [tradingCardGame] });
+
+    expect(filterFor(asked, [SearchFilterAxis.GameType])).toEqual(
+      filter({ gameTypes: [boardGame, tradingCardGame], excludedGameTypes: [tradingCardGame] }),
+    );
+    expect(filterFor(asked, [])).toBeUndefined();
+  });
+
+  it.each([
+    ['a named type', boardGame, { gameTypes: [boardGame] }, true],
+    ['a type not named', tradingCardGame, { gameTypes: [boardGame] }, false],
+    ['no type, when types are named', unspecified, { gameTypes: [boardGame] }, false],
+    ['a left-out type', tradingCardGame, { excludedGameTypes: [tradingCardGame] }, false],
+    ['a type not left out', boardGame, { excludedGameTypes: [tradingCardGame] }, true],
+    ['no type, when types are left out', unspecified, { excludedGameTypes: [tradingCardGame] }, true],
+    [
+      'a type this server predates, when types are left out',
+      99 as unknown as proto.GameType,
+      { excludedGameTypes: [tradingCardGame] },
+      true,
+    ],
+    ['a type both named and left out', boardGame, { gameTypes: [boardGame], excludedGameTypes: [boardGame] }, false],
+  ])('judges %s', (_label, gameType, lists, expected) => {
+    expect(matches(gameType, lists)).toBe(expected);
   });
 });

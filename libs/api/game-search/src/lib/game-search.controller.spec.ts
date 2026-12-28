@@ -9,7 +9,7 @@ import { firstValueFrom, of, throwError } from 'rxjs';
 import { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import { FamiliesQueryDto } from './dto/families-query.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
-import type { SearchResponseDto } from './dto/search-response.dto';
+import type { GameSearchResponseDto } from './dto/search-response.dto';
 import { GAME_SEARCH_PATH, GameSearchController } from './game-search.controller';
 import { GameSearchService } from './game-search.service';
 
@@ -46,8 +46,9 @@ describe('GameSearchController', () => {
       ...overrides,
     });
 
-  const makeResponse = (overrides?: Partial<SearchResponseDto>): SearchResponseDto => ({
+  const makeResponse = (overrides?: Partial<GameSearchResponseDto>): GameSearchResponseDto => ({
     correlationId: 'corr-1',
+    filter: { gameTypes: [], excludedGameTypes: [] },
     resultsBySource: {},
     ...overrides,
   });
@@ -100,6 +101,7 @@ describe('GameSearchController', () => {
             externalId: '174430',
             title: 'Gloomhaven',
             contentType: 'CONTENT_TYPE_BASE_GAME',
+            gameType: null,
             inSystem: false,
             platforms: [],
             availableReleases: [],

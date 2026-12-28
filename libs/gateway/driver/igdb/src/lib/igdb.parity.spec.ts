@@ -117,7 +117,12 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
   });
 
   it("searchGames for The Witcher 3's expansions", async () => {
-    const filter: proto.SearchFilter = { platformTypes: [], contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION] };
+    const filter: proto.SearchFilter = {
+      platformTypes: [],
+      contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+      gameTypes: [],
+      excludedGameTypes: [],
+    };
 
     expectGolden(
       golden('search-witcher-3-expansions.json'),
@@ -169,7 +174,12 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
 
     it('searchGames for Hollow Knight on its first platform type', async () => {
       const { coverage } = await firstValueFrom(driver.describe({ correlationId }));
-      const filter = { platformTypes: [coverage?.platformTypes[0] as proto.PlatformType], contentTypes: [] };
+      const filter = {
+        platformTypes: [coverage?.platformTypes[0] as proto.PlatformType],
+        contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
+      };
 
       expectGolden(
         golden('search-hollow-knight-contract-platform-type.json'),
@@ -179,7 +189,12 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
 
     it('searchGames for Hollow Knight on its first content type', async () => {
       const { coverage } = await firstValueFrom(driver.describe({ correlationId }));
-      const filter = { platformTypes: [], contentTypes: [coverage?.contentTypes[0] as proto.ContentType] };
+      const filter = {
+        platformTypes: [],
+        contentTypes: [coverage?.contentTypes[0] as proto.ContentType],
+        gameTypes: [],
+        excludedGameTypes: [],
+      };
 
       expectGolden(
         golden('search-hollow-knight-contract-content-type.json'),
@@ -191,6 +206,8 @@ describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () 
       const filter = {
         platformTypes: [],
         contentTypes: [],
+        gameTypes: [],
+        excludedGameTypes: [],
         publishYear: { includeUnknown: true, min: -10000, max: 10000 },
       };
 
