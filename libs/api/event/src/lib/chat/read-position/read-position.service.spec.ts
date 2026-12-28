@@ -4,6 +4,7 @@ import { EventChatAccess, EventParticipationStatus, Prisma, SystemRole } from '@
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
 import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import { ChatStandingService } from './chat-standing.service';
@@ -160,6 +161,107 @@ describe('ReadPositionService (#1550)', () => {
       abilityService.currentActorCan.mockReturnValueOnce(true).mockReturnValue(false);
 
       await expect(raise(5)).rejects.toMatchObject(refusal(Http.Forbidden, 'EVENT_CHAT_READ_NOT_ALLOWED'));
+    });
+  });
+
+  // Reading the chat marks its notifications read, of the messages the
+  // position has just passed and no other (#1551).
+  describe('the notifications the position passes', () => {
+    /** The `where` of each marking. */
+    const marked = () => db.notification.updateMany.mock.calls.map(([args]) => args?.where);
+
+    const passed = (after: number, through: number) =>
+      expect.objectContaining({
+        userId: 'user-1',
+        AND: [
+          { payload: { path: ['eventId'], equals: 'event-1' } },
+          { payload: { path: ['chatMessageSequence'], gt: after } },
+          { payload: { path: ['chatMessageSequence'], lte: through } },
+        ],
+      });
+
+    /** Where the read position was before the raise. */
+    const standingAt = (lastReadSequence: number) =>
+      db.eventChatState.findUnique.mockResolvedValue({ lastReadSequence } as never);
+
+    beforeEach(() => {
+      standingAt(3);
+    });
+
+    it('marks above where the position was, up to where it now is', async () => {
+      await raise(9);
+
+      expect(marked()).toEqual([passed(3, 9)]);
+      expect(db.eventChatState.findUnique).toHaveBeenCalledWith({
+        where: { attendeeId: 'attendee-1' },
+        select: { lastReadSequence: true },
+      });
+    });
+
+    // Past the latest, a message arriving meanwhile would be marked unseen.
+    it("never marks past the latest message's number", async () => {
+      await raise(999);
+
+      expect(marked()).toEqual([passed(3, 9)]);
+    });
+
+    it.each([3, 2])('marks nothing for a raise to %i, which passes no message', async (sequence) => {
+      await raise(sequence);
+
+      expect(marked()).toEqual([]);
+    });
+
+    it('marks from the first message for a reader with no chat state', async () => {
+      db.eventChatState.findUnique.mockResolvedValue(null);
+
+      await raise(5);
+
+      expect(marked()).toEqual([passed(0, 5)]);
+    });
+
+    // Read first, or there is no telling what was passed; marked last, so a
+    // notification committed before the mark is not missed.
+    it('reads the position before raising it, and marks once it is raised', async () => {
+      const order: string[] = [];
+      db.eventChatState.findUnique.mockImplementation((async () => {
+        order.push('read position');
+
+        return { lastReadSequence: 3 };
+      }) as never);
+      db.eventChatState.createMany.mockImplementation((async () => {
+        order.push('raise');
+
+        return { count: 1 };
+      }) as never);
+      db.notification.updateMany.mockImplementation((async () => {
+        order.push('mark');
+
+        return { count: 1 };
+      }) as never);
+
+      await raise(5);
+
+      expect(order).toEqual(['read position', 'raise', 'mark']);
+    });
+
+    it('marks nothing when the raise fails', async () => {
+      db.eventChatState.createMany.mockRejectedValue(new Error('connection lost'));
+
+      await expect(raise(5)).rejects.toThrow('connection lost');
+
+      expect(marked()).toEqual([]);
+    });
+
+    it('answers the standing though the marking fails, logging it by ids alone', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      db.notification.updateMany.mockRejectedValue(new Error('connection lost'));
+
+      await expect(raise(5)).resolves.toMatchObject({ lastReadSequence: 5 });
+
+      expect(logged.mock.calls.map(([line]) => line)).toEqual([
+        'Failed to mark chat notifications read eventId=event-1 userId=user-1: connection lost',
+      ]);
+      logged.mockRestore();
     });
   });
 

@@ -1,6 +1,6 @@
-import { ResourceType } from '@bge/database';
+import { NotificationType, ResourceType } from '@bge/database';
 import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
-import { createActors } from '@bge/testing-e2e';
+import { createActors, pollUntil } from '@bge/testing-e2e';
 import request from 'supertest';
 import type { UnreadNotificationWire } from '../notification/notification-wire';
 import { unreadWhen } from '../notification/unread-poll';
@@ -9,10 +9,10 @@ import { mintApiKeyWithArrangedScopes } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { Barrier } from '../support/lock-barrier';
-import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
+import { expectBackendsQueuedBehind, expectLockWaiter, withBarrier } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { barrierPids, REQUEST_REACHES_LOCK_MS } from './event-chat-queue';
+import { barrierPids, fire, REQUEST_REACHES_LOCK_MS } from './event-chat-queue';
 import { createEventChatClient, freshMarker } from './event-chat-request';
 import type { ChatMessageWire } from './event-chat-wire';
 import { inviteAndAccept } from './event-join';
@@ -254,6 +254,224 @@ describe('event chat notifications (#1551)', () => {
       const message = await chat.sent(host, eventId, mention(participant));
 
       expect(messagesOf(await toldOf(participant, 1))).toEqual([message.id]);
+    });
+  });
+
+  describe('reading and deleting', () => {
+    const CHAT_TYPES = [NotificationType.EventChatMention, NotificationType.EventChatReply];
+
+    /** Every chat notification the user holds, read or not, in the order of the messages they are about. */
+    const storedFor = async ({ user }: AuthenticatedActor) => {
+      const rows = await db.client.notification.findMany({
+        where: { userId: user.id, type: { in: CHAT_TYPES } },
+        select: { payload: true, read: true, readAt: true },
+      });
+
+      return rows
+        .map(({ payload, read, readAt }) => {
+          const { chatMessageId, chatMessageSequence } = payload as {
+            chatMessageId: string;
+            chatMessageSequence: number;
+          };
+
+          return { messageId: chatMessageId, sequence: chatMessageSequence, read, stamped: readAt !== null };
+        })
+        .sort((one, other) => one.sequence - other.sequence);
+    };
+
+    /** The numbers of the messages the user holds an unread chat notification of. */
+    const unreadNumbersOf = async (actor: AuthenticatedActor) =>
+      (await storedFor(actor)).filter(({ read }) => !read).map(({ sequence }) => sequence);
+
+    // 10 comes before 2 as text, so this fails on a range that isn't numeric.
+    it("marks a message's notification read once the chat is read past it, and not one further on", async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+
+      for (const sequence of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+        const named = [2, 10, 11].includes(sequence) ? mention(participant) : 'and so on';
+        await expect(chat.sent(host, eventId, named)).resolves.toMatchObject({ sequence });
+      }
+
+      await toldOf(participant, 3);
+
+      await chat.markedRead(participant, eventId, 10);
+
+      expect(await unreadNumbersOf(participant)).toEqual([11]);
+      expect((await storedFor(participant)).map(({ sequence, read, stamped }) => [sequence, read, stamped])).toEqual([
+        [2, true, true],
+        [10, true, true],
+        [11, false, false],
+      ]);
+    });
+
+    it('marks them read when they answer in the chat instead', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      await chat.sent(host, eventId, mention(participant));
+      await toldOf(participant, 1);
+
+      await chat.sent(participant, eventId, 'On my way');
+
+      expect(await storedFor(participant)).toEqual([expect.objectContaining({ read: true, stamped: true })]);
+    });
+
+    // Only what the position has just passed counts.
+    it('keeps a mention edited into a message read long ago unread, when newer messages are read', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const old = await chat.sent(host, eventId, 'Snacks?');
+      const second = await chat.sent(host, eventId, 'Drinks?');
+      await chat.markedRead(participant, eventId, second.sequence);
+      await chat.edited(host, eventId, old.id, `Snacks? ${mention(participant)}`);
+      await toldOf(participant, 1);
+      const newer = await chat.sent(host, eventId, 'Dice?');
+
+      await chat.markedRead(participant, eventId, newer.sequence);
+
+      expect(await unreadNumbersOf(participant)).toEqual([old.sequence]);
+    });
+
+    it("takes a deleted message's unread notification away, and keeps a read one", async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const message = await chat.sent(host, eventId, `Dice? ${mention(participant)} ${mention(third)}`);
+      await Promise.all([toldOf(participant, 1), toldOf(third, 1)]);
+      await chat.markedRead(third, eventId, message.sequence);
+
+      await chat.delete(host, eventId, message.id).expect(200);
+
+      await unreadWhen(baseUrl, participant, (unread) => chatNotificationsIn(unread).length === 0);
+      expect(await storedFor(participant)).toEqual([]);
+      expect(await storedFor(third)).toEqual([expect.objectContaining({ messageId: message.id, read: true })]);
+    });
+
+    it("leaves other notifications, other people's and another event's chat alone", async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const otherEventId = await createdEventId(host);
+      await inviteAndAccept(baseUrl, host, participant, otherEventId);
+
+      const message = await chat.sent(host, eventId, `${mention(participant)} ${mention(third)}`);
+      const elsewhere = await chat.sent(host, otherEventId, mention(participant));
+      await Promise.all([toldOf(participant, 2), toldOf(third, 1)]);
+
+      // Rows that name the message just as a chat notification does, and are
+      // of another type.
+      const lookalike = { eventId, chatMessageId: message.id, chatMessageSequence: message.sequence };
+      await db.client.notification.createMany({
+        data: [participant, third].map(({ user }) => ({
+          userId: user.id,
+          type: NotificationType.EventCreated,
+          payload: lookalike,
+        })),
+      });
+      const otherUnread = () =>
+        db.client.notification.count({
+          where: { userId: participant.user.id, type: { notIn: CHAT_TYPES }, read: false },
+        });
+      const before = await otherUnread();
+
+      await chat.markedRead(participant, eventId, message.sequence);
+
+      expect((await storedFor(participant)).map(({ messageId, read }) => [messageId, read])).toEqual(
+        expect.arrayContaining([
+          [message.id, true],
+          [elsewhere.id, false],
+        ]),
+      );
+      expect(await storedFor(third)).toEqual([expect.objectContaining({ read: false })]);
+      // Both invites' notifications among them.
+      expect(before).toBeGreaterThanOrEqual(3);
+      expect(await otherUnread()).toBe(before);
+
+      await chat.delete(host, eventId, message.id).expect(200);
+
+      await unreadWhen(baseUrl, third, (unread) => chatNotificationsIn(unread).length === 0);
+      expect(
+        await db.client.notification.count({ where: { userId: third.user.id, type: NotificationType.EventCreated } }),
+      ).toBe(1);
+      expect((await storedFor(participant)).map(({ messageId }) => messageId)).toContain(elsewhere.id);
+    });
+
+    /*
+     * The races with the listener: each goes on while a notification waits to
+     * be written.
+     */
+    it('leaves nothing unread for someone who reads the message while its notification is written', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+
+      await whileTheNotificationWaits(
+        participant,
+        () => chat.sent(host, eventId, mention(participant)),
+        async ({ sequence }, { holder }) => {
+          await chat.markedRead(participant, eventId, sequence);
+          await holder.rollback();
+        },
+      );
+
+      await pollUntil(async () => ((await storedFor(participant)).some(({ read }) => read) ? true : undefined), {
+        description: () => 'the notification of a message already read to be marked read',
+      });
+      expect(await unreadNumbersOf(participant)).toEqual([]);
+    });
+
+    // An edit tells a mention however far its reader is, so this is held to
+    // what they had read when they were looked at.
+    it('leaves nothing unread for someone who reads an edited message while its notification is written', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const message = await chat.sent(host, eventId, `Snacks? ${mention(third)}`);
+      // The send's own listener has run, so the one the barrier stops is the
+      // edit's.
+      await toldOf(third, 1);
+
+      await whileTheNotificationWaits(
+        participant,
+        () => chat.edited(host, eventId, message.id, `Snacks? ${mention(third)} ${mention(participant)}`),
+        async (_written, { holder }) => {
+          await chat.markedRead(participant, eventId, message.sequence);
+          await holder.rollback();
+        },
+      );
+
+      await pollUntil(async () => ((await storedFor(participant)).some(({ read }) => read) ? true : undefined), {
+        description: () => 'the notification of an edited message, read as it was written, to be marked read',
+      });
+      expect(await unreadNumbersOf(participant)).toEqual([]);
+    });
+
+    it('takes back the notification of a message deleted while it is written', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      let deletion: ReturnType<typeof fire> | undefined;
+
+      const message = await whileTheNotificationWaits(
+        participant,
+        () => chat.sent(host, eventId, mention(participant)),
+        async ({ id }, barrier) => {
+          deletion = fire(() => chat.delete(host, eventId, id));
+          // The delete waits for the message's row, which the listener holds.
+          await expectBackendsQueuedBehind(barrier, {
+            heldBy: barrier.holder.pid,
+            count: 2,
+            description: "the notification's write, and the delete behind it",
+            timeoutMs: REQUEST_REACHES_LOCK_MS,
+          });
+          await barrier.holder.rollback();
+        },
+      );
+      await expect(deletion?.settled).resolves.toMatchObject({ status: 200 });
+
+      // The record is emptied after the notifications are deleted.
+      await pollUntil(
+        async () => {
+          const { notifyConsideredUserIds } = await db.client.eventChatMessage.findUniqueOrThrow({
+            where: { id: message.id },
+            select: { notifyConsideredUserIds: true },
+          });
+
+          return notifyConsideredUserIds.length === 0 ? true : undefined;
+        },
+        { description: () => "the deleted message's record to be emptied" },
+      );
+      expect(await storedFor(participant)).toEqual([]);
     });
   });
 
