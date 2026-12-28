@@ -30,6 +30,7 @@ const SNAPSHOT: ChatMessageSnapshot = {
 interface StoredMessage {
   author: { id: string; profile: { displayName: string | null } | null; username: string } | null;
   deletedAt: Date | null;
+  editedAt: Date | null;
   event: { title: string };
   mentionedUserIds: string[];
   notifyConsideredUserIds: string[];
@@ -49,6 +50,7 @@ interface Attendee {
 const message = (overrides: Partial<StoredMessage> = {}): StoredMessage => ({
   author: { id: 'author', profile: { displayName: 'Ada' }, username: 'ada' },
   deletedAt: null,
+  editedAt: null,
   event: { title: 'Game night' },
   mentionedUserIds: [],
   notifyConsideredUserIds: [],
@@ -480,6 +482,64 @@ describe('ChatNotificationListener (#1551)', () => {
       await edited();
 
       expect(told()).toEqual([lateMentionOf('mel')]);
+    });
+
+    // The send's handler reads the message as the edit left it, so it can't
+    // tell whether the mention was there to be read (#1551).
+    describe('whose edit is written before its send is handled', () => {
+      const editedAt = new Date('2026-12-24T10:00:00.000Z');
+
+      it('tells a mention once to someone who has read past it, by the edit', async () => {
+        stored = message({ editedAt, mentionedUserIds: ['mel'] });
+        attendees = { mel: { lastReadSequence: 9 } };
+
+        await sent();
+
+        expect(told()).toEqual([]);
+        expect(considered()).toEqual([]);
+
+        await edited();
+
+        expect(told()).toEqual([lateMentionOf('mel')]);
+        expect(considered()).toEqual(['mel']);
+      });
+
+      it('tells it once when the edit is handled first', async () => {
+        stored = message({ editedAt, mentionedUserIds: ['mel'] });
+        attendees = { mel: { lastReadSequence: 9 } };
+
+        await edited();
+        await sent();
+
+        expect(told()).toEqual([lateMentionOf('mel')]);
+      });
+
+      it('leaves only those to the edit: the send tells or records everyone else', async () => {
+        stored = message({ editedAt, mentionedUserIds: ['mel', 'mo', 'pat', 'sam'], replyTo: { authorId: 'pat' } });
+        attendees = {
+          mel: { lastReadSequence: 9 },
+          mo: { chatMutedAt: editedAt, lastReadSequence: 9 },
+          pat: { lastReadSequence: 9 },
+          sam: {},
+        };
+
+        await sent();
+
+        expect(told()).toEqual([mentionOf('sam')]);
+        expect(considered()).toEqual(['mo', 'pat', 'sam']);
+      });
+    });
+
+    // What a send records of someone who had read it holds at a later edit.
+    it('tells nothing of a mention that was read as it was sent', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: { lastReadSequence: 9 } };
+      await sent();
+      stored.editedAt = new Date('2026-12-24T10:00:00.000Z');
+
+      await edited();
+
+      expect(told()).toEqual([]);
     });
 
     it('tells nothing to someone who has muted the chat', async () => {

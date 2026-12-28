@@ -14,6 +14,7 @@ import { deleteUnreadChatNotifications, markChatNotificationsRead } from './chat
 const NOTIFIED_SELECT = {
   author: { select: { id: true, ...SHOWN_NAME_SELECT } },
   deletedAt: true,
+  editedAt: true,
   event: { select: { title: true } },
   mentionedUserIds: true,
   notifyConsideredUserIds: true,
@@ -207,7 +208,7 @@ export class ChatNotificationListener {
 
   /**
    * Writes the notifications of whoever hasn't been considered for this
-   * message, and the record that they now have been, in one transaction, and
+   * message, and the record of who now has been, in one transaction, and
    * answers whom it told that had not reached the message yet. A message
    * deleted since, or whose author's account is gone, tells nobody.
    *
@@ -218,8 +219,14 @@ export class ChatNotificationListener {
    * chat, is told nothing. Nor is one who has read past the message, of a reply
    * or of a send. An edit tells a mention to someone who has, since they read
    * it before it named them, and the payload says so, which keeps it unread as
-   * they read on. One small gap is accepted: a mention that an edit handled
-   * first tells of isn't held back by a read position already past it.
+   * they read on.
+   *
+   * A send handled after an edit was written reads the message as the edit left
+   * it, so it can't tell whether someone past it read the mention or read the
+   * message before the edit added it. It leaves them unrecorded, for the edit's
+   * handler: an edit that sets `editedAt` is always announced. One small gap is
+   * accepted, whichever of the two is handled first then: the edit also tells
+   * someone who had read the mention as it was sent.
    *
    * `revision` stays as it is, since nothing served changes.
    */
@@ -252,12 +259,21 @@ export class ChatNotificationListener {
       where: { eventId, userId: { in: [...readers] } },
       select: { userId: true, chatState: { select: { chatMutedAt: true, lastReadSequence: true } } },
     });
+    const leftToTheEdit = new Set<string>();
     const toTell = states.flatMap(({ chatState, userId }) => {
       const isReply = userId === repliedTo;
       const hasReadIt = (chatState?.lastReadSequence ?? 0) >= sequence;
 
       // The read keeps only the readers' rows, which have a user. The types don't know.
-      if (userId === null || (chatState?.chatMutedAt ?? null) !== null || (hasReadIt && (isReply || sent))) {
+      if (userId === null || (chatState?.chatMutedAt ?? null) !== null || (hasReadIt && isReply)) {
+        return [];
+      }
+
+      if (hasReadIt && sent) {
+        if (message.editedAt !== null) {
+          leftToTheEdit.add(userId);
+        }
+
         return [];
       }
 
@@ -288,7 +304,9 @@ export class ChatNotificationListener {
     await this.notifications.createMany(inputs, tx);
     await tx.eventChatMessage.update({
       where: { id: messageId },
-      data: { notifyConsideredUserIds: [...considered, ...candidates] },
+      data: {
+        notifyConsideredUserIds: [...considered, ...candidates.filter((userId) => !leftToTheEdit.has(userId))],
+      },
       select: { id: true },
     });
 
