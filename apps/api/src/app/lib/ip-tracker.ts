@@ -45,11 +45,10 @@ const forwardedChain = (header: string | string[] | undefined): string[] =>
  * README suggests `req.ips[0]`, which is that same leftmost, client-written
  * entry. It is the first thing a search turns up, hence this paragraph.
  *
- * WHY NOT NARROW `trust proxy` INSTEAD. It also governs `req.protocol` and
- * `req.secure`, which better-auth and the cookie flags read, so changing it
- * moves more than rate limiting. Tracking is per named throttler, so the fix
- * fits entirely inside the tier that needs it and leaves the `user` tier's CLS
- * tracker alone.
+ * WHY NOT NARROW `trust proxy` INSTEAD. It also governs `req.protocol`,
+ * `req.secure` and `req.hostname`, so changing it moves more than rate
+ * limiting. Tracking is per named throttler, so the fix fits entirely inside
+ * the tier that needs it and leaves the `user` tier's CLS tracker alone.
  *
  * HOW `trustedHops` IS COUNTED. The chain is every `X-Forwarded-For` entry with
  * the peer address appended: the peer is the only address nobody upstream could
