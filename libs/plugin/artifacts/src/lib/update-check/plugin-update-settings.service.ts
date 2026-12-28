@@ -2,14 +2,15 @@ import type { Plugin, PluginReleaseChannel } from '@bge/database';
 import { DatabaseService, Prisma } from '@bge/database';
 import {
   CLEARED_UPDATE_CHECK_RESULT,
+  inStoredOrder,
   PluginGrantAuthorityService,
   PluginInstallAuthorityError,
   PluginLifecycleNotFoundError,
   PluginLifecycleTombstonedError,
+  sameChannels,
 } from '@bge/plugin';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { inStoredOrder, sameChannels } from './accepted-channels';
 import { loadLivingPlugin } from './load-living-plugin';
 import type { PluginUpdateSettingsSnapshot } from './plugin-update-settings.events';
 import { PluginUpdateSettingsChangedEvent } from './plugin-update-settings.events';

@@ -1,3 +1,5 @@
+import { PluginReleaseChannel } from '@bge/database';
+import type { KnownAdvisory } from '@bge/plugin';
 import type { PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
 import type { UpdateCandidate } from './select-update';
 import { selectUpdate } from './select-update';
@@ -8,19 +10,34 @@ const candidate = (
     channel = 'stable',
     registrySlug = 'community',
     bgeCompat,
-  }: { bgeCompat?: string; channel?: PluginReleaseChannelValue; registrySlug?: string | null } = {},
+    securityAdvisory,
+  }: {
+    bgeCompat?: string;
+    channel?: PluginReleaseChannelValue;
+    registrySlug?: string | null;
+    securityAdvisory?: string;
+  } = {},
 ): UpdateCandidate => ({
   channel,
   registrySlug,
-  release: { version, tarballUrl: `https://example.test/${version}.tgz`, sha256: 'a'.repeat(64), bgeCompat },
+  release: {
+    version,
+    tarballUrl: `https://example.test/${version}.tgz`,
+    sha256: 'a'.repeat(64),
+    bgeCompat,
+    securityAdvisory,
+  },
 });
 
-const select = (candidates: readonly UpdateCandidate[], accepted: PluginReleaseChannelValue[] = ['stable']) =>
-  selectUpdate({ candidates, accepted: new Set(accepted), current: '1.2.0', bgeVersion: '2.0.0' });
+const select = (
+  candidates: readonly UpdateCandidate[],
+  accepted: PluginReleaseChannelValue[] = ['stable'],
+  keptAdvisories: KnownAdvisory[] = [],
+) => selectUpdate({ candidates, keptAdvisories, accepted: new Set(accepted), current: '1.2.0', bgeVersion: '2.0.0' });
 
 describe('selectUpdate (#1099)', () => {
   it('finds nothing among no releases', () => {
-    expect(select([])).toEqual({ found: null, incompatible: [] });
+    expect(select([])).toEqual({ found: null, advisories: [], incompatible: [] });
   });
 
   it.each(['1.2.0', '1.1.9', '1.2.0-rc.1'])('drops %s, which is not newer than the plugin', (version) => {
@@ -51,7 +68,7 @@ describe('selectUpdate (#1099)', () => {
     const excluded = candidate('1.4.0', { bgeCompat: '>=3.0.0' });
     const included = candidate('1.3.0', { bgeCompat: '^2.0.0' });
 
-    expect(select([excluded, included])).toEqual({ found: included, incompatible: [excluded] });
+    expect(select([excluded, included])).toEqual({ found: included, advisories: [], incompatible: [excluded] });
   });
 
   // Only a release that would otherwise be offered is worth a warning.
@@ -61,6 +78,67 @@ describe('selectUpdate (#1099)', () => {
       candidate('1.4.0', { channel: 'dev', bgeCompat: '>=3.0.0' }),
     ]);
 
-    expect(result).toEqual({ found: null, incompatible: [] });
+    expect(result).toEqual({ found: null, advisories: [], incompatible: [] });
+  });
+
+  // A security fix must not go unheard because another release is offered.
+  describe('the advisories', () => {
+    const LEAK = 'Fixes a token leak.';
+    const known = (overrides: Partial<KnownAdvisory> = {}): KnownAdvisory => ({
+      version: '1.2.1',
+      channel: PluginReleaseChannel.Stable,
+      registrySlug: 'community',
+      bgeCompat: null,
+      securityAdvisory: LEAK,
+      ...overrides,
+    });
+
+    it('names an advised release that a newer one without an advisory is offered over', () => {
+      const beta = candidate('1.3.0-beta.1', { channel: 'beta' });
+      const { advisories, found } = select([candidate('1.2.1', { securityAdvisory: LEAK }), beta], ['stable', 'beta']);
+
+      expect(found).toBe(beta);
+      expect(advisories).toEqual([known()]);
+    });
+
+    it('names the author’s advisory on a version the registry wins the tie for', () => {
+      const fromRegistry = candidate('1.3.0');
+      const { advisories, found } = select([
+        fromRegistry,
+        candidate('1.3.0', { registrySlug: null, securityAdvisory: LEAK }),
+      ]);
+
+      expect(found).toBe(fromRegistry);
+      expect(advisories).toEqual([known({ version: '1.3.0', registrySlug: null })]);
+    });
+
+    it('names them newest first, and one text on one version once', () => {
+      const { advisories } = select([
+        candidate('1.2.1', { securityAdvisory: LEAK }),
+        candidate('1.10.0', { securityAdvisory: LEAK }),
+        candidate('1.10.0', { registrySlug: null, securityAdvisory: LEAK }),
+      ]);
+
+      expect(advisories).toEqual([known({ version: '1.10.0' }), known()]);
+    });
+
+    it.each([
+      ['older than the plugin', candidate('1.1.0', { securityAdvisory: LEAK })],
+      ['on a channel it does not accept', candidate('1.3.0', { channel: 'dev', securityAdvisory: LEAK })],
+      ['not for this server', candidate('1.3.0', { bgeCompat: '>=3.0.0', securityAdvisory: LEAK })],
+    ])('names none that is %s', (_label, advised) => {
+      expect(select([advised]).advisories).toEqual([]);
+    });
+
+    it('judges a kept advisory as it does a release', () => {
+      const kept = [
+        known(),
+        known({ version: '1.1.0' }),
+        known({ version: '1.4.0', channel: PluginReleaseChannel.Dev }),
+        known({ version: '1.5.0', bgeCompat: '>=3.0.0' }),
+      ];
+
+      expect(select([], ['stable'], kept).advisories).toEqual([known()]);
+    });
   });
 });

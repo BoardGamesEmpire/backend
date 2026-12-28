@@ -1,7 +1,10 @@
 import type { DatabaseService, PluginRegistrySource, PluginReleaseChannel } from '@bge/database';
-import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA, PRISMA_RELEASE_CHANNEL_TO_MANIFEST } from '@bge/plugin';
 import type { PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_RELEASE_CHANNELS } from '@boardgamesempire/plugin-manifest';
+import {
+  MANIFEST_RELEASE_CHANNEL_TO_PRISMA,
+  PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
+} from '../registry/plugin-release-channel.map';
 
 /**
  * Which release channels apply to what (#1101, #1099), and the one order a set

@@ -2,7 +2,9 @@ import type { Plugin, PluginReleaseChannel } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
-import { isNewerVersion } from '@boardgamesempire/plugin-manifest';
+import { recordedLink } from '../recorded-link';
+import type { KnownAdvisory, OfferSettings } from './release-offer';
+import { distinctAdvisories, knownAdvisoriesOf, standingOf } from './release-offer';
 
 /**
  * Why a check couldn't ask a source (#1099), as a client announces it. Stored
@@ -41,12 +43,20 @@ const PROBLEM_COPY: Readonly<Record<UpdateCheckProblemCode, I18nPath>> = {
 
 /** A plugin's update check as a server admin reads it (#1099). */
 export interface PluginUpdateCheckReading {
+  /**
+   * Every release the last check found that says it fixes a security problem
+   * and could be installed now, newest first: the available one, and any it is
+   * newer than or that another source describes differently.
+   */
+  readonly advisories: readonly Omit<KnownAdvisory, 'bgeCompat'>[];
+
   /** The host the manifest's `updateCheck` address names; `null` when it names none. */
   readonly authorHost: string | null;
 
   /**
    * The release the last check found, while it is still newer than the
-   * plugin's version; `null` when there is none to offer.
+   * plugin's version and the server would still install it; `null` when there
+   * is none to offer.
    */
   readonly available: {
     readonly channel: PluginReleaseChannel;
@@ -57,13 +67,26 @@ export interface PluginUpdateCheckReading {
     readonly releaseNotes: string | null;
     readonly securityAdvisory: string | null;
     readonly sha256: string;
-    readonly url: string;
+
+    /**
+     * The link an author gave, whole or as `recordedLink` leaves it (see
+     * `ReleaseLink`); `null` for a registry's release, which is posted as that
+     * registry's entry.
+     */
+    readonly url: string | null;
+
     readonly version: string;
   } | null;
 
   readonly enabled: boolean;
   readonly extraReleaseChannels: PluginReleaseChannel[];
+
+  /**
+   * When the last check ran; `null` when none has, or when the release it
+   * found has been withdrawn since, so that its answer says nothing about now.
+   */
   readonly lastCheckedAt: Date | null;
+
   readonly problems: readonly { readonly code: UpdateCheckProblemCode; readonly message: I18nMessage }[];
 }
 
@@ -71,13 +94,16 @@ export interface PluginUpdateCheckReading {
 export type UpdateCheckRow = Pick<
   Plugin,
   | 'extraReleaseChannels'
+  | 'knownAdvisories'
   | 'lastUpdateCheckAt'
+  | 'latestKnownBgeCompat'
   | 'latestKnownChannel'
   | 'latestKnownRegistrySlug'
   | 'latestKnownReleaseNotes'
   | 'latestKnownSha256'
   | 'latestKnownUrl'
   | 'latestKnownVersion'
+  | 'registrySlug'
   | 'securityAdvisory'
   | 'updateCheckEnabled'
   | 'updateCheckProblems'
@@ -95,8 +121,10 @@ export const CLEARED_UPDATE_CHECK_RESULT = {
   latestKnownUrl: null,
   latestKnownSha256: null,
   latestKnownRegistrySlug: null,
+  latestKnownBgeCompat: null,
   latestKnownReleaseNotes: null,
   securityAdvisory: null,
+  knownAdvisories: [],
   lastUpdateCheckAt: null,
   updateCheckProblems: [],
 };
@@ -106,26 +134,52 @@ export const updateCheckHostOf = (manifest: PluginManifest): string | null =>
   manifest.updateCheck === undefined ? null : new URL(manifest.updateCheck.url).host;
 
 /**
- * The stored release, offered only while it is newer than the plugin's version.
- * A code this server doesn't know is left out rather than failing the read.
+ * How much of an author's link a reading carries: `whole` for a server admin,
+ * who may post it, and `recorded`, without its query and fragment, for everyone
+ * else who reads the inventory, since a token can sit there.
+ */
+export type ReleaseLink = 'recorded' | 'whole';
+
+/**
+ * What the last check stored, as it stands against the settings of now: a
+ * release the plugin has reached isn't offered, and neither is one the server
+ * would refuse to install since a release channel, the registry or the
+ * server's own version changed. A code this server doesn't know is left out
+ * rather than failing the read.
  */
 export const updateCheckReadingOf = (
   row: UpdateCheckRow,
   manifest: PluginManifest | null,
-): PluginUpdateCheckReading => ({
-  enabled: row.updateCheckEnabled,
-  extraReleaseChannels: row.extraReleaseChannels,
-  authorHost: manifest === null ? null : updateCheckHostOf(manifest),
-  lastCheckedAt: row.lastUpdateCheckAt,
-  problems: row.updateCheckProblems.flatMap((stored) => {
-    const code = UPDATE_CHECK_PROBLEM_CODES.find((known) => known === stored);
+  settings: OfferSettings,
+  link: ReleaseLink,
+): PluginUpdateCheckReading => {
+  const stored = storedReleaseOf(row);
+  const standing = stored === null ? null : standingOf(stored, row, settings);
 
-    return code === undefined ? [] : [{ code, message: t(PROBLEM_COPY[code]) }];
-  }),
-  available: availableOf(row),
-});
+  return {
+    enabled: row.updateCheckEnabled,
+    extraReleaseChannels: row.extraReleaseChannels,
+    authorHost: manifest === null ? null : updateCheckHostOf(manifest),
+    lastCheckedAt: standing === 'withdrawn' ? null : row.lastUpdateCheckAt,
+    problems: row.updateCheckProblems.flatMap((code) => {
+      const known = UPDATE_CHECK_PROBLEM_CODES.find((candidate) => candidate === code);
 
-const availableOf = (row: UpdateCheckRow): PluginUpdateCheckReading['available'] => {
+      return known === undefined ? [] : [{ code: known, message: t(PROBLEM_COPY[known]) }];
+    }),
+    available: stored === null || standing !== 'offered' ? null : availableOf(stored, link),
+    advisories: distinctAdvisories(
+      knownAdvisoriesOf(row).filter((advisory) => standingOf(advisory, row, settings) === 'offered'),
+    ).map(({ channel, registrySlug, securityAdvisory, version }) => ({
+      version,
+      channel,
+      registrySlug,
+      securityAdvisory,
+    })),
+  };
+};
+
+/** The release the last check stored, or `null` when it found none. */
+const storedReleaseOf = (row: UpdateCheckRow) => {
   const { latestKnownVersion, latestKnownChannel, latestKnownUrl, latestKnownSha256 } = row;
 
   // A check writes the four together; testing each narrows the types.
@@ -133,8 +187,7 @@ const availableOf = (row: UpdateCheckRow): PluginUpdateCheckReading['available']
     latestKnownVersion === null ||
     latestKnownChannel === null ||
     latestKnownUrl === null ||
-    latestKnownSha256 === null ||
-    !isNewerVersion(latestKnownVersion, row.version)
+    latestKnownSha256 === null
   ) {
     return null;
   }
@@ -143,9 +196,23 @@ const availableOf = (row: UpdateCheckRow): PluginUpdateCheckReading['available']
     version: latestKnownVersion,
     channel: latestKnownChannel,
     registrySlug: row.latestKnownRegistrySlug,
+    bgeCompat: row.latestKnownBgeCompat,
     url: latestKnownUrl,
     sha256: latestKnownSha256,
     releaseNotes: row.latestKnownReleaseNotes,
     securityAdvisory: row.securityAdvisory,
   };
 };
+
+const availableOf = (
+  stored: NonNullable<ReturnType<typeof storedReleaseOf>>,
+  link: ReleaseLink,
+): PluginUpdateCheckReading['available'] => ({
+  version: stored.version,
+  channel: stored.channel,
+  registrySlug: stored.registrySlug,
+  url: stored.registrySlug !== null ? null : link === 'whole' ? stored.url : recordedLink(stored.url),
+  sha256: stored.sha256,
+  releaseNotes: stored.releaseNotes,
+  securityAdvisory: stored.securityAdvisory,
+});

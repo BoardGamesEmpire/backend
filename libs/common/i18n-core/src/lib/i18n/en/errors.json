@@ -668,7 +668,7 @@
     "not_running_separate_process_unavailable": "This plugin is switched on but not running in the {processRole}: it runs in its own process, which needs Node.js {minNodeMajor} or later. Run the server on Node.js {minNodeMajor} or later, as the published image does.",
     "update_check_problem_no_source": "This plugin names no address to ask for updates and came from no plugin registry, so the server can't check it.",
     "update_check_problem_manifest_unreadable": "The server can't read this plugin's stored manifest, so it couldn't ask the author for updates. Uninstall the plugin and install it again to repair it.",
-    "update_check_problem_author_unreachable": "The server couldn't reach the author's update address. It will try again at the next check. If this keeps happening, ask the plugin's author whether the address still works.",
+    "update_check_problem_author_unreachable": "The server couldn't reach the author's update address. It will try again at the next check. The address must answer from its own host, not redirect to another. If this keeps happening, ask the plugin's author whether it still works.",
     "update_check_problem_author_malformed": "The server couldn't read some or all of what the author's update address answered. Ask the plugin's author to correct it.",
     "update_check_problem_registry_removed": "The plugin registry this plugin came from was removed, so the server couldn't ask it for updates. Add the registry again under the same name to resume checking it.",
     "update_check_problem_registry_switched_off": "The plugin registry this plugin came from is switched off, so the server didn't ask it for updates. Switch it on to resume checking it.",

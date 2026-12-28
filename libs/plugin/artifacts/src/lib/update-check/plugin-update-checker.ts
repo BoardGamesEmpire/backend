@@ -1,11 +1,16 @@
 import type { Plugin, PluginRegistrySource } from '@bge/database';
 import { DatabaseService } from '@bge/database';
-import type { PluginModuleOptions, UpdateCheckProblemCode } from '@bge/plugin';
+import type { KnownAdvisory, PluginModuleOptions, PluginUpdateCheckReading, UpdateCheckProblemCode } from '@bge/plugin';
 import {
+  channelsFor,
+  knownAdvisoriesOf,
   MANIFEST_RELEASE_CHANNEL_TO_PRISMA,
   MODULE_OPTIONS_TOKEN,
   PluginUpdateCheckCompletedEvent,
   PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
+  readOfferSettings,
+  readServerChannels,
+  updateCheckReadingOf,
 } from '@bge/plugin';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import type { ChannelReleases, PluginManifest, PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
@@ -19,7 +24,6 @@ import {
   PluginRegistryIndexMalformedError,
   PluginRegistryUnreachableError,
 } from '../registry/registry.errors';
-import { channelsFor, readServerChannels } from './accepted-channels';
 import { PluginAdvisoryNotifier } from './plugin-advisory-notifier';
 import { PluginAuthorClient } from './plugin-author.client';
 import type { UpdateCandidate } from './select-update';
@@ -115,11 +119,16 @@ const storedCandidate = (plugin: Plugin): UpdateCandidate | null => {
       version: latestKnownVersion,
       tarballUrl: latestKnownUrl,
       sha256: latestKnownSha256,
+      bgeCompat: plugin.latestKnownBgeCompat ?? undefined,
       releaseNotes: plugin.latestKnownReleaseNotes ?? undefined,
       securityAdvisory: plugin.securityAdvisory ?? undefined,
     },
   };
 };
+
+/** Whether a source couldn't be read, or not on this release channel, so that what it gave before stands in. */
+const missedOn = (answer: SourceAnswer, channel: PluginReleaseChannelValue): boolean =>
+  answer.unread || answer.unreadable.includes(channel);
 
 /**
  * The releases to choose from, the registry's before the author's, so the
@@ -130,11 +139,7 @@ const storedCandidate = (plugin: Plugin): UpdateCandidate | null => {
 const candidatesFrom = (plugin: Plugin, registry: SourceAnswer, author: SourceAnswer): UpdateCandidate[] => {
   const stored = storedCandidate(plugin);
   const keptFrom = (answer: SourceAnswer, registrySlug: string | null): UpdateCandidate[] =>
-    stored !== null &&
-    stored.registrySlug === registrySlug &&
-    (answer.unread || answer.unreadable.includes(stored.channel))
-      ? [stored]
-      : [];
+    stored !== null && stored.registrySlug === registrySlug && missedOn(answer, stored.channel) ? [stored] : [];
 
   return [
     ...candidatesOf(registry.releases, plugin.registrySlug),
@@ -143,6 +148,18 @@ const candidatesFrom = (plugin: Plugin, registry: SourceAnswer, author: SourceAn
     ...keptFrom(author, null),
   ];
 };
+
+/** The stored advisories whose source couldn't be read this time, kept as the stored release is. */
+const keptAdvisoriesFrom = (plugin: Plugin, registry: SourceAnswer, author: SourceAnswer): KnownAdvisory[] =>
+  knownAdvisoriesOf(plugin).filter(
+    ({ channel, registrySlug }) =>
+      (registrySlug === null || registrySlug === plugin.registrySlug) &&
+      missedOn(registrySlug === null ? author : registry, PRISMA_RELEASE_CHANNEL_TO_MANIFEST[channel]),
+  );
+
+/** What tells two sets of advisories apart, for the lifecycle event: which release says what. */
+const advisoriesKey = (advisories: readonly KnownAdvisory[]): string =>
+  JSON.stringify(advisories.map(({ securityAdvisory, version }) => [version, securityAdvisory]));
 
 /** Looks for a release newer than one plugin, and saves what it finds (#1099). */
 @Injectable()
@@ -160,6 +177,13 @@ export class PluginUpdateChecker {
   /** The plugin's stored manifest, or `null` when it can no longer be read. */
   manifestOf(plugin: Plugin): PluginManifest | null {
     return storedManifestOf(plugin, this.options);
+  }
+
+  /** What the last check left on the plugin, as a server admin reads it: with an author's link whole. */
+  async readingOf(plugin: Plugin): Promise<PluginUpdateCheckReading> {
+    const settings = await readOfferSettings(this.db, this.options.bgeVersion);
+
+    return updateCheckReadingOf(plugin, this.manifestOf(plugin), settings, 'whole');
   }
 
   /**
@@ -188,9 +212,11 @@ export class PluginUpdateChecker {
         : null,
     ].filter((problem) => problem !== null);
 
-    const { found, incompatible } = selectUpdate({
-      // A manifest that can't be read hides the author's address too.
-      candidates: candidatesFrom(plugin, registry, manifest === null ? { ...author, unread: true } : author),
+    // A manifest that can't be read hides the author's address too.
+    const authorAnswer = manifest === null ? { ...author, unread: true } : author;
+    const { advisories, found, incompatible } = selectUpdate({
+      candidates: candidatesFrom(plugin, registry, authorAnswer),
+      keptAdvisories: keptAdvisoriesFrom(plugin, registry, authorAnswer),
       accepted,
       current: plugin.version,
       bgeVersion: this.options.bgeVersion,
@@ -210,6 +236,7 @@ export class PluginUpdateChecker {
       latestKnownSha256: found?.release.sha256 ?? null,
       latestKnownRegistrySlug: found?.registrySlug ?? null,
       latestKnownReleaseNotes: found?.release.releaseNotes ?? null,
+      latestKnownBgeCompat: found?.release.bgeCompat ?? null,
       securityAdvisory: found?.release.securityAdvisory ?? null,
     };
 
@@ -222,7 +249,11 @@ export class PluginUpdateChecker {
         extraReleaseChannels: { equals: plugin.extraReleaseChannels },
         lastUpdateCheckAt: plugin.lastUpdateCheckAt,
       },
-      data: { ...result, updateCheckProblems: problems },
+      data: {
+        ...result,
+        knownAdvisories: advisories.map((advisory) => ({ ...advisory })),
+        updateCheckProblems: problems,
+      },
     });
 
     if (count === 0) {
@@ -231,11 +262,11 @@ export class PluginUpdateChecker {
       return 'superseded';
     }
 
-    this.announce(plugin, checkedBefore, result, found !== null);
-    // On every check that finds a release, not only a changed one: the notifier
+    this.announce(plugin, checkedBefore, result, advisories, found !== null);
+    // On every check that finds an advisory, not only a new one: the notifier
     // tells nobody twice, so this reaches a server admin an earlier check missed.
-    if (found !== null) {
-      await this.notifier.notify(plugin, found);
+    if (advisories.length > 0) {
+      await this.notifier.notify(plugin, advisories);
     }
 
     return 'saved';
@@ -256,18 +287,20 @@ export class PluginUpdateChecker {
     });
   }
 
-  /** Raises the lifecycle event, only when the release or the advisory found changes. */
+  /** Raises the lifecycle event, only when the release or an advisory found changes. */
   private announce(
     plugin: Plugin,
     checkedBefore: Date | null,
     result: Pick<Plugin, 'latestKnownChannel' | 'latestKnownVersion' | 'securityAdvisory'>,
+    advisories: readonly KnownAdvisory[],
     updateAvailable: boolean,
   ): void {
     const { latestKnownVersion, latestKnownChannel, securityAdvisory } = result;
     if (
       latestKnownVersion === plugin.latestKnownVersion &&
       latestKnownChannel === plugin.latestKnownChannel &&
-      securityAdvisory === plugin.securityAdvisory
+      securityAdvisory === plugin.securityAdvisory &&
+      advisoriesKey(advisories) === advisoriesKey(knownAdvisoriesOf(plugin))
     ) {
       return;
     }
@@ -284,8 +317,17 @@ export class PluginUpdateChecker {
           latestKnownVersion: plugin.latestKnownVersion,
           latestKnownChannel: plugin.latestKnownChannel,
           securityAdvisory: plugin.securityAdvisory,
+          knownAdvisories: plugin.knownAdvisories,
         },
-        { id, slug, lastUpdateCheckAt, latestKnownVersion, latestKnownChannel, securityAdvisory },
+        {
+          id,
+          slug,
+          lastUpdateCheckAt,
+          latestKnownVersion,
+          latestKnownChannel,
+          securityAdvisory,
+          knownAdvisories: advisories.map((advisory) => ({ ...advisory })),
+        },
         updateAvailable,
         lastUpdateCheckAt ?? new Date(),
       ),

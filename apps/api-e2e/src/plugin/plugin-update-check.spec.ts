@@ -277,6 +277,44 @@ describe('the plugin update check (#1099)', () => {
     expect(await lifecycleRows(pluginId, PluginLifecycleEventType.UpdateCheckCompleted)).toHaveLength(1);
   });
 
+  it('tells the server admins of a fix that a newer Beta release is offered over, and offers no withdrawn channel', async () => {
+    const admin = await actors.admin();
+    const first = await installFromRegistry(admin);
+    const fix = await versionOf(first.slug, '1.2.1');
+    const beta = await versionOf(first.slug, '1.3.0-beta.1');
+    list(first, { stable: releaseOf(fix, { securityAdvisory: ADVISORY }), beta: releaseOf(beta) });
+    const acceptChannels = (releaseChannels: PluginReleaseChannel[]) =>
+      request(baseUrl)
+        .patch(`/api/plugin-registries/${REGISTRY}`)
+        .set(admin.headers)
+        .send({ releaseChannels })
+        .expect(200);
+    await acceptChannels([PluginReleaseChannel.Stable, PluginReleaseChannel.Beta]);
+
+    const { body } = await checkNow(admin, first.slug).expect(200);
+
+    const advisories = [
+      { version: '1.2.1', channel: PluginReleaseChannel.Stable, registrySlug: REGISTRY, securityAdvisory: ADVISORY },
+    ];
+    expect(body.updateCheck).toMatchObject({
+      available: { version: '1.3.0-beta.1', securityAdvisory: null, url: null },
+      advisories,
+    });
+    const told = await db.client.notification.findMany({
+      where: { type: NotificationType.PluginSecurityAdvisory, userId: admin.user.id },
+    });
+    expect(told).toEqual([expect.objectContaining({ payload: expect.objectContaining({ version: '1.2.1' }) })]);
+
+    // With no new check: the server would refuse to install the Beta release now.
+    await acceptChannels([PluginReleaseChannel.Stable]);
+    expect(await readUpdateCheck(admin, first.slug)).toMatchObject({
+      available: null,
+      lastCheckedAt: null,
+      advisories,
+    });
+    await postEntry(admin, first.slug, beta.version).expect(409);
+  });
+
   it('keeps a found release while its registry fails, and drops it when the registry is switched off', async () => {
     const admin = await actors.admin();
     const first = await installFromRegistry(admin);

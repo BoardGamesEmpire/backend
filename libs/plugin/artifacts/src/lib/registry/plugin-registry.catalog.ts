@@ -1,7 +1,7 @@
 import type { PluginRegistrySource, PluginReleaseChannel, Prisma } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import { logFailure } from '@bge/logger';
-import { PluginGrantAuthorityService, PluginInstallAuthorityError } from '@bge/plugin';
+import { channelsFor, PluginGrantAuthorityService, PluginInstallAuthorityError, readServerChannels } from '@bge/plugin';
 import type {
   ListedRelease,
   PluginReleaseChannelValue,
@@ -11,7 +11,6 @@ import type {
 } from '@boardgamesempire/plugin-manifest';
 import { listedReleases, offeredRelease, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
-import { channelsFor, readServerChannels } from '../update-check/accepted-channels';
 import { mapWithLimit } from '../util/map-with-limit';
 import { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';

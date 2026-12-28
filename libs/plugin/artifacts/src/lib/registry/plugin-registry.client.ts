@@ -8,6 +8,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { describeCause } from '../receive/describe-thrown';
 import { outboundFailure } from '../receive/outbound-failure';
 import { requestWithDeadline } from '../receive/request-with-deadline';
+import { warnEach } from '../util/warn-each';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
   isPluginRegistryReadError,
@@ -162,9 +163,12 @@ export class PluginRegistryClient {
       return recorded === null ? { kind: 'removed' } : { kind: 'failed', source: recorded, error: err };
     }
 
-    for (const skip of fetched.skipped) {
-      this.logger.warn(`Plugin registry ${source.slug} ${describeSkip(skip)}`);
-    }
+    warnEach(
+      this.logger,
+      fetched.skipped,
+      (skip) => `Plugin registry ${source.slug} ${describeSkip(skip)}`,
+      (count) => `Plugin registry ${source.slug} skipped ${count} more entries or releases`,
+    );
 
     const recorded = await this.record(source, {
       lastFetchedAt: new Date(),

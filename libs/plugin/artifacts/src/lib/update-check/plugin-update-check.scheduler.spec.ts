@@ -62,7 +62,9 @@ const pluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     latestKnownSha256: null,
     latestKnownRegistrySlug: null,
     latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
     securityAdvisory: null,
+    knownAdvisories: [],
     updateCheckProblems: [],
     ...overrides,
   }) as Plugin;
@@ -145,6 +147,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
     db.systemSetting.findUniqueOrThrow.mockResolvedValue({
       pluginReleaseChannels: [PluginReleaseChannel.Stable],
     } as never);
+    db.pluginRegistrySource.findMany.mockResolvedValue([]);
     ask = jest.fn().mockImplementation(() => Promise.resolve(offering()));
     emit = jest.fn();
     scope = { run: jest.fn((_reason: string, fn: () => unknown) => fn()) };

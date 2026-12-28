@@ -19,7 +19,8 @@ import { PLUGIN_SECRET_STATUS_AFTER_COMMIT_DESCRIPTION, PluginSecretStatusDto } 
  *
  * The update check's columns are what the last check stored, newer than the
  * plugin's version or not. Show the inventory's `updateCheck` instead, which
- * offers a release only while it is newer (#1099).
+ * offers a release only while it is newer and could be installed. Only a server
+ * admin is answered with this row, so an author's link is whole here (#1099).
  */
 export class PluginRowDto implements Plugin {
   @ApiProperty()
@@ -121,6 +122,20 @@ export class PluginRowDto implements Plugin {
 
   @ApiProperty({ type: String, nullable: true, description: 'Release notes for that release' })
   latestKnownReleaseNotes!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The BGE versions that release runs on; null when it names none',
+  })
+  latestKnownBgeCompat!: string | null;
+
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'object', additionalProperties: true },
+    description: 'Every release the update check found that says it fixes a security problem',
+  })
+  knownAdvisories!: Prisma.JsonValue;
 
   @ApiProperty({
     type: [String],

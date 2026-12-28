@@ -79,6 +79,13 @@ model Plugin {
   /// gave it.
   latestKnownRegistrySlug String?               @map("latest_known_registry_slug")
   latestKnownReleaseNotes String?               @map("latest_known_release_notes")
+  /// The BGE versions the release runs on, judged again when it is read, since
+  /// the server may have been upgraded; null when it names none.
+  latestKnownBgeCompat    String?               @map("latest_known_bge_compat")
+  /// Every release the last check found that says it fixes a security problem,
+  /// the newest release or not: version, channel, registry, BGE range and
+  /// advisory of each, never its link, which can hold a token.
+  knownAdvisories         Json                  @default("[]") @map("known_advisories")
   /// What kept the last check from asking a source, as stable codes; empty
   /// when every source answered.
   updateCheckProblems     String[]              @default([]) @map("update_check_problems")

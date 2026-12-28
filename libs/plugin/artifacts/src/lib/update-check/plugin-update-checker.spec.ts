@@ -58,7 +58,9 @@ const pluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     latestKnownSha256: null,
     latestKnownRegistrySlug: null,
     latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
     securityAdvisory: null,
+    knownAdvisories: [],
     updateCheckProblems: [],
     ...overrides,
   }) as Plugin;
@@ -72,6 +74,15 @@ const rowWithFound = (overrides: Partial<Plugin> = {}): Plugin =>
     latestKnownSha256: SHA,
     latestKnownRegistrySlug: 'community',
     securityAdvisory: 'Fixes a leak.',
+    knownAdvisories: [
+      {
+        version: '1.3.0',
+        channel: overrides.latestKnownChannel ?? PluginReleaseChannel.Stable,
+        registrySlug: overrides.latestKnownRegistrySlug === undefined ? 'community' : overrides.latestKnownRegistrySlug,
+        bgeCompat: null,
+        securityAdvisory: 'Fixes a leak.',
+      },
+    ],
     ...overrides,
   });
 
@@ -229,6 +240,23 @@ describe('PluginUpdateChecker (#1099)', () => {
       await check();
 
       expect(row.latestKnownVersion).toBe(expected);
+    });
+
+    // The registry can only be asked once it answers; the stored release has to carry its own range.
+    it('keeps the BGE range of what it found, and stops keeping the release on a server outside it', async () => {
+      offers({ stable: release('1.3.0', { bgeCompat: `<=${options.bgeVersion}`, securityAdvisory: 'Fixes a leak.' }) });
+      await check();
+      expect(row.latestKnownBgeCompat).toBe(`<=${options.bgeVersion}`);
+
+      failsWith(new PluginRegistryUnreachableError('community', 'unreachable', null));
+      await check();
+      expect(row.latestKnownVersion).toBe('1.3.0');
+
+      notify.mockClear();
+      row = { ...row, latestKnownBgeCompat: '>=99.0.0', knownAdvisories: [] };
+      await check();
+      expect(row).toEqual(expect.objectContaining({ latestKnownVersion: null, knownAdvisories: [] }));
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it("uses the server's set and the plugin's extras for one that came from no registry", async () => {
@@ -577,6 +605,7 @@ describe('PluginUpdateChecker (#1099)', () => {
         latestKnownVersion: null,
         latestKnownChannel: null,
         securityAdvisory: null,
+        knownAdvisories: [],
       });
       expect(event?.after).toEqual({
         id: 'plugin-1',
@@ -585,16 +614,31 @@ describe('PluginUpdateChecker (#1099)', () => {
         latestKnownVersion: '1.3.0',
         latestKnownChannel: PluginReleaseChannel.Stable,
         securityAdvisory: null,
+        knownAdvisories: [],
       });
     });
 
     it('is raised when only the advisory changes', async () => {
-      row = rowWithFound({ securityAdvisory: null });
+      row = rowWithFound({ securityAdvisory: null, knownAdvisories: [] });
       offers({ stable: release('1.3.0', { securityAdvisory: 'Fixes a leak.' }) });
 
       await check();
 
       expect(events()).toHaveLength(1);
+    });
+
+    it('is raised when only the advisory of a release that is not offered changes', async () => {
+      row = pluginRow({ extraReleaseChannels: [PluginReleaseChannel.Beta] });
+      offers({ stable: release('1.2.1'), beta: release('1.3.0-beta.1') });
+      await check();
+      emit.mockClear();
+      offers({ stable: release('1.2.1', { securityAdvisory: 'Fixes a leak.' }), beta: release('1.3.0-beta.1') });
+
+      await check();
+      await check();
+
+      expect(events()).toHaveLength(1);
+      expect(events()[0]?.after.knownAdvisories).toEqual([expect.objectContaining({ version: '1.2.1' })]);
     });
 
     it('is raised with nothing available when what was found is gone', async () => {
@@ -607,7 +651,7 @@ describe('PluginUpdateChecker (#1099)', () => {
     });
 
     it('is not raised for the same result, or for a changed problem alone', async () => {
-      row = rowWithFound({ securityAdvisory: null });
+      row = rowWithFound({ securityAdvisory: null, knownAdvisories: [] });
 
       await check();
       failsWith(new PluginRegistryUnreachableError('community', 'unreachable', null));
@@ -623,18 +667,21 @@ describe('PluginUpdateChecker (#1099)', () => {
 
     beforeEach(() => authorAnswers({}));
 
-    it('passes a newly found release to the notifier, after the event', async () => {
+    const LEAK = {
+      version: '1.3.0',
+      channel: PluginReleaseChannel.Stable,
+      registrySlug: 'community',
+      bgeCompat: null,
+      securityAdvisory: 'Fixes a leak.',
+    };
+
+    it('passes a newly found advisory to the notifier, after the event', async () => {
       offers(advised);
 
       await check();
 
       expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({ slug: 'demo-sink' }),
-        expect.objectContaining({
-          release: expect.objectContaining({ version: '1.3.0', securityAdvisory: 'Fixes a leak.' }),
-        }),
-      );
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), [LEAK]);
       expect(emit.mock.invocationCallOrder[0]).toBeLessThan(notify.mock.invocationCallOrder[0] as number);
     });
 
@@ -652,12 +699,40 @@ describe('PluginUpdateChecker (#1099)', () => {
 
       expect(emit).not.toHaveBeenCalled();
       expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith(
-        expect.objectContaining({ slug: 'demo-sink' }),
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), [LEAK]);
+    });
+
+    it('passes the advisory of a release that a newer one is offered over, and stores it with no link', async () => {
+      row = pluginRow({ extraReleaseChannels: [PluginReleaseChannel.Beta] });
+      offers({
+        stable: release('1.2.1', { securityAdvisory: 'Fixes a leak.' }),
+        beta: release('1.3.0-beta.1'),
+      });
+
+      await check();
+
+      const known = [{ ...LEAK, version: '1.2.1' }];
+      expect(row).toEqual(
         expect.objectContaining({
-          release: expect.objectContaining({ version: '1.3.0', securityAdvisory: 'Fixes a leak.' }),
+          latestKnownVersion: '1.3.0-beta.1',
+          securityAdvisory: null,
+          knownAdvisories: known,
         }),
       );
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), known);
+    });
+
+    it('keeps that advisory while its registry is unreachable, and drops it when the registry is switched off', async () => {
+      const known = [{ ...LEAK, version: '1.2.1' }];
+      row = pluginRow({ knownAdvisories: known });
+      failsWith(new PluginRegistryUnreachableError('community', 'unreachable', null));
+
+      await check();
+      expect(row.knownAdvisories).toEqual(known);
+
+      source = sourceRow({ enabled: false });
+      await check();
+      expect(row.knownAdvisories).toEqual([]);
     });
 
     it('says nothing when no newer release is found', async () => {

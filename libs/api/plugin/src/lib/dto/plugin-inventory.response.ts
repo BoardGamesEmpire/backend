@@ -318,6 +318,7 @@ class PluginNotRunningDto implements PluginNotRunning {
   message!: PluginNotRunning['message'];
 }
 
+type UpdateCheckAdvisory = PluginUpdateCheckReading['advisories'][number];
 type UpdateCheckAvailable = NonNullable<PluginUpdateCheckReading['available']>;
 type UpdateCheckProblem = PluginUpdateCheckReading['problems'][number];
 
@@ -346,13 +347,16 @@ class AvailableReleaseDto implements UpdateCheckAvailable {
   registrySlug!: string | null;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
     description:
-      'The release’s plugin artifact link. When registrySlug is set, post the release as that registry’s entry ' +
-      'instead: posting the link detaches the plugin from its registry. The link is for an author’s release',
+      'The plugin artifact link a plugin’s author gave. The plugin reads show it without its query and fragment, ' +
+      'where a token can sit; "check now" answers it whole, to post. Null when registrySlug is set: post that ' +
+      'release as the registry’s entry, since posting a link detaches the plugin from its registry',
   })
-  url!: string;
+  url!: string | null;
 
-  @ApiProperty({ description: 'The SHA-256 the artifact at that link must have' })
+  @ApiProperty({ description: 'The SHA-256 the release’s plugin artifact must have' })
   sha256!: string;
 
   @ApiProperty({
@@ -368,6 +372,24 @@ class AvailableReleaseDto implements UpdateCheckAvailable {
     description: 'The release’s security advisory, when it fixes a security problem',
   })
   securityAdvisory!: string | null;
+}
+
+class AdvisedReleaseDto implements UpdateCheckAdvisory {
+  @ApiProperty({ description: 'The version of the release that says it, newer than the plugin’s' })
+  version!: string;
+
+  @ApiProperty({ enum: PluginReleaseChannel, enumName: 'PluginReleaseChannel' })
+  channel!: PluginReleaseChannel;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The registry source that lists it; null when the plugin’s author gave it',
+  })
+  registrySlug!: string | null;
+
+  @ApiProperty({ description: 'What the release says about the security problem it fixes' })
+  securityAdvisory!: string;
 }
 
 /** A plugin's update check, as the server reads and "check now" report it (#1099). */
@@ -394,7 +416,9 @@ export class PluginUpdateCheckReadingDto implements PluginUpdateCheckReading {
     type: String,
     format: 'date-time',
     nullable: true,
-    description: 'When the last check ran; null when none has since the last clearing',
+    description:
+      'When the last check ran. Null when none has, or when the server would no longer install the release it ' +
+      'found, because a release channel, the registry or the server’s version changed: check again',
   })
   lastCheckedAt!: Date | null;
 
@@ -409,9 +433,19 @@ export class PluginUpdateCheckReadingDto implements PluginUpdateCheckReading {
   @ApiProperty({
     type: AvailableReleaseDto,
     nullable: true,
-    description: 'The newest release the last check found, while it is still newer than the plugin’s version',
+    description:
+      'The newest release the last check found, while it is still newer than the plugin’s version and the server ' +
+      'would install it',
   })
   available!: AvailableReleaseDto | null;
+
+  @ApiProperty({
+    type: [AdvisedReleaseDto],
+    description:
+      'Every release the last check found that says it fixes a security problem and that the server would ' +
+      'install, newest first. It can list one the available release is newer than, which that release may not fix',
+  })
+  advisories!: AdvisedReleaseDto[];
 }
 
 /** The server viewpoint (`read:plugin`): identity plus the operational picture. */

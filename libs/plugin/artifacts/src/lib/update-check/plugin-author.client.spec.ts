@@ -1,8 +1,15 @@
-import type { SafeHttpResponse, SecureHttpService } from '@bge/secure-http';
-import { OutboundNetworkError, RequestTimeoutError, SsrfRejectionError } from '@bge/secure-http';
+import type { SafeHttpRequestOptions, SafeHttpResponse, SecureHttpService } from '@bge/secure-http';
+import {
+  HostNotAllowedError,
+  OutboundNetworkError,
+  RedirectToDisallowedTargetError,
+  RequestTimeoutError,
+  SsrfRejectionError,
+} from '@bge/secure-http';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import { Logger } from '@nestjs/common';
 import { PLUGIN_REGISTRY_FETCH_TIMEOUT_MS } from '../registry/plugin-registry.client';
+import { WARN_EACH_LIMIT } from '../util/warn-each';
 import { PluginAuthorClient } from './plugin-author.client';
 
 const URL_ASKED = 'https://updates.example.test/demo-sink.json?token=secret-token';
@@ -45,7 +52,33 @@ describe('PluginAuthorClient (#1099)', () => {
     expect(request).toHaveBeenCalledTimes(1);
     const [url, options] = request.mock.calls[0] as [string, Record<string, unknown>];
     expect(url).toBe(URL_ASKED);
-    expect(Object.keys(options).sort()).toEqual(['responseType', 'signal', 'timeoutMs']);
+    expect(Object.keys(options).sort()).toEqual(['allowHost', 'responseType', 'signal', 'timeoutMs']);
+  });
+
+  // An update that names another host waits for approval, so a redirect can't go there without one.
+  it.each([
+    [URL_ASKED, 443],
+    ['https://updates.example.test:8443/demo-sink.json', 8443],
+  ])('lets %s redirect only within its own host and port', async (url, port) => {
+    await client.ask(url, 'demo-sink');
+
+    const [, { allowHost }] = request.mock.calls[0] as [string, Required<SafeHttpRequestOptions>];
+    expect(allowHost('updates.example.test', port)).toBe(true);
+    expect(allowHost('updates.example.test', port + 1)).toBe(false);
+    expect(allowHost('tracker.example.test', port)).toBe(false);
+  });
+
+  it('reports a redirect to another host as unreachable, and logs no address', async () => {
+    const refused = new HostNotAllowedError('tracker.example.test', 443);
+    request.mockRejectedValue(
+      new RedirectToDisallowedTargetError(URL_ASKED, 'https://tracker.example.test/x', refused),
+    );
+
+    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual({
+      kind: 'failed',
+      problem: 'PLUGIN_UPDATE_CHECK_AUTHOR_UNREACHABLE',
+    });
+    expect(logged()).not.toContain('example.test');
   });
 
   it.each([
@@ -109,6 +142,17 @@ describe('PluginAuthorClient (#1099)', () => {
 
     expect(logged()).toContain(quoteUntrustedText(channel));
     expect(logged()).not.toContain(channel);
+  });
+
+  // The author decides how many keys the answer has, and the check can run every hour.
+  it('logs a bounded number of lines however many releases it skipped', async () => {
+    const junk = Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => [`junk-${index}`, 0]));
+    request.mockResolvedValue(answer(200, { stable: RELEASE, ...junk }));
+
+    await client.ask(URL_ASKED, 'demo-sink');
+
+    expect(warn).toHaveBeenCalledTimes(WARN_EACH_LIMIT + 1);
+    expect(logged()).toContain(`skipped ${5_000 - WARN_EACH_LIMIT} more releases`);
   });
 
   // A failure of the server's own is not the author's doing.

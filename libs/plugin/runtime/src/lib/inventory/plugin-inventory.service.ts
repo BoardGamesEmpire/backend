@@ -42,6 +42,8 @@ import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import type { PluginUnitStateCode } from '../units/plugin-unit-state';
 import { derivePluginUnitState } from '../units/plugin-unit-state';
+import type { OfferSettings } from '../update-check/release-offer';
+import { readOfferSettings } from '../update-check/release-offer';
 import type { PluginUpdateCheckReading } from '../update-check/update-check-reading';
 import { updateCheckReadingOf } from '../update-check/update-check-reading';
 import {
@@ -454,8 +456,10 @@ const SERVER_SELECT = {
   latestKnownUrl: true,
   latestKnownSha256: true,
   latestKnownRegistrySlug: true,
+  latestKnownBgeCompat: true,
   latestKnownReleaseNotes: true,
   securityAdvisory: true,
+  knownAdvisories: true,
   updateCheckProblems: true,
 } satisfies Prisma.PluginSelect;
 
@@ -577,11 +581,19 @@ export class PluginInventoryService {
     const judged = await this.judgeRows(rows, SERVER_PLUGIN_UNIT);
     // One read for the page, as the acts are (#197).
     const notRunning = await this.notRunningOf(rows);
+    // Read once for the page too: what a check found is judged against them (#1099).
+    const offerSettings = await readOfferSettings(this.db, this.options.bgeVersion);
 
     return {
       rows: await Promise.all(
         judged.map((entry) =>
-          this.toEntry(entry, lastActs.get(entry.row.id) ?? null, notRunning.get(entry.row.slug), options.locale),
+          this.toEntry(
+            entry,
+            lastActs.get(entry.row.id) ?? null,
+            notRunning.get(entry.row.slug),
+            offerSettings,
+            options.locale,
+          ),
         ),
       ),
       total,
@@ -833,10 +845,11 @@ export class PluginInventoryService {
     const resolveText = this.textResolver(locale);
 
     const notRunning = await this.notRunningOf([row]);
+    const offerSettings = await readOfferSettings(this.db, this.options.bgeVersion);
 
     return {
       ...this.identityOf(row),
-      ...this.serverColumns(row, validated, notRunning.get(row.slug)),
+      ...this.serverColumns(row, validated, notRunning.get(row.slug), offerSettings),
       unit: await this.serverUnitStateOf(
         { row, validated, manifest, secrets },
         await this.serverLastActAt(row),
@@ -1019,6 +1032,7 @@ export class PluginInventoryService {
     row: ServerRow,
     validated: PluginManifestValidationResult | null,
     notRunning: readonly PluginNotRunningInRole[] = [],
+    offerSettings: OfferSettings,
   ): Omit<PluginInventoryEntry, keyof PluginInventoryIdentity | 'unit'> {
     return {
       version: row.version,
@@ -1030,7 +1044,7 @@ export class PluginInventoryService {
       restartProcessRoles: restartProcessRoles(row),
       installedAt: row.installedAt,
       provenance: this.provenanceOf(row),
-      updateCheck: updateCheckReadingOf(row, validated?.manifest ?? null),
+      updateCheck: updateCheckReadingOf(row, validated?.manifest ?? null, offerSettings, 'recorded'),
       // A staged row without a checksum is no staged update, as approval and the
       // pending read treat it (#696). The database sets the five staged columns
       // together or not at all (plugins_staged_update_all_or_nothing, #357), so
@@ -1050,13 +1064,14 @@ export class PluginInventoryService {
     judged: JudgedRow<ServerRow>,
     lastActAt: Date | null,
     notRunning: readonly PluginNotRunningInRole[] | undefined,
+    offerSettings: OfferSettings,
     locale?: string,
   ): Promise<PluginInventoryEntry> {
     const { row, validated } = judged;
 
     return {
       ...this.identityOf(row),
-      ...this.serverColumns(row, validated, notRunning),
+      ...this.serverColumns(row, validated, notRunning, offerSettings),
       ...this.localize(validated, locale),
       unit: await this.serverUnitStateOf(judged, lastActAt, locale),
     };

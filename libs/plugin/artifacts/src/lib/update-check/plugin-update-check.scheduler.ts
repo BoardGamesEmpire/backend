@@ -7,7 +7,6 @@ import {
   PluginInstallAuthorityError,
   PluginLifecycleNotFoundError,
   PluginLifecycleTombstonedError,
-  updateCheckReadingOf,
 } from '@bge/plugin';
 import type { BeforeApplicationShutdown, OnApplicationBootstrap } from '@nestjs/common';
 import { Injectable, Logger } from '@nestjs/common';
@@ -118,8 +117,8 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
   }
 
   /**
-   * One scheduled run, with due plugins judged against `now`, and the number it
-   * checked. A run still going when the next comes makes that one a no-op.
+   * One scheduled run, with due plugins judged against `now`, and the number
+   * whose check was saved. A run still going when the next comes makes that one a no-op.
    * Public for tests, and needs no actor scope; the boot and hourly runs open a
    * system actor scope named for the schedule.
    */
@@ -157,7 +156,7 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
       throw new PluginLifecycleTombstonedError(after.slug, after.uninstalledAt);
     }
 
-    return { outcome, updateCheck: updateCheckReadingOf(after, this.checker.manifestOf(after)) };
+    return { outcome, updateCheck: await this.checker.readingOf(after) };
   }
 
   private async runAndLog(): Promise<void> {
@@ -190,8 +189,9 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
 
         this.unfinished.set(claimed, plugin.lastUpdateCheckAt);
         try {
-          await this.checkClaimed(claimed, plugin.lastUpdateCheckAt, reads);
-          checked += 1;
+          if ((await this.checkClaimed(claimed, plugin.lastUpdateCheckAt, reads)) === 'saved') {
+            checked += 1;
+          }
         } finally {
           this.unfinished.delete(claimed);
         }

@@ -1536,7 +1536,7 @@ A server asking whether a newer plugin release exists for an installed plugin: i
 _Avoid_: update polling, phone home; check on its own
 
 **Security advisory**:
-What a plugin release says about a security problem it fixes, in the words of the plugin registry or plugin author that lists it. An update check that finds one tells each server admin, once for one advisory's text.
+What a plugin release says about a security problem it fixes, in the words of the plugin registry or plugin author that lists it. An update check that finds one tells each server admin, once for one advisory's text until a release that fixes it is installed. It counts on any release the server could install, the newest or not.
 _Avoid_: advisory check (that is the look at npm's list), vulnerability report
 
 **Plugin update**:

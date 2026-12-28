@@ -963,6 +963,7 @@ describe('PluginLifecycleListener', () => {
         latestKnownVersion: '2.0.0',
         latestKnownChannel: PluginReleaseChannel.Stable,
         securityAdvisory: null,
+        knownAdvisories: [],
       };
       const event = new PluginUpdateCheckCompletedEvent(snapshot, snapshot, true, initiatedAt);
 

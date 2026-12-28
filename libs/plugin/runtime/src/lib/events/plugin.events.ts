@@ -297,7 +297,16 @@ export type HouseholdPluginSwitchSnapshot = Readonly<
 export type UserPluginSwitchSnapshot = Readonly<Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'enabled'>>;
 
 type PluginUpdateCheckSnapshot = Readonly<
-  Pick<Plugin, 'id' | 'slug' | 'lastUpdateCheckAt' | 'latestKnownVersion' | 'latestKnownChannel' | 'securityAdvisory'>
+  Pick<
+    Plugin,
+    | 'id'
+    | 'slug'
+    | 'lastUpdateCheckAt'
+    | 'latestKnownVersion'
+    | 'latestKnownChannel'
+    | 'securityAdvisory'
+    | 'knownAdvisories'
+  >
 >;
 
 /** An update check saved a release or security advisory other than the one saved before, or none any more (#1099). */

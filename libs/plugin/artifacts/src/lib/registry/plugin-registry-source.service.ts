@@ -1,11 +1,16 @@
 import type { PluginRegistrySource, PluginReleaseChannel } from '@bge/database';
 import { DatabaseService, isPrismaUniqueConstraintError, Prisma } from '@bge/database';
-import { cutText, PluginGrantAuthorityService, PluginInstallAuthorityError } from '@bge/plugin';
+import {
+  cutText,
+  inStoredOrder,
+  PluginGrantAuthorityService,
+  PluginInstallAuthorityError,
+  sameChannels,
+} from '@bge/plugin';
 import { PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { carriesCredentials } from '../receive/plugin-artifact.receiver';
-import { inStoredOrder, sameChannels } from '../update-check/accepted-channels';
 import {
   PluginRegistrySourceAddedEvent,
   PluginRegistrySourceRemovedEvent,

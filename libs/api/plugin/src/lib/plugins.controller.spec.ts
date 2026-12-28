@@ -212,12 +212,13 @@ const checkReading = ({ available = false, problem = false } = {}): PluginUpdate
         version: '1.3.0',
         channel: PluginReleaseChannel.Stable,
         registrySlug: 'community',
-        url: 'https://example.test/demo-sink-1.3.0.tgz',
+        url: null,
         sha256: 'b'.repeat(64),
         releaseNotes: null,
         securityAdvisory: null,
       }
     : null,
+  advisories: [],
 });
 
 describe('PluginsController (delegation)', () => {

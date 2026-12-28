@@ -68,6 +68,8 @@ describe('PluginLifecycleService', () => {
     latestKnownSha256: null,
     latestKnownRegistrySlug: null,
     latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
+    knownAdvisories: [],
     updateCheckProblems: [],
     extraReleaseChannels: [],
     installedFromUrl: null,
