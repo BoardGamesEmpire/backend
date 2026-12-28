@@ -1532,8 +1532,12 @@ The set of plugin release channels a server accepts: `dev`, `beta` and `stable`,
 _Avoid_: channel floor, minimum channel, train
 
 **Update check**:
-Planned: a server's periodic, opt-in question to a plugin's author about whether a newer version exists. It is off by default, so a self-hosted server contacts nobody without being told to.
+A server asking whether a newer plugin release exists for an installed plugin: it reads the plugin registry the plugin came from, asks the plugin's author at the address its plugin manifest names, or both. It only reports what it finds, and stages and installs nothing. A server admin can check at once, or turn on a scheduled check for one plugin. That check is off by default, so a self-hosted server contacts nobody on its own without being told to.
 _Avoid_: update polling, phone home; check on its own
+
+**Security advisory**:
+What a plugin release says about a security problem it fixes, in the words of the plugin registry or plugin author that lists it. An update check that finds one tells each server admin, once for one advisory's text.
+_Avoid_: advisory check (that is the look at npm's list), vulnerability report
 
 **Plugin update**:
 Replacing a plugin's active version with a newer one. A server runs one version of a plugin for everyone, never different versions for different units.
