@@ -61,7 +61,13 @@ export type UpdateEscalation =
       readonly to: PluginConsentScopeValue;
     }
   /** A core model joins `storage.writesCore`. */
-  | { readonly kind: 'writes-core-added'; readonly model: string };
+  | { readonly kind: 'writes-core-added'; readonly model: string }
+  /**
+   * While the plugin's update check is on, `updateCheck.url` names another host
+   * or port, or one where there was none, so the server would contact an
+   * address the server admin never agreed to (#1099).
+   */
+  | { readonly host: string; readonly kind: 'update-check-host-changed' };
 
 /** The comparator's view of one manifest version — prepared by the update service from a validation result. */
 export interface ManifestComparisonView {
@@ -72,6 +78,10 @@ export interface ManifestComparisonView {
   }[];
 
   readonly outboundDomains: readonly OutboundDomainEntry[];
+
+  /** The host, with its port, `updateCheck.url` names; `null` when the manifest names none. */
+  readonly updateCheckHost: string | null;
+
   readonly writesCore: readonly string[];
 }
 
@@ -118,8 +128,9 @@ export interface UpdateEscalationComparison {
    * risk escalation on a SERVER-scope decision on a permission the next
    * manifest requires (an optional one waits for a review act and confers
    * nothing until then, #1336), an outbound-domain
-   * broadening, a `writesCore` addition, or a denied server-scope permission
-   * the next manifest requires (`deniedRequiredSlugs`).
+   * broadening, a `writesCore` addition, a new update-check host while the
+   * check is on, or a denied server-scope permission the next manifest
+   * requires (`deniedRequiredSlugs`).
    *
    * Escalations belonging to a unit deliberately do NOT server-gate — their
    * consent is not the server admin's to give, and gating on them

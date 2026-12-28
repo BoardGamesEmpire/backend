@@ -1,6 +1,7 @@
 import type { SystemActorScope } from '@bge/actor-context';
 import type { DatabaseService, Plugin } from '@bge/database';
 import { PluginCategory, PluginReleaseChannel, PluginScope } from '@bge/database';
+import { NotificationsService } from '@bge/notifications-service';
 import type { PluginGrantAuthorityService, PluginModuleOptions, PluginUpdateCheckCompletedEvent } from '@bge/plugin';
 import {
   buildPluginModuleOptions,
@@ -14,6 +15,7 @@ import { buildPluginManifest } from '@boardgamesempire/plugin-manifest';
 import { Logger } from '@nestjs/common';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { PluginRegistryClient, PluginRegistryReadOutcome } from '../registry/plugin-registry.client';
+import { PluginAdvisoryNotifier } from './plugin-advisory-notifier';
 import type { PluginAuthorClient } from './plugin-author.client';
 import { applyGuardedUpdate } from './plugin-row.fixture';
 import {
@@ -108,6 +110,11 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       db as unknown as DatabaseService,
       { ask } as unknown as PluginAuthorClient,
       { emit } as unknown as EventEmitter2,
+      new PluginAdvisoryNotifier(
+        db as unknown as DatabaseService,
+        new NotificationsService(db as unknown as DatabaseService),
+        buildPluginModuleOptions() as PluginModuleOptions,
+      ),
       buildPluginModuleOptions() as PluginModuleOptions,
     );
 
@@ -572,7 +579,15 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
     it('saves only the later of two overlapping checks, and announces once', async () => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'], now: NOW });
       const first = gate();
-      ask.mockImplementationOnce(() => first.opened.then(offering));
+      const advised = () => ({
+        kind: 'read',
+        releases: { stable: { ...OFFERED, securityAdvisory: 'Fixes a leak.' } },
+        unreadable: [],
+      });
+      ask.mockImplementation(() => Promise.resolve(advised()));
+      ask.mockImplementationOnce(() => first.opened.then(advised));
+      db.user.findMany.mockResolvedValue([{ id: 'admin-1' }, { id: 'admin-2' }] as never);
+      db.notification.findMany.mockResolvedValue([]);
       const service = scheduler();
 
       const earlier = checkNow(service);
@@ -584,6 +599,9 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       expect(later.outcome).toBe('saved');
       await expect(earlier).resolves.toEqual(expect.objectContaining({ outcome: 'superseded' }));
       expect(events()).toHaveLength(1);
+      // One write of one row for each server admin.
+      expect(db.notification.createMany).toHaveBeenCalledTimes(1);
+      expect(db.notification.createMany.mock.calls[0]?.[0]?.data).toHaveLength(2);
       expect(stored().latestKnownVersion).toBe('1.3.0');
       expect(stored().lastUpdateCheckAt).not.toBeNull();
     });

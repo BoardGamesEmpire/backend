@@ -1190,4 +1190,23 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     text: { title: 'Ann replied to you in Game night' },
   },
+  {
+    type: NotificationType.PluginSecurityAdvisory,
+    name: 'a release that fixes a security problem, in the words of the release',
+    payload: { ...PLUGIN_REF, securityAdvisory: 'Fixes a token leak.\nUpdate soon.' },
+    expected: {
+      message: {
+        title: t('notifications.plugin_security_advisory.title', { pluginName: 'Demo Sink' }),
+        body: t('notifications.plugin_security_advisory.body', {
+          version: '2.0.0',
+          securityAdvisory: 'Fixes a token leak.\nUpdate soon.',
+        }),
+      },
+      target: { kind: 'plugin', pluginSlug: 'demo-sink' },
+    },
+    text: {
+      title: 'A security fix is available for Demo Sink',
+      body: 'Version 2.0.0 is out. The release says: Fixes a token leak.\nUpdate soon.',
+    },
+  },
 ];

@@ -37,6 +37,7 @@ const UPDATE_ESCALATION_KIND_KEYS: Record<UpdateEscalation['kind'], true> = {
   'outbound-domain-setting-added': true,
   'consent-scope-changed': true,
   'writes-core-added': true,
+  'update-check-host-changed': true,
 };
 const UPDATE_ESCALATION_KINDS = Object.keys(UPDATE_ESCALATION_KIND_KEYS);
 
@@ -57,7 +58,9 @@ export class UpdateEscalationDto {
       'for each consent scope and earlier risk however many units decided it. ' +
       'outbound-domain-added: a domain the plugin will reach. outbound-domain-setting-added: a server ' +
       'setting that names a host the plugin will reach. consent-scope-changed: another consent ' +
-      'scope now answers a permission. writes-core-added: a core model the plugin will write.',
+      'scope now answers a permission. writes-core-added: a core model the plugin will write. ' +
+      "update-check-host-changed: while the plugin's update check is on, a host the server will ask for new " +
+      'releases.',
   })
   kind!: UpdateEscalation['kind'];
 
@@ -116,6 +119,11 @@ export class UpdateEscalationDto {
 
   @ApiPropertyOptional({ description: 'writes-core-added: the core model' })
   model?: string;
+
+  @ApiPropertyOptional({
+    description: 'update-check-host-changed: the host, with its port when it names one, the update check will contact',
+  })
+  host?: string;
 }
 
 export class UpdateComparisonDto implements UpdateEscalationComparison {

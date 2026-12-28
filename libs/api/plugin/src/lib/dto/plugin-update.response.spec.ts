@@ -23,6 +23,7 @@ const ESCALATION_KEYS: Record<EscalationKey, true> = {
   from: true,
   to: true,
   model: true,
+  host: true,
 };
 
 describe('UpdateEscalationDto', () => {
@@ -33,7 +34,7 @@ describe('UpdateEscalationDto', () => {
     expect(published()).toContain(`:${key}`);
   });
 
-  it('documents the seven kinds of update escalation as an enum (#1096)', () => {
+  it('documents the eight kinds of update escalation as an enum (#1096)', () => {
     const kind = Reflect.getMetadata(DECORATORS.API_MODEL_PROPERTIES, UpdateEscalationDto.prototype, 'kind') as {
       enum: string[];
     };
@@ -47,6 +48,7 @@ describe('UpdateEscalationDto', () => {
         'outbound-domain-setting-added',
         'consent-scope-changed',
         'writes-core-added',
+        'update-check-host-changed',
       ].sort(),
     );
   });

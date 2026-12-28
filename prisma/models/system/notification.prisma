@@ -228,5 +228,13 @@ enum NotificationType {
   EventChatMention
   EventChatReply
 
+  /**
+   * For server admins: an update check found a release that says it fixes a
+   * security problem (#1099). Each server admin is told once of one
+   * advisory's text for a plugin, however many later versions repeat it.
+   * Payload: { pluginSlug, pluginName, version, securityAdvisory }
+   */
+  PluginSecurityAdvisory
+
   @@map("notification_types")
 }

@@ -85,7 +85,8 @@ import { PluginConsentNotifier } from '../notifications/plugin-consent-notifier.
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { MODULE_OPTIONS_TOKEN } from '../plugin-module.options';
 import { MANIFEST_CATEGORY_TO_PRISMA } from '../registry/plugin-category.map';
-import { compareForEscalations, deniedRequiredServerSlugs } from './escalation-comparator';
+import { updateCheckHostOf } from '../update-check/update-check-reading';
+import { compareForEscalations, deniedRequiredServerSlugs, newUpdateCheckHost } from './escalation-comparator';
 import { CLEARED_STAGED_UPDATE } from './staged-update.columns';
 import type { ManifestComparisonView, UpdateEscalationComparison } from './update-escalation.types';
 import {
@@ -499,18 +500,19 @@ export interface PluginUpdateAssessment {
 }
 
 /**
- * Raised inside an activation with no approval when the Server unit's
- * decisions, read under the plugin row's claim, deny a server-scope
- * permission the next manifest requires (#1336). The throw rolls the
- * transaction back whole, the claim included, and `stage()` catches it and
- * stages the update for approval instead. Never rendered and never leaves this
- * file: it is a signal between two methods, not a refusal.
+ * Raised inside an activation with no approval when what it reads under the
+ * plugin row's lock shows the update needs one: the Server unit denies a
+ * server-scope permission the next manifest requires (#1336), or the update
+ * check is on and the update changes the host it contacts (#1099). The throw
+ * rolls the transaction back whole, the claim included, and `stage()` catches
+ * it and stages the update for approval instead. Never rendered and never
+ * leaves this file: it is a signal between two methods, not a refusal.
  */
 class ActivationNeedsApprovalSignal extends Error {
   override readonly name = 'ActivationNeedsApprovalSignal';
 
   constructor(slug: string) {
-    super(`Plugin '${slug}': a required server-scope permission is denied, so the update needs approval`);
+    super(`Plugin '${slug}': the plugin changed while the update was being staged, so the update needs approval`);
   }
 }
 
@@ -839,14 +841,18 @@ export class PluginUpdateService {
         };
       }
 
-      // A server admin denied a permission this update requires after the
-      // comparison above was read, and activation found the durable denial
-      // under its claim and rolled back (#1336). The update is staged for
-      // approval, with the comparison as it now stands for the pending event.
-      // Whatever that second comparison says, it is staged: an update staged
-      // that needed no approval is harmless, and a loop back to activation is
-      // not.
-      ({ comparison } = await this.compare(plugin, active, next, corePermissions));
+      // After the comparison above was read, a server admin denied a permission
+      // this update requires (#1336) or turned the update check on (#1099), and
+      // activation found that under its lock and rolled back. The update is
+      // staged for approval, with the comparison as it now stands for the
+      // pending event. Whatever that second comparison says, it is staged: an
+      // update staged that needed no approval is harmless, and a loop back to
+      // activation is not.
+      const { updateCheckEnabled } = await this.db.plugin.findUniqueOrThrow({
+        where: { id: plugin.id },
+        select: { updateCheckEnabled: true },
+      });
+      ({ comparison } = await this.compare({ ...plugin, updateCheckEnabled }, active, next, corePermissions));
     }
 
     const staged = await this.db.$transaction(async (tx) => {
@@ -1792,6 +1798,7 @@ export class PluginUpdateService {
     const comparison = compareForEscalations({
       active: this.comparisonView(active),
       next: this.comparisonView(next),
+      updateCheckEnabled: plugin.updateCheckEnabled,
       grants: decisions.map((grant) => ({
         permissionSlug: grant.permissionSlug,
         scopeType: grant.scopeType,
@@ -1840,6 +1847,7 @@ export class PluginUpdateService {
   private comparisonView(validated: PluginManifestValidationResult): ManifestComparisonView {
     return {
       outboundDomains: validated.manifest.network.outboundDomains,
+      updateCheckHost: updateCheckHostOf(validated.manifest),
       writesCore: validated.manifest.storage.writesCore,
       checks: validated.permissionChecks.map((check) => ({
         canonicalSlug: check.canonicalSlug,
@@ -1902,11 +1910,17 @@ export class PluginUpdateService {
       // unqualified table name so the search_path (per-worker test schemas)
       // resolves it. Placed first in the transaction, ahead of the grant
       // rows the approval writes: every writer of consent decisions takes
-      // the plugin row before them.
+      // the plugin row before them. A change to the update-check switch takes
+      // the row's lock too, so it is either read here or waits (#1099).
       const [current] = await tx.$queryRaw<
-        { category: PluginCategory; execution_mode_override: PluginExecutionMode | null }[]
+        {
+          category: PluginCategory;
+          execution_mode_override: PluginExecutionMode | null;
+          update_check_enabled: boolean;
+        }[]
       >`
-        SELECT category, execution_mode_override FROM plugins WHERE id = ${plugin.id} FOR UPDATE`;
+        SELECT category, execution_mode_override, update_check_enabled FROM plugins
+        WHERE id = ${plugin.id} FOR UPDATE`;
 
       if (current === undefined) {
         throw new Error(`Plugin '${plugin.slug}' row vanished mid-activation`);
@@ -2031,6 +2045,16 @@ export class PluginUpdateService {
         });
       } else if (wasDataGateway && !becomesDataGateway) {
         await disablePluginDataGatewayRow(tx, plugin.id);
+      }
+
+      // With no approval, a new update-check host needs one while the check is
+      // on, as it stands under the lock (#1099).
+      if (
+        approval === undefined &&
+        current.update_check_enabled &&
+        newUpdateCheckHost(updateCheckHostOf(active.manifest), updateCheckHostOf(next.manifest)) !== null
+      ) {
+        throw new ActivationNeedsApprovalSignal(plugin.slug);
       }
 
       // The Server unit's decisions as they stand under the claim, read on

@@ -16,6 +16,7 @@ import {
   PluginRegistrySchemaUnsupportedError,
   PluginRegistryUnreachableError,
 } from '../registry/registry.errors';
+import type { PluginAdvisoryNotifier } from './plugin-advisory-notifier';
 import type { PluginAuthorAnswer, PluginAuthorClient } from './plugin-author.client';
 import { applyGuardedUpdate } from './plugin-row.fixture';
 import { PluginUpdateChecker, RegistryReads } from './plugin-update-checker';
@@ -103,6 +104,7 @@ describe('PluginUpdateChecker (#1099)', () => {
   let readSource: jest.Mock<Promise<PluginRegistryReadOutcome>, [PluginRegistrySource]>;
   let ask: jest.Mock<Promise<PluginAuthorAnswer>, [string, string]>;
   let emit: jest.Mock;
+  let notify: jest.Mock;
   let checker: PluginUpdateChecker;
   let warn: jest.SpyInstance;
 
@@ -142,12 +144,14 @@ describe('PluginUpdateChecker (#1099)', () => {
     ask = jest.fn();
     authorAnswers({ stable: release('1.3.0') });
     emit = jest.fn();
+    notify = jest.fn().mockResolvedValue(undefined);
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     checker = new PluginUpdateChecker(
       db as unknown as DatabaseService,
       { ask } as unknown as PluginAuthorClient,
       { emit } as unknown as EventEmitter2,
+      { notify } as unknown as PluginAdvisoryNotifier,
       options as PluginModuleOptions,
     );
   });
@@ -611,6 +615,68 @@ describe('PluginUpdateChecker (#1099)', () => {
 
       expect(emit).not.toHaveBeenCalled();
       expect(row.updateCheckProblems).toEqual(['PLUGIN_REGISTRY_UNREACHABLE']);
+    });
+  });
+
+  describe('telling the server admins', () => {
+    const advised = { stable: release('1.3.0', { securityAdvisory: 'Fixes a leak.' }) };
+
+    beforeEach(() => authorAnswers({}));
+
+    it('passes a newly found release to the notifier, after the event', async () => {
+      offers(advised);
+
+      await check();
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'demo-sink' }),
+        expect.objectContaining({
+          release: expect.objectContaining({ version: '1.3.0', securityAdvisory: 'Fixes a leak.' }),
+        }),
+      );
+      expect(emit.mock.invocationCallOrder[0]).toBeLessThan(notify.mock.invocationCallOrder[0] as number);
+    });
+
+    it.each([
+      ['the same release again', () => offers(advised)],
+      [
+        'the release kept while the registry is unreachable',
+        () => failsWith(new PluginRegistryUnreachableError('community', 'unreachable', null)),
+      ],
+    ])('passes %s, with no event, so an admin a failed write missed is told', async (_name, arrange) => {
+      row = rowWithFound();
+      arrange();
+
+      await check();
+
+      expect(emit).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({ slug: 'demo-sink' }),
+        expect.objectContaining({
+          release: expect.objectContaining({ version: '1.3.0', securityAdvisory: 'Fixes a leak.' }),
+        }),
+      );
+    });
+
+    it('says nothing when no newer release is found', async () => {
+      row = rowWithFound();
+      offers({ stable: release('1.2.0', { securityAdvisory: 'Fixes a leak.' }) });
+
+      await check();
+
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it('says nothing for a check that saved nothing', async () => {
+      offers(advised);
+      const read = { ...row };
+      row.lastUpdateCheckAt = new Date('2026-12-27T11:00:00.000Z');
+
+      await checker.check(read, CHECKED_BEFORE, reads());
+
+      expect(notify).not.toHaveBeenCalled();
     });
   });
 

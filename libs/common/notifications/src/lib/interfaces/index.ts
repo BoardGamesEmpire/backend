@@ -412,6 +412,19 @@ export type PluginUpdateActivatedPayload = PluginConsentRefPayload & PluginConse
 export type PluginConsentOwedPayload = PluginUpdateActivatedPayload & { permissionSlugs: string[] };
 
 /**
+ * For server admins: an update check found a release of an installed plugin
+ * that says it fixes a security problem (#1099). `securityAdvisory` is the
+ * release's own words, untranslated. `pluginName` is the plugin's display name
+ * in the server's default locale, worked out when the notification is sent.
+ */
+export interface PluginSecurityAdvisoryPayload {
+  pluginName: string;
+  pluginSlug: string;
+  securityAdvisory: string;
+  version: string;
+}
+
+/**
  * The outcome of the test email an admin asked for (#654), sent to that admin
  * alone. `code` is the stable failure code, `null` when the mail went; `message`
  * is the plain-language outcome as a `t()` marker, which `I18nResponseInterceptor`
@@ -481,6 +494,7 @@ export type NotificationPayloadMap = {
   [NotificationType.MediaContributionReclaimExpired]: MediaContributionReclaimExpiredPayload;
   [NotificationType.MediaContributionRejected]: MediaContributionRejectedPayload;
   [NotificationType.PluginReviewPending]: PluginConsentOwedPayload;
+  [NotificationType.PluginSecurityAdvisory]: PluginSecurityAdvisoryPayload;
   [NotificationType.PluginUpdateActivated]: PluginUpdateActivatedPayload;
   [NotificationType.PluginUpdateStaged]: PluginConsentOwedPayload;
   [NotificationType.UsernameVariantAssigned]: UsernameVariantAssignedPayload;

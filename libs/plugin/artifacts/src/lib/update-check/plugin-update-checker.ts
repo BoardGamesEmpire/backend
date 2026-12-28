@@ -6,7 +6,6 @@ import {
   MODULE_OPTIONS_TOKEN,
   PluginUpdateCheckCompletedEvent,
   PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
-  revalidateStoredManifest,
 } from '@bge/plugin';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import type { ChannelReleases, PluginManifest, PluginReleaseChannelValue } from '@boardgamesempire/plugin-manifest';
@@ -21,9 +20,11 @@ import {
   PluginRegistryUnreachableError,
 } from '../registry/registry.errors';
 import { channelsFor, readServerChannels } from './accepted-channels';
+import { PluginAdvisoryNotifier } from './plugin-advisory-notifier';
 import { PluginAuthorClient } from './plugin-author.client';
 import type { UpdateCandidate } from './select-update';
 import { selectUpdate } from './select-update';
+import { storedManifestOf } from './stored-manifest-of';
 import { unreadableChannels } from './unreadable-channels';
 
 /**
@@ -152,22 +153,13 @@ export class PluginUpdateChecker {
     private readonly db: DatabaseService,
     private readonly author: PluginAuthorClient,
     private readonly eventEmitter: EventEmitter2,
+    private readonly notifier: PluginAdvisoryNotifier,
     @Inject(MODULE_OPTIONS_TOKEN) private readonly options: PluginModuleOptions,
   ) {}
 
   /** The plugin's stored manifest, or `null` when it can no longer be read. */
   manifestOf(plugin: Plugin): PluginManifest | null {
-    class UnreadableManifest extends Error {}
-
-    try {
-      return revalidateStoredManifest(plugin, this.options, () => new UnreadableManifest()).manifest;
-    } catch (err) {
-      if (err instanceof UnreadableManifest) {
-        return null;
-      }
-
-      throw err;
-    }
+    return storedManifestOf(plugin, this.options);
   }
 
   /**
@@ -240,6 +232,11 @@ export class PluginUpdateChecker {
     }
 
     this.announce(plugin, checkedBefore, result, found !== null);
+    // On every check that finds a release, not only a changed one: the notifier
+    // tells nobody twice, so this reaches a server admin an earlier check missed.
+    if (found !== null) {
+      await this.notifier.notify(plugin, found);
+    }
 
     return 'saved';
   }

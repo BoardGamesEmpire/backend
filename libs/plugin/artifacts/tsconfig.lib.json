@@ -38,6 +38,9 @@
     },
     {
       "path": "../../common/logger/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/notifications/tsconfig.lib.json"
     }
   ],
   "exclude": ["jest.config.ts", "jest.config.cts", "src/**/*.spec.ts", "src/**/*.test.ts", "src/**/*.contract.ts"]

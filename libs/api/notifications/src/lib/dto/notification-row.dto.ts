@@ -108,6 +108,14 @@ export class DataGatewayNotificationTargetDto implements TargetOf<'dataGateway'>
   gatewayId!: string;
 }
 
+export class PluginNotificationTargetDto implements TargetOf<'plugin'> {
+  @ApiProperty({ enum: ['plugin'], description: 'Opens an installed plugin.' })
+  kind!: 'plugin';
+
+  @ApiProperty({ description: 'The plugin, by its slug.' })
+  pluginSlug!: string;
+}
+
 export class FriendRequestNotificationTargetDto implements TargetOf<'friendRequest'> {
   @ApiProperty({ enum: ['friendRequest'], description: 'Opens a friend request the reader received.' })
   kind!: 'friendRequest';
@@ -164,6 +172,7 @@ const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => Mod
   receivedInvite: ReceivedInviteNotificationTargetDto,
   importBatch: ImportBatchNotificationTargetDto,
   dataGateway: DataGatewayNotificationTargetDto,
+  plugin: PluginNotificationTargetDto,
   pluginConsent: PluginConsentNotificationTargetDto,
   friendRequest: FriendRequestNotificationTargetDto,
   user: UserNotificationTargetDto,
@@ -204,6 +213,7 @@ export class UnreadNotificationRowDto {
     | ReceivedInviteNotificationTargetDto
     | ImportBatchNotificationTargetDto
     | DataGatewayNotificationTargetDto
+    | PluginNotificationTargetDto
     | PluginConsentNotificationTargetDto
     | FriendRequestNotificationTargetDto
     | UserNotificationTargetDto;

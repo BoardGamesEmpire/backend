@@ -22,6 +22,9 @@ export interface EscalationComparatorInput {
   readonly grants: readonly GrantComparisonView[];
 
   readonly next: ManifestComparisonView;
+
+  /** Whether the plugin's scheduled update check is on, which an install never turns on (#1099). */
+  readonly updateCheckEnabled: boolean;
 }
 
 /**
@@ -157,6 +160,14 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
     }
   }
 
+  // While the check is off, the next version's address is contacted only once
+  // a server admin turns it on or checks now, both acts of their own (#1099).
+  const host = newUpdateCheckHost(input.active.updateCheckHost, input.next.updateCheckHost);
+
+  if (input.updateCheckEnabled && host !== null) {
+    escalations.push({ kind: 'update-check-host-changed', host });
+  }
+
   const deniedRequiredSlugs = deniedRequiredServerSlugs(input.next.checks, input.grants);
   const nextRequiredSlugs = new Set(
     input.next.checks.filter((check) => check.required).map((check) => check.canonicalSlug),
@@ -181,7 +192,8 @@ export const compareForEscalations = (input: EscalationComparatorInput): UpdateE
           nextRequiredSlugs.has(escalation.slug)) ||
         escalation.kind === 'outbound-domain-added' ||
         escalation.kind === 'outbound-domain-setting-added' ||
-        escalation.kind === 'writes-core-added',
+        escalation.kind === 'writes-core-added' ||
+        escalation.kind === 'update-check-host-changed',
     );
 
   const householdReconsentSlugs: string[] = [];
@@ -255,6 +267,16 @@ export const deniedRequiredServerSlugs = (
     .filter((check) => check.consentScope === 'server' && check.required && deniedServerSlugs.has(check.canonicalSlug))
     .map((check) => check.canonicalSlug);
 };
+
+/**
+ * The update-check host `next` contacts that `active` doesn't, or `null` when
+ * it keeps the host or drops the address (#1099). Activation asks this again of
+ * the switch it reads under the plugin row's lock.
+ */
+export const newUpdateCheckHost = (
+  active: ManifestComparisonView['updateCheckHost'],
+  next: ManifestComparisonView['updateCheckHost'],
+): string | null => (next === active ? null : next);
 
 /**
  * The hosts and settings `next` adds (#1293). A setting is covered only by the

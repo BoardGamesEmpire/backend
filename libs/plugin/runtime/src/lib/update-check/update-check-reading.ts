@@ -101,6 +101,10 @@ export const CLEARED_UPDATE_CHECK_RESULT = {
   updateCheckProblems: [],
 };
 
+/** The host, with its port, the manifest's `updateCheck` address names; `null` when it names none (#1099). */
+export const updateCheckHostOf = (manifest: PluginManifest): string | null =>
+  manifest.updateCheck === undefined ? null : new URL(manifest.updateCheck.url).host;
+
 /**
  * The stored release, offered only while it is newer than the plugin's version.
  * A code this server doesn't know is left out rather than failing the read.
@@ -111,7 +115,7 @@ export const updateCheckReadingOf = (
 ): PluginUpdateCheckReading => ({
   enabled: row.updateCheckEnabled,
   extraReleaseChannels: row.extraReleaseChannels,
-  authorHost: manifest?.updateCheck === undefined ? null : new URL(manifest.updateCheck.url).host,
+  authorHost: manifest === null ? null : updateCheckHostOf(manifest),
   lastCheckedAt: row.lastUpdateCheckAt,
   problems: row.updateCheckProblems.flatMap((stored) => {
     const code = UPDATE_CHECK_PROBLEM_CODES.find((known) => known === stored);

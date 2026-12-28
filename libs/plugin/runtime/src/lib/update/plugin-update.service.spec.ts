@@ -242,6 +242,8 @@ describe('PluginUpdateService', () => {
   let setLockedCategory: (category: PluginCategory) => void;
   /** The execution mode override that locked read finds on the plugin's row (#197). Defaults to none. */
   let setLockedOverride: (override: PluginExecutionMode | null) => void;
+  /** Whether that locked read finds the plugin's update check on (#1099). Off by default. */
+  let setLockedUpdateCheck: (enabled: boolean) => void;
 
   const directory = (): PluginArtifactDirectory => ({
     slug: 'demo-sink',
@@ -370,9 +372,14 @@ describe('PluginUpdateService', () => {
     // answers with `pluginRowLock` (its category settable per test).
     // Activation takes no raw lock on the grants table (#1336), so any other
     // raw query is a failure.
-    let pluginRowLock: { category: PluginCategory; execution_mode_override: PluginExecutionMode | null } = {
+    let pluginRowLock: {
+      category: PluginCategory;
+      execution_mode_override: PluginExecutionMode | null;
+      update_check_enabled: boolean;
+    } = {
       category: PluginCategory.FeedbackSink,
       execution_mode_override: null,
+      update_check_enabled: false,
     };
 
     setLockedCategory = (category) => {
@@ -381,6 +388,10 @@ describe('PluginUpdateService', () => {
 
     setLockedOverride = (override) => {
       pluginRowLock = { ...pluginRowLock, execution_mode_override: override };
+    };
+
+    setLockedUpdateCheck = (enabled) => {
+      pluginRowLock = { ...pluginRowLock, update_check_enabled: enabled };
     };
 
     db.$queryRaw.mockImplementation(((strings: TemplateStringsArray) => {
@@ -1298,6 +1309,107 @@ describe('PluginUpdateService', () => {
         // One activation transaction and one staging transaction.
         expect(db.$transaction).toHaveBeenCalledTimes(2);
       });
+    });
+  });
+
+  // While the check is on, an update that changes the address it contacts
+  // waits for a server admin (#1099).
+  describe('the update-check host of an update (#1099)', () => {
+    const asking = (url: string, base: (overrides: Parameters<typeof buildPluginManifest>[0]) => PluginManifest) =>
+      base({ updateCheck: { url } });
+    const HERE = 'https://updates.example.test/demo-sink.json';
+    const THERE = 'https://elsewhere.example.test/demo-sink.json';
+    const moved = [{ kind: 'update-check-host-changed', host: 'elsewhere.example.test' }];
+
+    /** The plugin runs a manifest that asks `url`, with its update check as given. */
+    const running = (url: string | null, updateCheckEnabled: boolean): void => {
+      const plugin = makePlugin({
+        updateCheckEnabled,
+        manifestJson: (url === null ? activeManifest : asking(url, buildPluginManifest)) as unknown as Prisma.JsonValue,
+      });
+      db.plugin.findUnique.mockResolvedValue(plugin);
+      db.plugin.findUniqueOrThrow.mockResolvedValue(plugin);
+      setLockedUpdateCheck(updateCheckEnabled);
+    };
+
+    it('stages an update that moves it while the check is on', async () => {
+      running(HERE, true);
+      await writeManifest(asking(THERE, nextManifest));
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(false);
+      expect(result.comparison.escalations).toEqual(moved);
+      expect(result.comparison.serverGating).toBe(true);
+    });
+
+    it.each([
+      ['the check is off', HERE, THERE, false],
+      ['only the path changes', HERE, 'https://updates.example.test/v2/demo-sink.json', true],
+      ["only the port's spelling changes", HERE, 'https://updates.example.test:443/demo-sink.json', true],
+    ])('activates at once when %s', async (_name, from, to, enabled) => {
+      running(from, enabled);
+      await writeManifest(asking(to, nextManifest));
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(true);
+      expect(result.comparison.escalations).toEqual([]);
+    });
+
+    it('activates at once an update that drops the address while the check is on', async () => {
+      running(HERE, true);
+      await writeManifest(nextManifest());
+
+      await expect(service.stage(input())).resolves.toEqual(expect.objectContaining({ activated: true }));
+    });
+
+    it('stages it when the check is turned on after the comparison, before the activation claims the row', async () => {
+      running(HERE, false);
+      // The switch commits in between: the locked read finds it on, and so does
+      // the read for the second comparison.
+      setLockedUpdateCheck(true);
+      db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ updateCheckEnabled: true }));
+      await writeManifest(asking(THERE, nextManifest));
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(false);
+      expect(result.comparison.escalations).toEqual(moved);
+      expect(emitter.emit).toHaveBeenCalledWith(
+        PluginUpdatePendingEvent.eventName,
+        expect.objectContaining({ escalations: moved }),
+      );
+      expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdateApprovedEvent.eventName, expect.anything());
+    });
+
+    it('activates an update that keeps the host when the check is turned on the same way', async () => {
+      running(HERE, false);
+      setLockedUpdateCheck(true);
+      await writeManifest(asking(HERE, nextManifest));
+
+      await expect(service.stage(input())).resolves.toEqual(expect.objectContaining({ activated: true }));
+    });
+
+    it('activates a staged update a server admin approves, since the approval is the consent', async () => {
+      const next = asking(THERE, nextManifest);
+      running(HERE, true);
+      db.plugin.findUnique.mockResolvedValue(
+        makePlugin({
+          updateCheckEnabled: true,
+          manifestJson: asking(HERE, buildPluginManifest) as unknown as Prisma.JsonValue,
+          pendingVersion: next.version,
+          pendingManifestJson: next as unknown as Prisma.JsonValue,
+          pendingSha256: 'f'.repeat(64),
+          pendingSince: new Date('2026-07-29T00:00:00Z'),
+          pendingStagingId: 'staging-a',
+        }),
+      );
+
+      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+
+      expect(result.comparison.escalations).toEqual(moved);
+      expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
     });
   });
 

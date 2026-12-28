@@ -12,6 +12,7 @@ describe('compareForEscalations', () => {
 
   const view = (overrides: Partial<ManifestComparisonView> = {}): ManifestComparisonView => ({
     outboundDomains: [],
+    updateCheckHost: null,
     writesCore: [],
     checks: [],
     ...overrides,
@@ -31,6 +32,7 @@ describe('compareForEscalations', () => {
       next: view(),
       grants: [],
       currentRiskBySlug: new Map(),
+      updateCheckEnabled: false,
       ...overrides,
     });
 
@@ -633,6 +635,45 @@ describe('compareForEscalations', () => {
       });
 
       expect(result.deniedRequiredSlugs).toEqual([]);
+      expect(result.serverGating).toBe(false);
+    });
+  });
+
+  // Turning the check on agreed to the address it then contacted, so a new one
+  // is the server admin's to agree to (#1099).
+  describe('the update-check host', () => {
+    const at = (updateCheckHost: string | null) => view({ updateCheckHost });
+    const changed = (host: string) => [{ kind: 'update-check-host-changed', host }];
+
+    it.each([
+      ['another host', 'updates.example.com', 'elsewhere.example.com'],
+      ['another port', 'updates.example.com', 'updates.example.com:8443'],
+      ['an address where there was none', null, 'updates.example.com'],
+    ])('escalates and server-gates %s while the check is on', (_name, from, to) => {
+      const result = compare({ active: at(from), next: at(to), updateCheckEnabled: true });
+
+      expect(result.escalations).toEqual(changed(to));
+      expect(result.serverGating).toBe(true);
+      expect(result.householdReconsentSlugs).toEqual([]);
+      expect(result.serverRiskEscalatedSlugs).toEqual([]);
+      expect(result.userReconsentSlugs).toEqual([]);
+    });
+
+    it.each([
+      ['the same host', 'updates.example.com', 'updates.example.com'],
+      ['a removed address', 'updates.example.com', null],
+      ['no address at all', null, null],
+    ])('says nothing of %s', (_name, from, to) => {
+      const result = compare({ active: at(from), next: at(to), updateCheckEnabled: true });
+
+      expect(result.escalations).toEqual([]);
+      expect(result.serverGating).toBe(false);
+    });
+
+    it('says nothing while the check is off', () => {
+      const result = compare({ active: at('updates.example.com'), next: at('elsewhere.example.com') });
+
+      expect(result.escalations).toEqual([]);
       expect(result.serverGating).toBe(false);
     });
   });
