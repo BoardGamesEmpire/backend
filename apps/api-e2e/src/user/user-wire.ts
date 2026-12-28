@@ -65,6 +65,16 @@ export function userProfile(response: HttpResponseLike, request: RequestDescript
   return profile as UserProfileWire;
 }
 
+/** `{ profile: { closed: true, userId, username } }`, a profile closed to the caller (#1909), and no key besides. */
+export function closedProfile(response: HttpResponseLike, request: RequestDescription): UserProfileWire {
+  const profile = userProfile(response, request);
+  if (!hasExactly(profile, ['closed', 'userId', 'username']) || profile['closed'] !== true) {
+    return fail("the closed profile is not exactly 'closed: true', 'userId' and 'username'", request, response);
+  }
+
+  return profile;
+}
+
 /** The keys `settings` carries, each one a setting that does something (#725). */
 const SETTING_KEYS = [
   'accentColor',

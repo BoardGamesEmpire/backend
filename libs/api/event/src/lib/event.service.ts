@@ -270,7 +270,8 @@ export class EventService {
    * its dates and policy are read under their own ceilings (#1026).
    *
    * Not first-person, so `resolveScopeSubjectId` doesn't apply: an actor with
-   * no user gets the same list, with `attendance` `null`.
+   * no user is answered too, with `attendance` `null`, and only a `Public`
+   * profile is open to it.
    */
   async getUserEvents(userId: string, query: DefaultPaginationQueryDto): Promise<PaginatedRows<EventListRow>> {
     const where = this.scopeComposer.compose(ResourceType.Event, Action.read, { createdById: userId });

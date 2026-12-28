@@ -730,10 +730,10 @@ export class HouseholdService {
    * members would learn a roster one user at a time (#1837). The page is then
    * those households, live, under the `Household` read ceiling, all in one
    * snapshot. The user is the one the path names rather than the acting one,
-   * so no actor kind is refused: what an actor reads is decided by its
-   * ceilings alone. A stranger,
-   * or an id that names no one, gets an empty page rather than a 403, so the
-   * route says nothing about whether a user exists (#514).
+   * so no actor kind is refused: what an actor reads is decided by the user's
+   * profile and its own ceilings. A stranger, or an id that names no one, gets
+   * an empty page rather than a 403, so the route says nothing about whether a
+   * user exists (#514).
    *
    * Each row's roster is read under its own ceiling ({@link paginateHouseholds},
    * #1837).

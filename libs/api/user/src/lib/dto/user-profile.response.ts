@@ -1,6 +1,6 @@
 import { Reach } from '@bge/database';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { UserProfileView } from '../profile/profile-view';
+import { ApiExtraModels, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
+import type { ClosedProfileView, UserProfileView } from '../profile/profile-view';
 
 const OWNER_ONLY = "Served to the profile's owner only.";
 
@@ -12,6 +12,9 @@ const OWNER_ONLY = "Served to the profile's owner only.";
  * undocumented.
  */
 export class UserProfileResponseDto implements UserProfileView {
+  @ApiProperty({ type: Boolean, enum: [false], description: 'The profile is open to you' })
+  closed!: false;
+
   @ApiProperty({ description: "The profile owner's user id" })
   userId!: string;
 
@@ -65,7 +68,30 @@ export class UserProfileResponseDto implements UserProfileView {
   isSearchable?: boolean;
 }
 
+/** OpenAPI model for a profile that is closed to the viewer: its owner's identity alone (#1909). */
+export class ClosedProfileResponseDto implements ClosedProfileView {
+  @ApiProperty({ type: Boolean, enum: [true], description: "The profile isn't open to you" })
+  closed!: true;
+
+  @ApiProperty({ description: "The profile owner's user id" })
+  userId!: string;
+
+  @ApiProperty({ description: "The profile owner's username, their identity wherever they appear" })
+  username!: string;
+}
+
+/** The caller's own profile, which is never closed to them. */
 export class UserProfileEnvelopeDto {
   @ApiProperty({ type: UserProfileResponseDto })
   profile!: UserProfileResponseDto;
+}
+
+/** Any user's profile: the open one, or the closed one (#1909). `closed` tells them apart. */
+@ApiExtraModels(UserProfileResponseDto, ClosedProfileResponseDto)
+export class ViewedProfileEnvelopeDto {
+  @ApiProperty({
+    description: 'The profile, or whose it is when it is closed to you. `closed` says which.',
+    oneOf: [{ $ref: getSchemaPath(UserProfileResponseDto) }, { $ref: getSchemaPath(ClosedProfileResponseDto) }],
+  })
+  profile!: ClosedProfileResponseDto | UserProfileResponseDto;
 }

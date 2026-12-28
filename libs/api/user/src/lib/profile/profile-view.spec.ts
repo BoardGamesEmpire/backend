@@ -5,6 +5,7 @@ import { OWNER_ONLY_PROFILE_FIELDS, toProfileView } from './profile-view';
 describe('toProfileView', () => {
   it("serves the profile's owner every field, the username flattened", () => {
     expect(toProfileView(makeProfileRow(), true)).toStrictEqual({
+      closed: false,
       userId: 'u-ada',
       username: 'ada',
       displayName: 'Ada Lovelace',
@@ -32,6 +33,7 @@ describe('toProfileView', () => {
     expect(Object.keys(view).sort()).toEqual([
       'avatarUrl',
       'bio',
+      'closed',
       'displayName',
       'hostingCapability',
       'houseRulesPreference',
