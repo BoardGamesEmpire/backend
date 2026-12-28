@@ -164,9 +164,9 @@ export class GameCollectionService {
    *
    * The scope is the path user's live entries while their profile is open to
    * the viewer (#1909); the viewer's ceiling is what clips them (#514), so the
-   * viewer need not be a user at all. The medium
-   * and store (#933) filters are caller input and sit beside the composed
-   * clause, so they only narrow what the viewer may see.
+   * viewer need not be a user at all. The medium, store (#933) and favorite
+   * (#1980) filters are caller input and sit beside the composed clause, so
+   * they only narrow what the viewer may see.
    *
    * Each row also says whether its game is on the acting user's wishlist
    * (`onWishlist`, #1241), so a client can show "a friend's copy of a game you
@@ -180,10 +180,15 @@ export class GameCollectionService {
     targetUserId: string,
     query: ListUserGameCollectionsQueryDto,
   ): Promise<PaginatedRows<GameCollectionDto>> {
+    const { favorite, medium, storeId } = query;
     const where = {
       AND: [
         this.userEntriesScope(targetUserId),
-        { ...(query.medium ? { medium: query.medium } : {}), ...ownedCopyFromStore(query.storeId) },
+        {
+          ...(medium ? { medium } : {}),
+          ...ownedCopyFromStore(storeId),
+          ...(favorite !== undefined ? { favorite } : {}),
+        },
       ],
     } satisfies Prisma.GameCollectionWhereInput;
 

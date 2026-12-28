@@ -639,6 +639,33 @@ describe('GameCollectionService', () => {
       expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
     });
 
+    it.each([true, false])('applies favorite=%s beside the medium and store filters (#1980)', async (favorite) => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+      db.gameCollection.count.mockResolvedValue(0);
+
+      await service.listForUser(
+        'user-2',
+        Object.assign(paginationQuery({ limit: 20 }), {
+          favorite,
+          medium: GameMedium.Digital,
+          storeId: 'store-steam',
+        }),
+      );
+
+      const where = {
+        AND: [
+          { ...SCOPE, AND: [COND] },
+          {
+            medium: GameMedium.Digital,
+            favorite,
+            copies: { some: { storeId: 'store-steam', removedAt: null, retractedAt: null } },
+          },
+        ],
+      };
+      expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual(where);
+      expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
+    });
+
     // The viewer need not be a user. With none, only a Public profile is open
     // to it (#1909).
     it('does not require the viewer to be a user', async () => {

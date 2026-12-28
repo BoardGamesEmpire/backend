@@ -15,8 +15,11 @@ import { collectionStatsEnvelope, listCollectionsEnvelope } from './game-collect
  * how many games and expansions of another user's collection the caller may
  * see. Each number is held to the rows the same caller can list, which is
  * what it claims to count.
+ *
+ * And `?favorite=` on that list (#1980): the owner's favorites, never one the
+ * caller can't see, in the rows or in the total.
  */
-describe("another user's collection stats (#1910)", () => {
+describe("another user's collection, counted and filtered", () => {
   const baseUrl = requireBaseUrl(process.env);
 
   let db: TestDatabase;
@@ -150,5 +153,39 @@ describe("another user's collection stats (#1910)", () => {
 
     expect(await statsOf(stranger, ownerId)).toEqual({ games: 0, expansions: 0 });
     expect(await statsOf(stranger, 'no-such-user')).toEqual({ games: 0, expansions: 0 });
+  });
+
+  // The total is over the caller's own rows, so a favorite they may not see
+  // doesn't show in it.
+  it("lists the owner's favorites the caller may see, and counts no other (#1980)", async () => {
+    const { friend, friendsGame, ownerId, privateGame, publicExpansion, publicGame, stranger } = await arrange();
+    const notFavorite = await listOf(stranger, ownerId, { favorite: 'true' });
+    expect(notFavorite.total).toBe(0);
+
+    await db.client.gameCollection.updateMany({
+      where: { id: { in: [friendsGame, privateGame, publicGame] } },
+      data: { favorite: true },
+    });
+
+    const asStranger = await listOf(stranger, ownerId, { favorite: 'true' });
+    expect(asStranger.collections.map(({ id }) => id)).toEqual([publicGame]);
+    expect(asStranger.total).toBe(1);
+
+    const asFriend = await listOf(friend, ownerId, { favorite: 'true' });
+    expect(asFriend.collections.map(({ id }) => id).sort()).toEqual([friendsGame, publicGame].sort());
+    expect(asFriend.total).toBe(2);
+
+    // `false` asks for the entries marked so, not for every unmarked one, as
+    // on the caller's own list.
+    await db.client.gameCollection.update({ where: { id: publicExpansion }, data: { favorite: false } });
+    const marked = await listOf(stranger, ownerId, { favorite: 'false' });
+    expect(marked.collections.map(({ id }) => id)).toEqual([publicExpansion]);
+    expect(marked.total).toBe(1);
+
+    // The filter narrows a closed profile's empty page; it opens nothing.
+    await db.client.userProfile.update({ where: { userId: ownerId }, data: { reach: Reach.Private } });
+    const closed = await listOf(stranger, ownerId, { favorite: 'true' });
+    expect(closed.collections).toEqual([]);
+    expect(closed.total).toBe(0);
   });
 });
