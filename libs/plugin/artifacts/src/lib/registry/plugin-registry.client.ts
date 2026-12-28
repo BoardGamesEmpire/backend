@@ -107,9 +107,10 @@ const describeReadFailure = (err: PluginRegistryReadError): string =>
 
 /**
  * Reads a plugin registry's index (#1097). One request per call, through the
- * outbound HTTP policy; nothing fetches at boot or on a schedule, and the
- * index is never stored: each browse and each install from an entry reads it
- * anew.
+ * outbound HTTP policy, and the index is never stored: each browse and each
+ * install from an entry reads it anew. So does an update check, which a server
+ * admin asks for or, for a plugin whose check is on, the server runs at boot
+ * and hourly (#1099).
  *
  * Every read of a registry source leaves its outcome on the registry source's row, so a server
  * admin can see why a registry stopped answering: `lastFetchedAt` and a null

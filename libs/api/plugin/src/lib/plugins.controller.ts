@@ -22,8 +22,13 @@ import {
   PluginUpdateService,
   restartProcessRoles,
 } from '@bge/plugin';
-import type { PluginArtifactStagingResult } from '@bge/plugin-artifacts';
-import { PluginArtifactStager, PluginRegistryCatalog, PluginUpdateSettingsService } from '@bge/plugin-artifacts';
+import type { PluginArtifactStagingResult, PluginCheckNowResult } from '@bge/plugin-artifacts';
+import {
+  PluginArtifactStager,
+  PluginRegistryCatalog,
+  PluginUpdateCheckScheduler,
+  PluginUpdateSettingsService,
+} from '@bge/plugin-artifacts';
 import { paginated, PaginatedResponseDto } from '@bge/shared';
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
@@ -46,6 +51,7 @@ import {
   PluginSettingsRefusalDto,
   PluginSettingsResponseDto,
   PluginUninstallResponseDto,
+  PluginUpdateCheckResponseDto,
   RegistryWarningDto,
   RejectPluginUpdateDto,
   ReviewConsentDto,
@@ -54,6 +60,7 @@ import {
   ServerConsentActResponseDto,
   SetPluginExecutionModeDto,
   SetPluginReleaseChannelsDto,
+  SetPluginUpdateCheckDto,
   StagePluginUpdateDto,
   StagePluginUpdateResponseDto,
   ToggleConsentDto,
@@ -67,6 +74,24 @@ import { canReadServerPlugins, SERVER_PLUGIN_COLUMN, serverPluginCeiling } from 
 import { presentRegistryWarning } from './registry-warning.presentation';
 
 const PaginatedPluginsResponse = PaginatedResponseDto(PluginInventoryEntryDto, 'plugins');
+
+/**
+ * What "check now" says (#1099). A release on offer is said first; otherwise a
+ * problem with a source, since "none found" would read as up to date.
+ */
+const checkNowMessage = (slug: string, { outcome, updateCheck }: PluginCheckNowResult) => {
+  if (outcome === 'superseded') {
+    return t('success.plugin.update_check_superseded', { slug });
+  }
+
+  if (updateCheck.available !== null) {
+    return t('success.plugin.update_check_available', { slug, version: updateCheck.available.version });
+  }
+
+  return updateCheck.problems.length > 0
+    ? t('success.plugin.update_check_incomplete', { slug })
+    : t('success.plugin.update_check_none', { slug });
+};
 
 /**
  * Server-level plugin lifecycle (#59 Phase C4, #320): the admin's
@@ -113,6 +138,7 @@ export class PluginsController {
     private readonly activityReader: PluginActivityReader,
     private readonly catalog: PluginRegistryCatalog,
     private readonly updateSettings: PluginUpdateSettingsService,
+    private readonly updateChecks: PluginUpdateCheckScheduler,
   ) {}
 
   // ─── Installed-plugin inventory (#354) ────────────────────────────────────
@@ -465,6 +491,59 @@ export class PluginsController {
         )
         .then((plugin) => this.withServerSecrets(plugin)),
     ).pipe(map((plugin) => ({ message: t('success.plugin.release_channels_updated', { slug }), plugin })));
+  }
+
+  @ApiOperation({
+    summary: 'Switch the scheduled update check on or off',
+    description:
+      "While on, the server asks the plugin's registry and the address its manifest names for newer releases, " +
+      'about daily or as often as the manifest asks (#1099). It only reports what it finds: nothing is staged or ' +
+      'installed. Off by default. A switch already as asked writes nothing and records nothing. An uninstall and ' +
+      'a reinstall switch it off.',
+  })
+  @ApiOkResponse({ type: PluginRowResponseDto })
+  @ApiResponse({ status: Http.BadRequest, description: 'A body without the switch, or with one that is not a boolean' })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @Patch(':slug/update-check')
+  setUpdateCheck(@Param('slug') slug: string, @Body() dto: SetPluginUpdateCheckDto) {
+    return from(
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError)
+        .then(() =>
+          this.updateSettings.setUpdateCheckEnabled({
+            slug,
+            actorId: this.abilityService.getActingUserId(),
+            enabled: dto.enabled,
+          }),
+        )
+        .then((plugin) => this.withServerSecrets(plugin)),
+    ).pipe(map((plugin) => ({ message: t('success.plugin.update_check_setting_updated', { slug }), plugin })));
+  }
+
+  @ApiOperation({
+    summary: 'Check a plugin for a newer release now',
+    description:
+      "Asks the plugin's registry and the address its manifest names at once, whether or not the scheduled check " +
+      'is on (#1099). The answer is what the check left, with a problem for each source it could not fully read. ' +
+      'While problems remain, no available release does not mean the plugin is up to date.',
+  })
+  @ApiOkResponse({ type: PluginUpdateCheckResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: "Plugin not installed, or outside the actor's ceiling" })
+  @ApiResponse({ status: Http.Gone, description: 'Plugin was uninstalled' })
+  @CheckPolicies((ability) => ability.can(Action.manage, ResourceType.Plugin))
+  @Post(':slug/update-check')
+  @HttpCode(Http.Ok)
+  checkForUpdate(@Param('slug') slug: string) {
+    return from(
+      this.assertUnderCeiling(slug, Action.manage, PluginLifecycleNotFoundError).then(() =>
+        this.updateChecks.checkNow({ slug, actorId: this.abilityService.getActingUserId() }),
+      ),
+    ).pipe(map((result) => ({ message: checkNowMessage(slug, result), updateCheck: result.updateCheck })));
   }
 
   @ApiOperation({

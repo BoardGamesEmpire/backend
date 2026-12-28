@@ -12,6 +12,7 @@ import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
 import { PluginAuthorClient } from './update-check/plugin-author.client';
+import { PluginUpdateCheckScheduler } from './update-check/plugin-update-check.scheduler';
 import { PluginUpdateChecker } from './update-check/plugin-update-checker';
 import { PluginUpdateSettingsService } from './update-check/plugin-update-settings.service';
 
@@ -22,9 +23,10 @@ import { PluginUpdateSettingsService } from './update-check/plugin-update-settin
  * what nothing needs from the plugins root. Beside them are the registry
  * client and catalog (#1097), which read a plugin registry's index and look up
  * the release an install from one of its entries names, the registry source
- * service (#1101), which adds, changes and removes the sources, and the update
+ * service (#1101), which adds, changes and removes the sources; the update
  * settings service (#1099), which keeps a server admin's settings for a
- * plugin's updates.
+ * plugin's updates; and the update check scheduler (#1099), which asks each
+ * plugin's registry and author for newer releases and reports what it finds.
  *
  * Its other collaborators come from global modules the host configures once.
  * The plugin runtime, `PluginModule.forRootAsync`, exports the installer, the
@@ -38,9 +40,9 @@ import { PluginUpdateSettingsService } from './update-check/plugin-update-settin
  * which provides the sweep's system actor scope over the host's global
  * `ClsModule`.
  *
- * The sweep runs at boot and hourly wherever this module is imported: in the
- * api, through `PluginsApiModule`, where `ScheduleModule.forRoot()` drives
- * the hourly run.
+ * The sweep and the update check each run at boot and hourly wherever this
+ * module is imported: in the api, through `PluginsApiModule`, where
+ * `ScheduleModule.forRoot()` drives the hourly run.
  */
 @Module({
   imports: [AuditContextModule, DatabaseModule],
@@ -56,6 +58,7 @@ import { PluginUpdateSettingsService } from './update-check/plugin-update-settin
     PluginRegistryCatalog,
     PluginRegistryClient,
     PluginRegistrySourceService,
+    PluginUpdateCheckScheduler,
     PluginUpdateChecker,
     PluginUpdateSettingsService,
   ],
@@ -67,6 +70,7 @@ import { PluginUpdateSettingsService } from './update-check/plugin-update-settin
     PluginRegistryCatalog,
     PluginRegistryClient,
     PluginRegistrySourceService,
+    PluginUpdateCheckScheduler,
     PluginUpdateSettingsService,
   ],
 })

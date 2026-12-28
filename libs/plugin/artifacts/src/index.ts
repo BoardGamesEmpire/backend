@@ -28,6 +28,7 @@ export * from './lib/registry/registry.errors';
 export * from './lib/stage/plugin-artifact.stager';
 export * from './lib/store/plugin-artifact.store';
 export * from './lib/sweep/plugin-artifact-sweep.service';
+export * from './lib/update-check/plugin-update-check.scheduler';
 export * from './lib/update-check/plugin-update-settings.events';
 export * from './lib/update-check/plugin-update-settings.service';
 export * from './lib/workspace/incoming';

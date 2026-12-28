@@ -12,6 +12,7 @@ import type {
 import { listedReleases, offeredRelease, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { channelsFor, readServerChannels } from '../update-check/accepted-channels';
+import { mapWithLimit } from '../util/map-with-limit';
 import { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
@@ -122,33 +123,6 @@ const enabledOnly = (entries: RegistryBrowseEntry[]): RegistryBrowseEntry[] =>
   entries
     .map((listed) => ({ ...listed, releases: listed.releases.filter((release) => release.enabled) }))
     .filter((listed) => listed.releases.length > 0);
-
-/**
- * `Promise.all` over `items`, with no more than `limit` of them running at
- * once. Once one has thrown, no more are started (#1101).
- */
-const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> => {
-  const results: R[] = [];
-  // One iterator for every worker, so each item is taken once.
-  const queue = items.entries();
-  let failed = false;
-  const worker = async (): Promise<void> => {
-    for (const [position, item] of queue) {
-      results[position] = await run(item).catch((err: unknown) => {
-        failed = true;
-        throw err;
-      });
-
-      if (failed) {
-        return;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-
-  return results;
-};
 
 /**
  * Looks up plugin registries and their entries (#1097): the registry sources
