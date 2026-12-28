@@ -305,14 +305,14 @@ describe('pageUpcomingEvents (#962)', () => {
         { id: 'attendee-a', eventId: 'a', status: EventParticipationStatus.Attending, rsvpDate: null, role: null },
       ] as never);
       db.$transaction.mockImplementation((cb) => cb(tx));
-      readChatStandings.mockResolvedValue(new Map([['a', { lastReadSequence: 3, unreadCount: 1 }]]));
+      readChatStandings.mockResolvedValue(new Map([['a', { lastReadSequence: 3, unreadCount: 1, chatMutedAt: null }]]));
 
       const { rows } = await page();
 
       expect(readChatStandings).toHaveBeenCalledWith(tx, ['a']);
       expect(rows.map(({ id, attendance }) => [id, attendance?.chat])).toEqual([
         ['b', undefined],
-        ['a', { lastReadSequence: 3, unreadCount: 1 }],
+        ['a', { lastReadSequence: 3, unreadCount: 1, chatMutedAt: null }],
       ]);
     });
 

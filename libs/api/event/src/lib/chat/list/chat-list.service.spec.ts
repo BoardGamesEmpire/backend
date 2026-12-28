@@ -290,7 +290,13 @@ describe('ChatListService (#1874)', () => {
     groupBy.mockResolvedValue([{ eventId: 'event-1', _count: { _all: 2 } }]);
 
     await expect(list()).resolves.toEqual({
-      rows: [{ event: eventFields('event-1'), lastMessageAt: at(9), chat: { lastReadSequence: 1, unreadCount: 2 } }],
+      rows: [
+        {
+          event: eventFields('event-1'),
+          lastMessageAt: at(9),
+          chat: { lastReadSequence: 1, unreadCount: 2, chatMutedAt: null },
+        },
+      ],
       total: 1,
     });
     expect(tx.event.findMany.mock.calls[0][0]?.select).toEqual({

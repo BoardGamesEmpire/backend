@@ -41,6 +41,9 @@ const chatMutesPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/mutes
 /** `/api/events/:eventId/chat/mutes/:attendeeId`: where one attendee's host mute is set and lifted (#1552). */
 const chatMutePath = (eventId: string, attendeeId: string) => `${chatMutesPath(eventId)}/${attendeeId}`;
 
+/** `/api/events/:eventId/chat/chat-mute`: where the caller mutes an event chat for themselves (#1551). */
+const chatOwnMutePath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/chat-mute`;
+
 /** `/api/events/:eventId/chat/read-position`: where the caller marks an event chat as read (#1550). */
 const chatReadPositionPath = (eventId: string) => `${EVENTS_PATH}/${eventId}/chat/read-position`;
 
@@ -101,8 +104,14 @@ export interface EventChatClient {
   /** `PUT /api/events/:eventId/chat/mutes/:attendeeId` with `body` as sent: `{ until }`, or nothing. */
   mute(caller: Caller, eventId: string, attendeeId: string, body?: Record<string, unknown>): request.Test;
 
+  /** `PUT /api/events/:eventId/chat/chat-mute`: the caller's own chat mute, not a host mute. */
+  muteChat(caller: Caller, eventId: string): request.Test;
+
   /** The host mute as the route answers it, failing the test unless it answers 200. */
   muted(caller: Caller, eventId: string, attendeeId: string, body?: Record<string, unknown>): Promise<ChatMuteWire>;
+
+  /** Where the caller stands once they mute the chat, failing the test unless it answers 200. */
+  mutedChat(caller: Caller, eventId: string): Promise<ChatStandingWire>;
 
   /** `GET /api/events/:eventId/chat/mutes`. */
   mutes(caller: Caller, eventId: string): request.Test;
@@ -134,8 +143,14 @@ export interface EventChatClient {
   /** `DELETE /api/events/:eventId/chat/mutes/:attendeeId`. */
   unmute(caller: Caller, eventId: string, attendeeId: string): request.Test;
 
+  /** `DELETE /api/events/:eventId/chat/chat-mute`. */
+  unmuteChat(caller: Caller, eventId: string): request.Test;
+
   /** The sentence the unmute answers, failing the test unless it answers 200. */
   unmuted(caller: Caller, eventId: string, attendeeId: string): Promise<string>;
+
+  /** Where the caller stands once they unmute the chat, failing the test unless it answers 200. */
+  unmutedChat(caller: Caller, eventId: string): Promise<ChatStandingWire>;
 
   /** `DELETE /api/events/:eventId/chat/messages/:messageId/reactions/:emoji`. */
   unreact(caller: Caller, eventId: string, messageId: string, emoji: string): request.Test;
@@ -174,7 +189,19 @@ export function createEventChatClient(baseUrl: string): EventChatClient {
   const markRead = (caller: Caller, eventId: string, sequence: number) =>
     request(baseUrl).put(chatReadPositionPath(eventId)).set(caller.headers).send({ sequence });
 
+  const muteChat = (caller: Caller, eventId: string) =>
+    request(baseUrl).put(chatOwnMutePath(eventId)).set(caller.headers);
+
+  const unmuteChat = (caller: Caller, eventId: string) =>
+    request(baseUrl).delete(chatOwnMutePath(eventId)).set(caller.headers);
+
   return {
+    muteChat,
+    mutedChat: async (caller, eventId) =>
+      readPositionEnvelope(await muteChat(caller, eventId).expect(200), 'PUT /api/events/:eventId/chat/chat-mute'),
+    unmuteChat,
+    unmutedChat: async (caller, eventId) =>
+      readPositionEnvelope(await unmuteChat(caller, eventId).expect(200), 'DELETE /api/events/:eventId/chat/chat-mute'),
     delete: (caller, eventId, messageId) =>
       request(baseUrl).delete(chatMessagePath(eventId, messageId)).set(caller.headers),
     edit,

@@ -101,16 +101,21 @@ const chatHistoryEnvelopeSchema = z
 export type ChatHistoryWire = z.infer<typeof chatHistoryEnvelopeSchema>;
 
 /**
- * Where one attendee stands in an event chat: their read position and their
- * unread count (#1550). Served only to that attendee, and strict, like the rest.
+ * Where one attendee stands in an event chat: their read position, their unread
+ * count (#1550) and when they muted it (#1551). Served only to that attendee,
+ * and strict, like the rest.
  */
 export const chatStandingWireSchema = z
-  .strictObject({ lastReadSequence: z.int().min(0), unreadCount: z.int().min(0) })
+  .strictObject({
+    chatMutedAt: timestampSchema.nullable(),
+    lastReadSequence: z.int().min(0),
+    unreadCount: z.int().min(0),
+  })
   .readonly();
 
 export type ChatStandingWire = z.infer<typeof chatStandingWireSchema>;
 
-/** What marking as read answers: a sentence for the person, and where they now stand. */
+/** What marking as read and the chat mute answer: a sentence for the person, and where they now stand. */
 const readPositionEnvelopeSchema = z.strictObject({ chat: chatStandingWireSchema, message: z.string().min(1) });
 
 /** One entry of the caller's event chats: the event, when its latest message was sent, and no text (#1874). */
@@ -228,7 +233,10 @@ export function chatListEnvelope(response: HttpResponseLike, request: RequestDes
     : fail(`it is not a page of event chats (${parsed.error.message})`, request, response);
 }
 
-/** `PUT /api/events/:eventId/chat/read-position`'s `{ message, chat }`, and nothing beside it: the standing. */
+/**
+ * `{ message, chat }`, and nothing beside it, as marking as read and the chat
+ * mute's routes answer: the standing.
+ */
 export function readPositionEnvelope(response: HttpResponseLike, request: RequestDescription): ChatStandingWire {
   const parsed = readPositionEnvelopeSchema.safeParse(response.body);
 

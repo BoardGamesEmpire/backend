@@ -83,7 +83,7 @@ describe('the list of event chats (#1874)', () => {
     expect(listed.chats[0]).toEqual({
       event: { id: first.eventId, title: event.title, image: null, cancelledAt: null, archivedAt: null },
       lastMessageAt: sent.createdAt,
-      chat: { lastReadSequence: 0, unreadCount: 2 },
+      chat: { lastReadSequence: 0, unreadCount: 2, chatMutedAt: null },
     });
     expect(listed.chats[1].lastMessageAt).toBe(second.message.createdAt);
 
@@ -99,7 +99,7 @@ describe('the list of event chats (#1874)', () => {
     // Every message of this chat is deleted, and it is still listed.
     expect(after.chats[1]).toMatchObject({
       lastMessageAt: second.message.createdAt,
-      chat: { lastReadSequence: 0, unreadCount: 0 },
+      chat: { lastReadSequence: 0, unreadCount: 0, chatMutedAt: null },
     });
   });
 

@@ -18,7 +18,7 @@ const USER: Actor = { kind: 'user', userId: 'user-1' };
 const ENTRY: EventChatDto = {
   event: { id: 'event-1', title: 'Game night', image: null, cancelledAt: null, archivedAt: null },
   lastMessageAt: new Date('2026-12-24T12:00:00.000Z'),
-  chat: { lastReadSequence: 4, unreadCount: 2 },
+  chat: { lastReadSequence: 4, unreadCount: 2, chatMutedAt: null },
 };
 
 /** A query as the validation pipe hands it over, with the page contract's getters. */

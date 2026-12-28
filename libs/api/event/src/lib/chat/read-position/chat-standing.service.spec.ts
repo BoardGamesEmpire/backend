@@ -27,6 +27,10 @@ const HOST_SLUGS = [...PARTICIPANT_SLUGS, 'delete:event_chat_message'];
 
 interface RowOptions {
   chatEnabled?: boolean;
+
+  /** When the attendee muted the chat, or null when they haven't. */
+  chatMutedAt?: Date | null;
+
   chatReadAccess?: EventChatAccess;
 
   /** Null for an attendee with no chat state. */
@@ -43,6 +47,7 @@ interface RowOptions {
 const row = (eventId: string, options: RowOptions = {}) => {
   const {
     chatEnabled = true,
+    chatMutedAt = null,
     chatReadAccess = EventChatAccess.AllAttendees,
     lastReadSequence = null,
     lastSequence = null,
@@ -68,7 +73,8 @@ const row = (eventId: string, options: RowOptions = {}) => {
       },
       chatCounter: lastSequence === null ? null : { lastSequence },
     },
-    chatState: lastReadSequence === null ? null : { hostMutedAt: null, hostMutedUntil: null, lastReadSequence },
+    chatState:
+      lastReadSequence === null ? null : { chatMutedAt, hostMutedAt: null, hostMutedUntil: null, lastReadSequence },
   };
 };
 
@@ -167,7 +173,7 @@ describe('ChatStandingService (#1550)', () => {
       expect(db.eventAttendee.findMany.mock.calls[0][0]?.select).toMatchObject({
         eventId: true,
         status: true,
-        chatState: { select: { hostMutedAt: true, hostMutedUntil: true, lastReadSequence: true } },
+        chatState: { select: { chatMutedAt: true, hostMutedAt: true, hostMutedUntil: true, lastReadSequence: true } },
         event: { select: { policy: expect.anything(), chatCounter: { select: { lastSequence: true } } } },
       });
     });
@@ -225,7 +231,7 @@ describe('ChatStandingService (#1550)', () => {
 
       const standings = await read('event-1');
 
-      expect(standings.get('event-1')).toEqual({ lastReadSequence: 4, unreadCount: 3 });
+      expect(standings.get('event-1')).toEqual({ lastReadSequence: 4, unreadCount: 3, chatMutedAt: null });
       expect(groupBy).toHaveBeenCalledTimes(1);
       expect(counted()).toEqual({
         by: ['eventId'],
@@ -242,7 +248,9 @@ describe('ChatStandingService (#1550)', () => {
     // and those that count, and so be past the position read. No bound from the
     // first read is sure to leave it out, so the count does.
     it("leaves out the user's own messages, and keeps those of deleted accounts", async () => {
-      await service.standingsOf(client(), 'user-9', [{ eventId: 'event-1', lastReadSequence: 5, latestSequence: 6 }]);
+      await service.standingsOf(client(), 'user-9', [
+        { eventId: 'event-1', lastReadSequence: 5, latestSequence: 6, chatMutedAt: null },
+      ]);
 
       expect(counted().where).toMatchObject({
         AND: [{ OR: [{ authorId: null }, { authorId: { not: 'user-9' } }] }, MOCK_RESOURCE_CONDITION],
@@ -276,9 +284,9 @@ describe('ChatStandingService (#1550)', () => {
       const standings = await read('event-1', 'event-2', 'event-3');
 
       expect(Object.fromEntries(standings)).toEqual({
-        'event-1': { lastReadSequence: 4, unreadCount: 5 },
-        'event-2': { lastReadSequence: 9, unreadCount: 0 },
-        'event-3': { lastReadSequence: 0, unreadCount: 2 },
+        'event-1': { lastReadSequence: 4, unreadCount: 5, chatMutedAt: null },
+        'event-2': { lastReadSequence: 9, unreadCount: 0, chatMutedAt: null },
+        'event-3': { lastReadSequence: 0, unreadCount: 2, chatMutedAt: null },
       });
       expect(groupBy).toHaveBeenCalledTimes(1);
       expect(counted().where).toMatchObject({
@@ -308,8 +316,32 @@ describe('ChatStandingService (#1550)', () => {
 
       const standings = await read('event-1');
 
-      expect(standings.get('event-1')).toEqual({ lastReadSequence: 4, unreadCount: 0 });
+      expect(standings.get('event-1')).toEqual({ lastReadSequence: 4, unreadCount: 0, chatMutedAt: null });
       expect(groupBy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Their own, so it is served wherever their read position is (#1551).
+  describe('the chat mute', () => {
+    const MUTED_AT = new Date('2026-12-24T10:00:00.000Z');
+
+    it('is served with the standing, and is null for a chat not muted', async () => {
+      attendees(row('event-1', { chatMutedAt: MUTED_AT, lastReadSequence: 0 }), row('event-2'));
+
+      const standings = await read('event-1', 'event-2');
+
+      expect(standings.get('event-1')?.chatMutedAt).toEqual(MUTED_AT);
+      expect(standings.get('event-2')?.chatMutedAt).toBeNull();
+    });
+
+    // It silences notifications, and nothing else.
+    it('leaves the unread count alone', async () => {
+      attendees(row('event-1', { chatMutedAt: MUTED_AT, lastReadSequence: 4, lastSequence: 9 }));
+      unread({ 'event-1': 3 });
+
+      await expect(read('event-1')).resolves.toEqual(
+        new Map([['event-1', { lastReadSequence: 4, unreadCount: 3, chatMutedAt: MUTED_AT }]]),
+      );
     });
   });
 
@@ -320,8 +352,8 @@ describe('ChatStandingService (#1550)', () => {
       await expect(
         service.readableChats(client(), 'user-9', { status: EventParticipationStatus.Attending }),
       ).resolves.toEqual([
-        { eventId: 'event-1', lastReadSequence: 4, latestSequence: 9 },
-        { eventId: 'event-2', lastReadSequence: 0, latestSequence: 0 },
+        { eventId: 'event-1', lastReadSequence: 4, latestSequence: 9, chatMutedAt: null },
+        { eventId: 'event-2', lastReadSequence: 0, latestSequence: 0, chatMutedAt: null },
       ]);
     });
 

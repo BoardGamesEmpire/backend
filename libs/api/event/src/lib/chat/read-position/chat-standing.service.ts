@@ -1,21 +1,24 @@
+import type { Actor } from '@bge/actor-context';
 import { AuditContextService, sessionUserId } from '@bge/actor-context';
 import type { Prisma } from '@bge/database';
-import { Action, ResourceType } from '@bge/database';
+import { Action, DatabaseService, ResourceType } from '@bge/database';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { Injectable } from '@nestjs/common';
 import { decideChatAccess } from '../chat-access';
 import { CHAT_FACTS_SELECT, standingAttendeesWhere, toChatFacts } from '../chat-facts';
+import { chatReadRefusal, requireChatReader, requireChatUserId } from '../chat-refusals';
 import type { ChatStandingDto } from './chat-standing.dto';
 
 /**
  * The facts access is decided from, with the event's id, the attendee's read
- * position and the event's latest sequence. `CHAT_FACTS_SELECT` itself leaves
- * the last two out, so no other chat read loads a read position (#1550).
+ * position and chat mute, and the event's latest sequence. `CHAT_FACTS_SELECT`
+ * itself leaves the last three out, so no other chat read loads a read position
+ * (#1550) or a chat mute (#1551).
  */
 const STANDING_SELECT = {
   ...CHAT_FACTS_SELECT,
   eventId: true,
-  chatState: { select: { ...CHAT_FACTS_SELECT.chatState.select, lastReadSequence: true } },
+  chatState: { select: { ...CHAT_FACTS_SELECT.chatState.select, chatMutedAt: true, lastReadSequence: true } },
   event: {
     select: { ...CHAT_FACTS_SELECT.event.select, chatCounter: { select: { lastSequence: true } } },
   },
@@ -26,6 +29,9 @@ type ChatReads = Pick<Prisma.TransactionClient, 'eventAttendee' | 'eventChatMess
 
 /** An event chat the user can read, and how far into it they are (#1550). */
 export interface ReadableChat {
+  /** Null for a chat not muted, as for an attendee with no chat state (#1551). */
+  readonly chatMutedAt: Date | null;
+
   readonly eventId: string;
 
   /** 0 for an attendee with no chat state. */
@@ -36,8 +42,8 @@ export interface ReadableChat {
 }
 
 /**
- * One user's read position and unread count in many event chats at once
- * (#1550), in two queries however many events are asked: their attendee rows,
+ * One user's read position, unread count and chat mute in many event chats at
+ * once (#1550, #1551), in two queries however many events are asked: their attendee rows,
  * then one count of what is unread. Each chat is decided by `decideChatAccess`,
  * from the facts the chat's own routes decide it from, and then by the ability,
  * as a read of the history is. So a chat the user can't read has no standing,
@@ -51,6 +57,7 @@ export interface ReadableChat {
 @Injectable()
 export class ChatStandingService {
   constructor(
+    private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
     private readonly scopeComposer: ScopeComposer,
     private readonly auditContext: AuditContextService,
@@ -82,6 +89,7 @@ export class ChatStandingService {
       return canRead
         ? [
             {
+              chatMutedAt: row.chatState?.chatMutedAt ?? null,
               eventId,
               lastReadSequence: row.chatState?.lastReadSequence ?? 0,
               latestSequence: row.event.chatCounter?.lastSequence ?? 0,
@@ -124,9 +132,9 @@ export class ChatStandingService {
     }
 
     return new Map(
-      chats.map(({ eventId, lastReadSequence }) => [
+      chats.map(({ chatMutedAt, eventId, lastReadSequence }) => [
         eventId,
-        { lastReadSequence, unreadCount: unread.get(eventId) ?? 0 },
+        { lastReadSequence, unreadCount: unread.get(eventId) ?? 0, chatMutedAt },
       ]),
     );
   }
@@ -147,5 +155,26 @@ export class ChatStandingService {
     const chats = await this.readableChats(db, userId, { eventId: { in: [...eventIds] } }, now);
 
     return this.standingsOf(db, userId, chats);
+  }
+
+  /**
+   * The request's own standing in one event chat, read back on the plain client
+   * after a write of it (#1550, #1551), or the refusal that now holds for one
+   * who has lost the chat since they were admitted. The ability is the
+   * request's current one, so `actor` must be the request's own.
+   */
+  async requireStanding(actor: Actor | null, eventId: string): Promise<ChatStandingDto> {
+    const userId = requireChatUserId(actor);
+    const chats = await this.readableChats(this.db, userId, { eventId });
+    const standing = (await this.standingsOf(this.db, userId, chats)).get(eventId);
+
+    if (standing === undefined) {
+      // Throws the access read's own code. Where that still admits them, the
+      // ability is what changed.
+      await requireChatReader(this.db, actor, eventId);
+      throw chatReadRefusal('EVENT_CHAT_READ_NOT_ALLOWED');
+    }
+
+    return standing;
   }
 }

@@ -39,9 +39,10 @@ export const EVENT_LIVE_STATUS_DESCRIPTION =
  * standing in the event chat, and nobody else's.
  */
 export const ATTENDANCE_CHAT_DESCRIPTION =
-  '`attendance.chat` is the acting user’s own read position and unread count in the event chat, ' +
-  '`{ lastReadSequence, unreadCount }`, deleted messages and their own left out of the count. It is `null` when ' +
-  'they can’t read the chat, an API key included.';
+  '`attendance.chat` is the acting user’s own read position, unread count and chat mute in the event chat, ' +
+  '`{ lastReadSequence, unreadCount, chatMutedAt }`, deleted messages and their own left out of the count. ' +
+  '`chatMutedAt` is when they muted the chat for themselves, `null` if they haven’t. `attendance.chat` is `null` ' +
+  'when they can’t read the chat, an API key included.';
 
 /**
  * What an event list row's `occurrences` and `policy` hold (#1026): each is

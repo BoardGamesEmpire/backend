@@ -87,7 +87,7 @@ describe('ReadPositionService (#1550)', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('raises the read position and answers the standing read back', async () => {
-    await expect(raise(5)).resolves.toEqual({ lastReadSequence: 5, unreadCount: 4 });
+    await expect(raise(5)).resolves.toEqual({ lastReadSequence: 5, unreadCount: 4, chatMutedAt: null });
 
     expect(raisedTo()).toEqual([{ attendeeId: 'attendee-1', lastReadSequence: 5 }]);
     expect(db.eventAttendee.findMany.mock.calls[0][0]?.where).toMatchObject({

@@ -26,7 +26,7 @@ describe("the acting user's attendance on event reads (#867)", () => {
   const baseUrl = requireBaseUrl(process.env);
 
   /** The standing in an event chat no message was sent in (#1550). */
-  const NOTHING_SAID = { lastReadSequence: 0, unreadCount: 0 } as const;
+  const NOTHING_SAID = { lastReadSequence: 0, unreadCount: 0, chatMutedAt: null } as const;
 
   let db: TestDatabase;
   let actors: Actors;

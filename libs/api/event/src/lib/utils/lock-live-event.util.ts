@@ -156,8 +156,9 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   reads and their locks, each can lock its own row and wait on the other's,
  *   which ends as a retryable deadlock (409 `TRANSACTION_DEADLOCK`) for one
  *   of them.
- * - A read position an attendee raises (`ReadPositionService`, #1550) takes
- *   none of this, in no transaction. Its insert or update takes the attendee's
+ * - A read position an attendee raises (`ReadPositionService`, #1550), and a
+ *   chat mute they set or lift (`OwnChatMuteService`, #1551), take none of
+ *   this, in no transaction. Each one's insert or update takes the attendee's
  *   chat state, and an insert then takes the attendee's row `FOR KEY SHARE`
  *   through the foreign key. It waits on nothing else. A write that locks a
  *   chat state does so holding that row as a share or `FOR NO KEY UPDATE`,

@@ -2,7 +2,7 @@ import type { Actor } from '@bge/actor-context';
 import { Action, DatabaseService, isPrismaForeignKeyConstraintError, ResourceType } from '@bge/database';
 import { AbilityService } from '@bge/permissions';
 import { Injectable } from '@nestjs/common';
-import { chatReadRefusal, requireChatReader, requireChatUserId } from '../chat-refusals';
+import { chatReadRefusal, requireChatReader } from '../chat-refusals';
 import type { ChatStandingDto } from './chat-standing.dto';
 import { ChatStandingService } from './chat-standing.service';
 import { latestChatSequence, raiseReadPosition } from './read-position';
@@ -57,25 +57,6 @@ export class ReadPositionService {
       throw error;
     }
 
-    return this.standing(actor, eventId);
-  }
-
-  /**
-   * Where the caller stands in the event chat, or the refusal that now holds
-   * for one who has lost the chat since they were admitted.
-   */
-  private async standing(actor: Actor | null, eventId: string): Promise<ChatStandingDto> {
-    const userId = requireChatUserId(actor);
-    const chats = await this.standings.readableChats(this.db, userId, { eventId });
-    const standing = (await this.standings.standingsOf(this.db, userId, chats)).get(eventId);
-
-    if (standing === undefined) {
-      // Throws the access read's own code. Where that still admits them, the
-      // ability is what changed.
-      await requireChatReader(this.db, actor, eventId);
-      throw chatReadRefusal('EVENT_CHAT_READ_NOT_ALLOWED');
-    }
-
-    return standing;
+    return this.standings.requireStanding(actor, eventId);
   }
 }
