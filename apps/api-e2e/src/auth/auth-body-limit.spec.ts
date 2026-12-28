@@ -1,6 +1,7 @@
 import type { ClientRequest, IncomingHttpHeaders } from 'node:http';
 import { request as httpRequest } from 'node:http';
 import { requireBaseUrl } from '../support/e2e-env';
+import { rawExchange } from '../support/raw-exchange';
 
 interface Answer {
   readonly body: string;
@@ -78,3 +79,23 @@ describe.each([['/api/auth/sign-in/email'], ['/api/auth/app-sign-in/token']])(
     });
   },
 );
+
+describe('an /api/auth request answered before its body is read (#1197)', () => {
+  it('leaves its connection able to serve the next request', async () => {
+    // better-auth answers the unknown path without reading the body, whose
+    // first chunk is under the limit. The rest used to stay on the socket,
+    // with the next request behind it, for up to an hour.
+    const size = 8 * KIB * KIB;
+    const baseUrl = requireBaseUrl(process.env);
+    const { host } = new URL(baseUrl);
+
+    const received = await rawExchange(
+      baseUrl,
+      `POST /api/auth/no-such-route HTTP/1.1\r\nHost: ${host}\r\nContent-Type: application/json\r\n` +
+        `Transfer-Encoding: chunked\r\n\r\n1\r\nx\r\n${size.toString(16)}\r\n${'x'.repeat(size)}\r\n0\r\n\r\n` +
+        `GET /api/auth/ok HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+    );
+
+    expect([...received.matchAll(/HTTP\/1\.1 (\d{3})/g)].map(([, status]) => status)).toEqual(['404', '200']);
+  }, 10_000);
+});

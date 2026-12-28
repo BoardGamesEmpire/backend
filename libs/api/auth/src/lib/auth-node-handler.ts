@@ -49,9 +49,11 @@ const BAD_REQUEST = 'BAD_REQUEST';
  * - **A route that answers before it reads the body keeps its answer,** as
  *   better-auth's router does for an unknown path, or its `onRequest` checks
  *   for a refusal. The route answered without the body, so its answer stands
- *   however much of the body arrives after it. No more of it is held:
- *   better-call stops keeping the body once it passes the limit, or, when the
- *   first chunk was smaller, pauses the request (#1197).
+ *   however much of the body arrives after it. better-call has queued the
+ *   first chunk by then and paused the request for a reader that never comes,
+ *   which would hold the connection, and the client's next request on it,
+ *   until the request timeout. So better-call's listener is taken off once
+ *   the route has answered, and node reads the rest and discards it (#1197).
  *
  * The refusal is 413 `REQUEST_TOO_LARGE` with a plain-language message. It
  * keeps the connection, and node reads the rest of the body and discards it,
@@ -125,6 +127,10 @@ export function createAuthNodeHandler(
       }
 
       throw error;
+    } finally {
+      if (authRequest.body) {
+        discardRest(request);
+      }
     }
 
     if (received > options.maxBodyBytes) {
@@ -136,6 +142,18 @@ export function createAuthNodeHandler(
     keepExposedHeaders(response, answer);
     await setResponse(response, answer);
   };
+}
+
+/**
+ * Has node read what is left of a body the route is done with, and drop it
+ * (#1197). The `data` listeners go first, better-call's and the count here:
+ * better-call's would pause the request again on the next chunk it queued.
+ * Cancelling the body's stream instead would destroy the socket, perhaps
+ * before the client reads the answer.
+ */
+function discardRest(request: IncomingMessage): void {
+  request.removeAllListeners('data');
+  request.resume();
 }
 
 /**

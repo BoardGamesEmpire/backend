@@ -1,10 +1,18 @@
+import type { PrismaClient } from '@bge/database';
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { EventEmitter2 } from '@nestjs/event-emitter';
+import Keyv from 'keyv';
 import type { IncomingHttpHeaders, Server } from 'node:http';
 import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { connect } from 'node:net';
+import { authFactory } from './auth-factory';
 import { createAuthNodeHandler } from './auth-node-handler';
 import type { AuthRequestHandler } from './auth-request-handler';
 import { createAuthRequestHandler } from './auth-request-handler';
+import { AUTH_CLIENT_IP_HEADER } from './constants';
+import { memoryAuthStorage } from './memory-auth-storage.fixture';
 
 /** The limit the adapter is built with here, small enough to cross in a few chunks. */
 const LIMIT = 1024;
@@ -214,9 +222,7 @@ describe('createAuthNodeHandler', () => {
   it('keeps the answer of a route that answered before reading a body that then grew past the limit (#1057)', async () => {
     // As better-auth's router does for an unknown path: it answers 404 before
     // it reads the body. The body is sent only once the route has answered,
-    // so the adapter has already checked the count when the bytes arrive. One
-    // chunk past the limit is read and counted; a smaller first chunk would
-    // leave the request paused unread (#1197), and nothing to count.
+    // so the adapter has already checked the count when the bytes arrive.
     let answered!: () => void;
     const routeAnswered = new Promise<void>((resolve) => (answered = resolve));
     await serve(async () => {
@@ -234,6 +240,89 @@ describe('createAuthNodeHandler', () => {
     );
 
     expect(answer.status).toBe(404);
+  });
+
+  describe('a route that answers before it reads the body (#1197)', () => {
+    const CLIENT_IP = '198.51.100.9';
+
+    /** better-auth itself, its limiter on, which it otherwise is only in production. */
+    async function betterAuth(): Promise<AuthRequestHandler> {
+      const config = new ConfigService({
+        auth: {
+          url: ORIGIN,
+          secret: 'a-unit-test-secret-of-at-least-32-characters',
+          trustedOrigins: [],
+          useEmailPasswordAuth: true,
+        },
+      });
+      const auth = authFactory({} as PrismaClient, config, memoryAuthStorage(new Keyv({ throwOnErrors: true })), {
+        emit: () => true,
+      } as unknown as EventEmitter2);
+      (await auth.$context).rateLimit.enabled = true;
+
+      return auth.handler;
+    }
+
+    /** Uses up the three sign-ins the limiter allows in ten seconds, each refused for its empty body. */
+    async function useUpSignIns(handler: AuthRequestHandler): Promise<void> {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await handler(
+          new Request(`${ORIGIN}/api/auth/sign-in/email`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', [AUTH_CLIENT_IP_HEADER]: CLIENT_IP },
+            body: '{}',
+          }),
+        );
+      }
+    }
+
+    it.each<[string, number, string, (handler: AuthRequestHandler) => Promise<void>]>([
+      ["better-auth's 404 for an unknown path", 404, '/api/auth/no-such-route', async () => undefined],
+      ["the limiter's 429", 429, '/api/auth/sign-in/email', useUpSignIns],
+    ])(
+      'reads and drops the rest after %s, so the connection serves the next request',
+      async (_, status, path, arrange) => {
+        // better-call queues the first chunk and pauses the request, which
+        // nothing then reads: the rest of the body stayed on the socket, and the
+        // next request behind it.
+        const handler = await betterAuth();
+        await arrange(handler);
+        await serve(handler);
+
+        const socket = connect(port, '127.0.0.1');
+        let received = '';
+        const answers = () => [...received.matchAll(/HTTP\/1\.1 (\d{3})/g)].map(([, code]) => Number(code));
+        const answered = (count: number) =>
+          new Promise<void>((resolve) => {
+            const check = () => {
+              if (answers().length >= count) {
+                socket.off('data', check);
+                resolve();
+              }
+            };
+
+            socket.on('data', check);
+            check();
+          });
+        const chunk = (size: number) => `${size.toString(16)}\r\n${'x'.repeat(size)}\r\n`;
+        socket.on('data', (data) => (received += data.toString()));
+
+        try {
+          socket.write(
+            `POST ${path} HTTP/1.1\r\nHost: x\r\n${AUTH_CLIENT_IP_HEADER}: ${CLIENT_IP}\r\n` +
+              `Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n${chunk(256)}`,
+          );
+          await answered(1);
+          // Far more than the socket and stream buffers hold between them.
+          socket.write(`${chunk(8 * 1024 * 1024)}0\r\n\r\nGET /api/auth/ok HTTP/1.1\r\nHost: x\r\n\r\n`);
+          await answered(2);
+        } finally {
+          socket.destroy();
+        }
+
+        expect(answers()).toEqual([status, 200]);
+      },
+    );
   });
 
   it.each<[string, Record<string, string>]>([
