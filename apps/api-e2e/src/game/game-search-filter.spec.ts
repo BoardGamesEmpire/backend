@@ -150,6 +150,22 @@ describe('game search filter', () => {
     expect(await searchedIds(user, { query: token, gameTypes: 'TabletopRolePlayingGame' })).toEqual([rpg]);
     expect(await searchedIds(user, { query: token, platformTypes: 'VirtualTabletop' })).toEqual([board]);
     await search(user, { query: token, gameTypes: 'WarGame' }).expect(400);
+
+    // The answer names the lists it ran with, the default included, and each
+    // hit's game type, null when nobody has said.
+    expect((await search(user, { query: token }).expect(200)).body).toMatchObject({
+      filter: { gameTypes: [], excludedGameTypes: [GameType.TabletopRolePlayingGame, GameType.TradingCardGame] },
+    });
+
+    const everything = await search(user, { query: token, excludedGameTypes: '' }).expect(200);
+    expect(everything.body.filter).toEqual({ gameTypes: [], excludedGameTypes: [] });
+    expect(everything.body.resultsBySource.local).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ gameId: board, gameType: GameType.BoardGame }),
+        expect.objectContaining({ gameId: rpg, gameType: GameType.TabletopRolePlayingGame }),
+        expect.objectContaining({ gameId: untyped, gameType: null }),
+      ]),
+    );
   });
 
   it('refuses a filter on unknown content, which names no kind of game, with 400', async () => {

@@ -1,4 +1,4 @@
-import { ContentType, PlatformType } from '@bge/database';
+import { ContentType, GameType, PlatformType } from '@bge/database';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { toCoverageFilter } from './coverage-filter';
 
@@ -13,12 +13,14 @@ describe('toCoverageFilter', () => {
       toCoverageFilter({
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_PORTABLE, proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
-        gameTypes: [],
-        excludedGameTypes: [],
+        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME, proto.GameType.GAME_TYPE_TRADITIONAL_CARD_GAME],
+        excludedGameTypes: [proto.GameType.GAME_TYPE_TRADING_CARD_GAME],
       }),
     ).toEqual({
       platformTypes: new Set([PlatformType.Portable, PlatformType.Tabletop]),
       contentTypes: new Set([ContentType.Expansion]),
+      gameTypes: new Set([GameType.BoardGame, GameType.TraditionalCardGame]),
+      excludedGameTypes: new Set([GameType.TradingCardGame]),
     });
   });
 
