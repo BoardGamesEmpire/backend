@@ -1,14 +1,20 @@
 import { ResourceType } from '@bge/database';
-import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
+import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
+import type { UnreadNotificationWire } from '../notification/notification-wire';
+import { unreadWhen } from '../notification/unread-poll';
 import type { Caller } from '../support/api-key';
 import { mintApiKeyWithArrangedScopes } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
+import type { Barrier } from '../support/lock-barrier';
+import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { createEventChatClient } from './event-chat-request';
+import { barrierPids, REQUEST_REACHES_LOCK_MS } from './event-chat-queue';
+import { createEventChatClient, freshMarker } from './event-chat-request';
+import type { ChatMessageWire } from './event-chat-wire';
 import { inviteAndAccept } from './event-join';
 import { attendeesPath, createEventClient, EVENTS_PATH } from './event-request';
 import { eventDetailEnvelope } from './event-wire';
@@ -47,6 +53,209 @@ describe('event chat notifications (#1551)', () => {
 
   /** Where the caller stands, read by marking nothing as read. */
   const standingOf = (caller: AuthenticatedActor, eventId: string) => chat.markedRead(caller, eventId, 0);
+
+  /** A third person on the event, who joined before anything was said. */
+  const joined = async (host: AuthenticatedActor, eventId: string) => {
+    const person = await actors.user();
+    const { attendeeId } = await inviteAndAccept(baseUrl, host, person, eventId);
+
+    return { person, attendeeId };
+  };
+
+  /** A mention of the user, as a client writes one. */
+  const mention = ({ user }: AuthenticatedActor) => `<@${user.id}>`;
+
+  /** The chat notifications among a user's unread ones, oldest first. */
+  const chatNotificationsIn = (unread: readonly UnreadNotificationWire[]) =>
+    unread.filter(({ type }) => type === 'EventChatMention' || type === 'EventChatReply').reverse();
+
+  /** The chat messages a list of chat notifications are about. */
+  const messagesOf = (unread: readonly UnreadNotificationWire[]) =>
+    chatNotificationsIn(unread).map(({ target }) => target?.['chatMessageId']);
+
+  /** Polls until the user holds `count` unread chat notifications or more, and answers them. */
+  const toldOf = async (actor: SessionActor, count: number) =>
+    chatNotificationsIn(await unreadWhen(baseUrl, actor, (unread) => chatNotificationsIn(unread).length >= count));
+
+  /** The chat notifications the user holds now. */
+  const heldBy = async (actor: SessionActor) => chatNotificationsIn(await unreadWhen(baseUrl, actor, () => true));
+
+  /**
+   * Writes while a barrier holds the recipient's user row, which the listener
+   * locks before it writes their notification. So it stops with their read
+   * position looked at and nothing committed, and the test goes on once the
+   * database says it is waiting.
+   */
+  const whileTheNotificationWaits = async <T>(
+    recipient: AuthenticatedActor,
+    write: () => Promise<T>,
+    meanwhile: (written: T, barrier: Barrier) => Promise<void>,
+  ): Promise<T> =>
+    withBarrier(async (barrier) => {
+      const { holder } = barrier;
+      await holder.begin();
+      await holder.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [recipient.user.id]);
+
+      const written = await write();
+      await expectLockWaiter(barrier, {
+        heldBy: holder.pid,
+        description: "the notification's write",
+        exclude: barrierPids(barrier),
+        timeoutMs: REQUEST_REACHES_LOCK_MS,
+      });
+      await meanwhile(written, barrier);
+
+      return written;
+    });
+
+  /*
+   * Nothing here waits out an absence. To show that someone was not told, a
+   * spec names a second person in the same message, or edit, and waits for
+   * theirs: both are written, or left unwritten, in one transaction.
+   */
+  describe('a mention or a reply', () => {
+    /** The name a chat message's author is shown by. */
+    const shownNameOf = ({ author }: ChatMessageWire) => author?.displayName || author?.username;
+
+    const titleOf = async (eventId: string) =>
+      (await db.client.event.findUniqueOrThrow({ where: { id: eventId }, select: { title: true } })).title;
+
+    it('tells the person mentioned and the author replied to, and opens the message', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const first = await chat.sent(host, eventId, 'Who brings the dice?');
+
+      const reply = await chat.sent(participant, eventId, {
+        body: `I do, with ${mention(third)}`,
+        replyToId: first.id,
+      });
+
+      const eventTitle = await titleOf(eventId);
+      const target = { kind: 'event', eventId, chatMessageId: reply.id, chatMessageSequence: reply.sequence };
+      const [toHost] = await toldOf(host, 1);
+      const [toThird] = await toldOf(third, 1);
+
+      expect(toHost).toMatchObject({
+        type: 'EventChatReply',
+        message: { title: `${shownNameOf(reply)} replied to you in ${eventTitle}` },
+      });
+      expect(toHost.target).toEqual(target);
+      expect(toThird).toMatchObject({
+        type: 'EventChatMention',
+        message: { title: `${shownNameOf(reply)} mentioned you in ${eventTitle}` },
+      });
+      expect(toThird.target).toEqual(target);
+      expect(toThird.payload).toEqual({
+        authorId: participant.user.id,
+        authorName: shownNameOf(reply),
+        chatMessageId: reply.id,
+        chatMessageSequence: reply.sequence,
+        eventId,
+        eventTitle,
+      });
+    });
+
+    it('holds no message text', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const marker = freshMarker();
+
+      await chat.sent(host, eventId, `${marker} ${mention(participant)}`);
+      await toldOf(participant, 1);
+
+      const rows = await db.client.notification.findMany({ where: { userId: participant.user.id } });
+      // Control: the chat notification is among the rows searched.
+      expect(rows.map(({ type }) => type)).toContain('EventChatMention');
+      expect(JSON.stringify(rows)).not.toContain(marker);
+    });
+
+    // A mention of someone who can't read is stored as text, so the reply is
+    // what reaches the listener for someone who has left.
+    it("tells nobody for a mention of someone who can't read the chat, or a reply to them", async () => {
+      const { host, participant, eventId, attendeeId } = await hostAndParticipant();
+      const [{ person: third }, stranger] = await Promise.all([joined(host, eventId), actors.user()]);
+      const theirs = await chat.sent(participant, eventId, 'I may not make it');
+      await chat.removeAttendee(host, eventId, attendeeId).expect(200);
+
+      const reply = await chat.sent(host, eventId, {
+        body: `Shame. ${mention(stranger)} ${mention(third)}`,
+        replyToId: theirs.id,
+      });
+
+      expect(messagesOf(await toldOf(third, 1))).toEqual([reply.id]);
+      expect(await heldBy(stranger)).toEqual([]);
+      expect(await heldBy(participant)).toEqual([]);
+    });
+
+    // The notification's foreign key would fail the whole write, and nobody
+    // would be told.
+    it("tells the others when a recipient's account is deleted as they are told", async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+
+      const message = await whileTheNotificationWaits(
+        participant,
+        () => chat.sent(host, eventId, `${mention(participant)} ${mention(third)}`),
+        async (_written, { holder }) => {
+          await holder.query('DELETE FROM users WHERE id = $1', [participant.user.id]);
+          await holder.commit();
+        },
+      );
+
+      expect(messagesOf(await toldOf(third, 1))).toEqual([message.id]);
+    });
+
+    it('tells someone once, though the mention is taken out and put back', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const message = await chat.sent(host, eventId, `Bring chips ${mention(participant)}`);
+      await toldOf(participant, 1);
+
+      await chat.edited(host, eventId, message.id, 'Bring chips');
+      await chat.edited(host, eventId, message.id, `Bring chips ${mention(participant)} ${mention(third)}`);
+
+      await toldOf(third, 1);
+      expect(messagesOf(await heldBy(participant))).toEqual([message.id]);
+    });
+
+    it('tells only the person an edit adds', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const { person: third } = await joined(host, eventId);
+      const message = await chat.sent(host, eventId, `Bring chips ${mention(participant)}`);
+      await toldOf(participant, 1);
+
+      await chat.edited(host, eventId, message.id, `Bring chips ${mention(participant)} ${mention(third)}`);
+
+      expect(messagesOf(await toldOf(third, 1))).toEqual([message.id]);
+      expect(messagesOf(await heldBy(participant))).toEqual([message.id]);
+    });
+
+    it('tells nobody in a muted chat, nor after it is unmuted when the message is edited', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      const [{ person: third }, { person: fourth }] = await Promise.all([joined(host, eventId), joined(host, eventId)]);
+      await chat.mutedChat(participant, eventId);
+      const message = await chat.sent(host, eventId, `Dice? ${mention(participant)} ${mention(third)}`);
+      await toldOf(third, 1);
+      expect(await heldBy(participant)).toEqual([]);
+
+      await chat.unmutedChat(participant, eventId);
+      await chat.edited(host, eventId, message.id, `Dice! ${mention(participant)} ${mention(fourth)}`);
+
+      await toldOf(fourth, 1);
+      expect(await heldBy(participant)).toEqual([]);
+    });
+
+    // The next message is theirs to hear of: the chat mute was for what was
+    // said under it.
+    it('tells again of a new message once the chat is unmuted', async () => {
+      const { host, participant, eventId } = await hostAndParticipant();
+      await chat.mutedChat(participant, eventId);
+      await chat.unmutedChat(participant, eventId);
+
+      const message = await chat.sent(host, eventId, mention(participant));
+
+      expect(messagesOf(await toldOf(participant, 1))).toEqual([message.id]);
+    });
+  });
 
   describe('the chat mute', () => {
     /** When the event serves the caller's chat mute. */

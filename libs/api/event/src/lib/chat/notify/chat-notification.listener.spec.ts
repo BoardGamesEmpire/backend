@@ -1,0 +1,440 @@
+import type { Prisma } from '@bge/database';
+import { EventChatAccess, EventParticipationStatus, NotificationType, SystemRole } from '@bge/database';
+import { NotificationsService } from '@bge/notifications-service';
+import type { MockDatabaseService } from '@bge/testing';
+import { createTestingModuleWithDb } from '@bge/testing';
+import { Logger } from '@nestjs/common';
+import 'reflect-metadata';
+import { ChatEvents } from '../constants';
+import type { ChatMessageSnapshot } from '../events/chat.events';
+import { ChatMessageEditedEvent, ChatMessageSentEvent } from '../events/chat.events';
+import { ChatNotificationListener } from './chat-notification.listener';
+
+const SNAPSHOT: ChatMessageSnapshot = {
+  id: 'message-1',
+  eventId: 'event-1',
+  authorId: 'author',
+  sequence: 7,
+  deletedAt: null,
+};
+
+/** The message as the listener reads it. */
+interface StoredMessage {
+  author: { id: string; profile: { displayName: string | null } | null; username: string } | null;
+  deletedAt: Date | null;
+  event: { title: string };
+  mentionedUserIds: string[];
+  notifyConsideredUserIds: string[];
+  replyTo: { authorId: string | null } | null;
+  sequence: number;
+}
+
+/** A user as their attendee row and chat state have them. */
+interface Attendee {
+  canRead?: boolean;
+  chatMutedAt?: Date | null;
+
+  /** Null for no chat state. */
+  lastReadSequence?: number | null;
+}
+
+const message = (overrides: Partial<StoredMessage> = {}): StoredMessage => ({
+  author: { id: 'author', profile: { displayName: 'Ada' }, username: 'ada' },
+  deletedAt: null,
+  event: { title: 'Game night' },
+  mentionedUserIds: [],
+  notifyConsideredUserIds: [],
+  replyTo: null,
+  sequence: 7,
+  ...overrides,
+});
+
+const PAYLOAD = {
+  authorId: 'author',
+  authorName: 'Ada',
+  chatMessageId: 'message-1',
+  chatMessageSequence: 7,
+  eventId: 'event-1',
+  eventTitle: 'Game night',
+};
+
+const mentionOf = (userId: string) => ({ userId, type: NotificationType.EventChatMention, payload: PAYLOAD });
+const replyTo = (userId: string) => ({ userId, type: NotificationType.EventChatReply, payload: PAYLOAD });
+
+describe('ChatNotificationListener (#1551)', () => {
+  let listener: ChatNotificationListener;
+  let db: MockDatabaseService;
+  let notifications: jest.Mocked<Pick<NotificationsService, 'createMany'>>;
+  let stored: StoredMessage | null;
+  let attendees: Record<string, Attendee>;
+  let deletedAccounts: Set<string>;
+  let calls: string[];
+
+  const sent = () => listener.handleSent(new ChatMessageSentEvent(SNAPSHOT, new Date()));
+  const edited = () => listener.handleEdited(new ChatMessageEditedEvent(SNAPSHOT, SNAPSHOT, new Date()));
+
+  /** Every notification written, in every batch. */
+  const told = () => notifications.createMany.mock.calls.flatMap(([inputs]) => inputs);
+
+  /** Whom the message records as considered, once the handlers have run. */
+  const considered = () => [...(stored?.notifyConsideredUserIds ?? [])].sort();
+
+  const expectNothingWritten = () => {
+    expect(notifications.createMany).not.toHaveBeenCalled();
+    expect(db.eventChatMessage.update).not.toHaveBeenCalled();
+  };
+
+  /** Who the readers' read was asked about. */
+  const lookedAt = () =>
+    db.eventAttendee.findMany.mock.calls.flatMap(([args]) => {
+      const userId = args?.where?.userId as { in: string[] };
+
+      return args?.select && 'status' in args.select ? [...userId.in].sort() : [];
+    });
+
+  beforeEach(async () => {
+    stored = message();
+    attendees = {};
+    deletedAccounts = new Set();
+    calls = [];
+    notifications = { createMany: jest.fn().mockResolvedValue(undefined) };
+
+    const ctx = await createTestingModuleWithDb({
+      providers: [ChatNotificationListener, { provide: NotificationsService, useValue: notifications }],
+    });
+
+    db = ctx.db;
+    listener = ctx.module.get(ChatNotificationListener);
+
+    // The transaction is the mock itself, so what it is asked is seen.
+    db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => unknown) => work(db)) as never);
+    // Two locks come here: the message's row, and the accounts of those who
+    // may be told, which answers the ones there still are.
+    db.$queryRaw.mockImplementation((async ({ sql, values }: Prisma.Sql) => {
+      if (sql.includes('FROM users')) {
+        return (values as string[]).filter((id) => !deletedAccounts.has(id)).map((id) => ({ id }));
+      }
+
+      calls.push('lock');
+
+      return [{ id: 'message-1' }];
+    }) as never);
+    db.eventChatMessage.findUnique.mockImplementation((async () => {
+      calls.push('read');
+
+      return stored && structuredClone(stored);
+    }) as never);
+    db.eventChatMessage.update.mockImplementation((async ({ data }: Prisma.EventChatMessageUpdateArgs) => {
+      if (stored) {
+        stored.notifyConsideredUserIds = data.notifyConsideredUserIds as string[];
+      }
+
+      return { id: 'message-1' };
+    }) as never);
+    // Two reads come here: the chat's readers, which select the facts access
+    // is decided from, and their chat states.
+    db.eventAttendee.findMany.mockImplementation((async ({ select, where }: Prisma.EventAttendeeFindManyArgs) => {
+      const asked = (where?.userId as { in: string[] }).in.filter((userId) => userId in attendees);
+
+      return asked.map((userId) => {
+        const { canRead = true, chatMutedAt = null, lastReadSequence = null } = attendees[userId];
+        const chatState =
+          lastReadSequence === null && chatMutedAt === null
+            ? null
+            : { chatMutedAt, hostMutedAt: null, hostMutedUntil: null, lastReadSequence: lastReadSequence ?? 0 };
+
+        if (!select || !('status' in select)) {
+          return { userId, chatState };
+        }
+
+        return {
+          id: `attendee-of-${userId}`,
+          userId,
+          status: EventParticipationStatus.Attending,
+          role: {
+            role: {
+              name: SystemRole.EventParticipant,
+              permissions: canRead ? [{ permission: { slug: 'read:event_chat_message' } }] : [],
+            },
+          },
+          event: {
+            cancelledAt: null,
+            archivedAt: null,
+            policy: {
+              chatEnabled: true,
+              chatReadAccess: EventChatAccess.AllAttendees,
+              chatPostAccess: EventChatAccess.AllAttendees,
+              chatSpectatorsMayPost: false,
+            },
+          },
+          chatState,
+          user: { isAnonymous: false },
+        };
+      });
+    }) as never);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    [ChatEvents.MessageSent, 'handleSent'],
+    [ChatEvents.MessageEdited, 'handleEdited'],
+  ] as const)('handles %s off the request that caused it', (name, method) => {
+    const metadata = Reflect.getMetadata('EVENT_LISTENER_METADATA', ChatNotificationListener.prototype[method]);
+
+    expect(metadata).toEqual([{ event: name, options: { async: true } }]);
+  });
+
+  // The lock is what makes a second handler wait and then find the record.
+  it("locks the message's row before it reads it, without holding a reply up", async () => {
+    stored = message({ mentionedUserIds: ['mel'] });
+    attendees = { mel: {} };
+
+    await sent();
+
+    expect(calls).toEqual(['lock', 'read']);
+    const [query] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
+    expect(query.sql).toContain('FROM event_chat_messages WHERE id = ? FOR NO KEY UPDATE');
+    expect(query.values).toEqual(['message-1']);
+  });
+
+  // An account deleted between the read of who can read and the insert would
+  // fail the notification's foreign key, and roll back everyone's.
+  describe('the accounts of those who may be told', () => {
+    it('are locked before anything is written, and only those still there are told', async () => {
+      stored = message({ mentionedUserIds: ['mel', 'sam'] });
+      attendees = { mel: {}, sam: {} };
+      deletedAccounts = new Set(['mel']);
+      let askedBeforeTheInsert = 0;
+      notifications.createMany.mockImplementation(async () => {
+        askedBeforeTheInsert = db.$queryRaw.mock.calls.length;
+      });
+
+      await sent();
+
+      const [query] = db.$queryRaw.mock.calls[1] as unknown as [Prisma.Sql];
+      expect(query.sql).toBe('SELECT id FROM users WHERE id IN (?,?) FOR KEY SHARE');
+      expect(query.values).toEqual(['mel', 'sam']);
+      expect(askedBeforeTheInsert).toBe(2);
+      expect(told()).toEqual([mentionOf('sam')]);
+      expect(considered()).toEqual(['mel', 'sam']);
+    });
+
+    // `IN ()` is no SQL.
+    it('are not asked for where no candidate can read the chat', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+
+      await sent();
+
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a sent message', () => {
+    it('tells a mentioned reader, in the transaction that records them', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: {} };
+
+      await sent();
+
+      expect(notifications.createMany).toHaveBeenCalledWith([mentionOf('mel')], db);
+      expect(considered()).toEqual(['mel']);
+    });
+
+    it('tells the author of the message replied to', async () => {
+      stored = message({ replyTo: { authorId: 'pat' } });
+      attendees = { pat: {} };
+
+      await sent();
+
+      expect(told()).toEqual([replyTo('pat')]);
+      expect(considered()).toEqual(['pat']);
+    });
+
+    it('tells someone both replied to and mentioned of the reply alone', async () => {
+      stored = message({ mentionedUserIds: ['pat', 'mel'], replyTo: { authorId: 'pat' } });
+      attendees = { mel: {}, pat: {} };
+
+      await sent();
+
+      expect(told()).toHaveLength(2);
+      expect(told()).toEqual(expect.arrayContaining([replyTo('pat'), mentionOf('mel')]));
+      expect(considered()).toEqual(['mel', 'pat']);
+    });
+
+    it('tells the author nothing for mentioning or replying to themself', async () => {
+      stored = message({ mentionedUserIds: ['author'], replyTo: { authorId: 'author' } });
+      attendees = { author: {} };
+
+      await sent();
+
+      expectNothingWritten();
+    });
+
+    it('names the author by their username where they have no display name', async () => {
+      stored = message({
+        author: { id: 'author', profile: null, username: 'ada' },
+        mentionedUserIds: ['mel'],
+      });
+      attendees = { mel: {} };
+
+      await sent();
+
+      expect(told()).toEqual([{ ...mentionOf('mel'), payload: { ...PAYLOAD, authorName: 'ada' } }]);
+    });
+
+    // Considered, told or not: what held them back may not hold at an edit.
+    it.each<[string, Attendee | null]>([
+      ['is no attendee', null],
+      ["can't read the chat", { canRead: false }],
+      ['has muted the chat', { chatMutedAt: new Date('2026-12-24T10:00:00.000Z') }],
+      ['has read the message', { lastReadSequence: 7 }],
+      ['has read past the message', { lastReadSequence: 9 }],
+    ])('tells nothing to someone who %s, and records them', async (_why, attendee) => {
+      stored = message({ mentionedUserIds: ['mel'], replyTo: { authorId: 'pat' } });
+      attendees = attendee === null ? {} : { mel: attendee, pat: attendee };
+
+      await sent();
+
+      expect(notifications.createMany).toHaveBeenCalledWith([], db);
+      expect(considered()).toEqual(['mel', 'pat']);
+    });
+
+    it("tells someone whose read position hasn't reached the message", async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: { lastReadSequence: 6 } };
+
+      await sent();
+
+      expect(told()).toEqual([mentionOf('mel')]);
+    });
+
+    it('looks only at who has not been considered, and keeps who has', async () => {
+      stored = message({ mentionedUserIds: ['mel', 'sam'], notifyConsideredUserIds: ['mel'] });
+      attendees = { mel: {}, sam: {} };
+
+      await sent();
+
+      expect(lookedAt()).toEqual(['sam']);
+      expect(told()).toEqual([mentionOf('sam')]);
+      expect(considered()).toEqual(['mel', 'sam']);
+    });
+
+    it("adds nobody for a reply whose message's author's account is gone", async () => {
+      stored = message({ replyTo: { authorId: null } });
+
+      await sent();
+
+      expectNothingWritten();
+    });
+
+    it.each<[string, StoredMessage | null]>([
+      ['the message is gone', null],
+      ['the message is deleted', message({ deletedAt: new Date(), mentionedUserIds: ['mel'] })],
+      ["its author's account is gone", message({ author: null, mentionedUserIds: ['mel'] })],
+      ['everyone is considered already', message({ mentionedUserIds: ['mel'], notifyConsideredUserIds: ['mel'] })],
+    ])('writes nothing when %s', async (_when, row) => {
+      stored = row;
+      attendees = { mel: {} };
+
+      await sent();
+
+      expectNothingWritten();
+    });
+
+    it('puts the event, message and author in the payload, and none of the text', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: {} };
+
+      await sent();
+
+      expect(told()[0].payload).toStrictEqual(PAYLOAD);
+      expect(db.eventChatMessage.findUnique.mock.calls[0][0]?.select).not.toHaveProperty('body');
+    });
+  });
+
+  describe('an edited message', () => {
+    // An edit of an old reply tells its parent's author nothing.
+    it('tells the parent author nothing once the sent event considered them', async () => {
+      stored = message({ replyTo: { authorId: 'pat' } });
+      attendees = { pat: {}, sam: {} };
+      await sent();
+      notifications.createMany.mockClear();
+      stored.mentionedUserIds = ['pat', 'sam'];
+
+      await edited();
+
+      expect(told()).toEqual([mentionOf('sam')]);
+    });
+
+    it('keeps a reply a reply when the edit is handled before the send, which then tells nobody', async () => {
+      stored = message({ mentionedUserIds: ['pat'], replyTo: { authorId: 'pat' } });
+      attendees = { pat: {} };
+
+      await edited();
+      await sent();
+
+      expect(told()).toEqual([replyTo('pat')]);
+    });
+
+    it('tells no reply to someone who has read past it', async () => {
+      stored = message({ mentionedUserIds: ['pat'], replyTo: { authorId: 'pat' } });
+      attendees = { pat: { lastReadSequence: 9 } };
+
+      await edited();
+      await sent();
+
+      expect(told()).toEqual([]);
+      expect(considered()).toEqual(['pat']);
+    });
+
+    // They read the message before it named them.
+    it('tells a mention to someone who has read past the message', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: { lastReadSequence: 9 } };
+
+      await edited();
+
+      expect(told()).toEqual([mentionOf('mel')]);
+    });
+
+    it('tells nothing to someone who has muted the chat', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: { chatMutedAt: new Date('2026-12-24T10:00:00.000Z') } };
+
+      await edited();
+
+      expect(told()).toEqual([]);
+      expect(considered()).toEqual(['mel']);
+    });
+
+    it('tells a mention taken out and put back only once', async () => {
+      stored = message({ mentionedUserIds: ['mel'] });
+      attendees = { mel: {} };
+      await sent();
+      stored.mentionedUserIds = [];
+      await edited();
+      stored.mentionedUserIds = ['mel'];
+
+      await edited();
+
+      expect(told()).toEqual([mentionOf('mel')]);
+    });
+  });
+
+  // Nothing is told and nothing recorded, so the next edit tries again.
+  it.each([
+    ['sent', () => sent()],
+    ['edited', () => edited()],
+  ])('logs a failure of a %s message by its ids alone, and resolves', async (_which, handle) => {
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    db.$transaction.mockRejectedValue(new Error('connection lost'));
+
+    await expect(handle()).resolves.toBeUndefined();
+
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged.mock.calls[0][0]).toBe(
+      'Failed to notify of a chat message eventId=event-1 messageId=message-1: connection lost',
+    );
+  });
+});

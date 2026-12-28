@@ -17,6 +17,7 @@ import { EventChatLiveListener } from './chat/live/event-chat-live.listener';
 import { EventChatLiveTopic } from './chat/live/event-chat.live-topic';
 import { ChatMuteController } from './chat/mute/chat-mute.controller';
 import { ChatMuteService } from './chat/mute/chat-mute.service';
+import { ChatNotificationListener } from './chat/notify/chat-notification.listener';
 import { ChatReactionController } from './chat/reaction/chat-reaction.controller';
 import { ChatReactionService } from './chat/reaction/chat-reaction.service';
 import { ChatStandingService } from './chat/read-position/chat-standing.service';
@@ -116,6 +117,7 @@ import { UserEventsController } from './user-events.controller';
     OwnChatMuteService,
     EventChatLiveListener,
     EventChatLiveTopic,
+    ChatNotificationListener,
   ],
   // EventInviteResponder is the event's side of the party routes under
   // `/invites`, which `@bge/party-invite` serves for every kind of invite

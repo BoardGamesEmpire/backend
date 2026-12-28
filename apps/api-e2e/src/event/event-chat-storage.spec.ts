@@ -406,4 +406,50 @@ describe('event chat storage (#1543)', () => {
       before.map(({ revision, updatedAt }) => [revision, updatedAt]),
     );
   });
+
+  // The column's migration records who the messages already there name and
+  // reply to, so that an edit of one tells neither (#1551). The statement is the
+  // shipped one, as the mentioned ids' is above.
+  it('records whom the messages already stored would tell, as the shipped migration does (#1551)', async () => {
+    const migration = readShippedSource('prisma/migrations/20261225140000_event_chat_notify_considered/migration.sql');
+    const [update, ...others] = migration.match(/^UPDATE [\s\S]*?;/gm) ?? [];
+
+    if (update === undefined || others.length > 0) {
+      throw new Error('The migration no longer holds exactly one UPDATE');
+    }
+
+    const [host, participant] = await Promise.all([actors.user(), actors.user()]);
+    const eventId = await createdEventId(host);
+    const stored = async (
+      sequence: number,
+      data: { authorId?: string; deletedAt?: Date; mentionedUserIds?: string[]; replyToId?: string },
+    ) => (await db.client.eventChatMessage.create({ data: { eventId, sequence, body: 'text', ...data } })).id;
+
+    const authored = await stored(1, { authorId: host.user.id });
+    // Its author's account is gone, so there is nobody to record.
+    const orphaned = await stored(2, {});
+    const mentioning = await stored(3, { mentionedUserIds: ['b', 'a'] });
+    const reply = await stored(4, { authorId: participant.user.id, mentionedUserIds: ['a'], replyToId: authored });
+    const replyToOrphan = await stored(5, { replyToId: orphaned });
+    // A delete empties the record, so the statement leaves a deleted one alone.
+    const deleted = await stored(6, { deletedAt: new Date(), replyToId: authored });
+
+    const before = await db.client.eventChatMessage.findMany({ where: { eventId }, orderBy: { sequence: 'asc' } });
+
+    await db.client.$executeRawUnsafe(update);
+
+    const after = await db.client.eventChatMessage.findMany({ where: { eventId }, orderBy: { sequence: 'asc' } });
+    expect(after.map(({ id, notifyConsideredUserIds }) => [id, notifyConsideredUserIds])).toEqual([
+      [authored, []],
+      [orphaned, []],
+      [mentioning, ['b', 'a']],
+      [reply, ['a', host.user.id]],
+      [replyToOrphan, []],
+      [deleted, []],
+    ]);
+    // No message has changed, so no client is told it has.
+    expect(after.map(({ revision, updatedAt }) => [revision, updatedAt])).toEqual(
+      before.map(({ revision, updatedAt }) => [revision, updatedAt]),
+    );
+  });
 });

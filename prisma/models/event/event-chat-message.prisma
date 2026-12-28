@@ -39,6 +39,14 @@ model EventChatMessage {
   // that only its code spells, until an edit changes the text.
   mentionedUserIds String[] @default([]) @map("mentioned_user_ids")
 
+  // The ids of the users who have been considered for a notification of this
+  // message, told or not: who it mentions, and the author of the message it
+  // replies to (#1551). Nobody on it is considered again, so a mention taken
+  // out and put back tells once. It is served to nobody, and a delete empties
+  // it. The migration filled it for the messages older than the column, so an
+  // edit of one tells nobody it already named.
+  notifyConsideredUserIds String[] @default([]) @map("notify_considered_user_ids")
+
   // The reply key carries the event, so a reply can only point at a message
   // in the same event chat (#1543). No action on delete: messages are
   // deleted in place, and an event's cascade removes the whole chat at once.
