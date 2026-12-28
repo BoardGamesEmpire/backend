@@ -6,7 +6,7 @@ import { MailDispatcherService, MailQueueProducerModule } from '@bge/queue-mail'
 import type { Redis } from '@bge/redis';
 import { CACHE_REDIS_CLIENT } from '@bge/redis';
 import { ServicesModule } from '@bge/services';
-import { Module } from '@nestjs/common';
+import { Module, NotFoundException } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuthModule as BetterAuthModule } from '@thallesp/nestjs-better-auth';
@@ -49,6 +49,14 @@ import { fallbackLocaleRenderer } from './setting-gates';
         // The api sets CORS for every route itself (#1507). This module's own
         // layer would follow it, and it compares origins literally.
         disableTrustedOriginsCors: true,
+        // Runs in place of the package's own handler, which would serve
+        // better-auth with no body limit and a client address the client wrote
+        // (#1947). The api's mount in main.ts answers every path below
+        // `/api/auth/`, so only the bare base path comes this far, and it is
+        // refused as any path no route matches.
+        middleware: () => {
+          throw new NotFoundException();
+        },
         bodyParser: {
           json: { limit: MAX_REQUEST_BODY_BYTES },
           urlencoded: { limit: MAX_REQUEST_BODY_BYTES },

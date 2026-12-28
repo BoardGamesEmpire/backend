@@ -9,6 +9,9 @@ import { createAuthRequestHandler } from './auth-request-handler';
 /** The limit the adapter is built with here, small enough to cross in a few chunks. */
 const LIMIT = 1024;
 
+/** Where the api is configured to be reached, which every request's URL is built on (#1947). */
+const ORIGIN = 'http://localhost:33333';
+
 // Our own answer, in the api's error envelope (#1260).
 const tooLarge = {
   statusCode: 413,
@@ -34,7 +37,7 @@ describe('createAuthNodeHandler', () => {
 
   /** `alreadySet` stands for what the api's own handlers set ahead of this one, as CORS does. */
   async function serve(handler: AuthRequestHandler, alreadySet: Record<string, string> = {}): Promise<void> {
-    const listener = createAuthNodeHandler(handler, { maxBodyBytes: LIMIT, render: (key) => key });
+    const listener = createAuthNodeHandler(handler, { maxBodyBytes: LIMIT, origin: ORIGIN, render: (key) => key });
     server = createServer((request, response) => {
       for (const [name, value] of Object.entries(alreadySet)) {
         response.setHeader(name, value);
@@ -233,12 +236,28 @@ describe('createAuthNodeHandler', () => {
     expect(answer.status).toBe(404);
   });
 
-  it("answers a request whose URL can't be built 400 with a code, where Express answered an uncoded 500", async () => {
+  it.each<[string, Record<string, string>]>([
+    ['X-Forwarded-Proto', { 'x-forwarded-proto': 'http://localhost/api/auth/sign-up/email?' }],
+    ['Host', { host: 'localhost/api/auth/sign-up/email?' }],
+    ['X-Forwarded-Proto that is no scheme', { 'x-forwarded-proto': 'not a scheme' }],
+    ['X-Forwarded-Proto listing one entry per proxy', { 'x-forwarded-proto': 'https, http' }],
+  ])('builds the URL on the configured address, whatever the client writes in its %s (#1947)', async (_, headers) => {
+    // better-auth routes on this URL's path, so a header that wrote the path
+    // would have it run a route other than the one Express matched.
+    await serve(async (request) => new Response(request.url));
+
+    const answer = await send('GET', headers, (request) => request.end());
+
+    expect(answer.status).toBe(200);
+    expect(answer.body).toBe(`${ORIGIN}/api/auth/sign-in/email`);
+  });
+
+  it("answers a request better-auth can't be handed 400 with a code, where Express answered an uncoded 500", async () => {
     const handler = jest.fn<Promise<Response>, [Request]>();
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await serve(handler);
 
-    const answer = await send('POST', { 'x-forwarded-proto': 'not a scheme' }, (request) => request.end());
+    const answer = await send('TRACE', {}, (request) => request.end());
 
     expect(answer.status).toBe(400);
     expect(JSON.parse(answer.body)).toEqual({
