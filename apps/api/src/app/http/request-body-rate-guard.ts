@@ -38,6 +38,13 @@ export interface RequestBodyRateGuardOptions {
  * upload), Node stops reading the socket, and a client sending at full speed
  * would read as one that stopped. The request timeout still bounds a body the
  * server holds.
+ *
+ * That ends with the answer: once the response is sent the server has no use
+ * for the body, so a pause is no longer the server at work. Node drains the
+ * body only when nothing was attached to read it. A route that answers with
+ * its reader still attached and paused would otherwise hold the connection
+ * for the whole request timeout (#1197). A fresh window starts at the answer,
+ * so a client the server held until then has a whole one to send the rest.
  */
 export function installRequestBodyRateGuard(server: Server, options: RequestBodyRateGuardOptions = {}): void {
   const minBytes = options.minBytes ?? REQUEST_BODY_MIN_BYTES;
@@ -46,7 +53,7 @@ export function installRequestBodyRateGuard(server: Server, options: RequestBody
   // Prepended, so it runs ahead of Express and every route sees it. Attaching
   // Socket.IO removes the listeners added before it, so install this after
   // (#1956).
-  server.prependListener('request', (req) => {
+  server.prependListener('request', (req, res) => {
     // This header check and the `req.complete` check in the tick overlap on
     // purpose: either one alone keeps a request with no body from being cut off.
     if (!mayHaveBody(req)) {
@@ -60,8 +67,15 @@ export function installRequestBodyRateGuard(server: Server, options: RequestBody
     // reading it, in this window: either way it held the body for part of
     // the window, and the socket was not read while it did.
     let held = false;
+    let answered = false;
     const onHoldChange = (): void => {
       held = true;
+    };
+
+    const onAnswered = (): void => {
+      answered = true;
+      seen = socket.bytesRead;
+      timer.refresh();
     };
 
     const timer = setInterval(() => {
@@ -72,7 +86,7 @@ export function installRequestBodyRateGuard(server: Server, options: RequestBody
       }
 
       const bytesRead = socket.bytesRead;
-      const serverHeld = held || req.readableFlowing !== true || req.readableLength > 0;
+      const serverHeld = !answered && (held || req.readableFlowing !== true || req.readableLength > 0);
       held = false;
       if (serverHeld) {
         seen = bytesRead;
@@ -95,12 +109,14 @@ export function installRequestBodyRateGuard(server: Server, options: RequestBody
       req.off('close', stop);
       req.off('pause', onHoldChange);
       req.off('resume', onHoldChange);
+      res.off('finish', onAnswered);
     }
 
     req.once('end', stop);
     req.once('close', stop);
     req.on('pause', onHoldChange);
     req.on('resume', onHoldChange);
+    res.once('finish', onAnswered);
   });
 }
 

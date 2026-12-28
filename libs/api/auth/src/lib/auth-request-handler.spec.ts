@@ -149,6 +149,39 @@ describe('createAuthRequestHandler', () => {
     logged.mockRestore();
   });
 
+  it.each([
+    ['an unknown path, which better-auth answers with no body', '/api/auth/nope'],
+    ['the disabled reference path, which better-auth answers in plain text', '/api/auth/reference'],
+    ['the disabled OpenAPI schema path, which better-auth answers in plain text', '/api/auth/open-api/generate-schema'],
+  ])('answers %s 404 ROUTE_NOT_FOUND (#1947)', async (_, path) => {
+    const handle = await servedOver(new Keyv({ throwOnErrors: true }));
+
+    const response = await handle(new Request(`http://localhost:33333${path}`));
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    await expect(response.json()).resolves.toEqual({
+      statusCode: 404,
+      error: 'Not Found',
+      code: 'ROUTE_NOT_FOUND',
+      message: 'errors.request.route_not_found',
+    });
+  });
+
+  it.each([
+    ['with a code', { code: 'PROVIDER_NOT_FOUND', message: 'Provider not found' }],
+    ['with no code', { message: 'Provider not found' }],
+  ])("passes an endpoint's own 404 through, %s, since its route was found (#1947)", async (_, body) => {
+    const handle = createAuthRequestHandler(async () => Response.json(body, { status: 404 }), {
+      render: (key) => key,
+    });
+
+    const response = await handle(new Request('http://localhost:33333/api/auth/sign-in/social'));
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual(body);
+  });
+
   it('passes every other answer through as better-auth gave it, its own code included (#640)', async () => {
     const handle = await servedOver(new Keyv({ throwOnErrors: true }));
 

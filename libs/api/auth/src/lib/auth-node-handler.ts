@@ -9,6 +9,9 @@ export interface AuthNodeHandlerOptions {
   /** The most bytes of a request body read, beyond which the request is refused. */
   readonly maxBodyBytes: number;
 
+  /** The origin every request's URL is built on: the one the api is configured to be reached at. */
+  readonly origin: string;
+
   /** Renders a refusal's catalog key. */
   readonly render: (key: I18nPath) => string;
 }
@@ -18,7 +21,7 @@ const EXPOSE_HEADERS = 'access-control-expose-headers';
 /** The stable code a request whose body is over the limit carries (#1057). */
 const REQUEST_TOO_LARGE = 'REQUEST_TOO_LARGE';
 
-/** The stable code a request carries when its URL can't be worked out from its headers. */
+/** The stable code a request carries when no fetch `Request` can be built from it. */
 const BAD_REQUEST = 'BAD_REQUEST';
 
 /**
@@ -46,9 +49,11 @@ const BAD_REQUEST = 'BAD_REQUEST';
  * - **A route that answers before it reads the body keeps its answer,** as
  *   better-auth's router does for an unknown path, or its `onRequest` checks
  *   for a refusal. The route answered without the body, so its answer stands
- *   however much of the body arrives after it. No more of it is held:
- *   better-call stops keeping the body once it passes the limit, or, when the
- *   first chunk was smaller, pauses the request (#1197).
+ *   however much of the body arrives after it. better-call has queued the
+ *   first chunk by then and paused the request for a reader that never comes,
+ *   which would hold the connection, and the client's next request on it,
+ *   until the request timeout. So better-call's listener is taken off once
+ *   the route has answered, and node reads the rest and discards it (#1197).
  *
  * The refusal is 413 `REQUEST_TOO_LARGE` with a plain-language message. It
  * keeps the connection, and node reads the rest of the body and discards it,
@@ -59,9 +64,15 @@ const BAD_REQUEST = 'BAD_REQUEST';
  * An answer's `Access-Control-Expose-Headers` is added to the one CORS set,
  * where `toNodeHandler` would replace it (#1507).
  *
- * A request whose URL can't be built from its `Host` and
- * `X-Forwarded-Proto` is answered 400 `BAD_REQUEST`, where Express would
- * answer an uncoded 500.
+ * better-auth routes on the path of the request's URL, so the URL is built on
+ * the configured origin and never on `Host` or `X-Forwarded-Proto`, where
+ * `toNodeHandler` puts both in front of the path unchecked: a client could
+ * write a path into either and have better-auth run a route other than the
+ * one Express matched (#1947). better-auth reads its own origin from its
+ * `baseURL`, so nothing needs the client's.
+ *
+ * A request the fetch API can't express, such as a TRACE, is answered 400
+ * `BAD_REQUEST`, where Express would answer an uncoded 500.
  */
 export function createAuthNodeHandler(
   handler: AuthRequestHandler,
@@ -83,9 +94,11 @@ export function createAuthNodeHandler(
 
     let authRequest: Request;
     try {
-      authRequest = getRequest({ request, base: baseUrl(request), bodySizeLimit: options.maxBodyBytes });
+      authRequest = getRequest({ request, base: options.origin, bodySizeLimit: options.maxBodyBytes });
     } catch (error) {
-      logger.warn(`Refused a request whose URL can't be built: ${error instanceof Error ? error.message : error}`);
+      logger.warn(
+        `Refused a request that can't be passed to better-auth: ${error instanceof Error ? error.message : error}`,
+      );
       request.resume();
 
       return setResponse(response, coded(400, BAD_REQUEST, options.render('errors.auth.bad_request')));
@@ -114,6 +127,10 @@ export function createAuthNodeHandler(
       }
 
       throw error;
+    } finally {
+      if (authRequest.body) {
+        discardRest(request);
+      }
     }
 
     if (received > options.maxBodyBytes) {
@@ -125,6 +142,18 @@ export function createAuthNodeHandler(
     keepExposedHeaders(response, answer);
     await setResponse(response, answer);
   };
+}
+
+/**
+ * Has node read what is left of a body the route is done with, and drop it
+ * (#1197). The `data` listeners go first, better-call's and the count here:
+ * better-call's would pause the request again on the next chunk it queued.
+ * Cancelling the body's stream instead would destroy the socket, perhaps
+ * before the client reads the answer.
+ */
+function discardRest(request: IncomingMessage): void {
+  request.removeAllListeners('data');
+  request.resume();
 }
 
 /**
@@ -149,12 +178,4 @@ function keepExposedHeaders(response: ServerResponse, answer: Response): void {
   }
 
   answer.headers.set(EXPOSE_HEADERS, [...byName.values()].join(', '));
-}
-
-/** The origin a request was sent to, worked out as better-call's `toNodeHandler` does. */
-function baseUrl(request: IncomingMessage): string {
-  const encrypted = 'encrypted' in request.socket && request.socket.encrypted === true;
-  const protocol = request.headers['x-forwarded-proto'] || (encrypted ? 'https' : 'http');
-
-  return `${protocol}://${request.headers[':authority'] || request.headers.host}`;
 }

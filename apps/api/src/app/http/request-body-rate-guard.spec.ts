@@ -204,6 +204,24 @@ describe('request body rate guard (#1094)', () => {
     expect(socket.destroyed).toBe(false);
   });
 
+  it('cuts off a body a reader left paused once the request was answered (#1197)', async () => {
+    // As better-call leaves it when a route answers before reading the body:
+    // its reader is attached, so Node doesn't drain the body, and pauses it.
+    server.removeAllListeners('request');
+    server.on('request', (req: IncomingMessage, res: ServerResponse) => {
+      req.on('data', () => req.pause());
+      res.end('early');
+    });
+    installRequestBodyRateGuard(server, { windowMs: WINDOW_MS, minBytes: MIN_BYTES });
+
+    const { socket, received, closed } = client();
+    socket.write(postHead(1_000_000) + 'partial');
+    await answered(received);
+
+    expect(received()).toContain('early');
+    expect(await closesWithin(closed, WAIT_MS)).toBe(true);
+  });
+
   it('does not count a window in which nothing read the body yet, as while authority is checked (#1094)', async () => {
     // A full-speed client: once the request's buffer fills, Node stops
     // reading the socket, which looks like a client that stopped sending.
@@ -363,7 +381,7 @@ describe('request body rate guard baseline (#1094)', () => {
   afterEach(() => jest.useRealTimers());
 
   // Stubs only what the guard reads, so the first window is checked exactly.
-  function stubRequest(socket: EventEmitter, server: EventEmitter) {
+  function stubRequest(socket: EventEmitter, server: EventEmitter, response = new EventEmitter()) {
     // Read as it arrives, as by a handler that consumes the body.
     const req = Object.assign(new EventEmitter(), {
       socket,
@@ -372,7 +390,7 @@ describe('request body rate guard baseline (#1094)', () => {
       readableFlowing: true,
       readableLength: 0,
     });
-    server.emit('request', req, new EventEmitter());
+    server.emit('request', req, response);
 
     return req;
   }
@@ -415,6 +433,44 @@ describe('request body rate guard baseline (#1094)', () => {
     jest.advanceTimersByTime(100);
 
     expect(socket.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a client the server held a whole window from the answer to send the rest (#1197)', () => {
+    const server = new EventEmitter();
+    installRequestBodyRateGuard(server as unknown as Server, { windowMs: 100, minBytes: 1024 });
+    const socket = Object.assign(new EventEmitter(), { bytesRead: 0, destroy: jest.fn() });
+    const response = new EventEmitter();
+
+    // Held unread until just before the check, then answered: that nothing
+    // arrived is the server's doing, not the client's.
+    const req = stubRequest(socket, server, response);
+    req.readableFlowing = false;
+    jest.advanceTimersByTime(99);
+    response.emit('finish');
+    jest.advanceTimersByTime(99);
+
+    expect(socket.destroy).not.toHaveBeenCalled();
+
+    // Still paused by its reader a whole window after the answer.
+    jest.advanceTimersByTime(1);
+
+    expect(socket.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a body that arrives at the floor after the answer (#1197)', () => {
+    const server = new EventEmitter();
+    installRequestBodyRateGuard(server as unknown as Server, { windowMs: 100, minBytes: 1024 });
+    const socket = Object.assign(new EventEmitter(), { bytesRead: 0, destroy: jest.fn() });
+    const response = new EventEmitter();
+    stubRequest(socket, server, response);
+    response.emit('finish');
+
+    for (let window = 0; window < 3; window++) {
+      socket.bytesRead += 1024;
+      jest.advanceTimersByTime(100);
+    }
+
+    expect(socket.destroy).not.toHaveBeenCalled();
   });
 
   it('without options, checks 64 KiB a minute, the values the api runs with (#1094)', () => {

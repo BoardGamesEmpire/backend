@@ -225,14 +225,18 @@ async function bootstrap() {
   // handler is served with a code on the answers it gives without one (#640),
   // and no body is read past MAX_AUTH_REQUEST_BODY_BYTES (#1057).
   //
-  // @thallesp/nestjs-better-auth mounts a second handler on /api/auth, with
-  // no limit. Every routed path reaches this one first, and it never calls
-  // `next`. Only unrouted paths such as /api/auth/ fall through, and
-  // better-auth answers those 404 before it reads a body.
+  // @thallesp/nestjs-better-auth mounts a second handler on /api/auth. The
+  // wildcard matches everything below it, so only the bare base path, with or
+  // without its trailing slash, falls through to that one, and `AuthModule`
+  // has it refuse with 404 rather than call better-auth (#1947).
   server.all(
     `/${globalPrefix}/auth/*any`,
     createAuthClientIpHandler(configService.getOrThrow<number>('throttle.trustedProxyHops')),
-    createAuthNodeHandler(app.get(AUTH_REQUEST_HANDLER), { maxBodyBytes: MAX_AUTH_REQUEST_BODY_BYTES, render }),
+    createAuthNodeHandler(app.get(AUTH_REQUEST_HANDLER), {
+      maxBodyBytes: MAX_AUTH_REQUEST_BODY_BYTES,
+      origin: new URL(serverNames.publicUrl).origin,
+      render,
+    }),
   );
 
   // A plugin artifact upload may be 100 MiB from a slow connection, so a request

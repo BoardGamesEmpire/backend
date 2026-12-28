@@ -1,6 +1,6 @@
 import { describeDatabaseError, isDatabaseUnavailableError } from '@bge/database';
 import type { I18nPath } from '@bge/i18n';
-import { DATABASE_UNAVAILABLE, errorEnvelope } from '@bge/i18n';
+import { DATABASE_UNAVAILABLE, errorEnvelope, ROUTE_NOT_FOUND } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 import type { StorageFailureRecord } from './storage-failure-record';
@@ -74,6 +74,11 @@ export function markBodyCutOff(request: Request): void {
  * - **429.** better-auth's rate limiter answers with fixed English text and no
  *   code. It keeps its status and headers, `X-Retry-After` among them, and
  *   gets `RATE_LIMITED`. A 429 that already carries a code is left as it is.
+ * - **A 404 whose body isn't JSON.** `ROUTE_NOT_FOUND`, as a path no route of
+ *   the api matches answers (#1947). better-auth answers a path it has no
+ *   route for with no body, and a path the api disabled in plain text, so the
+ *   two read the same. An endpoint's own 404 is JSON and is left as it is,
+ *   with a code or without: its route was found.
  *
  * A throw is logged with its error, unless the request's body was cut off at
  * the limit: that is the client's doing, and the node handler answers it 413
@@ -139,18 +144,27 @@ export function createAuthRequestHandler(
       return coded(429, RATE_LIMITED, deps.render('errors.auth.rate_limited'), response.headers);
     }
 
+    if (response.status === 404 && (await jsonBody(response)) === undefined) {
+      return coded(404, ROUTE_NOT_FOUND.code, deps.render(ROUTE_NOT_FOUND.key), response.headers);
+    }
+
     return response;
   };
 }
 
 /** Whether a response's JSON body names a `code`. */
 async function carriesCode(response: Response): Promise<boolean> {
-  try {
-    const body: unknown = await response.clone().json();
+  const body = await jsonBody(response);
 
-    return typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string';
+  return typeof body === 'object' && body !== null && 'code' in body && typeof body.code === 'string';
+}
+
+/** A response's body read as JSON, or `undefined` when it has none or isn't JSON. */
+async function jsonBody(response: Response): Promise<unknown> {
+  try {
+    return await response.clone().json();
   } catch {
-    return false;
+    return undefined;
   }
 }
 
