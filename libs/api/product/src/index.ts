@@ -1,2 +1,6 @@
+export * from './lib/dto';
 export * from './lib/product-writes';
+export * from './lib/product.controller';
 export * from './lib/product.errors';
+export * from './lib/product.module';
+export * from './lib/product.service';
