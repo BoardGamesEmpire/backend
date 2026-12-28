@@ -36,14 +36,21 @@ export class NotificationsService {
     });
   }
 
-  async createMany<T extends NotificationType>(inputs: CreateNotificationInput<T>[]): Promise<void> {
+  /**
+   * Writes a batch. `client` is a caller's transaction, as for {@link create},
+   * such as one that records whom it has considered beside the batch (#1551).
+   */
+  async createMany<T extends NotificationType>(
+    inputs: CreateNotificationInput<T>[],
+    client: Prisma.TransactionClient = this.db,
+  ): Promise<void> {
     this.logger.debug(`Creating ${inputs.length} notifications`);
 
     if (!inputs.length) {
       return;
     }
 
-    await this.db.notification.createMany({
+    await client.notification.createMany({
       data: inputs.map((i) => ({
         userId: i.userId,
         type: i.type,

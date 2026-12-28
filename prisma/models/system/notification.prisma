@@ -215,5 +215,17 @@ enum NotificationType {
   FriendRequestReceived
   FriendRequestAccepted
 
+  /**
+   * Event chat notifications (#1551). A person is told of a chat message once:
+   * EventChatMention: a user the message mentions.
+   * EventChatReply: the author of the message it replies to. One it mentions
+   * too gets this one alone.
+   * The message's author is never told of their own.
+   * Payload of both: { authorId, authorName, chatMessageId,
+   * chatMessageSequence, eventId, eventTitle }, and never message text.
+   */
+  EventChatMention
+  EventChatReply
+
   @@map("notification_types")
 }

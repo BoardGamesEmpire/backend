@@ -52,6 +52,19 @@ const PLUGIN_HOUSEHOLD_TARGET = {
   householdId: 'household-1',
 } as const;
 const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'demo-sink', consentScope: 'user' } as const;
+const CHAT_MESSAGE = {
+  ...EVENT,
+  authorId: 'user-1',
+  authorName: 'Ann',
+  chatMessageId: 'message-1',
+  chatMessageSequence: 7,
+};
+const CHAT_MESSAGE_TARGET = {
+  kind: 'event',
+  eventId: 'event-1',
+  chatMessageId: 'message-1',
+  chatMessageSequence: 7,
+} as const;
 const OCCURRENCE = { ...EVENT, occurrenceId: 'occurrence-1', occurrenceLabel: 'Session 2' };
 const NOMINATION = {
   eventId: 'event-1',
@@ -1151,5 +1164,29 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       target: { kind: 'user', userId: 'user-sam' },
     },
     text: { title: 'Sam accepted your friend request' },
+  },
+  {
+    type: NotificationType.EventChatMention,
+    name: 'opens the chat message',
+    payload: CHAT_MESSAGE,
+    expected: {
+      message: {
+        title: t('notifications.event_chat_mention.title', { authorName: 'Ann', eventTitle: 'Game night' }),
+      },
+      target: CHAT_MESSAGE_TARGET,
+    },
+    text: { title: 'Ann mentioned you in Game night' },
+  },
+  {
+    type: NotificationType.EventChatReply,
+    name: 'opens the reply',
+    payload: CHAT_MESSAGE,
+    expected: {
+      message: {
+        title: t('notifications.event_chat_reply.title', { authorName: 'Ann', eventTitle: 'Game night' }),
+      },
+      target: CHAT_MESSAGE_TARGET,
+    },
+    text: { title: 'Ann replied to you in Game night' },
   },
 ];

@@ -5,7 +5,14 @@ import type { NotificationPayloadMap } from '../interfaces';
 /** What a notification is about, for a client to open (#1608). */
 export type NotificationTarget =
   | { gameId: string; kind: 'game' }
-  | { eventId: string; kind: 'event'; nominationId?: string; occurrenceId?: string }
+  | {
+      chatMessageId?: string;
+      chatMessageSequence?: number;
+      eventId: string;
+      kind: 'event';
+      nominationId?: string;
+      occurrenceId?: string;
+    }
   | { householdId: string; kind: 'household' }
   | { householdId: string; inviteId: string; kind: 'householdInvites' }
   | { eventId?: string; householdId?: string; inviteId: string; kind: 'receivedInvite' }
