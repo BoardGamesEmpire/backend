@@ -172,12 +172,13 @@ export async function lockLiveEvent(tx: Prisma.TransactionClient, id: string): P
  *   are left out. Otherwise the deletion waits for this, and locks the
  *   messages they wrote only after their user row; this message isn't one,
  *   since its author is never a reader to tell, so the two alone don't wait on
- *   each other in a cycle. One limit, of the kind a chat write's has: deleting
- *   an account also writes the row of an event that user cancelled, to clear
- *   `cancelledById`. A delete of this message, or the removal of a reaction
- *   from it, holds that row as a share while it waits for the message's, so
- *   the three can wait on each other, and Postgres fails one of them. Failed
- *   here, nobody is told and nothing is recorded.
+ *   each other in a cycle. One limit, of the kind a chat write's has: one of
+ *   those users who cancels the event while their account is being deleted can
+ *   leave that stamp for the deletion's foreign keys to clear (#1655). A delete
+ *   of this message, or the removal of a reaction from it, then holds the
+ *   event's row as a share while it waits for the message's, so the three can
+ *   wait on each other, and Postgres fails one of them. Failed here, nobody is
+ *   told and nothing is recorded.
  * - A check-in (`EventCheckInService.checkIn`, #1748): the acting user's row
  *   `FOR KEY SHARE`, then this as a share, then the attendee's row
  *   `FOR SHARE`, then the check-in's row. An RSVP and a removal take this,
