@@ -22,6 +22,7 @@ import type { FamiliesResponseDto, FamilyAnswerDto, FamilyHeaderDto } from './dt
 import type { WsGameSearchResult } from './dto/search-outbound.dto';
 import type { SearchQueryDto } from './dto/search-query.dto';
 import type { GameSearchResponseDto, SearchResponseDto } from './dto/search-response.dto';
+import { errorKind } from './error-kind';
 import type { SearchGamesResponse } from './interfaces';
 import type { GameSearchFilter } from './search-filter';
 import { localFilterConditions, resolveGameTypeFilter, toProtoSearchFilter } from './search-filter';
@@ -282,7 +283,7 @@ export class GameSearchService {
   private searchLocal(dto: SearchQueryDto, scope: LocalSearchScope): Observable<WsGameSearchResult[] | null> {
     return from(this.queryLocalGames(dto.query, scope, dto.pageSize, dto.offset, dto)).pipe(
       catchError((err) => {
-        logFailure(this.logger, 'Local search failed', err);
+        this.logger.error(`Local search failed: ${errorKind(err)}`);
         return of(null);
       }),
     );
@@ -459,7 +460,7 @@ export class GameSearchService {
     );
 
     return framesByDeadline(call$, DATA_GATEWAY_DEADLINE_MS, (err) =>
-      logFailure(this.logger, 'External search failed', err),
+      this.logger.error(`External search failed: ${errorKind(err)}`),
     ).pipe(map(({ failed, frames }) => ({ correlationId, failed, results: frames })));
   }
 

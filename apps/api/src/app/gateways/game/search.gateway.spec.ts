@@ -607,6 +607,22 @@ describe('GameSearchGateway', () => {
         assertEmitted<WsSourceDonePayload>(room('corr-1'), SearchEvents.SearchSourceDone, { source: 'local' });
       });
 
+      // A database error's message can quote its arguments, the search text among them.
+      it("logs a failed local search by the error's name and code alone (#876)", async () => {
+        const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        const client = makeSocket(gateway);
+        db.game.findMany.mockRejectedValue(Object.assign(new Error('bad argument sekret-text'), { code: 'P2010' }));
+
+        try {
+          await gateway.handleSearchStart(client, makeStartDto({ includeLocal: true, includeExternal: false }));
+
+          expect(logged).toHaveBeenCalledWith('Local search failed for correlationId=corr-1: Error, code P2010');
+          expect(JSON.stringify(logged.mock.calls)).not.toContain('sekret-text');
+        } finally {
+          logged.mockRestore();
+        }
+      });
+
       it("renders the copy it sends itself in the locale its socket's connection resolved", async () => {
         const translate = jest.spyOn(i18n, 'translate');
         const client = makeSocket(gateway, SOCKET_ID, 'fr');
@@ -1029,14 +1045,14 @@ describe('GameSearchGateway', () => {
         });
       });
 
-      // The error's text is written for operators: for an unreachable
-      // coordinator, it names the address and the connection's last error (#519).
-      it("tells the client the external search failed, never the stream error's own text, and logs that", async () => {
+      // The error's text is written for operators (#519), and can quote the
+      // search, so neither the client nor the log is given it (#876).
+      it("tells the client the external search failed, and logs the error's name and code alone", async () => {
         const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
         const translate = jest.spyOn(i18n, 'translate');
         const client = makeSocket(gateway, SOCKET_ID, 'fr');
         const internal = '14 UNAVAILABLE: No connection established. Last error: connect ECONNREFUSED 10.0.3.7:50051';
-        const failure = new Error(internal);
+        const failure = Object.assign(new Error(`${internal} searching sekret-text`), { code: 14 });
         coordinator.searchGames.mockReturnValue(throwError(() => failure));
 
         await gateway.handleSearchStart(client, makeStartDto());
@@ -1046,8 +1062,9 @@ describe('GameSearchGateway', () => {
           message: 'External search failed',
         });
         expect(JSON.stringify(mockEmit.mock.calls)).not.toContain('ECONNREFUSED');
-        // With its stack, to trace where in the gRPC client it came from (#1426).
-        expect(logged).toHaveBeenCalledWith(expect.stringContaining(internal), failure.stack);
+        expect(logged).toHaveBeenCalledWith('Gateway search stream error: correlationId=corr-1: Error, code 14');
+        expect(JSON.stringify(logged.mock.calls)).not.toContain('sekret-text');
+        expect(JSON.stringify(logged.mock.calls)).not.toContain('ECONNREFUSED');
         expect(translate).toHaveBeenCalledWith(
           'errors.game_search.external_failed',
           expect.objectContaining({ lang: 'fr' }),

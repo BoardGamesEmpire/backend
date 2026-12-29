@@ -13,6 +13,7 @@ import type {
   WsSourceUnfilterablePayload,
 } from '@bge/game-search';
 import {
+  errorKind,
   GameSearchService,
   resolveGameTypeFilter,
   SearchCancelDto,
@@ -21,7 +22,6 @@ import {
   toProtoSearchFilter,
 } from '@bge/game-search';
 import { searchLanguageTag, t } from '@bge/i18n';
-import { logFailure } from '@bge/logger';
 import { CheckPolicies } from '@bge/permissions';
 import { retryAfterSeconds } from '@boardgamesempire/gateway-driver-contract';
 import { ResultStatus } from '@boardgamesempire/proto-gateway';
@@ -222,7 +222,7 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         games: results,
       });
     } catch (err) {
-      logFailure(this.logger, `Local search failed for correlationId=${options.correlationId}`, err);
+      this.logger.error(`Local search failed for correlationId=${options.correlationId}: ${errorKind(err)}`);
       emit<WsSearchErrorPayload>(SearchEvents.SearchError, {
         correlationId: options.correlationId,
         message: this.translator.forClient(client, t('errors.game_search.local_failed')),
@@ -343,11 +343,11 @@ export class GameSearchGateway extends AuthenticatedGateway implements OnGateway
         complete: () => resolve(),
 
         // The error's own text is written for operators (for an unreachable
-        // coordinator, it names the address), so it is only logged, and the
-        // client is told the external half failed, as the local half does
-        // (#519).
+        // coordinator, it names the address), so the client is told only that
+        // the external half failed, as the local half does (#519). That text
+        // can quote the search too, so the log names the error's kind (#876).
         error: (err) => {
-          logFailure(this.logger, `Gateway search stream error: correlationId=${dto.correlationId}`, err);
+          this.logger.error(`Gateway search stream error: correlationId=${dto.correlationId}: ${errorKind(err)}`);
           this.emit<WsSearchErrorPayload>(client, dto.correlationId, SearchEvents.SearchError, {
             correlationId: dto.correlationId,
             source: 'coordinator',

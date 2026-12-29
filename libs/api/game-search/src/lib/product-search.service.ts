@@ -26,6 +26,7 @@ import type {
   ProductSearchSourceDto,
 } from './dto/product-search-response.dto';
 import type { ProductsForGameQueryDto } from './dto/products-for-game-query.dto';
+import { errorKind } from './error-kind';
 import { DATA_GATEWAY_DEADLINE_MS, GameSearchService } from './game-search.service';
 import type { LocalProductSearchPage, LocalProductSearchScope } from './local-product-search.service';
 import { LocalProductSearchService } from './local-product-search.service';
@@ -449,18 +450,6 @@ export class ProductSearchService {
 
     return onServer;
   }
-}
-
-/** A failure as a log line may name it: never its message, which can quote the search text (#876). */
-function errorKind(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return typeof error;
-  }
-
-  const code =
-    'code' in error && (typeof error.code === 'number' || typeof error.code === 'string') ? `, code ${error.code}` : '';
-
-  return `${error.name}${code}`;
 }
 
 /** A search's product kinds as the coordinator is sent them. One with no proto equivalent is unspecified. */

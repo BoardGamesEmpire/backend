@@ -267,6 +267,43 @@ describe('GameSearchService', () => {
     });
   });
 
+  // An Admin can follow the log while the server runs, and both halves' errors
+  // can quote the search: a database error its arguments, a stream error what a
+  // DataGateway said.
+  describe('search (REST): what a failed half logs (#876)', () => {
+    const failureQuoting = (code: number | string) =>
+      Object.assign(new Error('no results for sekret-search'), { code });
+
+    it.each([
+      [
+        'local',
+        'Local search failed: Error, code P2010',
+        () => db.game.findMany.mockRejectedValue(failureQuoting('P2010')),
+        { includeExternal: false },
+      ],
+      [
+        'external',
+        'External search failed: Error, code 14',
+        () => coordinator.searchGames.mockReturnValue(throwError(() => failureQuoting(14))),
+        { includeLocal: false },
+      ],
+    ])('names a failed %s half by its name and code alone', async (_half, line, fail, fields) => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      fail();
+
+      try {
+        await firstValueFrom(
+          service.search(plainToInstance(SearchQueryDto, { query: 'sekret-search', excludedGameTypes: [], ...fields })),
+        );
+
+        expect(error).toHaveBeenCalledWith(line);
+        expect(JSON.stringify(error.mock.calls)).not.toContain('sekret-search');
+      } finally {
+        error.mockRestore();
+      }
+    });
+  });
+
   // Left out of the answer, a failed half would read as one that found nothing.
   describe('search (REST): what a failed half answers', () => {
     const LOCAL_FAILED = { local: { message: t('errors.game_search.local_failed') } };
