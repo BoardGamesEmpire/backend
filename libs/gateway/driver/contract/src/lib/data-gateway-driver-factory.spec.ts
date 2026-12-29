@@ -21,6 +21,9 @@ function driverShape(): Record<string, unknown> {
     listCategories: () => EMPTY,
     listMechanics: () => EMPTY,
     findUpstreamAccount: () => EMPTY,
+    searchProducts: () => EMPTY,
+    fetchProductsForGame: () => EMPTY,
+    fetchProduct: () => EMPTY,
     dispose: () => undefined,
   };
 }
@@ -45,6 +48,9 @@ describe('data-gateway driver factory contract', () => {
       'listCategories',
       'listMechanics',
       'findUpstreamAccount',
+      'searchProducts',
+      'fetchProductsForGame',
+      'fetchProduct',
     ]);
   });
 
@@ -78,6 +84,18 @@ describe('data-gateway driver factory contract', () => {
 
       expect(isDataGatewayDriver(withoutFetchGames)).toBe(false);
     });
+
+    // A plugin driver built before product lists and fetch is refused here, not
+    // on its first call (#1572).
+    it.each(['searchProducts', 'fetchProductsForGame', 'fetchProduct'])(
+      'refuses a driver missing %s (#1572)',
+      (method) => {
+        const shape = driverShape();
+        delete shape[method];
+
+        expect(isDataGatewayDriver(shape)).toBe(false);
+      },
+    );
 
     it('refuses a driver missing dispose (#1083)', () => {
       const withoutDispose = driverShape();

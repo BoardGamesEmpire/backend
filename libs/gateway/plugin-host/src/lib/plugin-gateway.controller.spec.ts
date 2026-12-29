@@ -29,6 +29,9 @@ const {
   ListCategories,
   ListMechanics,
   FindUpstreamAccount,
+  SearchProducts,
+  FetchProductsForGame,
+  FetchProduct,
 } = DataGatewayCapability;
 
 /**
@@ -90,6 +93,27 @@ const RPCS: ReadonlyArray<[DataGatewayDriverOperation, DataGatewayCapability | u
     FindUpstreamAccount,
     { correlationId: 'c', username: 'Ada' },
     [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND }],
+  ],
+  [
+    'searchProducts',
+    SearchProducts,
+    { correlationId: 'c', query: 'dice', productKinds: [] },
+    [
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT },
+      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+    ],
+  ],
+  [
+    'fetchProductsForGame',
+    FetchProductsForGame,
+    { correlationId: 'c', gameExternalId: '13', limit: 20, offset: 0, productKinds: [] },
+    [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, total: 5 }],
+  ],
+  [
+    'fetchProduct',
+    FetchProduct,
+    { correlationId: 'c', externalId: '13' },
+    [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RESULT }],
   ],
 ];
 
@@ -156,6 +180,9 @@ describe('PluginGatewayController', () => {
       listCategories: jest.fn(),
       listMechanics: jest.fn(),
       findUpstreamAccount: jest.fn(),
+      searchProducts: jest.fn(),
+      fetchProductsForGame: jest.fn(),
+      fetchProduct: jest.fn(),
       dispose: jest.fn(),
     };
     registry = { pluginDriver: jest.fn().mockResolvedValue(driver) };
@@ -243,6 +270,25 @@ describe('PluginGatewayController', () => {
 
       expect(refusal).toBeInstanceOf(RpcException);
       expect((refusal as RpcException).getError()).toEqual({ code, message, metadata: expect.any(Metadata) });
+    },
+  );
+
+  // A DataGateway that doesn't declare a product operation is never asked,
+  // which is how a driver with none is left alone (#1572).
+  it.each<[DataGatewayDriverOperation, DataGatewayCapability, object]>([
+    ['searchProducts', SearchProducts, { correlationId: 'c', query: 'dice', productKinds: [] }],
+    ['fetchProductsForGame', FetchProductsForGame, { correlationId: 'c', gameExternalId: '13', limit: 20, offset: 0 }],
+    ['fetchProduct', FetchProduct, { correlationId: 'c', externalId: '13' }],
+  ])(
+    'refuses %s for a DataGateway that does not declare it, without calling its driver (#1572)',
+    async (rpc, capability, request) => {
+      registry.pluginDriver.mockRejectedValue(new GatewayRoutingRefusedError(GW, 'not_declared', capability));
+
+      const refusal = await rejection(answer(rpc, request));
+
+      expect((refusal as RpcException).getError()).toMatchObject({ code: status.FAILED_PRECONDITION });
+      expect(registry.pluginDriver).toHaveBeenCalledWith(GW, capability);
+      expect(driver[rpc]).not.toHaveBeenCalled();
     },
   );
 

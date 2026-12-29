@@ -2,9 +2,10 @@ import * as proto from '@boardgamesempire/proto-gateway';
 
 /**
  * Everything the stub knows: two games of its own invention, shaped as the
- * BoardGameGeek gateway shapes a board game, and one language. Every
- * identifier is prefixed `stub-`, so nothing here can be mistaken for, or
- * collide with, a record from a real source.
+ * BoardGameGeek gateway shapes a board game, three products of its own
+ * invention, and one language. Every identifier is prefixed `stub-`, so
+ * nothing here can be mistaken for, or collide with, a record from a real
+ * source.
  *
  * No game carries an image or a source URL: an import that followed one
  * would leave the machine, and the stub exists so that nothing does.
@@ -121,6 +122,75 @@ export const STUB_GAMES: readonly proto.GameData[] = [STUB_BASE_GAME, STUB_EXPAN
 export const STUB_FAMILY_GAMES: Readonly<Record<string, readonly proto.GameData[]>> = {
   'stub-family-1': STUB_GAMES,
 };
+
+const STUB_PUBLISHER: proto.PublisherData = { externalId: 'stub-publisher-1', name: 'Stub Games' };
+
+/** A product with no game type, so it says nothing about the game it may go with. */
+const stubProduct = (
+  product: Pick<proto.ProductData, 'externalId' | 'gameLinks' | 'kind' | 'title' | 'versions' | 'yearPublished'>,
+): proto.ProductData => ({
+  gameType: proto.GameType.GAME_TYPE_UNSPECIFIED,
+  designers: [],
+  artists: [],
+  publishers: [STUB_PUBLISHER],
+  ...product,
+});
+
+/**
+ * The products, for product search, a game's products and product fetch
+ * (#1572): a book the base game is played with, an accessory that supports it
+ * and one that links to no game.
+ */
+export const STUB_PRODUCTS: readonly proto.ProductData[] = [
+  {
+    ...stubProduct({
+      externalId: 'stub-2001',
+      title: 'Stub Island Rulebook',
+      kind: proto.ProductKind.PRODUCT_KIND_BOOK,
+      yearPublished: 2020,
+      gameLinks: [
+        {
+          gameExternalId: STUB_BASE_GAME.externalId,
+          gameTitle: STUB_BASE_GAME.title,
+          role: proto.ProductGameRole.PRODUCT_GAME_ROLE_PLAYS,
+        },
+      ],
+      versions: [
+        {
+          externalId: 'stub-2001-v1',
+          title: 'Stub Island Rulebook, first printing',
+          yearPublished: 2020,
+          languages: [ENGLISH],
+          publishers: [STUB_PUBLISHER],
+        },
+      ],
+    }),
+    gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+    platform: TABLETOP,
+  },
+  stubProduct({
+    externalId: 'stub-2002',
+    title: 'Stub Island Dice',
+    kind: proto.ProductKind.PRODUCT_KIND_ACCESSORY,
+    yearPublished: 2021,
+    gameLinks: [
+      {
+        gameExternalId: STUB_BASE_GAME.externalId,
+        gameTitle: STUB_BASE_GAME.title,
+        role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS,
+      },
+    ],
+    versions: [],
+  }),
+  stubProduct({
+    externalId: 'stub-2003',
+    title: 'Stub Notebook',
+    kind: proto.ProductKind.PRODUCT_KIND_OTHER,
+    yearPublished: 2019,
+    gameLinks: [],
+    versions: [],
+  }),
+];
 
 export const STUB_LANGUAGES: proto.GatewayLanguageEntry[] = [
   {

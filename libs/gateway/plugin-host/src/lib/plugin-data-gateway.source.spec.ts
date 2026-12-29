@@ -1865,7 +1865,9 @@ describe('PluginDataGatewaySource', () => {
         'fetchExpansions',
         'fetchFamilyGames',
         'fetchGames',
+        'fetchProductsForGame',
         'searchGames',
+        'searchProducts',
       ]);
     });
 

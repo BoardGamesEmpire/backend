@@ -86,6 +86,21 @@ export class DataGatewayController implements proto.GatewayServiceController, On
     return relayDriverAnswer(this.driver.findUpstreamAccount(request));
   }
 
+  searchProducts(request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
+    this.logger.log(`SearchProducts request received: correlationId=${request.correlationId}`);
+    return relayDriverAnswer(this.driver.searchProducts(request));
+  }
+
+  fetchProductsForGame(request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    this.logger.log(`FetchProductsForGame request received for gameExternalId: '${request.gameExternalId}'`);
+    return relayDriverAnswer(this.driver.fetchProductsForGame(request));
+  }
+
+  fetchProduct(request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
+    this.logger.log(`FetchProduct request received for externalId: '${request.externalId}'`);
+    return relayDriverAnswer(this.driver.fetchProduct(request));
+  }
+
   async onApplicationShutdown(): Promise<void> {
     await this.driver.dispose();
   }

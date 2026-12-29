@@ -50,6 +50,22 @@ service GatewayService {
   // declaring it looks up by username; see FindUpstreamAccountRequest for
   // the external ID.
   rpc FindUpstreamAccount(FindUpstreamAccountRequest) returns (FindUpstreamAccountResponse);
+
+  // Product lists and fetch (#1572). Both lists stream a RESULT frame per
+  // product, at most limit of them, then SOURCE_DONE. A search ends as
+  // SearchGames does. A game's products that fail end with an ERROR frame
+  // instead, and throttled ones are a lone RATE_LIMITED frame. An offset past
+  // the end streams no products and still ends with SOURCE_DONE. A list sent
+  // with total has ended at offset + limit >= total, and until then a page may
+  // be short or empty. Without a total, a page with no products says the list
+  // has ended, so a DataGateway sends one only past the end.
+  rpc SearchProducts(SearchProductsRequest) returns (stream GatewayProductResult);
+  rpc FetchProductsForGame(FetchProductsForGameRequest) returns (stream GatewayProductResult);
+
+  // One product in full, by its external ID (#1572). It takes a product's
+  // external ID and sends every version it knows. A version's own ID answers
+  // NOT_FOUND. The statuses read as FetchGameResponse's do.
+  rpc FetchProduct(FetchProductRequest) returns (FetchProductResponse);
 }
 
 message GatewayPingRequest {
@@ -147,6 +163,15 @@ enum Capability {
 
   // FetchFamilyGames (#1450).
   CAPABILITY_FETCH_FAMILY_GAMES = 10;
+
+  // SearchProducts (#1572).
+  CAPABILITY_SEARCH_PRODUCTS = 11;
+
+  // FetchProductsForGame (#1572).
+  CAPABILITY_FETCH_PRODUCTS_FOR_GAME = 12;
+
+  // FetchProduct (#1572).
+  CAPABILITY_FETCH_PRODUCT = 13;
 }
 
 // The kinds of game a DataGateway can return: every combination of a
@@ -436,4 +461,91 @@ message FetchFamilyGamesRequest {
 
   // Whether a user is waiting on this fetch. Unset means live (#925).
   optional TrafficClass traffic_class = 6;
+}
+
+message SearchProductsRequest {
+  string correlation_id = 1;
+  string query = 2;
+  optional string search_language = 3;
+  optional int32 limit = 4;
+  optional int32 offset = 5;
+
+  // On product calls only platform types, game types, excluded game types and
+  // publish year apply, each on an axis the DataGateway declared in
+  // `filterable_axes`. The rest is ignored (#1572).
+  optional SearchFilter filter = 6;
+
+  // The kinds of product to send. Empty narrows nothing. Every DataGateway
+  // declaring a product list honors it, so it is no `filterable_axes` entry
+  // (#1572).
+  repeated ProductKind product_kinds = 7;
+
+  // Whether a user is waiting on this search. Unset means live (#925).
+  optional TrafficClass traffic_class = 8;
+}
+
+// One page of the products that link to a game (#1572).
+message FetchProductsForGameRequest {
+  string correlation_id = 1;
+
+  // The game's external ID at this DataGateway.
+  string game_external_id = 2;
+  optional string search_language = 3;
+
+  // The page: at most limit products, from offset.
+  int32 limit = 4;
+  int32 offset = 5;
+
+  // As SearchProductsRequest.filter.
+  optional SearchFilter filter = 6;
+
+  // As SearchProductsRequest.product_kinds.
+  repeated ProductKind product_kinds = 7;
+
+  // Whether a user is waiting on this fetch. Unset means live (#925).
+  optional TrafficClass traffic_class = 8;
+}
+
+message GatewayProductResult {
+  string correlation_id = 1;
+  ResultStatus status = 2;
+  optional ProductSearchData product = 3;
+  optional string message = 4;
+
+  // Set with RESULT_STATUS_RATE_LIMITED: the DataGateway's upstream budget is
+  // spent, and the call may be tried again after this many milliseconds. A
+  // throttled answer is never a failure (#925).
+  optional int32 retry_after_ms = 5;
+
+  // Set only on SOURCE_DONE, when the DataGateway knows it: the number of
+  // products across every page, counted before `product_kinds`. Required with
+  // `filtered_after_paging`, and by any DataGateway that may send a page with
+  // no products before the end (#1572).
+  optional int32 total = 6;
+
+  // Set only on SOURCE_DONE, when `product_kinds` was applied to a page
+  // already cut. The page may be short or empty with more to come (#1572).
+  bool filtered_after_paging = 7;
+}
+
+message FetchProductRequest {
+  string correlation_id = 1;
+
+  // A product's external ID, not a version's.
+  string external_id = 2;
+  optional string search_language = 3;
+
+  // Whether a user is waiting on this fetch. Unset means live (#925).
+  optional TrafficClass traffic_class = 4;
+}
+
+// Read as FetchGameResponse is, with a product in place of the game (#1572).
+message FetchProductResponse {
+  string correlation_id = 1;
+  ResultStatus status = 2;
+  optional ProductData product = 3;
+  optional string message = 4;
+
+  // Set with RESULT_STATUS_RATE_LIMITED, as FetchGameResponse.retry_after_ms.
+  optional int32 retry_after_ms = 5;
 }

@@ -231,6 +231,19 @@ export class IgdbDriver implements DataGatewayDriver {
     return unsupportedOperation('FindUpstreamAccount');
   }
 
+  /** IGDB holds no products, so the driver declares none of the three and answers UNIMPLEMENTED (#1572). */
+  searchProducts(_request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
+    return unsupportedOperation('SearchProducts');
+  }
+
+  fetchProductsForGame(_request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    return unsupportedOperation('FetchProductsForGame');
+  }
+
+  fetchProduct(_request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
+    return unsupportedOperation('FetchProduct');
+  }
+
   /**
    * Searches IGDB for the request's query, narrowed by its filter. A filter
    * nothing IGDB has can match ends the search at once, without asking IGDB.

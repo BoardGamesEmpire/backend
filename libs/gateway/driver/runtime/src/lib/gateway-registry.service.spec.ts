@@ -48,6 +48,9 @@ const {
   FetchGames,
   FindUpstreamAccount,
   FetchFamilyGames,
+  SearchProducts,
+  FetchProductsForGame,
+  FetchProduct,
 } = DataGatewayCapability;
 const EVERY_CAPABILITY = [
   Search,
@@ -60,6 +63,9 @@ const EVERY_CAPABILITY = [
   FetchGames,
   FindUpstreamAccount,
   FetchFamilyGames,
+  SearchProducts,
+  FetchProductsForGame,
+  FetchProduct,
 ];
 const { Tabletop } = PlatformType;
 

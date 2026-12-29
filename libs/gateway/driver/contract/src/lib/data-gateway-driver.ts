@@ -21,13 +21,14 @@ import type { GatewayInboundEvent } from './types.js';
  *
  *  - `describe` declares the operations the driver serves, any subset of
  *    search, fetch, fetch expansions, fetch family games, the lists (languages, platforms,
- *    categories and mechanics) and the upstream account lookup, and a content format
+ *    categories and mechanics), the upstream account lookup, product search, a
+ *    game's products and product fetch, and a content format
  *    of plain text, HTML, BBCode or Markdown. The server calls only the
  *    operations declared, so one left out may answer UNIMPLEMENTED. Each run
  *    of the suite names the operations its driver serves: the suite checks
  *    that `describe` declares exactly those, and runs only their cases.
  *  - Streaming RPCs (`searchGames`, `fetchGames`, `fetchExpansions`,
- *    `fetchFamilyGames`) emit zero or more frames and terminate the stream.
+ *    `fetchFamilyGames`, `searchProducts`, `fetchProductsForGame`) emit zero or more frames and terminate the stream.
  *    `searchGames`, `fetchExpansions` and `fetchFamilyGames` send RESULT
  *    frames, and all end with a SOURCE_DONE frame; an expansion list or a
  *    family's page that fails ends with an ERROR frame instead, and a
@@ -37,6 +38,24 @@ import type { GatewayInboundEvent } from './types.js';
  *    it. Without a `total`, a page with no games says the family has ended,
  *    so a driver sends one only past the end. An offset past the end is no
  *    error (#1450). `fetchGames` sends one answer per external ID (below).
+ *  - `searchProducts` and `fetchProductsForGame` send RESULT frames and end
+ *    with SOURCE_DONE. A game's products that fail end with an ERROR frame
+ *    instead, and throttled ones are a lone RATE_LIMITED frame, as an
+ *    expansion list is. Each sends at most
+ *    `limit` products of the `product_kinds` asked for, and an empty list of
+ *    kinds narrows nothing. Of a search filter only platform types, game
+ *    types, excluded game types and publish year apply to products, on
+ *    declared axes. SOURCE_DONE carries `total`, counted before the kinds,
+ *    when the driver knows it, and `filtered_after_paging` when the kinds
+ *    were applied to a page already cut. A list sent with `total` has ended
+ *    at `offset + limit >= total`, and until then a page may be short or
+ *    empty. Without a `total`, a page with no products says the list has
+ *    ended, so a driver sends one only past the end. One that may send an
+ *    empty page sooner, as when it filters after paging, sends `total`
+ *    (#1572).
+ *  - `fetchProduct` takes a product's external ID and sends every version it
+ *    knows. An ID that names no product, a version's included, answers
+ *    NOT_FOUND with no product, as `fetchGame` does for a game (#1572).
  *  - A clean "no such game" on `fetchGame` is a RESPONSE with `game` unset
  *    and status `RESULT_STATUS_NOT_FOUND`, and so is an external ID that
  *    can't name a game — never a thrown/errored Observable. Consumers rely on

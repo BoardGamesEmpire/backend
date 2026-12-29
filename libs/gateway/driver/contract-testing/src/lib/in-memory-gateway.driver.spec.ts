@@ -62,6 +62,29 @@ const seafarers = hit('seafarers', EXPANSION, [TABLETOP]);
 const catanUniverse = hit('catan-universe', BASE_GAME, [PC]);
 const unclassified = hit('unclassified', UNSPECIFIED, []);
 
+/** A product of `kind` with a game type, or none, and one version. */
+const product = (
+  externalId: string,
+  kind: proto.ProductKind,
+  gameType = proto.GameType.GAME_TYPE_BOARD_GAME,
+): proto.ProductData => ({
+  externalId,
+  title: externalId,
+  kind,
+  gameType,
+  platform: { externalId: 'tabletop', name: 'Tabletop', platformType: TABLETOP },
+  yearPublished: 2020,
+  designers: [],
+  artists: [],
+  publishers: [],
+  gameLinks: [{ gameExternalId: 'catan', role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS }],
+  versions: [{ externalId: `${externalId}-v1`, title: externalId, languages: [], publishers: [] }],
+});
+
+const rulebook = product('rulebook', proto.ProductKind.PRODUCT_KIND_BOOK);
+const dice = product('dice', proto.ProductKind.PRODUCT_KIND_ACCESSORY, proto.GameType.GAME_TYPE_UNSPECIFIED);
+const searchProduct = (data: proto.ProductData): proto.ProductSearchData => ({ ...data });
+
 runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
   driver: new InMemoryGatewayDriver({
     games: [knownGame],
@@ -87,6 +110,9 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     ],
     upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,
     upstreamAccountsByUsername: { Ada: ada },
+    products: [rulebook, dice],
+    productSearchResults: [searchProduct(rulebook), searchProduct(dice)],
+    productsByGameExternalId: { catan: [searchProduct(rulebook), searchProduct(dice)] },
   }),
   capabilities: [
     proto.Capability.CAPABILITY_SEARCH,
@@ -99,6 +125,9 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
     proto.Capability.CAPABILITY_FETCH_GAMES,
     proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
     proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES,
+    proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+    proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+    proto.Capability.CAPABILITY_FETCH_PRODUCT,
   ],
   filterableAxes: [
     PLATFORM_TYPE_AXIS,
@@ -115,6 +144,11 @@ runDataGatewayDriverContract('InMemoryGatewayDriver', () => ({
   knownUsername: 'Ada',
   unknownUsername: 'nobody-by-this-name',
   searchQuery: 'catan',
+  productSearchQuery: 'catan',
+  knownProductExternalId: 'rulebook',
+  unknownProductExternalId: 'no-such-product',
+  knownProductVersionExternalId: 'rulebook-v1',
+  knownProductGameExternalId: 'catan',
 }));
 
 // It narrows by an axis its coverage lists nothing on, so the filtered search
@@ -365,11 +399,14 @@ describe('InMemoryGatewayDriver fetchExpansions', () => {
     ]);
   });
 
-  it('answers a base game with no expansions SOURCE_DONE alone (#1778)', async () => {
-    await expect(expansions('no-such-id')).resolves.toEqual([
-      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
-    ]);
-  });
+  it.each(['no-such-id', 'constructor'])(
+    'answers a base game with no expansions SOURCE_DONE alone, here %s (#1778)',
+    async (baseExternalId) => {
+      await expect(expansions(baseExternalId)).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      ]);
+    },
+  );
 });
 
 // A throttled DataGateway answers in-band, never as an errored stream (#925).
@@ -425,6 +462,13 @@ describe('InMemoryGatewayDriver throttling', () => {
       status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
       retryAfterMs: 5_000,
     });
+  });
+
+  // Object.prototype's members must not read as throttled (#1572).
+  it('answers an id named like an object member NOT_FOUND on fetchGame, not throttled', async () => {
+    await expect(
+      firstValueFrom(driver().fetchGame({ correlationId: 'c', externalId: 'constructor' })),
+    ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND });
   });
 
   it('answers a throttled id RATE_LIMITED with its wait on fetchGames', async () => {
@@ -658,5 +702,139 @@ describe('InMemoryGatewayDriver failure injection', () => {
     driver.dispose();
     driver.dispose();
     expect(driver.disposed).toBe(true);
+  });
+});
+
+describe('InMemoryGatewayDriver product lists (#1572)', () => {
+  const books = ['a', 'b'].map((id) => product(id, proto.ProductKind.PRODUCT_KIND_BOOK));
+  const products = [dice, ...books].map(searchProduct);
+  const page = {
+    correlationId: 'x',
+    gameExternalId: 'catan',
+    limit: 2,
+    offset: 0,
+    productKinds: [proto.ProductKind.PRODUCT_KIND_BOOK],
+  };
+
+  const listing = (frames: proto.GatewayProductResult[]) => ({
+    ids: frames.flatMap((frame) => (frame.product ? [frame.product.externalId] : [])),
+    total: frames[frames.length - 1]?.total,
+    filteredAfterPaging: frames[frames.length - 1]?.filteredAfterPaging,
+  });
+
+  const gameProducts = (driver: InMemoryGatewayDriver, request: proto.FetchProductsForGameRequest) =>
+    lastValueFrom(driver.fetchProductsForGame(request).pipe(toArray())).then(listing);
+
+  it('narrows by kind before it cuts the page, and counts total before the kinds', async () => {
+    const driver = new InMemoryGatewayDriver({ productsByGameExternalId: { catan: products } });
+
+    await expect(gameProducts(driver, page)).resolves.toEqual({
+      ids: ['a', 'b'],
+      total: 3,
+      filteredAfterPaging: false,
+    });
+  });
+
+  it('narrows the page already cut when its fixtures say so, and says it did', async () => {
+    const driver = new InMemoryGatewayDriver({
+      productsByGameExternalId: { catan: products },
+      filterKindsAfterPaging: true,
+    });
+
+    await expect(gameProducts(driver, page)).resolves.toEqual({ ids: ['a'], total: 3, filteredAfterPaging: true });
+    await expect(gameProducts(driver, { ...page, productKinds: [] })).resolves.toEqual({
+      ids: ['dice', 'a'],
+      total: 3,
+      filteredAfterPaging: false,
+    });
+  });
+
+  // Over gRPC a 0 `int32` arrives missing (#1572).
+  it('sends none of a game’s products for a limit that arrives missing, and every search result for one', async () => {
+    const driver = new InMemoryGatewayDriver({
+      productsByGameExternalId: { catan: products },
+      productSearchResults: products,
+    });
+    const unlimited = { ...page, limit: undefined } as unknown as proto.FetchProductsForGameRequest;
+
+    await expect(gameProducts(driver, unlimited)).resolves.toEqual({
+      ids: [],
+      total: 3,
+      filteredAfterPaging: false,
+    });
+    await expect(
+      lastValueFrom(driver.searchProducts({ correlationId: 'x', query: 'q', productKinds: [] }).pipe(toArray())).then(
+        listing,
+      ),
+    ).resolves.toMatchObject({ ids: ['dice', 'a', 'b'] });
+  });
+
+  it('keeps a product with no game type under excluded game types', async () => {
+    const driver = new InMemoryGatewayDriver({ productSearchResults: products, filterableAxes: [GAME_TYPE_AXIS] });
+    const filter: proto.SearchFilter = {
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
+    };
+
+    await expect(
+      lastValueFrom(
+        driver.searchProducts({ correlationId: 'x', query: 'q', filter, productKinds: [] }).pipe(toArray()),
+      ).then(listing),
+    ).resolves.toMatchObject({ ids: ['dice'], total: 1 });
+  });
+
+  it('answers a game it lists nothing for with a total of 0, even one named like an object member', async () => {
+    const driver = new InMemoryGatewayDriver({ productsByGameExternalId: {} });
+
+    await expect(gameProducts(driver, { ...page, gameExternalId: 'constructor' })).resolves.toEqual({
+      ids: [],
+      total: 0,
+      filteredAfterPaging: false,
+    });
+  });
+
+  it('throttles a search with a frame before SOURCE_DONE, and a game’s products with that frame alone', async () => {
+    const driver = new InMemoryGatewayDriver({ throttledStreamRetryAfterMs: 5_000 });
+    const statuses = (frames: proto.GatewayProductResult[]) => frames.map((frame) => frame.status);
+
+    await expect(
+      lastValueFrom(driver.searchProducts({ correlationId: 'x', query: 'q', productKinds: [] }).pipe(toArray())).then(
+        statuses,
+      ),
+    ).resolves.toEqual([proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, proto.ResultStatus.RESULT_STATUS_SOURCE_DONE]);
+    await expect(lastValueFrom(driver.fetchProductsForGame(page).pipe(toArray())).then(statuses)).resolves.toEqual([
+      proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+    ]);
+  });
+
+  it('answers a throttled product RATE_LIMITED', async () => {
+    const driver = new InMemoryGatewayDriver({ throttledExternalIds: { slow: 5_000 } });
+
+    await expect(
+      firstValueFrom(driver.fetchProduct({ correlationId: 'x', externalId: 'slow' })),
+    ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 5_000 });
+  });
+
+  it('answers a product id named like an object member NOT_FOUND, not throttled', async () => {
+    const driver = new InMemoryGatewayDriver({ throttledExternalIds: {} });
+
+    await expect(
+      firstValueFrom(driver.fetchProduct({ correlationId: 'x', externalId: 'constructor' })),
+    ).resolves.toEqual({ correlationId: 'x', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND });
+  });
+
+  it('answers each operation it doesn’t declare UNIMPLEMENTED', async () => {
+    const driver = new InMemoryGatewayDriver({ capabilities: [proto.Capability.CAPABILITY_FETCH] });
+    const unimplemented = { code: status.UNIMPLEMENTED };
+
+    await expect(
+      firstValueFrom(driver.searchProducts({ correlationId: 'x', query: 'q', productKinds: [] })),
+    ).rejects.toMatchObject(unimplemented);
+    await expect(firstValueFrom(driver.fetchProductsForGame(page))).rejects.toMatchObject(unimplemented);
+    await expect(firstValueFrom(driver.fetchProduct({ correlationId: 'x', externalId: 'a' }))).rejects.toMatchObject(
+      unimplemented,
+    );
   });
 });

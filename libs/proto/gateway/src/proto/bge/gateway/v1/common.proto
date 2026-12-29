@@ -503,3 +503,104 @@ message GameData {
   // fills a stored game's missing game type and never changes one (#1568).
   GameType game_type = 37;
 }
+
+// What kind of thing a product is (#1572). A DataGateway that can't name one
+// more precisely sends OTHER, never UNSPECIFIED.
+enum ProductKind {
+  PRODUCT_KIND_UNSPECIFIED = 0;
+  PRODUCT_KIND_BOOK = 1;
+  PRODUCT_KIND_ACCESSORY = 2;
+  PRODUCT_KIND_SEALED = 3;
+  PRODUCT_KIND_CARD_PRINTING = 4;
+  PRODUCT_KIND_DECK = 5;
+  PRODUCT_KIND_OTHER = 6;
+}
+
+// What a product is to a game it links to (#1572).
+enum ProductGameRole {
+  PRODUCT_GAME_ROLE_UNSPECIFIED = 0;
+  // The game is played with it, as a role-playing game's core rules are.
+  PRODUCT_GAME_ROLE_PLAYS = 1;
+  // It adds to the game, as an adventure or a supplement does.
+  PRODUCT_GAME_ROLE_ADDS = 2;
+  // It helps at the table without adding to the game, as dice or sleeves do.
+  PRODUCT_GAME_ROLE_SUPPORTS = 3;
+  // It is one of the pieces the game is made of.
+  PRODUCT_GAME_ROLE_COMPONENT = 4;
+}
+
+// One game a product links to. A product names each game at most once, with
+// the strongest role it has there (#1572).
+message ProductGameLinkData {
+  // The game's external ID at this DataGateway, never empty.
+  string game_external_id = 1;
+  optional string game_title = 2;
+  ProductGameRole role = 3;
+}
+
+// One version of a product, such as a printing or a translation. It carries
+// only its own facts: its kind, game type, platform and game links are its
+// product's (#1572).
+message ProductVersionData {
+  string external_id = 1;
+  string title = 2;
+  optional string subtitle = 3;
+  optional string description = 4;
+  optional int32 year_published = 5;
+  optional string thumbnail_url = 6;
+  optional string image_url = 7;
+  optional string source_url = 8;
+  optional string format = 9;
+  optional string isbn13 = 10;
+  optional string isbn10 = 11;
+  optional int32 page_count = 12;
+  optional string product_code = 13;
+  repeated LanguageData languages = 14;
+  repeated PublisherData publishers = 15;
+}
+
+// A product as a product list sends it (#1572).
+message ProductSearchData {
+  string external_id = 1;
+  string title = 2;
+  optional string subtitle = 3;
+  ProductKind kind = 4;
+  GameType game_type = 5;
+
+  // Unset when the platform is unknown.
+  optional PlatformData platform = 6;
+  optional int32 year_published = 7;
+  optional string thumbnail_url = 8;
+  optional string source_url = 9;
+  optional float average_rating = 10;
+  optional string summary = 11;
+  repeated ProductGameLinkData game_links = 12;
+  repeated ProductVersionData versions = 13;
+}
+
+// A product in full, as FetchProduct answers it (#1572).
+message ProductData {
+  string external_id = 1;
+  string title = 2;
+  optional string subtitle = 3;
+  ProductKind kind = 4;
+  GameType game_type = 5;
+
+  // Unset when the platform is unknown.
+  optional PlatformData platform = 6;
+  optional string description = 7;
+  optional int32 year_published = 8;
+  optional string thumbnail_url = 9;
+  optional string image_url = 10;
+  optional string source_url = 11;
+  repeated PersonData designers = 12;
+  repeated PersonData artists = 13;
+  repeated PublisherData publishers = 14;
+  optional float average_rating = 15;
+  optional float bayes_rating = 16;
+  optional int32 ratings_count = 17;
+  repeated ProductGameLinkData game_links = 18;
+
+  // Every version the DataGateway knows.
+  repeated ProductVersionData versions = 19;
+}

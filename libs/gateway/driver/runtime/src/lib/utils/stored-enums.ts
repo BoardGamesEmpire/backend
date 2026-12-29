@@ -33,6 +33,9 @@ const CAPABILITIES: ByProtoName<DataGatewayCapability> = {
   [proto.Capability.CAPABILITY_FETCH_GAMES]: DataGatewayCapability.FetchGames,
   [proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT]: DataGatewayCapability.FindUpstreamAccount,
   [proto.Capability.CAPABILITY_FETCH_FAMILY_GAMES]: DataGatewayCapability.FetchFamilyGames,
+  [proto.Capability.CAPABILITY_SEARCH_PRODUCTS]: DataGatewayCapability.SearchProducts,
+  [proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME]: DataGatewayCapability.FetchProductsForGame,
+  [proto.Capability.CAPABILITY_FETCH_PRODUCT]: DataGatewayCapability.FetchProduct,
 };
 
 const PLATFORM_TYPES: ByProtoName<PlatformType> = {

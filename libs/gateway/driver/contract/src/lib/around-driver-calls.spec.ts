@@ -25,6 +25,9 @@ function fakeDriver(): jest.Mocked<DataGatewayDriver> {
     listCategories: answer('listCategories'),
     listMechanics: answer('listMechanics'),
     findUpstreamAccount: answer('findUpstreamAccount'),
+    searchProducts: answer('searchProducts'),
+    fetchProductsForGame: answer('fetchProductsForGame'),
+    fetchProduct: answer('fetchProduct'),
     dispose: jest.fn(),
   } as unknown as jest.Mocked<DataGatewayDriver>;
 }
