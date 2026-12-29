@@ -116,7 +116,7 @@ describe('products in a collection (#1573)', () => {
   const onlyCopyOf = async (entryId: string) =>
     (await db.client.collectionCopy.findFirstOrThrow({ where: { entryId }, select: { id: true } })).id;
 
-  /** Deletes a product and its versions as the product routes will, by their tombstones. */
+  /** Deletes a product and its versions as `DELETE /products/:id` does, by their tombstones. */
   const deleteProduct = (productId: string) =>
     db.client.product.updateMany({
       where: { OR: [{ id: productId }, { parentId: productId }] },

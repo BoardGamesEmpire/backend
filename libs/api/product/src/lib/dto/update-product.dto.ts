@@ -1,10 +1,11 @@
 import type { ProductKind } from '@bge/database';
-import { ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
+import { ApiPropertyOptional, OmitType, PartialType, PickType } from '@nestjs/swagger';
 import { ValidateIf } from 'class-validator';
 import type { ProductReach } from './create-product.dto';
 import {
   CreateProductDto,
   PRODUCT_TITLE_MAX_LENGTH,
+  ProductGameLinkInputDto,
   ProductKindProperty,
   ProductPlatformProperty,
   ProductReachProperty,
@@ -40,3 +41,6 @@ export class UpdateProductDto extends PartialType(
   @ProductReachProperty()
   reach?: ProductReach;
 }
+
+/** What a product does for one game it is linked to (#1577). The game is named by the path. */
+export class SetProductGameLinkDto extends PickType(ProductGameLinkInputDto, ['role'] as const) {}

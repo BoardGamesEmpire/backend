@@ -1,7 +1,7 @@
 import { Action, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -13,7 +13,13 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Http } from '@status/codes';
-import { CreateProductDto, ProductResponseDto, ProductWriteResponseDto, UpdateProductDto } from './dto';
+import {
+  CreateProductDto,
+  ProductResponseDto,
+  ProductWriteResponseDto,
+  SetProductGameLinkDto,
+  UpdateProductDto,
+} from './dto';
 import { ProductService } from './product.service';
 
 /** Products: what a user can own that is neither a game nor an edition of one (#1571). */
@@ -117,5 +123,67 @@ export class ProductController {
   @Delete(':id')
   async deleteProduct(@Param('id') id: string): Promise<ProductWriteResponseDto> {
     return { product: await this.products.delete(id), message: t('success.product.deleted') };
+  }
+
+  @ApiOperation({
+    summary: 'Link a product to a game',
+    description:
+      'Adds the link, or changes the role of the one the product has. A new link needs a game you can read. A link ' +
+      'that stands can be changed also once you can no longer read its game. A deleted game is the exception: ' +
+      'changing its link’s role answers 404 (PRODUCT_GAME_NOT_FOUND), and the link can only be removed. See #1577.',
+  })
+  @ApiParam({ name: 'id', type: String })
+  @ApiParam({ name: 'gameId', type: String })
+  @ApiOkResponse({ type: ProductWriteResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'A field failed validation (no code); a Plays link on a product with no platform ' +
+      '(PRODUCT_PLATFORM_REQUIRED); or a version, which has no links of its own (PRODUCT_VERSION_HAS_NO_LINKS)',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'No live product has that id (PRODUCT_NOT_FOUND), or no game you can link has that id ' +
+      '(PRODUCT_GAME_NOT_FOUND)',
+  })
+  @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Product))
+  @Put(':id/games/:gameId')
+  async setGameLink(
+    @Param('id') id: string,
+    @Param('gameId') gameId: string,
+    @Body() dto: SetProductGameLinkDto,
+  ): Promise<ProductWriteResponseDto> {
+    return {
+      product: await this.products.setGameLink(id, gameId, dto.role),
+      message: t('success.product.updated'),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Unlink a product from a game',
+    description: 'Removes the link, also once you can no longer read its game. See #1577.',
+  })
+  @ApiParam({ name: 'id', type: String })
+  @ApiParam({ name: 'gameId', type: String })
+  @ApiOkResponse({ type: ProductWriteResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'A version, which has no links of its own (PRODUCT_VERSION_HAS_NO_LINKS)',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'No live product has that id (PRODUCT_NOT_FOUND), or the product has no link to that game ' +
+      '(PRODUCT_GAME_NOT_FOUND)',
+  })
+  @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Product))
+  @Delete(':id/games/:gameId')
+  async removeGameLink(@Param('id') id: string, @Param('gameId') gameId: string): Promise<ProductWriteResponseDto> {
+    return { product: await this.products.removeGameLink(id, gameId), message: t('success.product.updated') };
   }
 }

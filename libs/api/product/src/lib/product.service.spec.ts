@@ -1,7 +1,7 @@
 import { Action, GameType, PlatformType, Prisma, ResourceType } from '@bge/database';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
-import { createMockAbilityService, createTestingModuleWithDb, unwrapTransaction } from '@bge/testing';
+import { createMockAbilityService, createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import type { HttpException } from '@nestjs/common';
 import { HttpStatus, Logger } from '@nestjs/common';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
@@ -318,6 +318,64 @@ describe('ProductService', () => {
       expect(db.product.updateMany).toHaveBeenCalledWith({
         where: { OR: [{ id: 'product-1' }, { parentId: 'product-1' }], deletedAt: null },
         data: { deletedAt: expect.any(Date), updatedById: 'user-1' },
+      });
+    });
+  });
+
+  describe('links to games (#1577)', () => {
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.product.findUnique.mockResolvedValue({
+        createdById: 'user-1',
+        id: 'product-1',
+        kind: 'Book',
+        parentId: null,
+        platformId: 'platform-1',
+        reach: 'Private',
+        updatedById: null,
+      } as never);
+      // The raw read that locks the live games a link names.
+      db.$queryRaw.mockResolvedValue([{ id: 'game-1' }] as never);
+      db.game.findMany.mockResolvedValue([]);
+      db.productGame.upsert.mockResolvedValue({} as never);
+      db.productGame.deleteMany.mockResolvedValue({ count: 0 });
+    });
+
+    it('refuses a new link to a game the actor can’t read', async () => {
+      db.productGame.findUnique.mockResolvedValue(null);
+
+      await expect(service.setGameLink('product-1', 'game-1', 'Adds')).rejects.toMatchObject({
+        code: 'PRODUCT_GAME_NOT_FOUND',
+      });
+      expect(db.productGame.upsert).not.toHaveBeenCalled();
+    });
+
+    it('changes the role of a link that stands without reading its game', async () => {
+      db.productGame.findUnique.mockResolvedValue({ gameId: 'game-1' } as never);
+
+      await service.setGameLink('product-1', 'game-1', 'Supports');
+
+      // The answer's own read of the linked games is the only one, and it has no links.
+      expect(db.game.findMany).not.toHaveBeenCalled();
+      expect(db.productGame.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { role: 'Supports' } }));
+    });
+
+    // A second lock could take a user's row after the product's, out of the
+    // order that keeps a write from deadlocking with an account deletion.
+    it('locks the product once for a new link', async () => {
+      db.productGame.findUnique.mockResolvedValue(null);
+      db.game.findMany.mockResolvedValue([{ id: 'game-1' }] as never);
+
+      await service.setGameLink('product-1', 'game-1', 'Adds');
+
+      const locks = db.$queryRaw.mock.calls.filter(([query]) => rawQueryText(query).includes('FOR UPDATE'));
+      expect(locks).toHaveLength(1);
+      expect(db.productGame.upsert).toHaveBeenCalled();
+    });
+
+    it('answers PRODUCT_GAME_NOT_FOUND when there was no link to remove', async () => {
+      await expect(service.removeGameLink('product-1', 'game-1')).rejects.toMatchObject({
+        code: 'PRODUCT_GAME_NOT_FOUND',
       });
     });
   });

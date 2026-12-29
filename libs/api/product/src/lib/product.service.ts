@@ -6,6 +6,7 @@ import {
   isPrismaDependentRecordNotFoundError,
   normalizeClientRequestId,
   Prisma,
+  ProductGameRole,
   ProductKind,
   Reach,
   ResourceType,
@@ -26,7 +27,13 @@ import type {
 import { PRODUCT_DESCRIPTION_MAX_LENGTH } from './dto';
 import type { ProductDetailRow } from './product-detail.select';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
-import { createProduct, softDeleteProduct, updateProduct } from './product-writes';
+import {
+  createProduct,
+  removeProductGameLink,
+  setProductGameLink,
+  softDeleteProduct,
+  updateProduct,
+} from './product-writes';
 import { productDescriptionTooLong, productGameNotFound, productNotFound } from './product.errors';
 
 /** The fields of a linked game `GET /products/:id` sends. */
@@ -83,11 +90,13 @@ export class ProductService {
       ...fields
     } = dto;
 
+    const clientRequestId = normalizeClientRequestId(sentKey);
+
     const { row, replayed } = await createOrReplay<{ id: string }>({
-      clientRequestId: normalizeClientRequestId(sentKey),
-      find: (clientRequestId) =>
+      clientRequestId,
+      find: (key) =>
         this.db.product.findUnique({
-          where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
+          where: { createdById_clientRequestId: { createdById: userId, clientRequestId: key } },
           select: { id: true },
         }),
       label: 'product create',
@@ -103,7 +112,7 @@ export class ProductService {
 
           return createProduct(tx, {
             ...fields,
-            clientRequestId: normalizeClientRequestId(sentKey),
+            clientRequestId,
             createdById: userId,
             description: sanitized,
             kind,
@@ -149,6 +158,34 @@ export class ProductService {
     const userId = this.abilityService.getActingUserId();
     await this.readForWrite(id, 'delete');
     await this.db.$transaction((tx) => softDeleteProduct(tx, id, userId));
+
+    return this.writtenProduct(id);
+  }
+
+  /**
+   * Links a product the actor may update to a game, or changes what it does
+   * for one it is linked to (#1577). A new link needs a game the actor can
+   * read. A link that stands doesn't: the actor may have lost sight of the
+   * game since, and still corrects their own product. A deleted game is the
+   * exception: its link can only be removed.
+   */
+  async setGameLink(id: string, gameId: string, role: ProductGameRole): Promise<ProductDetailDto> {
+    await this.readForWrite(id, 'update');
+    await this.db.$transaction((tx) =>
+      setProductGameLink(tx, id, { gameId, role }, () => this.assertGamesReadable(tx, [gameId])),
+    );
+
+    return this.writtenProduct(id);
+  }
+
+  /** Removes a product's link to a game, whether or not the actor can read the game (#1577). */
+  async removeGameLink(id: string, gameId: string): Promise<ProductDetailDto> {
+    await this.readForWrite(id, 'update');
+    await this.db.$transaction(async (tx) => {
+      if (!(await removeProductGameLink(tx, id, gameId))) {
+        throw productGameNotFound(gameId);
+      }
+    });
 
     return this.writtenProduct(id);
   }

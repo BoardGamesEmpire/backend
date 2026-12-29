@@ -36,6 +36,8 @@ describe('ProductController', () => {
     ['createProduct', Action.create],
     ['updateProduct', Action.update],
     ['deleteProduct', Action.delete],
+    ['setGameLink', Action.update],
+    ['removeGameLink', Action.update],
   ] as const)('lets only a holder of the permission through %s, behind PoliciesGuard (#1571)', (route, action) => {
     const handler = ProductController.prototype[route];
     const policies = Reflect.getMetadata(CHECK_POLICIES_KEY, handler) as Array<(ability: AppAbility) => boolean>;

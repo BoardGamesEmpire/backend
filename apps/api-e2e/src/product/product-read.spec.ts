@@ -26,8 +26,8 @@ import { productResponseWireSchema } from './product-wire';
 
 /**
  * `GET /products/:id` (#1571): who may read a product, what it shows of its
- * parent and of its links, and what it leaves out. No route writes a product
- * yet, so every row here is arranged directly.
+ * parent and of its links, and what it leaves out. Every row here is arranged
+ * directly, so each case holds what it names whatever the write routes allow.
  *
  * Every denial is paired with a control on the same row, so it can't pass
  * because the row was unreadable to everyone or the route answered nothing.

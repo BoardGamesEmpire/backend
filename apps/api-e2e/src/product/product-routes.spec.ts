@@ -1,6 +1,6 @@
 import type { Prisma } from '@bge/database';
 import { GameMedium, ProductGameRole, ProductKind, Reach, ResourceType } from '@bge/database';
-import { addProductVersion } from '@bge/product';
+import { addProductVersion, removeProductGameLink } from '@bge/product';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +18,7 @@ import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
-import { expectBackendsQueuedBehind, withBarrier } from '../support/lock-barrier';
+import { expectBackendsQueuedBehind, expectLockWaiter, withBarrier } from '../support/lock-barrier';
 import { tabletopPlatform } from '../support/seeded-platforms';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -590,6 +590,220 @@ describe('writing a product over its routes (#1577)', () => {
       await patch(key, id, { title: 'renamed' }).expect(403);
       await remove(key, id).expect(403);
       await expect(rowOf(id)).resolves.toMatchObject({ deletedAt: null, title: 'e2e dice tower' });
+    });
+  });
+
+  describe('links to games', () => {
+    const linkPath = (id: string, gameId: string) => `${PRODUCTS_PATH}/${id}/games/${gameId}`;
+    const put = (caller: Caller, id: string, gameId: string, payload: Record<string, unknown>) =>
+      request(baseUrl).put(linkPath(id, gameId)).set(caller.headers).send(payload);
+    const unput = (caller: Caller, id: string, gameId: string) =>
+      request(baseUrl).delete(linkPath(id, gameId)).set(caller.headers);
+
+    const gamesAfter = async (response: request.Test) =>
+      productWriteResponseWireSchema
+        .parse((await response.expect(200)).body)
+        .product.games.map(({ game, role }) => ({ gameId: game.id, role }));
+
+    const linksOf = (productId: string) =>
+      db.client.productGame.findMany({ where: { productId }, select: { gameId: true, role: true } });
+
+    const goPrivate = (gameId: string) =>
+      db.client.game.update({ where: { id: gameId }, data: { reach: Reach.Private } });
+
+    /** A product of a fresh creator's, and a Public game of another user's. */
+    const arrange = async (fields: Record<string, unknown> = {}) => {
+      const [creator, author] = await Promise.all([actors.user(), actors.user()]);
+      const { id } = await created(creator, body(fields));
+      const gameId = await arrangeGame({ createdById: author.user.id, reach: Reach.Public });
+
+      return { creator, gameId, id };
+    };
+
+    it('adds a link, changes its role when put again, and removes it once', async () => {
+      const { creator, gameId, id } = await arrange();
+
+      await expect(gamesAfter(put(creator, id, gameId, { role: ProductGameRole.Adds }))).resolves.toEqual([
+        { gameId, role: ProductGameRole.Adds },
+      ]);
+      await expect(gamesAfter(put(creator, id, gameId, { role: ProductGameRole.Plays }))).resolves.toEqual([
+        { gameId, role: ProductGameRole.Plays },
+      ]);
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Plays }]);
+
+      await expect(gamesAfter(unput(creator, id, gameId))).resolves.toEqual([]);
+      expectErrorEnvelope(await unput(creator, id, gameId), { status: 404, code: 'PRODUCT_GAME_NOT_FOUND' });
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['no role', {}],
+      ['a null role', { role: null }],
+      ['an unknown role', { role: 'Owns' }],
+      ['a game in the body', { role: 'Adds', gameId: 'another' }],
+    ])('refuses %s with 400', async (_case, payload) => {
+      const { creator, gameId, id } = await arrange();
+
+      expectErrorEnvelope(await put(creator, id, gameId, payload), { status: 400, code: null });
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('refuses a Plays link on a product with no platform', async () => {
+      const { creator, gameId, id } = await arrange({ platformId: null });
+
+      expectErrorEnvelope(await put(creator, id, gameId, { role: ProductGameRole.Plays }), {
+        status: 400,
+        code: 'PRODUCT_PLATFORM_REQUIRED',
+      });
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('refuses to add or remove a link on a version', async () => {
+      const { creator, gameId, id } = await arrange();
+      const versionId = await arrangeVersion(id);
+
+      for (const refused of [
+        put(creator, versionId, gameId, { role: ProductGameRole.Adds }),
+        unput(creator, versionId, gameId),
+      ]) {
+        expectErrorEnvelope(await refused, { status: 400, code: 'PRODUCT_VERSION_HAS_NO_LINKS' });
+      }
+
+      // Also for a game the actor can't read: the version is refused first.
+      await goPrivate(gameId);
+      expectErrorEnvelope(await put(creator, versionId, gameId, { role: ProductGameRole.Adds }), {
+        status: 400,
+        code: 'PRODUCT_VERSION_HAS_NO_LINKS',
+      });
+
+      await expect(linksOf(versionId)).resolves.toEqual([]);
+    });
+
+    it('refuses a new link to a game that is missing, deleted or not the actor’s to read', async () => {
+      const { creator, gameId: hidden, id } = await arrange();
+      await goPrivate(hidden);
+      const deleted = await arrangeGame({ createdById: creator.user.id, deletedAt: new Date() });
+
+      for (const gameId of [randomUUID(), hidden, deleted]) {
+        expectErrorEnvelope(await put(creator, id, gameId, { role: ProductGameRole.Adds }), {
+          status: 404,
+          code: 'PRODUCT_GAME_NOT_FOUND',
+        });
+      }
+
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    // The link was made while the game could be read, and the product's
+    // creator must still be able to correct it.
+    it('changes the role of, and removes, a link to a game the actor can no longer read', async () => {
+      const { creator, gameId, id } = await arrange();
+      await put(creator, id, gameId, { role: ProductGameRole.Adds }).expect(200);
+      await goPrivate(gameId);
+
+      // The answer leaves out the game the creator can't read.
+      await expect(gamesAfter(put(creator, id, gameId, { role: ProductGameRole.Supports }))).resolves.toEqual([]);
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Supports }]);
+
+      await unput(creator, id, gameId).expect(200);
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('refuses a new role for a link to a deleted game, and still removes the link', async () => {
+      const { creator, gameId, id } = await arrange();
+      await put(creator, id, gameId, { role: ProductGameRole.Adds }).expect(200);
+      await db.client.game.update({ where: { id: gameId }, data: { deletedAt: new Date() } });
+
+      expectErrorEnvelope(await put(creator, id, gameId, { role: ProductGameRole.Supports }), {
+        status: 404,
+        code: 'PRODUCT_GAME_NOT_FOUND',
+      });
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Adds }]);
+
+      await unput(creator, id, gameId).expect(200);
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    // Looked up before the product is locked, the link would still be there,
+    // the read check would be skipped, and the put would make it anew.
+    it('checks the game again when the link is removed while the put waits', async () => {
+      const { creator, gameId, id } = await arrange();
+      await put(creator, id, gameId, { role: ProductGameRole.Adds }).expect(200);
+      await goPrivate(gameId);
+
+      const response = await withBarrier(async (barrier) => {
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let holding!: (pid: number) => void;
+        const held = new Promise<number>((resolve) => {
+          holding = resolve;
+        });
+        const removal = db.client.$transaction(
+          async (tx) => {
+            await removeProductGameLink(tx, id, gameId);
+            const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            holding(pid);
+            await released;
+          },
+          { timeout: 20_000 },
+        );
+        const heldBy = await Promise.race([held, removal.then(() => Promise.reject(new Error('never held')))]);
+        // `then` sends the request without waiting for its answer.
+        let settled: string | undefined;
+        const waiting = put(creator, id, gameId, { role: ProductGameRole.Supports }).then((answer) => {
+          settled = `it answered ${answer.status}`;
+
+          return answer;
+        });
+
+        try {
+          await expectLockWaiter(barrier, { description: 'the put', heldBy, settledEarly: () => settled });
+        } finally {
+          release();
+          await removal;
+        }
+
+        return waiting;
+      });
+
+      expectErrorEnvelope(response, { status: 404, code: 'PRODUCT_GAME_NOT_FOUND' });
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('needs the right to update the product, and no right to read the game of a link that stands', async () => {
+      const { creator, gameId, id } = await arrange({ reach: Reach.Public });
+      const other = await actors.user();
+      await put(creator, id, gameId, { role: ProductGameRole.Adds }).expect(200);
+      // The control: they can read the product and the game.
+      await expect(readProduct(other, id)).resolves.toMatchObject({ games: [{ game: { id: gameId } }] });
+
+      for (const refused of [put(other, id, gameId, { role: ProductGameRole.Supports }), unput(other, id, gameId)]) {
+        const response = await refused.expect(403);
+        expect(response.body.message).toBe("You don't have permission to update this resource.");
+      }
+
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Adds }]);
+
+      const key = await mintApiKey(baseUrl, db.client, creator, {
+        slugs: ['update:product:own'],
+        resourceType: ResourceType.Product,
+      });
+      await put(key, id, gameId, { role: ProductGameRole.Supports }).expect(200);
+      const otherGame = await arrangeGame({ createdById: creator.user.id, reach: Reach.Public });
+      expectErrorEnvelope(await put(key, id, otherGame, { role: ProductGameRole.Adds }), {
+        status: 404,
+        code: 'PRODUCT_GAME_NOT_FOUND',
+      });
+    });
+
+    it('answers 404 for a deleted product', async () => {
+      const { creator, gameId, id } = await arrange();
+      await remove(creator, id).expect(200);
+
+      for (const refused of [put(creator, id, gameId, { role: ProductGameRole.Adds }), unput(creator, id, gameId)]) {
+        expectErrorEnvelope(await refused, { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      }
     });
   });
 });
