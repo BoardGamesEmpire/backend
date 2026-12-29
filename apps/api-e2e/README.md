@@ -75,6 +75,8 @@ The suite is already split across parallel CI jobs. If a shard's job outgrows th
 
 **No automatic retries — not in Jest, not in the workflow, not ever.** A flaky e2e test against a real database usually indicates a real race, and retry-until-green trains the suite to hide exactly the bugs it exists to find.
 
+One retry is not a test's. The reset before each test (`resetDatabase`) runs its `TRUNCATE` again when it deadlocks with a write the API is still finishing (#1727). No test has started by then, so none is retried and no result is hidden. Only a deadlock is retried, up to five tries, and each retry prints a warning that names `40P01`.
+
 When a test flakes (fails on a change that cannot plausibly have caused it, or fails intermittently on re-runs of the same commit):
 
 1. **Quarantine**: change it to `it.skip`, with a comment carrying the issue reference from step 2 and the URL of the failing CI run.
