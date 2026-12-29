@@ -52,13 +52,13 @@ export class CollectionSharingController {
   }
 
   @ApiOperation({
-    summary: 'List your excluded games for the household',
+    summary: 'List the collection entries you exclude from the household',
     description:
-      'The games you hold back from the household’s game pool (#170), newest first, with your reasons. ' +
-      'Not paged: the list is bounded by your own collection.',
+      'The collection entries, for games and products, that you hold back from the household (#170), newest ' +
+      'first, with your reasons. `entity` tells them apart. Not paged: the list is bounded by your own collection.',
   })
   @ApiParam({ name: 'householdId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Excluded games retrieved' })
+  @ApiResponse({ status: Http.Ok, description: 'Excluded entries retrieved' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: 'Not a member, or household not found' })
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.HouseholdMember))
@@ -70,17 +70,17 @@ export class CollectionSharingController {
   }
 
   @ApiOperation({
-    summary: 'Exclude one of your games from the household’s game pool',
+    summary: 'Exclude one of your collection entries from the household',
     description:
-      'Holds one of your own collection entries back from the household’s game pool (#170). ' +
+      'Holds one of your own collection entries, for a game or a product, back from the household (#170, #1573). ' +
       'A repeat for the same entry that sends a reason replaces it, one that sends it `null` or blank clears ' +
       'it, and one that leaves it out keeps it. ' +
-      'The reason is returned only to you. Excluding a game sends no webhook.',
+      'The reason is returned only to you. Excluding an entry sends no webhook.',
   })
   @ApiParam({ name: 'householdId', type: String })
   @ApiResponse({
     status: Http.Created,
-    description: 'Game excluded. A repeat for the same entry answers 201 too, with the replaced reason',
+    description: 'Entry excluded. A repeat for the same entry answers 201 too, with the replaced reason',
   })
   @ApiResponse({ status: Http.BadRequest, description: 'Invalid body' })
   @ApiResponse({
@@ -101,19 +101,19 @@ export class CollectionSharingController {
   }
 
   @ApiOperation({
-    summary: 'Put an excluded game back into the household’s game pool',
+    summary: 'Stop excluding one of your collection entries from the household',
     description: 'Stops excluding one of your collection entries (#170).',
   })
   @ApiParam({ name: 'householdId', type: String })
   @ApiParam({ name: 'collectionEntryId', type: String })
-  @ApiResponse({ status: Http.Ok, description: 'Game no longer excluded' })
+  @ApiResponse({ status: Http.Ok, description: 'Entry no longer excluded' })
   @ApiResponse({
     status: Http.Forbidden,
     description: 'Insufficient permissions, or you hold no household membership this action could apply to',
   })
   @ApiResponse({
     status: Http.NotFound,
-    description: 'Not a member, household not found, or the game is not excluded (code EXCLUDED_GAME_NOT_FOUND)',
+    description: 'Not a member, household not found, or the entry is not excluded (code EXCLUDED_GAME_NOT_FOUND)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.HouseholdMember))
   @Delete('excluded-games/:collectionEntryId')

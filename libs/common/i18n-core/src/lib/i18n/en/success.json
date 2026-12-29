@@ -47,8 +47,8 @@
     "ban_updated": "Ban updated",
     "ban_lifted": "Ban lifted",
     "collection_sharing_updated": "Your collection sharing with the household was updated",
-    "excluded_game_added": "Game excluded from the household's game pool",
-    "excluded_game_removed": "Game is back in the household's game pool"
+    "excluded_game_added": "This entry is now excluded from the household",
+    "excluded_game_removed": "This entry is no longer excluded from the household"
   },
   "event": {
     "created": "Event created successfully",

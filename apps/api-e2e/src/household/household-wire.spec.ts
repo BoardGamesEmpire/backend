@@ -403,9 +403,12 @@ describe('household wire parsers (pure logic)', () => {
   describe('excludedGameEnvelope and excludedGamesEnvelope', () => {
     const excludedGame = {
       collectionEntryId: 'gc-1',
+      entity: 'game',
       reason: null,
       excludedAt: '2026-11-23T12:00:00.000Z',
       platformGame: { id: 'pg-1', game: { id: 'g1', title: 't', thumbnail: null, description: null } },
+      product: null,
+      productId: null,
     };
 
     it('returns the excluded game and the message, or the list (#170)', () => {
@@ -414,6 +417,20 @@ describe('household wire parsers (pure logic)', () => {
       );
       expect(excludedGamesEnvelope(response({ excludedGames: [excludedGame] }), 'GET').excludedGames).toEqual([
         excludedGame,
+      ]);
+    });
+
+    it('returns an excluded entry for a product, which carries the product and no platform game (#1573)', () => {
+      const forProduct = {
+        ...excludedGame,
+        entity: 'product',
+        platformGame: null,
+        product: { id: 'prod-1', title: 't' },
+        productId: 'prod-1',
+      };
+
+      expect(excludedGamesEnvelope(response({ excludedGames: [forProduct] }), 'GET').excludedGames).toEqual([
+        forProduct,
       ]);
     });
 
@@ -426,6 +443,8 @@ describe('household wire parsers (pure logic)', () => {
         noReason,
         { ...excludedGame, collectionEntryId: '' },
         { ...excludedGame, platformGame: {} },
+        { ...excludedGame, entity: 'product' },
+        { ...excludedGame, product: { id: 'prod-1' } },
       ]) {
         expect(() => excludedGameEnvelope(response({ message: 'm', excludedGame: broken }), 'POST')).toThrow(
           /no 'excludedGame' with a string collectionEntryId/,

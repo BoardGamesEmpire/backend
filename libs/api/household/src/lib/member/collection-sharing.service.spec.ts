@@ -38,14 +38,43 @@ const EXCLUDED_ROW = {
   gameCollectionId: 'entry-1',
   excludedReason: 'Too fragile to lend',
   excludedAt: NOW,
-  gameCollection: { platformGame: { id: 'pg-1', game: GAME } },
+  gameCollection: { platformGame: { id: 'pg-1', game: GAME }, product: null },
 };
 
 const EXCLUDED_VIEW = {
   collectionEntryId: 'entry-1',
   reason: 'Too fragile to lend',
   excludedAt: NOW,
+  entity: 'game',
   platformGame: { id: 'pg-1', game: GAME },
+  product: null,
+  productId: null,
+};
+
+const PRODUCT = {
+  id: 'prod-1',
+  title: 'Rulebook',
+  subtitle: null,
+  image: null,
+  thumbnail: null,
+  publishYear: null,
+  kind: 'Book',
+  gameType: null,
+  platform: null,
+};
+
+/** An excluded entry for a product, whose read also carries what only a version has (#1573). */
+const PRODUCT_ROW = {
+  ...EXCLUDED_ROW,
+  gameCollection: { platformGame: null, product: { ...PRODUCT, format: null, parentId: null } },
+};
+
+const PRODUCT_VIEW = {
+  ...EXCLUDED_VIEW,
+  entity: 'product',
+  platformGame: null,
+  product: PRODUCT,
+  productId: 'prod-1',
 };
 
 /** The caller's own membership, as every route here looks it up (#170). */
@@ -352,11 +381,21 @@ describe('CollectionSharingService', () => {
       expect(db.excludedGame.findMany).toHaveBeenCalledWith({
         where: {
           householdMemberId: 'member-1',
-          gameCollection: { userId: 'user-1', deletedAt: null, productId: null },
+          gameCollection: { userId: 'user-1', deletedAt: null },
         },
         orderBy: [{ excludedAt: 'desc' }, { id: 'desc' }],
         select: EXCLUDED_GAME_SELECT,
       });
+    });
+  });
+
+  describe('an entry for a product (#1573)', () => {
+    it('lists and excludes it with its product, and only the facts a product has', async () => {
+      db.excludedGame.findMany.mockResolvedValue(resolves([PRODUCT_ROW]));
+      db.excludedGame.findUniqueOrThrow.mockResolvedValue(resolves(PRODUCT_ROW));
+
+      await expect(routes.listExcludedGames()).resolves.toStrictEqual([PRODUCT_VIEW]);
+      await expect(routes.excludeGame()).resolves.toStrictEqual(PRODUCT_VIEW);
     });
   });
 
@@ -449,7 +488,7 @@ describe('CollectionSharingService', () => {
       await expect(routes.excludeGame()).rejects.toMatchObject(COLLECTION_ENTRY_NOT_FOUND);
 
       expect(db.gameCollection.findFirst).toHaveBeenCalledWith({
-        where: { id: 'entry-1', userId: 'user-1', deletedAt: null, productId: null },
+        where: { id: 'entry-1', userId: 'user-1', deletedAt: null },
         select: { id: true },
       });
       expectNoWrite();

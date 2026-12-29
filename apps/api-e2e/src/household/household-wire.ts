@@ -491,12 +491,16 @@ export interface GameSummaryWire {
 /**
  * One of the caller's excluded games, as `…/members/me/excluded-games`
  * returns it (#170). The reason is the caller's own note, returned to them
- * here and nowhere else.
+ * here and nowhere else. An entry for a product carries the product instead of
+ * a platform game (#1573).
  */
 export interface ExcludedGameWire {
   readonly collectionEntryId: string;
+  readonly entity: 'game' | 'product';
   readonly excludedAt: string;
-  readonly platformGame: { readonly game: GameSummaryWire; readonly id: string };
+  readonly platformGame: { readonly game: GameSummaryWire; readonly id: string } | null;
+  readonly product: { readonly id: string; readonly title: string } | null;
+  readonly productId: string | null;
   readonly reason: string | null;
 }
 
@@ -512,7 +516,7 @@ export interface ExcludedGamesEnvelope {
 /**
  * Narrows an excluded game: a string entry id, a `reason` that is a string or
  * `null` (never missing, since a missing key reads as no reason to a client
- * that set one), and the game it holds.
+ * that set one), and the game or product it holds, as `entity` says.
  */
 function asExcludedGame(value: unknown): ExcludedGameWire | undefined {
   if (!isRecord(value) || !isNonEmptyString(value['collectionEntryId'])) {
@@ -524,10 +528,13 @@ function asExcludedGame(value: unknown): ExcludedGameWire | undefined {
     return undefined;
   }
 
-  const platformGame = value['platformGame'];
+  const { entity, platformGame, product } = value;
   const game = isRecord(platformGame) ? platformGame['game'] : undefined;
+  const holdsGame = entity === 'game' && product === null && isRecord(game) && isNonEmptyString(game['id']);
+  const holdsProduct =
+    entity === 'product' && platformGame === null && isRecord(product) && isNonEmptyString(product['id']);
 
-  return isRecord(game) && isNonEmptyString(game['id']) ? (value as unknown as ExcludedGameWire) : undefined;
+  return holdsGame || holdsProduct ? (value as unknown as ExcludedGameWire) : undefined;
 }
 
 /** `POST …/members/me/excluded-games`: `{ message, excludedGame }` (#170). */
@@ -539,7 +546,7 @@ export function excludedGameEnvelope(response: HttpResponseLike, request: Reques
   const excludedGame = asExcludedGame(response.body['excludedGame']);
   if (excludedGame === undefined) {
     return fail(
-      "it carried no 'excludedGame' with a string collectionEntryId, a reason and a platformGame.game",
+      "it carried no 'excludedGame' with a string collectionEntryId, a reason and the game or product its entity names",
       request,
       response,
     );

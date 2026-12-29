@@ -1,9 +1,10 @@
-import type { GameSummary, Prisma } from '@bge/database';
+import type { GameSummary, Prisma, ProductSummary } from '@bge/database';
 import {
   Action,
   DatabaseService,
   GAME_SUMMARY_SELECT,
   isPrismaForeignKeyConstraintError,
+  PRODUCT_SUMMARY_SELECT,
   ResourceType,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
@@ -22,7 +23,13 @@ import { lockHouseholdForRoleTransition } from '../household-access.helpers';
 import { MEMBER_SELECT } from '../read-shapes';
 import type { HouseholdMemberWithRelations } from './household-member.service';
 
-/** An excluded game as the routes read it (#170). */
+/**
+ * An excluded game as the routes read it (#170).
+ *
+ * The product is embedded with no read rule of its own (#1573). Every row read
+ * here is the caller's own, and what someone owns stays theirs to see, made
+ * private or deleted since included.
+ */
 export const EXCLUDED_GAME_SELECT = {
   gameCollectionId: true,
   excludedReason: true,
@@ -35,6 +42,7 @@ export const EXCLUDED_GAME_SELECT = {
           game: { select: GAME_SUMMARY_SELECT },
         },
       },
+      product: { select: PRODUCT_SUMMARY_SELECT },
     },
   },
 } as const satisfies Prisma.ExcludedGameSelect;
@@ -44,17 +52,21 @@ type ExcludedGameRow = Prisma.ExcludedGameGetPayload<{ select: typeof EXCLUDED_G
 /**
  * One of the caller's excluded games, as the routes return it (#170). The
  * reason is the caller's own note, so it is returned to them here and nowhere
- * else: no event or webhook carries it.
+ * else: no event or webhook carries it. An entry for a product carries its
+ * `product` and no `platformGame` (#1573).
  */
 export interface ExcludedGameView {
   readonly collectionEntryId: string;
+  readonly entity: 'game' | 'product';
   readonly excludedAt: Date;
 
   readonly platformGame: {
     readonly game: GameSummary;
     readonly id: string;
-  };
+  } | null;
 
+  readonly product: Omit<ProductSummary, 'format' | 'parentId'> | null;
+  readonly productId: string | null;
   readonly reason: string | null;
 }
 
@@ -67,17 +79,35 @@ const OWN_MEMBERSHIP_SELECT = {
 
 type MembershipAction = typeof Action.read | typeof Action.update;
 
-/** The view of an excluded game, or null for an entry that names a product, which these routes don't hold back yet (#1573). */
-function toExcludedGameView({ gameCollection, ...row }: ExcludedGameRow): ExcludedGameView | null {
-  if (gameCollection.platformGame === null) {
-    return null;
-  }
+function toExcludedGameView({ gameCollection, ...row }: ExcludedGameRow): ExcludedGameView {
+  const { platformGame, product } = gameCollection;
 
   return {
     collectionEntryId: row.gameCollectionId,
     reason: row.excludedReason,
     excludedAt: row.excludedAt,
-    platformGame: gameCollection.platformGame,
+    entity: product === null ? 'game' : 'product',
+    platformGame,
+    product: product && toExcludedProduct(product),
+    productId: product?.id ?? null,
+  };
+}
+
+/**
+ * Named field by field, so no column of the shared summary ships by default
+ * (#460). A version's facts are not the product's, so none is named.
+ */
+function toExcludedProduct(product: ProductSummary): NonNullable<ExcludedGameView['product']> {
+  return {
+    id: product.id,
+    title: product.title,
+    subtitle: product.subtitle,
+    image: product.image,
+    thumbnail: product.thumbnail,
+    publishYear: product.publishYear,
+    kind: product.kind,
+    gameType: product.gameType,
+    platform: product.platform,
   };
 }
 
@@ -196,12 +226,12 @@ export class CollectionSharingService {
     const own = await this.findOwnMembership(this.db, householdId, userId, Action.read, OWN_MEMBERSHIP_SELECT);
 
     const rows = await this.db.excludedGame.findMany({
-      where: { householdMemberId: own.id, gameCollection: { userId, deletedAt: null, productId: null } },
+      where: { householdMemberId: own.id, gameCollection: { userId, deletedAt: null } },
       orderBy: [{ excludedAt: 'desc' }, { id: 'desc' }],
       select: EXCLUDED_GAME_SELECT,
     });
 
-    return rows.map(toExcludedGameView).filter((view) => view !== null);
+    return rows.map(toExcludedGameView);
   }
 
   /**
@@ -232,11 +262,11 @@ export class CollectionSharingService {
     const initiatedAt = new Date();
     const userId = resolveScopeSubjectId(this.abilityService);
 
-    const { created, own, view } = await this.db.$transaction(async (tx) => {
+    const { created, own, row } = await this.db.$transaction(async (tx) => {
       const own = await this.findOwnMembership(tx, householdId, userId, Action.update, OWN_MEMBERSHIP_SELECT);
 
       const entry = await tx.gameCollection.findFirst({
-        where: { id: dto.collectionEntryId, userId, deletedAt: null, productId: null },
+        where: { id: dto.collectionEntryId, userId, deletedAt: null },
         select: { id: true },
       });
 
@@ -253,13 +283,8 @@ export class CollectionSharingService {
         where: { householdMemberId_gameCollectionId: key },
         select: EXCLUDED_GAME_SELECT,
       });
-      const view = toExcludedGameView(row);
 
-      if (view === null) {
-        throw collectionEntryNotFound();
-      }
-
-      return { created, own, view };
+      return { created, own, row };
     });
 
     if (created) {
@@ -267,13 +292,13 @@ export class CollectionSharingService {
         householdId,
         memberId: own.id,
         userId: own.userId,
-        collectionEntryId: view.collectionEntryId,
+        collectionEntryId: row.gameCollectionId,
       };
 
       this.publisher.publish(new HouseholdExcludedGameAddedEvent(excluded, initiatedAt));
     }
 
-    return view;
+    return toExcludedGameView(row);
   }
 
   /**

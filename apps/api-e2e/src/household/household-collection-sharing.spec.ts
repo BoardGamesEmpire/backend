@@ -2,8 +2,14 @@ import { Reach, ResourceType, SystemRole } from '@bge/database';
 import type { Actors, HouseholdRoleName, SessionActor } from '@bge/testing-e2e';
 import { createActors, createHouseholdWithMembers, pollUntil } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeCollectionEntry, platformGameOf } from '../game-collection/game-collection-fixtures';
+import {
+  arrangeCollectionEntry,
+  arrangeProductEntry,
+  platformGameOf,
+} from '../game-collection/game-collection-fixtures';
+import { listCollectionsEnvelope } from '../game-collection/game-collection-wire';
 import { gamePoolSampleEnvelope } from '../game/game-wire';
+import { arrangeProduct, deleteProduct } from '../list/list-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
@@ -455,5 +461,81 @@ describe('collection sharing and excluded games (#170)', () => {
       where: { OR: [{ subjectId: home.id }, { actorUserId: m1.user.id }] },
     });
     expect(JSON.stringify(everyEntry)).not.toContain('secret reason');
+  });
+
+  describe('an entry for a product (#1573)', () => {
+    /** The ids of `member`'s collection entries that `viewer` can read, sorted. */
+    const collectionOf = async (viewer: SessionActor, member: SessionActor) =>
+      listCollectionsEnvelope(
+        await request(baseUrl).get(`/api/users/${member.user.id}/game-collections`).set(viewer.headers).expect(200),
+        'GET /api/users/:userId/game-collections',
+      )
+        .collections.map(({ id }) => id)
+        .sort();
+
+    it('holds a product back from the household, lists it beside a game, and puts it back', async () => {
+      const [viewer, m1] = [await actors.user(), await actors.user()];
+      const home = await household(viewer, [m1]);
+      const { productId, title } = await arrangeProduct(db.client, m1.user.id, Reach.Private);
+      const productEntry = await arrangeProductEntry(db.client, m1.user.id, { productId, reach: Reach.Private });
+      const gameEntry = await arrangeCollectionEntry(db.client, m1.user.id, Reach.Private);
+      // The control: an entry m1 keeps sharing.
+      const keptEntry = await arrangeCollectionEntry(db.client, m1.user.id, Reach.Private);
+
+      expect(await collectionOf(viewer, m1)).toEqual(sorted([productEntry, gameEntry, keptEntry]));
+
+      const { excludedGame } = excludedGameEnvelope(
+        await exclude(m1, home.id, productEntry, 'Out on loan').expect(201),
+        'POST /api/households/:id/members/me/excluded-games',
+      );
+      expect(excludedGame).toMatchObject({
+        collectionEntryId: productEntry,
+        entity: 'product',
+        platformGame: null,
+        product: { id: productId, kind: 'Book', title },
+        productId,
+        reason: 'Out on loan',
+      });
+      await exclude(m1, home.id, gameEntry).expect(201);
+
+      expect(await collectionOf(viewer, m1)).toEqual([keptEntry]);
+
+      const excluded = await excludedGamesOf(m1, home.id);
+      expect(new Map(excluded.map((entry) => [entry.collectionEntryId, entry]))).toEqual(
+        new Map([
+          [productEntry, excludedGame],
+          [
+            gameEntry,
+            expect.objectContaining({
+              entity: 'game',
+              platformGame: expect.objectContaining({ game: expect.objectContaining({ id: await gameOf(gameEntry) }) }),
+              product: null,
+              productId: null,
+            }),
+          ],
+        ]),
+      );
+
+      await include(m1, home.id, productEntry).expect(200);
+
+      expect(await collectionOf(viewer, m1)).toEqual(sorted([productEntry, keptEntry]));
+      expect((await excludedGamesOf(m1, home.id)).map((entry) => entry.collectionEntryId)).toEqual([gameEntry]);
+    });
+
+    // What a member owns is their own record, so their excluded games name a
+    // product another user has since deleted.
+    it('still shows a member the product of an entry they excluded once it is deleted', async () => {
+      const [viewer, m1] = [await actors.user(), await actors.user()];
+      const home = await household(viewer, [m1]);
+      const { productId, title } = await arrangeProduct(db.client, viewer.user.id, Reach.Public);
+      const entry = await arrangeProductEntry(db.client, m1.user.id, { productId, reach: Reach.Private });
+      await exclude(m1, home.id, entry).expect(201);
+
+      await deleteProduct(db.client, productId);
+
+      expect(await excludedGamesOf(m1, home.id)).toMatchObject([
+        { collectionEntryId: entry, entity: 'product', product: { id: productId, title }, productId },
+      ]);
+    });
   });
 });
