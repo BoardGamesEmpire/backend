@@ -112,14 +112,25 @@ describe('selectUpdate (#1099)', () => {
       expect(advisories).toEqual([known({ version: '1.3.0', registrySlug: null })]);
     });
 
-    it('names them newest first, and one text on one version once', () => {
+    // Each copy stands or falls by its own source's settings when it is read.
+    it('names them newest first, with the copy each source gives, the registry’s first', () => {
       const { advisories } = select([
         candidate('1.2.1', { securityAdvisory: LEAK }),
         candidate('1.10.0', { securityAdvisory: LEAK }),
         candidate('1.10.0', { registrySlug: null, securityAdvisory: LEAK }),
       ]);
 
-      expect(advisories).toEqual([known({ version: '1.10.0' }), known()]);
+      expect(advisories).toEqual([
+        known({ version: '1.10.0' }),
+        known({ version: '1.10.0', registrySlug: null }),
+        known(),
+      ]);
+    });
+
+    it('names one a kept release and a kept advisory both give once', () => {
+      expect(select([candidate('1.2.1', { securityAdvisory: LEAK })], ['stable'], [known()]).advisories).toEqual([
+        known(),
+      ]);
     });
 
     it.each([

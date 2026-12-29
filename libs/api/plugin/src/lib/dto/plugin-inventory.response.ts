@@ -417,8 +417,8 @@ export class PluginUpdateCheckReadingDto implements PluginUpdateCheckReading {
     format: 'date-time',
     nullable: true,
     description:
-      'When the last check ran. Null when none has, or when the server would no longer install the release it ' +
-      'found, because a release channel, the registry or the server’s version changed: check again',
+      'When the last check ran. Null when none has, when the last one failed before it could save an answer, or ' +
+      'when the server would no longer install the release it found, because a release channel, the registry or the server’s version changed: check again',
   })
   lastCheckedAt!: Date | null;
 

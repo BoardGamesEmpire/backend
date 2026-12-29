@@ -305,6 +305,16 @@ describe('PluginUpdateService', () => {
     }) as never);
   };
 
+  /** Answers staging's early check with a free DataGateway name, and every later lookup with another row's. */
+  const dataGatewayNameTakenAfterEarlyCheck = (): void => {
+    db.dataGateway.updateMany.mockResolvedValue({ count: 0 });
+    db.dataGateway.findUnique
+      .mockResolvedValueOnce(null) // the plugin's kept row
+      .mockResolvedValueOnce(null) // the name's holder
+      .mockImplementation((({ where }: { where: { name?: string } }) =>
+        Promise.resolve(where.name === undefined ? null : { id: 'gw-other' })) as never);
+  };
+
   /** The service over this case's mocks, telling consent units through `notifier`. */
   const buildService = (notifier: PluginConsentNotifier): PluginUpdateService =>
     new PluginUpdateService(
@@ -1280,6 +1290,21 @@ describe('PluginUpdateService', () => {
         );
       });
 
+      // The name is free at staging's early check and taken by the time the
+      // transaction would place the DataGateway row. An update waiting for
+      // approval is staged under a taken name (#1096), this one included.
+      it('stages it too when its DataGateway name was taken meanwhile (#1099)', async () => {
+        db.pluginGrant.findMany.mockResolvedValueOnce([makeGrant(), digest()]).mockResolvedValue([denied(), digest()]);
+        dataGatewayNameTakenAfterEarlyCheck();
+        await writeManifest({ ...promoted(), category: 'data-gateway' });
+
+        const result = await service.stage(input());
+
+        expect(result.activated).toBe(false);
+        expect(result.comparison.deniedRequiredSlugs).toEqual(['feedback:read']);
+        expect(db.dataGateway.create).not.toHaveBeenCalled();
+      });
+
       it('activates at once and writes no act when the read under the claim finds no such denial', async () => {
         db.pluginGrant.findMany
           .mockResolvedValueOnce([makeGrant(), digest()]) // the comparison
@@ -1383,6 +1408,21 @@ describe('PluginUpdateService', () => {
         expect.objectContaining({ escalations: moved }),
       );
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginUpdateApprovedEvent.eventName, expect.anything());
+    });
+
+    it('stages it the same way when its DataGateway name was taken meanwhile', async () => {
+      running(HERE, false);
+      setLockedUpdateCheck(true);
+      db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ updateCheckEnabled: true }));
+      dataGatewayNameTakenAfterEarlyCheck();
+      await writeManifest(asking(THERE, (overrides) => nextManifest({ ...overrides, category: 'data-gateway' })));
+
+      const result = await service.stage(input());
+
+      expect(result.activated).toBe(false);
+      expect(result.comparison.escalations).toEqual(moved);
+      expect(result.dataGatewayNameConflict).toBe('Demo Sink');
+      expect(db.dataGateway.create).not.toHaveBeenCalled();
     });
 
     it('activates an update that keeps the host when the check is turned on the same way', async () => {

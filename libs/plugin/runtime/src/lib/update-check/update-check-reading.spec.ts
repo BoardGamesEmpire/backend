@@ -254,6 +254,15 @@ describe('updateCheckReadingOf (#1099)', () => {
       expect(advisories).toEqual([]);
     });
 
+    it("lists one that two sources give once, by the author's copy when the registry is switched off", () => {
+      const stored = rowWith(advisory('1.3.0'), advisory('1.3.0', { registrySlug: null }));
+      const sourcesIn = (now: OfferSettings) =>
+        updateCheckReadingOf(stored, manifest, now).advisories.map(({ registrySlug }) => registrySlug);
+
+      expect(sourcesIn(settings())).toEqual(['community']);
+      expect(sourcesIn(registry({ enabled: false }))).toEqual([null]);
+    });
+
     it('leaves out a stored one it cannot read, rather than failing the read', () => {
       const stored = row({ knownAdvisories: [{ version: 3 }, { ...advisory('1.2.1') }] });
 

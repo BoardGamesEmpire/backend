@@ -42,20 +42,33 @@ export const knownAdvisoriesOf = ({ knownAdvisories }: Pick<Plugin, 'knownAdviso
       })
     : [];
 
-/**
- * Advisories newest release first, each release's text once. The first of
- * equals stays, so a list with the registry's first keeps the registry's.
- */
-export const distinctAdvisories = (advisories: readonly KnownAdvisory[]): KnownAdvisory[] =>
+/** Newest release first, and of those that agree on every one of `columns` the first. */
+const newestDistinctBy = (
+  advisories: readonly KnownAdvisory[],
+  columns: readonly (keyof KnownAdvisory)[],
+): KnownAdvisory[] =>
   advisories
     .filter(
       (advisory, position) =>
-        advisories.findIndex(
-          ({ securityAdvisory, version }) =>
-            version === advisory.version && securityAdvisory === advisory.securityAdvisory,
-        ) === position,
+        advisories.findIndex((other) => columns.every((column) => other[column] === advisory[column])) === position,
     )
     .sort((a, b) => compareVersions(b.version, a.version));
+
+/**
+ * Advisories newest release first, each release's text once, as a person reads
+ * them. The first of equals stays, so a list with the registry's first keeps
+ * the registry's.
+ */
+export const distinctAdvisories = (advisories: readonly KnownAdvisory[]): KnownAdvisory[] =>
+  newestDistinctBy(advisories, ['version', 'securityAdvisory']);
+
+/**
+ * Advisories newest release first, as a check stores them: one that differs
+ * only in its source, release channel or BGE range is kept too, since those
+ * decide whether each copy still stands when it is read.
+ */
+export const distinctAdvisoryCopies = (advisories: readonly KnownAdvisory[]): KnownAdvisory[] =>
+  newestDistinctBy(advisories, ['version', 'securityAdvisory', 'registrySlug', 'channel', 'bgeCompat']);
 
 /** What a release is judged against: the plugin's version, the channels it accepts and this server's version. */
 export interface OfferTerms {

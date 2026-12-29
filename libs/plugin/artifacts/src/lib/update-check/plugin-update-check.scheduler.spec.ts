@@ -334,15 +334,40 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       const service = scheduler();
 
       await expect(service.runDue(NOW)).resolves.toEqual({ checked: 0 });
-      expect(stored().lastUpdateCheckAt).toEqual(previous);
+      expect(stored().lastUpdateCheckAt).toBeNull();
 
       await expect(service.runDue(new Date(NOW.getTime() + HOUR))).resolves.toEqual({ checked: 1 });
     });
 
-    it('is thrown to the admin who asked, with the last check put back', async () => {
+    it('is thrown to the admin who asked, and leaves the plugin due', async () => {
       await expect(checkNow()).rejects.toThrow('a defect');
 
-      expect(stored().lastUpdateCheckAt).toEqual(previous);
+      expect(stored().lastUpdateCheckAt).toBeNull();
+    });
+
+    // The later check replaced the earlier one's stamp, so that stamp is no
+    // time a check finished, whichever of the two ends first.
+    it.each([
+      ['the earlier failing first', [0, 1]],
+      ['the later failing first', [1, 0]],
+    ])('leaves the plugin due when two overlapping checks fail, %s', async (_label, order) => {
+      const held = [gate(), gate()];
+      ask.mockReset().mockImplementation(() => Promise.resolve(offering()));
+      held.forEach(({ opened }) => ask.mockImplementationOnce(() => opened.then(failing)));
+      const service = scheduler();
+      const failure = () => service.checkNow({ actorId: ADMIN, slug: 'demo-sink' }).catch((err: unknown) => err);
+      const earlier = failure();
+      await settle();
+      const later = failure();
+      await settle();
+
+      for (const position of order) {
+        held[position]?.release();
+        await settle();
+      }
+
+      await expect(Promise.all([earlier, later])).resolves.toEqual([expect.any(TypeError), expect.any(TypeError)]);
+      await expect(service.runDue(new Date())).resolves.toEqual({ checked: 1 });
     });
 
     it('leaves the stamp of a later check alone', async () => {
@@ -358,7 +383,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       expect(stored().lastUpdateCheckAt).toEqual(later);
     });
 
-    it('is still the error thrown when the last check cannot be put back', async () => {
+    it('is still the error thrown when its claim cannot be given back', async () => {
       const claim = db.plugin.updateMany.getMockImplementation();
       db.plugin.updateMany
         .mockImplementationOnce(claim as never)
@@ -366,7 +391,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
 
       await expect(checkNow()).rejects.toThrow('a defect');
 
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be put back'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be given back'));
     });
 
     it('covers a row that cannot be read back after the claim', async () => {
@@ -376,7 +401,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       await expect(scheduler().runDue(NOW)).resolves.toEqual({ checked: 0 });
 
       expect(ask).not.toHaveBeenCalled();
-      expect(stored().lastUpdateCheckAt).toEqual(previous);
+      expect(stored().lastUpdateCheckAt).toBeNull();
     });
   });
 
@@ -482,22 +507,21 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
     };
 
     it('makes a plugin it gives up on due again, and that check saves nothing', async () => {
-      const previous = new Date(NOW.getTime() - 48 * HOUR);
-      rows = [pluginRow({ lastUpdateCheckAt: previous })];
+      rows = [pluginRow({ lastUpdateCheckAt: new Date(NOW.getTime() - 48 * HOUR) })];
 
       const { held, run, shutdown } = await abandon();
       await shutdown;
-      expect(stored().lastUpdateCheckAt).toEqual(previous);
+      expect(stored().lastUpdateCheckAt).toBeNull();
 
       held.release();
       await run;
 
-      expect(stored().lastUpdateCheckAt).toEqual(previous);
+      expect(stored().lastUpdateCheckAt).toBeNull();
       expect(stored().latestKnownVersion).toBeNull();
       expect(events()).toHaveLength(0);
     });
 
-    it('does not wait for a database that will not put the last check back', async () => {
+    it('does not wait for a database that will not take the claim back', async () => {
       const claim = db.plugin.updateMany.getMockImplementation();
       db.plugin.updateMany
         .mockImplementationOnce(claim as never)

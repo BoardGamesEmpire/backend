@@ -773,8 +773,9 @@ export class PluginUpdateService {
     // The same changes `assess()` reported to the server admin, worked out by
     // the same steps, so what they were shown and what staging does cannot
     // disagree (#1096).
-    const { active, corePermissions, changes } = await this.workOutChanges(plugin, next);
-    let { comparison } = changes;
+    const workedOut = await this.workOutChanges(plugin, next);
+    const { active, corePermissions } = workedOut;
+    let { changes } = workedOut;
 
     // A taken name refuses an update that would be activated at once, before
     // any acknowledgement is asked for, as install refuses it (#1096, #1083).
@@ -832,7 +833,7 @@ export class PluginUpdateService {
         return {
           plugin: outcome.plugin,
           activated: true,
-          comparison,
+          comparison: changes.comparison,
           analysis,
           warnings: next.warnings,
           acknowledgedForbiddenImports,
@@ -844,16 +845,20 @@ export class PluginUpdateService {
       // After the comparison above was read, a server admin denied a permission
       // this update requires (#1336) or turned the update check on (#1099), and
       // activation found that under its lock and rolled back. The update is
-      // staged for approval, with the comparison as it now stands for the
-      // pending event. Whatever that second comparison says, it is staged: an
+      // staged for approval, with its changes as they now stand for the
+      // pending event and the answer, a DataGateway name taken meanwhile
+      // included. Whatever that second comparison says, it is staged: an
       // update staged that needed no approval is harmless, and a loop back to
       // activation is not.
       const { updateCheckEnabled } = await this.db.plugin.findUniqueOrThrow({
         where: { id: plugin.id },
         select: { updateCheckEnabled: true },
       });
-      ({ comparison } = await this.compare({ ...plugin, updateCheckEnabled }, active, next, corePermissions));
+      const { comparison } = await this.compare({ ...plugin, updateCheckEnabled }, active, next, corePermissions);
+      changes = await this.changesFrom(plugin, active, next, comparison);
     }
+
+    const { comparison } = changes;
 
     const staged = await this.db.$transaction(async (tx) => {
       // Conditional on `pendingVersion` still being null INSIDE the
@@ -2018,6 +2023,41 @@ export class PluginUpdateService {
         );
       }
 
+      // The Server unit's decisions as they stand under the claim, read on
+      // both paths (#1336). The caller decided from the comparison's read,
+      // taken before this transaction opened, and a server consent act can
+      // land in between. Without an approval, a durable denial on a server-scope
+      // permission the next manifest requires means the update needs one: the
+      // signal rolls this transaction back and `stage()` stages the update
+      // instead. With an approval, the approval's rule is applied to these
+      // decisions, and here is where its answer is decided.
+      //
+      // A plain read is stable: this transaction holds the plugin row
+      // `FOR UPDATE`, and every other writer of a server-scope decision (a
+      // server consent act) claims that row `FOR SHARE` before it writes, so
+      // it either committed before the claim above, and is read here, or waits
+      // for this transaction to commit, and its own claim then compares the
+      // sha and refuses the moved manifest (#361, #1336).
+      const serverDecisions = await tx.pluginGrant.findMany({
+        where: { pluginId: plugin.id, scopeType: PluginGrantScope.Server, scopeId: SERVER_SCOPE_SENTINEL },
+      });
+      const serverDecisionsBySlug = new Map(serverDecisions.map((row) => [row.permissionSlug, row]));
+
+      // Both reasons an update with no approval needs one are judged before its
+      // DataGateway row is placed: an update that waits for approval is staged
+      // under a taken name (#1096), so the name must not refuse it first.
+      if (approval === undefined) {
+        // A new update-check host, while the check is on as it stands under
+        // the lock (#1099).
+        const movesCheckedHost =
+          current.update_check_enabled &&
+          newUpdateCheckHost(updateCheckHostOf(active.manifest), updateCheckHostOf(next.manifest)) !== null;
+
+        if (movesCheckedHost || deniedRequiredServerSlugs(next.permissionChecks, serverDecisions).length > 0) {
+          throw new ActivationNeedsApprovalSignal(plugin.slug);
+        }
+      }
+
       // The plugin's DataGateway row follows a move into or out of the
       // data-gateway category, which the claim just wrote (#1083). Into it,
       // the row is placed as an install places it: created, or enabled when
@@ -2047,42 +2087,9 @@ export class PluginUpdateService {
         await disablePluginDataGatewayRow(tx, plugin.id);
       }
 
-      // With no approval, a new update-check host needs one while the check is
-      // on, as it stands under the lock (#1099).
-      if (
-        approval === undefined &&
-        current.update_check_enabled &&
-        newUpdateCheckHost(updateCheckHostOf(active.manifest), updateCheckHostOf(next.manifest)) !== null
-      ) {
-        throw new ActivationNeedsApprovalSignal(plugin.slug);
-      }
-
-      // The Server unit's decisions as they stand under the claim, read on
-      // both paths (#1336). The caller decided from the comparison's read,
-      // taken before this transaction opened, and a server consent act can
-      // land in between. Without an approval, a durable denial on a server-scope
-      // permission the next manifest requires means the update needs one: the
-      // signal rolls this transaction back and `stage()` stages the update
-      // instead. With an approval, the approval's rule is applied to these
-      // decisions, and here is where its answer is decided.
-      //
-      // A plain read is stable: this transaction holds the plugin row
-      // `FOR UPDATE`, and every other writer of a server-scope decision (a
-      // server consent act) claims that row `FOR SHARE` before it writes, so
-      // it either committed before the claim above, and is read here, or waits
-      // for this transaction to commit, and its own claim then compares the
-      // sha and refuses the moved manifest (#361, #1336).
-      const serverDecisions = await tx.pluginGrant.findMany({
-        where: { pluginId: plugin.id, scopeType: PluginGrantScope.Server, scopeId: SERVER_SCOPE_SENTINEL },
-      });
-      const serverDecisionsBySlug = new Map(serverDecisions.map((row) => [row.permissionSlug, row]));
       let acceptedChecks: readonly NormalizedPermissionRequest[] = [];
 
-      if (approval === undefined) {
-        if (deniedRequiredServerSlugs(next.permissionChecks, serverDecisions).length > 0) {
-          throw new ActivationNeedsApprovalSignal(plugin.slug);
-        }
-      } else {
+      if (approval !== undefined) {
         const serverApproval = planServerApproval({
           requested: next.permissionChecks,
           decisions: serverDecisions,

@@ -133,7 +133,8 @@ export class PluginRowDto implements Plugin {
   @ApiProperty({
     type: 'array',
     items: { type: 'object', additionalProperties: true },
-    description: 'Every release the update check found that says it fixes a security problem',
+    description:
+      'Every release the update check found that says it fixes a security problem, once from each source that gives it',
   })
   knownAdvisories!: Prisma.JsonValue;
 

@@ -327,7 +327,11 @@ describe('PluginUpdateChecker (#1099)', () => {
     });
 
     it('SWITCHED_OFF for a registry switched off while it was read', async () => {
-      readSource.mockResolvedValue(listing([entry({ stable: release('1.3.0') })], sourceRow({ enabled: false })));
+      readSource.mockImplementation((from) => {
+        source = sourceRow({ enabled: false });
+
+        return Promise.resolve(listing([entry({ stable: release('1.3.0') })], from));
+      });
 
       await expect(problemsAfter()).resolves.toEqual(['PLUGIN_REGISTRY_SWITCHED_OFF']);
       expect(row.latestKnownVersion).toBeNull();
@@ -735,6 +739,19 @@ describe('PluginUpdateChecker (#1099)', () => {
       expect(row.knownAdvisories).toEqual([]);
     });
 
+    it("stores the registry's and the author's copy of one advisory, and a second copy raises no event", async () => {
+      row = pluginRow({ manifestJson: authoredManifest as never });
+      offers(advised);
+
+      await check();
+      authorAnswers(advised);
+      emit.mockClear();
+      await check();
+
+      expect(row.knownAdvisories).toEqual([LEAK, { ...LEAK, registrySlug: null }]);
+      expect(emit).not.toHaveBeenCalled();
+    });
+
     it('says nothing when no newer release is found', async () => {
       row = rowWithFound();
       offers({ stable: release('1.2.0', { securityAdvisory: 'Fixes a leak.' }) });
@@ -809,5 +826,26 @@ describe('PluginUpdateChecker (#1099)', () => {
 
     expect(readSource).toHaveBeenCalledTimes(1);
     expect(row.latestKnownVersion).toBe('1.3.0');
+  });
+
+  // The run keeps the index, not the registry source's settings.
+  it('judges a later plugin of one run by the release channels its registry has by then', async () => {
+    const beta = { beta: release('1.3.0', { securityAdvisory: 'Fixes a leak.' }) };
+    source = sourceRow({ releaseChannels: [PluginReleaseChannel.Beta] });
+    readSource.mockResolvedValue(listing([entry(beta), entry(beta, 'demo-two')]));
+    authorAnswers({});
+    const run = reads();
+
+    await check(CHECKED_BEFORE, run);
+    expect(row.latestKnownVersion).toBe('1.3.0');
+    notify.mockClear();
+
+    source = sourceRow({ releaseChannels: [PluginReleaseChannel.Stable] });
+    row = pluginRow({ id: 'plugin-2', slug: 'demo-two' });
+    await check(CHECKED_BEFORE, run);
+
+    expect(readSource).toHaveBeenCalledTimes(1);
+    expect(row.latestKnownVersion).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
   });
 });

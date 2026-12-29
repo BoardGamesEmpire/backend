@@ -3,6 +3,7 @@ import { DatabaseService } from '@bge/database';
 import type { KnownAdvisory, PluginModuleOptions, PluginUpdateCheckReading, UpdateCheckProblemCode } from '@bge/plugin';
 import {
   channelsFor,
+  distinctAdvisories,
   knownAdvisoriesOf,
   MANIFEST_RELEASE_CHANNEL_TO_PRISMA,
   MODULE_OPTIONS_TOKEN,
@@ -33,7 +34,8 @@ import { unreadableChannels } from './unreadable-channels';
 
 /**
  * The registry indexes one run has read: each source once, however many of the
- * run's plugins follow it (#1099).
+ * run's plugins follow it (#1099). The source's row in an outcome is as that
+ * read left it, so a later plugin's check reads the row again for its settings.
  */
 export class RegistryReads {
   private readonly reads = new Map<string, Promise<PluginRegistryReadOutcome>>();
@@ -159,7 +161,7 @@ const keptAdvisoriesFrom = (plugin: Plugin, registry: SourceAnswer, author: Sour
 
 /** What tells two sets of advisories apart, for the lifecycle event: which release says what. */
 const advisoriesKey = (advisories: readonly KnownAdvisory[]): string =>
-  JSON.stringify(advisories.map(({ securityAdvisory, version }) => [version, securityAdvisory]));
+  JSON.stringify(distinctAdvisories(advisories).map(({ securityAdvisory, version }) => [version, securityAdvisory]));
 
 /** Looks for a release newer than one plugin, and saves what it finds (#1099). */
 @Injectable()
@@ -354,8 +356,14 @@ export class PluginUpdateChecker {
       return removed;
     }
 
-    // A server admin may have switched it off while its index was read (#1101).
-    const { source } = outcome;
+    // A server admin may have removed it, switched it off or changed its
+    // release channels while its index was read (#1101), or since an earlier
+    // plugin of this run had it read, so its settings are read again here.
+    const source = await this.db.pluginRegistrySource.findUnique({ where: { id: stored.id } });
+    if (source === null) {
+      return removed;
+    }
+
     if (!source.enabled) {
       return { ...NOTHING, problem: 'PLUGIN_REGISTRY_SWITCHED_OFF', source };
     }

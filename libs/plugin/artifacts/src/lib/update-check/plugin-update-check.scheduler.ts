@@ -58,9 +58,9 @@ export interface PluginCheckNowResult {
  *
  * A check is claimed by a conditional write of `lastUpdateCheckAt`, so of
  * several api replicas only one checks each plugin. A check that fails, or that
- * shutdown gives up on, puts that time back, so the plugin is not left reading
- * as checked and is due again; a server killed outright mid-check puts nothing
- * back, and that plugin waits out its interval. A run that fails is logged and
+ * shutdown gives up on, clears that time, so the plugin is not left reading as
+ * checked and is due again; a server killed outright mid-check clears nothing,
+ * and that plugin waits out its interval. A run that fails is logged and
  * the next tries again. Requires `ScheduleModule.forRoot()` in the host for
  * the hourly run, which the api registers.
  */
@@ -71,8 +71,8 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
   /** The scheduled runs in flight. Once stopping, no run starts and no further plugin is checked. */
   private readonly runs = new RunTracker();
 
-  /** The claims of scheduled checks still running: each claimed row, with the last check's time it replaced. */
-  private readonly unfinished = new Map<Plugin, Date | null>();
+  /** The rows that scheduled checks still running have claimed. */
+  private readonly unfinished = new Set<Plugin>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -104,9 +104,7 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
     );
 
     const releases = new RunTracker();
-    void releases.track(
-      Promise.all([...this.unfinished].map(([claimed, previous]) => this.unclaim(claimed, previous))),
-    );
+    void releases.track(Promise.all([...this.unfinished].map((claimed) => this.unclaim(claimed))));
 
     if ((await releases.stop(PLUGIN_UPDATE_CHECK_RELEASE_WAIT_MS)) === 'abandoned') {
       this.logger.warn(
@@ -187,7 +185,7 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
           return;
         }
 
-        this.unfinished.set(claimed, plugin.lastUpdateCheckAt);
+        this.unfinished.add(claimed);
         try {
           if ((await this.checkClaimed(claimed, plugin.lastUpdateCheckAt, reads)) === 'saved') {
             checked += 1;
@@ -218,13 +216,13 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
   /** The check a claim was made for, which gives the claim back when it throws. */
   private async checkClaimed(
     claimed: Plugin,
-    previous: Date | null,
+    checkedBefore: Date | null,
     reads: RegistryReads,
   ): Promise<'saved' | 'superseded'> {
     try {
-      return await this.checker.check(claimed, previous, reads);
+      return await this.checker.check(claimed, checkedBefore, reads);
     } catch (err) {
-      await this.unclaim(claimed, previous);
+      await this.unclaim(claimed);
 
       throw err;
     }
@@ -254,26 +252,28 @@ export class PluginUpdateCheckScheduler implements OnApplicationBootstrap, Befor
 
       return claimed === null ? null : { ...claimed, lastUpdateCheckAt: stamp };
     } catch (err) {
-      await this.unclaim({ ...plugin, lastUpdateCheckAt: stamp }, previous);
+      await this.unclaim({ ...plugin, lastUpdateCheckAt: stamp });
 
       throw err;
     }
   }
 
   /**
-   * Puts `lastUpdateCheckAt` back to `previous` while it still carries the
-   * claim's stamp, so a later check's claim stays. Never rejects: the failure
-   * that led here is the one to report.
+   * Clears `lastUpdateCheckAt` while it still carries the claim's stamp, so a
+   * later check's claim stays. It isn't put back to the time the claim
+   * replaced: that can be the stamp of an overlapping check that has failed
+   * since, and the plugin would read as checked then. Never rejects: the
+   * failure that led here is the one to report.
    */
-  private async unclaim(claimed: Plugin, previous: Date | null): Promise<void> {
+  private async unclaim(claimed: Plugin): Promise<void> {
     try {
       await this.db.plugin.updateMany({
         where: { id: claimed.id, lastUpdateCheckAt: claimed.lastUpdateCheckAt },
-        data: { lastUpdateCheckAt: previous },
+        data: { lastUpdateCheckAt: null },
       });
     } catch (err) {
       this.logger.error(
-        `Plugin '${claimed.slug}': the time of its last update check could not be put back: ${describeThrown(err)}`,
+        `Plugin '${claimed.slug}': its claim for an update check could not be given back: ${describeThrown(err)}`,
       );
     }
   }

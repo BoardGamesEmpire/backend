@@ -82,8 +82,9 @@ export interface PluginUpdateCheckReading {
   readonly extraReleaseChannels: PluginReleaseChannel[];
 
   /**
-   * When the last check ran; `null` when none has, or when the release it
-   * found has been withdrawn since, so that its answer says nothing about now.
+   * When the last check ran; `null` when none has, when the last one failed
+   * before it could save an answer, or when the release it found has been
+   * withdrawn since, so that its answer says nothing about now.
    */
   readonly lastCheckedAt: Date | null;
 

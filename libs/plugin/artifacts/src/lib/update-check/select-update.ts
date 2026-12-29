@@ -1,6 +1,6 @@
 import type { KnownAdvisory, OfferTerms } from '@bge/plugin';
 import {
-  distinctAdvisories,
+  distinctAdvisoryCopies,
   isUpdateFor,
   MANIFEST_RELEASE_CHANNEL_TO_PRISMA,
   PRISMA_RELEASE_CHANNEL_TO_MANIFEST,
@@ -23,7 +23,8 @@ export interface UpdateSelection {
   /**
    * Every release that could be offered and says it fixes a security problem,
    * newest first. A newer release without an advisory, or a source that wins a
-   * tie without one, doesn't hide it.
+   * tie without one, doesn't hide it. One that two sources give is here from
+   * each, since either source's copy can be withdrawn later without the other's.
    */
   readonly advisories: KnownAdvisory[];
 
@@ -72,7 +73,7 @@ export const selectUpdate = ({
 
   return {
     found: newestVersion(offerable, ({ release }) => release.version) ?? null,
-    advisories: distinctAdvisories([...offerable.flatMap(advisoryOf), ...kept]),
+    advisories: distinctAdvisoryCopies([...offerable.flatMap(advisoryOf), ...kept]),
     incompatible: newer.filter((candidate) => !runsHere(candidate)),
   };
 };
