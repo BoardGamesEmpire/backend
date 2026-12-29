@@ -47,6 +47,18 @@ service CoordinatorService {
   // without asking the DataGateway.
   rpc FetchFamilyGames(CoordinatorFetchFamilyGamesRequest) returns (stream SearchGameResult);
 
+  // Fan-out product search across selected DataGateways (#1574), read as
+  // SearchGames is. It streams a RESULT frame per product, then SOURCE_DONE
+  // with `has_more`. No result says whether the product is on this server:
+  // the coordinator has no actor to check a read against.
+  rpc SearchProducts(CoordinatorSearchProductsRequest) returns (stream SearchProductResult);
+
+  // Asks one DataGateway for a page of the products that link to a game, by
+  // the game's external ID there, as live traffic (#1574). A limit outside 1
+  // to 100, or an offset outside 0 to 100000, answers ERROR without asking
+  // the DataGateway, as SearchProducts does.
+  rpc FetchProductsForGame(CoordinatorFetchProductsForGameRequest) returns (stream SearchProductResult);
+
   // Asks one DataGateway for a user's upstream account, by username or by
   // external ID, as live traffic: the user is waiting to link it (#1226). A
   // DataGateway that can't be reached, or may not serve the lookup, answers
@@ -197,6 +209,81 @@ message CoordinatorFetchFamilyGamesRequest {
   // offset of 0 to 100000 are accepted (#1450).
   int32 limit = 5;
   int32 offset = 6;
+}
+
+message CoordinatorSearchProductsRequest {
+  string correlation_id = 1;
+  string query = 2;
+
+  // As SearchGamesRequest.gateway_ids.
+  repeated string gateway_ids = 3;
+
+  // The language to ask the DataGateways in, as a language tag such as "en" or "pt-BR".
+  optional string search_language = 4;
+
+  // The page each DataGateway is asked for: at most limit products, from
+  // offset. A limit of 1 to 100 and an offset of 0 to 100000 are accepted.
+  int32 limit = 5;
+  int32 offset = 6;
+
+  // What to narrow the search to. On products only platform types, game
+  // types, excluded game types and publish year apply. Every DataGateway's
+  // results are narrowed to products that match, so a page can come back
+  // shorter than `limit`, or empty, with more to come.
+  optional bge.gateway.v1.SearchFilter filter = 7;
+
+  // The kinds of product to send. Empty narrows nothing.
+  repeated bge.gateway.v1.ProductKind product_kinds = 8;
+}
+
+message CoordinatorFetchProductsForGameRequest {
+  string correlation_id = 1;
+
+  // The DataGateway to ask.
+  string gateway_id = 2;
+
+  // The game's external ID at that DataGateway.
+  string game_external_id = 3;
+  optional string search_language = 4;
+
+  // As CoordinatorSearchProductsRequest's page.
+  int32 limit = 5;
+  int32 offset = 6;
+
+  // As CoordinatorSearchProductsRequest.filter.
+  optional bge.gateway.v1.SearchFilter filter = 7;
+
+  // As CoordinatorSearchProductsRequest.product_kinds.
+  repeated bge.gateway.v1.ProductKind product_kinds = 8;
+}
+
+message SearchProductResult {
+  string correlation_id = 1;
+  string gateway_id = 2;
+  bge.gateway.v1.ResultStatus status = 3;
+
+  // Populated on RESULT
+  optional bge.gateway.v1.ProductSearchData product = 4;
+
+  // Populated on ERROR / RATE_LIMITED / UNAVAILABLE. Written for operators, and
+  // can hold a DataGateway's address: it is never sent on to a client (#1574).
+  optional string message = 5;
+
+  // Set with RATE_LIMITED: the DataGateway may be asked again after this many
+  // milliseconds (#925).
+  optional int32 retry_after_ms = 6;
+
+  // Set only on SOURCE_DONE, when the DataGateway knows it: the number of
+  // products across every page, as it sent it, so counted before
+  // `product_kinds` and before the server's own filtering.
+  optional int32 total = 7;
+
+  // Set on every SOURCE_DONE: whether the DataGateway has products past this
+  // page. Only false says the list has ended (#1574). A page the server
+  // filtered to nothing can still have more. Without a total, it is true when
+  // the DataGateway sent a frame besides its products and SOURCE_DONE, such as
+  // a throttle or an error.
+  optional bool has_more = 8;
 }
 
 message CoordinatorFindUpstreamAccountRequest {

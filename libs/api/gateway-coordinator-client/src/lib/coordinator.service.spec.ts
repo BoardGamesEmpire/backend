@@ -78,6 +78,32 @@ describe('GatewayCoordinatorClientService.fetchFamilyGames', () => {
   });
 });
 
+describe('GatewayCoordinatorClientService product lists', () => {
+  it.each([
+    ['searchProducts', { correlationId: 'c', query: 'handbook', gatewayIds: [], limit: 20, offset: 0 }],
+    ['fetchProductsForGame', { correlationId: 'c', gatewayId: 'gw-1', gameExternalId: '13', limit: 20, offset: 0 }],
+  ] as const)('sends %s to the coordinator and relays its frames (#1574)', async (method, ask) => {
+    const request = { ...ask, productKinds: [] };
+    const done = {
+      correlationId: 'c',
+      gatewayId: 'gw-1',
+      status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+      hasMore: false,
+    } satisfies proto.SearchProductResult;
+    const stub = { [method]: jest.fn().mockReturnValue(of(done)) };
+    const client = { getService: jest.fn().mockReturnValue(stub) } as unknown as ClientGrpc;
+    const service = new GatewayCoordinatorClientService(client, {} as SystemActorScope);
+
+    service.onModuleInit();
+    try {
+      await expect(firstValueFrom(service[method](request as never))).resolves.toEqual(done);
+      expect(stub[method]).toHaveBeenCalledWith(request);
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+});
+
 describe('GatewayCoordinatorClientService.reinterviewGateway', () => {
   it('sends the request to the coordinator (#715)', async () => {
     const stub = { reinterviewGateway: jest.fn().mockReturnValue(of({ success: true })) };

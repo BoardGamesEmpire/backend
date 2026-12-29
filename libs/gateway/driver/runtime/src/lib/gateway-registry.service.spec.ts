@@ -525,6 +525,37 @@ describe('GatewayRegistryService', () => {
     });
   });
 
+  // A product search routes as a game search does, by a capability of its own
+  // (#1574).
+  describe('a product search’s route', () => {
+    beforeEach(async () => {
+      interviewedRow('games-only', [Search]);
+      interviewedRow('products-only', [SearchProducts]);
+
+      for (const id of ['games-only', 'products-only']) {
+        await service.register(id, makeDriver());
+      }
+    });
+
+    it('leaves out a DataGateway that declares only Search', async () => {
+      await expect(service.routableGatewayIds(SearchProducts)).resolves.toEqual(['products-only']);
+      await expect(service.searchRoute('games-only', {}, SearchProducts)).resolves.toEqual({ routable: false });
+      await expect(service.resolveSearch('games-only', {}, SearchProducts)).rejects.toMatchObject({
+        name: GatewayRoutingRefusedError.name,
+        reason: 'not_declared',
+      });
+    });
+
+    it('reaches one that declares SearchProducts, though it declares no game search', async () => {
+      await expect(service.searchRoute('products-only', {}, SearchProducts)).resolves.toMatchObject({
+        routable: true,
+        covers: true,
+      });
+      await expect(service.resolveSearch('products-only', {}, SearchProducts)).resolves.not.toBeNull();
+      await expect(service.searchRoute('products-only', {})).resolves.toEqual({ routable: false });
+    });
+  });
+
   describe('the content format', () => {
     it('comes with each route and resolution, from the same read of the row', async () => {
       coveringRow('bgg', TABLETOP_GAMES);
@@ -535,6 +566,7 @@ describe('GatewayRegistryService', () => {
       await expect(service.resolveSearch('bgg', {})).resolves.toMatchObject({ contentFormat: ContentFormat.Html });
       await expect(service.resolveWithFormats('bgg', FetchExpansions)).resolves.toEqual({
         driver,
+        filterableAxes: [],
         contentFormat: ContentFormat.Html,
         languageFormats: NO_LANGUAGE_FORMATS,
       });
@@ -549,6 +581,19 @@ describe('GatewayRegistryService', () => {
         reason: 'switched_off',
       });
       expect(factory.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the filterable axes', () => {
+    // A list that isn't a search, such as a game's products, is narrowed by
+    // them too (#1574).
+    it('come with each resolution, as the row stores them', async () => {
+      coveringRow('bgg', TABLETOP_GAMES, [SearchFilterAxis.PublishYear]);
+      stubFactory(makeDriver());
+
+      await expect(service.resolveWithFormats('bgg', FetchProductsForGame)).resolves.toMatchObject({
+        filterableAxes: [SearchFilterAxis.PublishYear],
+      });
     });
   });
 

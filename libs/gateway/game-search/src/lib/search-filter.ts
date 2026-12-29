@@ -1,6 +1,12 @@
-import { SearchFilterAxis } from '@bge/database';
+import { ProductKind, SearchFilterAxis } from '@bge/database';
 import type { CoverageFilter } from '@bge/gateway-registry';
-import { toCoverageFilter, toStoredContentType, toStoredGameType, toStoredPlatformType } from '@bge/gateway-registry';
+import {
+  toCoverageFilter,
+  toStoredContentType,
+  toStoredGameType,
+  toStoredPlatformType,
+  toStoredProductKind,
+} from '@bge/gateway-registry';
 import type * as proto from '@boardgamesempire/proto-gateway';
 
 /**
@@ -68,6 +74,22 @@ export function toResultFilter(filter: proto.SearchFilter | undefined): ResultFi
     ...(playerCount && { playerCount }),
     ...(playTime && { playTime }),
   };
+}
+
+/**
+ * The part of a search's filter that applies to products: platform types,
+ * both game type lists and publish year (#1572). A product list is routed,
+ * sent and filtered by this, so an axis products don't have, such as content
+ * type, neither skips a DataGateway nor keys the cache (#1574).
+ */
+export function productFilterOf(filter: proto.SearchFilter | undefined): proto.SearchFilter | undefined {
+  if (!filter) {
+    return undefined;
+  }
+
+  const { platformTypes, gameTypes, excludedGameTypes, publishYear } = filter;
+
+  return { platformTypes, contentTypes: [], gameTypes, excludedGameTypes, ...(publishYear && { publishYear }) };
 }
 
 /** A range as a DataGateway is sent it: its bounds, with `includeUnknown` only when set. */
@@ -205,6 +227,21 @@ const fitsPlayTime = (
 };
 
 /**
+ * Whether a result's game type passes both of a search's game type lists
+ * (#1570). One with no game type matches no list of them, and is left out by
+ * no exclusion.
+ */
+const passesGameTypes = (sent: proto.GameType, { gameTypes, excludedGameTypes }: ResultFilter): boolean => {
+  const gameType = toStoredGameType(sent);
+
+  if (gameType === undefined) {
+    return !gameTypes;
+  }
+
+  return (!gameTypes || gameTypes.has(gameType)) && !excludedGameTypes?.has(gameType);
+};
+
+/**
  * Whether a DataGateway's result matches a search's filter, as the server
  * judges it whatever the DataGateway narrowed (#713): by its content type, by
  * the platform types of its available platforms, by its publish year (#719),
@@ -217,15 +254,9 @@ const fitsPlayTime = (
  * matches that range only when the range includes unknown ones.
  */
 export function matchesFilter(game: proto.GameSearchData, filter: ResultFilter): boolean {
-  const { platformTypes, contentTypes, gameTypes, excludedGameTypes, publishYear, playerCount, playTime } = filter;
-  const gameType = toStoredGameType(game.gameType);
+  const { platformTypes, contentTypes, publishYear, playerCount, playTime } = filter;
 
-  // A game with no game type matches no list of them, and no exclusion (#1570).
-  if (gameTypes && (gameType === undefined || !gameTypes.has(gameType))) {
-    return false;
-  }
-
-  if (gameType !== undefined && excludedGameTypes?.has(gameType)) {
+  if (!passesGameTypes(game.gameType, filter)) {
     return false;
   }
 
@@ -252,4 +283,43 @@ export function matchesFilter(game: proto.GameSearchData, filter: ResultFilter):
     (playerCount === undefined || supportsPlayerCount(game.minPlayers, game.maxPlayers, playerCount)) &&
     (playTime === undefined || fitsPlayTime(game.minPlaytime, game.maxPlaytime, playTime))
   );
+}
+
+/**
+ * A product's kind as the server stores it. A DataGateway sends OTHER and
+ * never UNSPECIFIED (#1572), so a kind with no stored equivalent is read as
+ * that.
+ */
+const storedKind = (kind: proto.ProductKind): ProductKind => toStoredProductKind(kind) ?? ProductKind.Other;
+
+/**
+ * Whether a DataGateway's product matches a search, as the server judges it
+ * whatever the DataGateway narrowed (#1574): by its game type against both
+ * game type lists, by the platform type of its one platform, by its publish
+ * year, and by its kind when the search asks for some. Unknown values match
+ * as a game's do, so a product with no platform matches no platform types.
+ */
+export function matchesProductFilter(
+  product: proto.ProductSearchData,
+  filter: ResultFilter,
+  kinds: readonly proto.ProductKind[],
+): boolean {
+  const { platformTypes, publishYear } = filter;
+
+  if (!passesGameTypes(product.gameType, filter)) {
+    return false;
+  }
+
+  if (platformTypes) {
+    const platformType = toStoredPlatformType(product.platform?.platformType);
+    if (platformType === undefined || !platformTypes.has(platformType)) {
+      return false;
+    }
+  }
+
+  if (kinds.length > 0 && !kinds.some((kind) => storedKind(kind) === storedKind(product.kind))) {
+    return false;
+  }
+
+  return publishYear === undefined || inYearRange(product.yearPublished, publishYear);
 }

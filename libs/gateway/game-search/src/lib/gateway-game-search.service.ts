@@ -2,10 +2,10 @@ import { convertToMarkdown } from '@bge/content-format';
 import type { ContentFormat, SearchFilterAxis } from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { GatewayResolution, SearchResolution, SearchRoute } from '@bge/gateway-registry';
-import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { GatewayRegistryService } from '@bge/gateway-registry';
 import type { SearchLanguageFormats } from '@bge/language';
 import { SearchLanguageService } from '@bge/language';
-import { DEFAULT_MAX_OFFSET, FAMILY_GAMES_MAX_LIMIT, GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
+import { FAMILY_GAMES_MAX_LIMIT } from '@bge/shared';
 import { upstreamAccountKeyOf } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -14,6 +14,7 @@ import type { Cache } from 'cache-manager';
 import { defer, EMPTY, forkJoin, from, Observable, of } from 'rxjs';
 import { bufferCount, catchError, concatMap, endWith, map, mergeMap, tap } from 'rxjs/operators';
 import { hashedKeyPart } from './cache-key';
+import { failureKind, gatewayIdsError, namedGatewayIds, pagingError, unavailableMessage } from './gateway-answers';
 import type { ResultFilter } from './search-filter';
 import { filterFor, matchesFilter, toResultFilter, unfilterableAxes } from './search-filter';
 
@@ -54,46 +55,6 @@ interface PreparedList {
 interface RoutedSearch {
   gatewayRequest: proto.GatewaySearchRequest;
   resolve: () => Promise<SearchResolution>;
-}
-
-/**
- * Why a family page request's paging can't be sent on, or undefined when it
- * can. gRPC is the coordinator's own trust boundary, and a plugin DataGateway
- * gets whatever paging it's sent, so it's checked here as well as in the API
- * (#1450).
- */
-function familyPagingError({ limit, offset }: proto.CoordinatorFetchFamilyGamesRequest): string | undefined {
-  if (!Number.isInteger(limit) || limit < 1 || limit > FAMILY_GAMES_MAX_LIMIT) {
-    return `limit must be a whole number from 1 to ${FAMILY_GAMES_MAX_LIMIT}, not ${limit}`;
-  }
-
-  if (!Number.isInteger(offset) || offset < 0 || offset > DEFAULT_MAX_OFFSET) {
-    return `offset must be a whole number from 0 to ${DEFAULT_MAX_OFFSET}, not ${offset}`;
-  }
-
-  return undefined;
-}
-
-/**
- * A failure as a log line may name it when its message may carry personal
- * data: the error's name, its gRPC code when it has one, and a routing
- * refusal's reason, which are the server's own words (#1226).
- */
-function failureKind(err: unknown): string {
-  if (!(err instanceof Error)) {
-    return typeof err;
-  }
-
-  const parts = [err.name];
-  if ('code' in err && (typeof err.code === 'number' || typeof err.code === 'string')) {
-    parts.push(`code ${err.code}`);
-  }
-
-  if (err instanceof GatewayRoutingRefusedError) {
-    parts.push(`reason ${err.reason}`);
-  }
-
-  return parts.join(', ');
 }
 
 /**
@@ -178,14 +139,13 @@ export class GatewayGameSearchService {
     const resultFilter = toResultFilter(request.filter);
     const rawIds = request.gatewayIds ?? [];
 
-    // Each id starts a search, and gRPC is the coordinator's own boundary, so
-    // a list longer than the API allows is refused here too, before any
-    // DataGateway is asked, and a repeated id is searched once (#1946).
-    if (rawIds.length > GAME_SEARCH_MAX_GATEWAY_IDS) {
-      const message = `gatewayIds may name at most ${GAME_SEARCH_MAX_GATEWAY_IDS} DataGateways, not ${rawIds.length}`;
-      this.logger.warn(`Refused a search request: ${message}`);
+    // A list too long is refused before any DataGateway is asked, and a
+    // repeated id is searched once (#1946).
+    const idsError = gatewayIdsError(rawIds);
+    if (idsError !== undefined) {
+      this.logger.warn(`Refused a search request: ${idsError}`);
 
-      return this.errorGameSearchResult('', request.correlationId, message);
+      return this.errorGameSearchResult('', request.correlationId, idsError);
     }
 
     // Filter blank/invalid ids: a targeted request searches only the valid
@@ -195,7 +155,7 @@ export class GatewayGameSearchService {
     // keeps ['bgg',''] a targeted search of ['bgg'], and [''] an empty
     // targeted search (→ EMPTY) rather than silently widening to "all".
     const targeted = rawIds.length > 0;
-    const requestedIds = [...new Set(rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0))];
+    const requestedIds = namedGatewayIds(rawIds);
 
     // A named DataGateway that may not search is still asked for, so its
     // refusal comes back as an UNAVAILABLE frame that says why. One this
@@ -271,7 +231,7 @@ export class GatewayGameSearchService {
           correlationId,
           gatewayId,
           status: proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
-          message: this.unavailableMessage(gatewayId, err),
+          message: unavailableMessage(gatewayId, err),
         });
       }),
     );
@@ -345,11 +305,11 @@ export class GatewayGameSearchService {
   fetchFamilyGames(request: proto.CoordinatorFetchFamilyGamesRequest): Observable<proto.SearchGameResult> {
     const { gatewayId, correlationId } = request;
 
-    const pagingError = familyPagingError(request);
-    if (pagingError !== undefined) {
-      this.logger.warn(`Refused a family page request for DataGateway ${gatewayId}: ${pagingError}`);
+    const refusal = pagingError(request, FAMILY_GAMES_MAX_LIMIT);
+    if (refusal !== undefined) {
+      this.logger.warn(`Refused a family page request for DataGateway ${gatewayId}: ${refusal}`);
 
-      return this.errorGameSearchResult(gatewayId, correlationId, pagingError);
+      return this.errorGameSearchResult(gatewayId, correlationId, refusal);
     }
 
     return this.listFromCacheOrGateway(
@@ -520,7 +480,7 @@ export class GatewayGameSearchService {
         return this.errorGameSearchResult(
           gatewayId,
           request.correlationId,
-          this.unavailableMessage(gatewayId, err),
+          unavailableMessage(gatewayId, err),
           proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
         );
       }),
@@ -810,7 +770,7 @@ export class GatewayGameSearchService {
         return this.errorGameSearchResult(
           gatewayId,
           correlationId,
-          this.unavailableMessage(gatewayId, err),
+          unavailableMessage(gatewayId, err),
           proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
         );
       }),
@@ -853,15 +813,6 @@ export class GatewayGameSearchService {
           `${what} cache write failed for DataGateway ${gatewayId}: ${err instanceof Error ? err.message : err}`,
         ),
       );
-  }
-
-  /**
-   * An UNAVAILABLE frame's message. A refusal to route says why, since it
-   * names nothing about the DataGateway's own errors. Any other failure to
-   * reach it stays a bare "not connected", and its detail goes to the log.
-   */
-  private unavailableMessage(gatewayId: string, err: unknown): string {
-    return err instanceof GatewayRoutingRefusedError ? err.message : `DataGateway ${gatewayId} is not connected`;
   }
 
   /**

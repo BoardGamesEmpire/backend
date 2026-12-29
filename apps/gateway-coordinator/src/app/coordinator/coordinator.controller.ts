@@ -1,6 +1,6 @@
 import { SkipActorContext } from '@bge/actor-context-transport';
 import { CORRELATION_ID_REUSED } from '@bge/game-import';
-import { GatewayGameSearchService } from '@bge/gateway-game-search';
+import { GatewayGameSearchService, GatewayProductSearchService } from '@bge/gateway-game-search';
 import type * as proto from '@boardgamesempire/proto-gateway';
 import { CoordinatorServiceController, CoordinatorServiceControllerMethods } from '@boardgamesempire/proto-gateway';
 import { Controller, Logger } from '@nestjs/common';
@@ -18,6 +18,7 @@ export class CoordinatorController implements CoordinatorServiceController {
   constructor(
     private readonly coordinatorService: CoordinatorService,
     private readonly gameSearchService: GatewayGameSearchService,
+    private readonly productSearchService: GatewayProductSearchService,
     private readonly gameImportEnqueuer: GameImportEnqueuerService,
   ) {}
 
@@ -60,6 +61,14 @@ export class CoordinatorController implements CoordinatorServiceController {
 
   fetchFamilyGames(request: proto.CoordinatorFetchFamilyGamesRequest): Observable<proto.SearchGameResult> {
     return this.gameSearchService.fetchFamilyGames(request);
+  }
+
+  searchProducts(request: proto.CoordinatorSearchProductsRequest): Observable<proto.SearchProductResult> {
+    return this.productSearchService.searchProducts(request);
+  }
+
+  fetchProductsForGame(request: proto.CoordinatorFetchProductsForGameRequest): Observable<proto.SearchProductResult> {
+    return this.productSearchService.fetchProductsForGame(request);
   }
 
   findUpstreamAccount(

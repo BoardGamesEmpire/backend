@@ -5,9 +5,11 @@ import { CACHE_REDIS_CLIENT, createCacheModuleStore } from '@bge/redis';
 import { CacheModule } from '@nestjs/cache-manager';
 import { Module } from '@nestjs/common';
 import { GatewayGameSearchService } from './gateway-game-search.service';
+import { GatewayProductSearchService } from './gateway-product-search.service';
 
 /**
- * Hosts fan-out game search over the gateway driver registry (#193).
+ * Hosts fan-out game search over the gateway driver registry (#193), and the
+ * product lists beside it (#1574).
  * Imported by the coordinator today; the API-side GameSearchModule
  * (@bge/game-search) adopts it in Phase 1 in place of the coordinator
  * gRPC client.
@@ -32,7 +34,7 @@ import { GatewayGameSearchService } from './gateway-game-search.service';
       }),
     }),
   ],
-  providers: [GatewayGameSearchService],
-  exports: [GatewayGameSearchService],
+  providers: [GatewayGameSearchService, GatewayProductSearchService],
+  exports: [GatewayGameSearchService, GatewayProductSearchService],
 })
 export class GatewayGameSearchModule {}

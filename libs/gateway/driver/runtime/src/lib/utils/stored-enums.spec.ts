@@ -4,6 +4,8 @@ import {
   FamilyType,
   GameType,
   PlatformType,
+  ProductGameRole,
+  ProductKind,
   SearchFilterAxis,
 } from '@bge/database';
 import * as proto from '@boardgamesempire/proto-gateway';
@@ -12,11 +14,14 @@ import {
   toProtoFamilyKind,
   toProtoGameType,
   toProtoPlatformType,
+  toProtoProductKind,
   toStoredCapability,
   toStoredContentType,
   toStoredFamilyType,
   toStoredGameType,
   toStoredPlatformType,
+  toStoredProductGameRole,
+  toStoredProductKind,
   toStoredSearchFilterAxis,
   toStoredUpstream,
 } from './stored-enums';
@@ -75,6 +80,55 @@ describe('stored enums', () => {
     ['absent', undefined],
   ])('stores no game type for one that is %s (#1568)', (_label, sent) => {
     expect(toStoredGameType(sent)).toBeUndefined();
+  });
+
+  it('sends every stored product kind as a proto value that is stored as it again (#1574)', () => {
+    for (const stored of Object.values(ProductKind)) {
+      expect(toStoredProductKind(toProtoProductKind(stored))).toBe(stored);
+    }
+  });
+
+  it('stores every proto product kind but unspecified as a product kind of its own (#1574)', () => {
+    const unsent: readonly proto.ProductKind[] = [
+      proto.ProductKind.PRODUCT_KIND_UNSPECIFIED,
+      proto.ProductKind.UNRECOGNIZED,
+    ];
+    const sent = Object.values(proto.ProductKind).filter((kind) => !unsent.includes(kind));
+
+    const stored = sent.map(toStoredProductKind);
+
+    expect(sent).not.toHaveLength(0);
+    expect(stored).not.toContain(undefined);
+    expect(new Set(stored).size).toBe(sent.length);
+  });
+
+  it('stores every proto product game role but unspecified as a role of its own (#1574)', () => {
+    const unsent: readonly proto.ProductGameRole[] = [
+      proto.ProductGameRole.PRODUCT_GAME_ROLE_UNSPECIFIED,
+      proto.ProductGameRole.UNRECOGNIZED,
+    ];
+    const sent = Object.values(proto.ProductGameRole).filter((role) => !unsent.includes(role));
+
+    const stored = sent.map(toStoredProductGameRole);
+
+    expect(new Set(stored)).toEqual(new Set(Object.values(ProductGameRole)));
+    expect(stored).toHaveLength(Object.values(ProductGameRole).length);
+  });
+
+  it.each([
+    ['unspecified', proto.ProductKind.PRODUCT_KIND_UNSPECIFIED],
+    ['unknown to this server', 42],
+    ['absent', undefined],
+  ])('stores no product kind for one that is %s (#1574)', (_label, sent) => {
+    expect(toStoredProductKind(sent)).toBeUndefined();
+  });
+
+  it.each([
+    ['unspecified', proto.ProductGameRole.PRODUCT_GAME_ROLE_UNSPECIFIED],
+    ['unknown to this server', 42],
+    ['absent', undefined],
+  ])('stores no product game role for one that is %s (#1574)', (_label, sent) => {
+    expect(toStoredProductGameRole(sent)).toBeUndefined();
   });
 
   it('has no proto value for an unknown content type', () => {

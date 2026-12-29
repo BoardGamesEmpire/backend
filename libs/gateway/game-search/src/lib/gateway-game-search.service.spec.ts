@@ -209,9 +209,9 @@ class FakeRegistry implements Pick<
   }
 
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
-    const { driver, contentFormat, languageFormats } = this.routed(gatewayId, capability);
+    const { driver, filterableAxes, contentFormat, languageFormats } = this.routed(gatewayId, capability);
 
-    return { driver, contentFormat, languageFormats };
+    return { driver, filterableAxes, contentFormat, languageFormats };
   }
 
   async resolveSearch(gatewayId: string, filter: CoverageFilter): Promise<SearchResolution | null> {
