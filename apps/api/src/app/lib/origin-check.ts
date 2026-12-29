@@ -1,17 +1,16 @@
 import { API_KEY_HEADER } from '@bge/actor-context-transport';
 import type { AuthService } from '@bge/auth';
+import { ORIGIN_NOT_ALLOWED } from '@bge/auth';
 import { isOperationalRequest } from '@bge/health';
 import type { I18nPath } from '@bge/i18n';
-import { logFailure } from '@bge/logger';
+import { createRefusalLog, LOG_WINDOW_MS, logFailure, MAX_LOGGED_ORIGIN_LENGTH } from '@bge/logger';
 import { isTusDiscovery, isTusUploadPath, TUS_REQUEST_HEADERS } from '@bge/media';
 import { CORS_EXPOSED_HEADERS } from '@bge/shared';
 import { Logger } from '@nestjs/common';
 import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
 import type { Request } from 'express';
 import type { HostCheck } from './host-check';
-import { createRefusalLog, LOG_WINDOW_MS } from './refusal-log';
 
-const REFUSAL_CODE = 'ORIGIN_NOT_ALLOWED';
 const REFUSAL_MESSAGE_KEY: I18nPath = 'errors.origin.not_allowed';
 
 /**
@@ -27,9 +26,6 @@ const ALLOWED_HEADERS: readonly string[] = [
   'If-Range',
   API_KEY_HEADER,
 ];
-
-/** A scheme, the longest name DNS allows and a port, and so the most of an origin worth logging. */
-const MAX_LOGGED_ORIGIN_LENGTH = 267;
 
 /** engine.io's hook on a handshake: it answers `/socket.io/` ahead of Express. */
 export type AllowRequest = HostCheck['allowRequest'];
@@ -75,7 +71,7 @@ export function createOriginCheck({ auth, render, logger = new Logger('OriginChe
   let failureLoggedAt: number | undefined;
 
   // Rendered once and kept, as the Host check's is: this path takes no session (#1507).
-  const refusal = (): string => `${REFUSAL_CODE}: ${(renderedMessage ??= render(REFUSAL_MESSAGE_KEY))}`;
+  const refusal = (): string => `${ORIGIN_NOT_ALLOWED}: ${(renderedMessage ??= render(REFUSAL_MESSAGE_KEY))}`;
 
   const refusalLog = createRefusalLog({
     logger,

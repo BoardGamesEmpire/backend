@@ -1,10 +1,10 @@
 import type { I18nPath } from '@bge/i18n';
 import { errorEnvelope } from '@bge/i18n';
+import { createRefusalLog } from '@bge/logger';
 import { Logger } from '@nestjs/common';
 import { Http } from '@status/codes';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { HostRule } from './host-rule';
-import { createRefusalLog } from './refusal-log';
 
 const REFUSAL_CODE = 'HOST_NOT_ALLOWED';
 const REFUSAL_MESSAGE_KEY: I18nPath = 'errors.host.not_allowed';

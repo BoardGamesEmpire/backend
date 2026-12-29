@@ -2,7 +2,10 @@ import type { Logger } from '@nestjs/common';
 
 const MAX_LOGGED_NAMES = 100;
 
-/** How long a check ahead of Nest keeps quiet about what it has already logged. */
+/** A scheme, the longest name DNS allows and a port, and so the most of an origin worth logging. */
+export const MAX_LOGGED_ORIGIN_LENGTH = 267;
+
+/** How long a check keeps quiet about what it has already logged. */
 export const LOG_WINDOW_MS = 60 * 60 * 1000;
 
 export interface RefusalLogOptions {
@@ -16,8 +19,8 @@ export interface RefusalLogOptions {
 }
 
 /**
- * A log of what a check ahead of Nest refused, so an operator can see which
- * address or network to add (#977, #1511).
+ * A log of what a check refused before it knew who was asking, so an operator
+ * can see which address or network to add (#977, #1511, #1948).
  *
  * It remembers each name once and stops at a cap, so someone sending endless
  * distinct names can't flood it or grow this set. It starts over each hour, so

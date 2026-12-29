@@ -53,6 +53,13 @@ export const AUTH_COOKIE_PREFIX = 'bge_auth_';
 export const AUTH_CLIENT_IP_HEADER = 'x-bge-client-ip';
 
 /**
+ * The stable code of every refusal of a page the server doesn't trust: a
+ * socket's handshake, and a write or a socket that authenticates with the
+ * session cookie (#1507, #1948). `AuthService` decides which pages those are.
+ */
+export const ORIGIN_NOT_ALLOWED = 'ORIGIN_NOT_ALLOWED';
+
+/**
  * The longest display name a profile holds, in characters. Provisioning cuts
  * a starting name to it and the profile edit refuses a longer one, so a client
  * can always send back the name it was served (#819).
