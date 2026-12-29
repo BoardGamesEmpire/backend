@@ -1,5 +1,6 @@
 /**
- * Allows for household members to exclude certain games
+ * Allows for household members to exclude certain collection entries, a
+ * game's or a product's
  */
 model ExcludedGame {
   id String @id @default(cuid(2))

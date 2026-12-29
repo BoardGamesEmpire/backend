@@ -19,7 +19,7 @@ export class ListDto implements Omit<ListRow, '_count'> {
     enum: ListKind,
     enumName: 'ListKind',
     description:
-      '`Wishlist`: the games the user wants to own, one per user and never deleted. `Custom`: any other list.',
+      '`Wishlist`: the games and products the user wants to own, one per user and never deleted. `Custom`: any other list.',
   })
   kind!: ListKind;
 

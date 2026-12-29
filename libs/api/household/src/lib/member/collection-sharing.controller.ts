@@ -32,7 +32,8 @@ export class CollectionSharingController {
   @ApiOperation({
     summary: 'Turn your collection sharing with the household on or off',
     description:
-      'Whether your games join the household’s game pool (#170). Your excluded games stay out either way. ' +
+      'Whether your games join the household’s game pool, and its members see your collection entries (#170). ' +
+      'Your excluded games stay out either way. ' +
       'Returns your roster row.',
   })
   @ApiParam({ name: 'householdId', type: String })

@@ -535,11 +535,11 @@ The games a household's members share with each other.
 _Avoid_: pool on its own, household pool
 
 **Collection sharing**:
-A member's choice to put their games into a household's game pool. It is on by default, and single games can be held back as excluded games. It works apart from reach: a shared game is in the game pool even when its collection entry reaches only the owner.
+A member's choice to share their collection with a household: their games join its game pool, and its members can see their collection entries. It is on by default, and single entries can be held back as excluded games. It works apart from reach: a shared game is in the game pool even when its collection entry reaches only the owner.
 _Avoid_: show all games
 
 **Excluded game**:
-One of a member's games that they hold back from one household's game pool while still sharing the rest.
+A collection entry, for a game or a product, that a member holds back from one household while still sharing the rest. A game held back leaves that household's game pool.
 _Avoid_: hidden game, opt-out; exclusion on its own (see Categorical exclusion)
 
 ### Events
@@ -871,11 +871,11 @@ _Avoid_: average rating, Bayes rating, geek rating (forms of the same idea); rat
 ### Products
 
 **Product**:
-Something a user can own that is neither a game nor an edition of one, such as an RPG book, a dice tower or a deck of cards. It is linked to each game it belongs to, and can belong to none. Owning one is planned (#1573).
+Something a user can own that is neither a game nor an edition of one, such as an RPG book, a dice tower or a deck of cards. It is linked to each game it belongs to, and can belong to none.
 _Avoid_: item, accessory (one kind of product); product for a game, an edition or a bundle
 
 **Product version**:
-One printing or format of a product, such as a rulebook's first printing or its PDF. Naming one on a copy of a product is planned, as a copy of a game can name an edition.
+One printing or format of a product, such as a rulebook's first printing or its PDF. A copy of a product, or a list entry for one, can name it, as a copy of a game can name an edition.
 _Avoid_: edition or release, for a product
 
 **Product role**:
@@ -885,15 +885,15 @@ _Avoid_: role on its own, link type; component on its own for the Component role
 ### Owning games
 
 **Collection**:
-A user's whole set of owned games and, planned, owned products.
+A user's whole set of owned games and products.
 _Avoid_: library, shelf
 
 **Collection entry**:
-One game or, planned, one product in a user's collection, with its copies.
+One game or one product in a user's collection, with its copies.
 _Avoid_: game collection
 
 **Copy**:
-One physical or digital copy of a game or, planned, a product in a collection entry, with its own acquisition, condition, edition (for a product, its product version) and removal. A game sold and bought again is two copies.
+One physical or digital copy of the game or product in a collection entry, with its own acquisition, condition, edition (for a product, its product version) and removal. A game sold and bought again is two copies.
 _Avoid_: item, unit, instance
 
 **Acquisition**:
@@ -901,15 +901,15 @@ When, where from and for how much a user got a copy.
 _Avoid_: purchase, for a gift or trade
 
 **Medium**:
-Whether a copy of a game is physical or digital, on any platform. A print-and-play file is a digital tabletop copy.
+Whether a copy of a game or product is physical or digital, on any platform. A print-and-play file is a digital tabletop copy.
 _Avoid_: format; digital for a platform other than tabletop (say video game)
 
 **Personal rating**:
-A user's own score, from 1 to 10, for a game in their collection.
+A user's own score, from 1 to 10, for a game or product in their collection.
 _Avoid_: rating on its own (see Community rating)
 
 **Favorite**:
-A game a user has marked as a favorite among the games they own.
+A game or product a user has marked as a favorite among those they own.
 _Avoid_: favourite
 
 **Top games**:
@@ -917,19 +917,19 @@ The planned ranked list of a user's favorite games on their profile, whether or 
 _Avoid_: favorites, for this list
 
 **List**:
-A user's named, ordered list of games, such as their top 100 or the games they want to play. Every registered user has a wishlist.
+A user's named, ordered list of games and products, such as their top 100 or the games they want to play. Every registered user has a wishlist.
 _Avoid_: list for an attendee's offered games
 
 **List entry**:
-One game, or one platform game, on a list, with its position and an optional note.
+One game, platform game or product on a list, with its position and an optional note. An entry for a product can name one of its versions.
 _Avoid_: game list
 
 **Wishlist**:
-The one list every registered user has, of the games they want to own. It can't be deleted.
+The one list every registered user has, of the games and products they want to own. It can't be deleted.
 _Avoid_: wantlist
 
 **Wishlist priority**:
-How much a user wants a game on their wishlist, from must have to don't buy this.
+How much a user wants a game or product on their wishlist, from must have to don't buy this.
 _Avoid_: priority on its own for a list's order (say position)
 
 **Game customization**:
@@ -937,11 +937,11 @@ A user's planned private changes to a game, such as its title or image, which on
 _Avoid_: user game customization; customization for a change everyone sees
 
 **Game location**:
-A planned named place where a user keeps games they own, such as a shelf or a home.
+A planned named place where a user keeps the games and products they own, such as a shelf or a home.
 _Avoid_: location for where an event or play takes place (say venue)
 
 **Removal**:
-Recording that a user no longer owns a copy, with its date and optionally a reason such as sold or traded. A removal is a copy's: an entry is removed with its last owned copy, then stays listed as previously owned and gets its history back if the user adds the game again.
+Recording that a user no longer owns a copy, with its date and optionally a reason such as sold or traded. A removal is a copy's: an entry is removed with its last owned copy, then stays listed as previously owned and gets its history back if the user adds the game or product again.
 _Avoid_: delete, tombstone, resurrection
 
 **Taken back**:
@@ -953,7 +953,7 @@ An earlier state kept when something changes: a house rule's earlier wording, an
 _Avoid_: version, for a revision
 
 **Loan**:
-Planned: lending an owned copy of a game to someone, who need not have an account, recording when it went out, when it is due and came back, and its condition each way.
+Planned: lending an owned copy of a game or product to someone, who need not have an account, recording when it went out, when it is due and came back, and its condition each way.
 _Avoid_: loaned game, borrow (as the noun)
 
 ### Playing games

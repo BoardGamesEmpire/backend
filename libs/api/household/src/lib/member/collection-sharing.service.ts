@@ -135,8 +135,9 @@ function excludedGameNotFound(): CodedHttpException {
 }
 
 /**
- * A member's own say over how their games join a household's game pool: their
- * collection sharing and their excluded games (#170).
+ * A member's own say over what a household gets of their collection: their
+ * collection sharing and their excluded games, a game's or a product's (#170,
+ * #1573).
  *
  * Every route acts on the caller's own membership, and only theirs. A household
  * owner's `manage` on `HouseholdMember` implies `update` on every member of the
@@ -235,8 +236,8 @@ export class CollectionSharingService {
   }
 
   /**
-   * Holds one of the caller's collection entries back from this household's
-   * game pool (#170). Recorded against the caller's own membership, and only
+   * Holds one of the caller's collection entries back from this household
+   * (#170). Recorded against the caller's own membership, and only
    * for the caller's own live entry: another member's entry, whose id every
    * game pool read hands out, answers the same 404 as a missing one and
    * writes nothing.
