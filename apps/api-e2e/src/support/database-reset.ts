@@ -1,6 +1,8 @@
 import type { PrismaClient } from '@bge/database';
+import { DEADLOCK_SQLSTATE, isDeadlockError } from '@bge/database';
 import { storesSeed } from '@bge/database/seeds';
 import type { Logger } from '@nestjs/common';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 /** One row of `pg_tables`, as returned by {@link listUserTables}. */
 export interface TableRef {
@@ -122,6 +124,54 @@ async function listUserTables(db: PrismaClient, schema: string): Promise<TableRe
     ORDER BY schemaname, tablename`;
 }
 
+/** How many times {@link truncateTables} runs its statement before it gives up. */
+export const TRUNCATE_TRIES = 5;
+
+/** The pause after a deadlock. Postgres has already waited about a second to find it. */
+const TRUNCATE_RETRY_DELAY_MS = 100;
+
+/**
+ * Truncates the tables in one statement, and runs it again when Postgres ends
+ * it as a deadlock (#1727). The API answers some requests before it has
+ * finished writing, such as a sign-in that creates a user, so the reset can
+ * meet a write still under way. The two take the same tables in different
+ * orders, and Postgres usually ends the `TRUNCATE`. The write then finishes,
+ * and the next try sweeps what it left.
+ *
+ * This is no retry of a test, which the README's flake policy rules out: it
+ * runs before the test does. Each retry prints a warning, so a run shows how
+ * often it happens, and any other error fails at once.
+ */
+export async function truncateTables(db: PrismaClient, targets: readonly TableRef[]): Promise<void> {
+  const statement = `TRUNCATE TABLE ${targets.map(quoteQualifiedTable).join(', ')} RESTART IDENTITY CASCADE`;
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.$executeRawUnsafe(statement);
+      return;
+    } catch (error) {
+      if (!isDeadlockError(error)) {
+        throw error;
+      }
+
+      if (attempt === TRUNCATE_TRIES) {
+        throw new Error(
+          `The between-test TRUNCATE deadlocked on all ${TRUNCATE_TRIES} tries (${DEADLOCK_SQLSTATE}). ` +
+            `Something is still writing to the database long after the previous test ended.`,
+          { cause: error },
+        );
+      }
+
+      console.warn(
+        `[e2e] the between-test TRUNCATE deadlocked with a write still under way (${DEADLOCK_SQLSTATE}); ` +
+          `trying again (try ${attempt} of ${TRUNCATE_TRIES} failed, #1727)`,
+      );
+    }
+
+    await sleep(TRUNCATE_RETRY_DELAY_MS);
+  }
+}
+
 /**
  * The between-test isolation sweep (#255): truncates every user table
  * except {@link PRESERVED_TABLE_NAMES} and
@@ -159,9 +209,7 @@ export async function resetDatabase(db: PrismaClient, schema: string): Promise<v
   const targets = tablesToTruncate(all);
 
   if (targets.length > 0) {
-    await db.$executeRawUnsafe(
-      `TRUNCATE TABLE ${targets.map(quoteQualifiedTable).join(', ')} RESTART IDENTITY CASCADE`,
-    );
+    await truncateTables(db, targets);
   }
 
   await assertPreservedTablesIntact(db, all);

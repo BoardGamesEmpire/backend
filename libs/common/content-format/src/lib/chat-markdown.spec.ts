@@ -524,47 +524,13 @@ describe('prepareChatMarkdown (#1545)', () => {
     });
   });
 
-  describe('time to resolve tokens', () => {
-    /**
-     * How many times longer a message four times as long takes: about 4 when
-     * time grows in proportion to length, about 16 when it grows with its
-     * square. Measured as convert.spec.ts measures converting: each side is
-     * the fastest of five rounds, taken in turn with the other side's, and
-     * each round averages as many runs as fill 50 ms.
-     */
-    function growth(run: (length: number) => unknown, length: number): number {
-      const timeEach = (n: number) => {
-        const started = performance.now();
-        let runs = 0;
-        let elapsed: number;
-        do {
-          run(n);
-          runs++;
-          elapsed = performance.now() - started;
-        } while (elapsed < 50);
-
-        return elapsed / runs;
-      };
-
-      let short = Infinity;
-      let long = Infinity;
-      for (let round = 0; round < 5; round++) {
-        short = Math.min(short, timeEach(length));
-        long = Math.min(long, timeEach(length * 4));
-      }
-
-      return long / short;
-    }
-
-    // Read over again after each token taken out, either would take time in the square of how deep it nests.
-    it.each([
-      ['tokens nested in labels', (n: number) => `${'<'.repeat(n / 4)}@x${'|a>'.repeat(n / 4)}`, '@a'],
-      ['tokens nested as ids', (n: number) => `${'<'.repeat(n / 2)}@x${'>'.repeat(n / 2)}`, '@x'],
-      ['what is nested as tokens are', (n: number) => `${'<'.repeat(n / 2)}@x y${'>'.repeat(n / 2)}`, NESTED],
-    ])('resolves %s in time in proportion to how many there are', (_, message, rendered) => {
-      expect(render(message(4_000))).toBe(rendered);
-      expect(growth((n) => render(message(n)), 4_000)).toBeLessThan(8);
-    });
+  // How long resolving them takes is chat-tokens.spec.ts's to check (#1797).
+  it.each([
+    ['tokens nested in labels', `${'<'.repeat(1_000)}@x${'|a>'.repeat(1_000)}`, '@a'],
+    ['tokens nested as ids', `${'<'.repeat(2_000)}@x${'>'.repeat(2_000)}`, '@x'],
+    ['what is nested as tokens are', NESTED, NESTED],
+  ])('resolves %s, thousands deep', (_, markdown, rendered) => {
+    expect(render(markdown)).toBe(rendered);
   });
 
   describe('what is written, read back', () => {

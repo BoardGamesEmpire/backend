@@ -1,3 +1,5 @@
+import type { PrismaClient } from '@bge/database';
+import { deadlock, uniqueViolation } from '@bge/database/testing';
 import type { TableRef } from './database-reset';
 import {
   missingPreservedTables,
@@ -6,6 +8,8 @@ import {
   quoteQualifiedTable,
   tablesToAssertPopulated,
   tablesToTruncate,
+  TRUNCATE_TRIES,
+  truncateTables,
 } from './database-reset';
 
 describe('database-reset (pure logic)', () => {
@@ -137,5 +141,85 @@ describe('database-reset (pure logic)', () => {
       expect(() => quoteQualifiedTable(table('pub"lic', 'users'))).toThrow(/unsafe identifier/);
       expect(() => quoteQualifiedTable(table('public', 'users table'))).toThrow(/unsafe identifier/);
     });
+  });
+});
+
+/**
+ * The reset's one retry (#1727). The API can still be writing when a test has
+ * its answer, and the `TRUNCATE` that follows then deadlocks with that write.
+ */
+describe('truncateTables', () => {
+  const targets: TableRef[] = [
+    { schemaname: 'public', tablename: 'events' },
+    { schemaname: 'public', tablename: 'users' },
+  ];
+
+  const statement = 'TRUNCATE TABLE "public"."events", "public"."users" RESTART IDENTITY CASCADE';
+
+  /** A client whose `TRUNCATE` fails with each of `failures` in turn, then succeeds. */
+  const clientFailingWith = (...failures: Error[]) => {
+    const execute = jest.fn<Promise<number>, [string]>(async () => {
+      const failure = failures.shift();
+      if (failure) {
+        throw failure;
+      }
+
+      return 0;
+    });
+
+    return { db: { $executeRawUnsafe: execute } as unknown as PrismaClient, execute };
+  };
+
+  let warn: jest.SpyInstance | undefined;
+
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn?.mockRestore();
+  });
+
+  it('truncates every table in one statement, and warns of nothing', async () => {
+    const { db, execute } = clientFailingWith();
+
+    await truncateTables(db, targets);
+
+    expect(execute.mock.calls).toEqual([[statement]]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('runs the same statement again after a deadlock, and warns that it did (#1727)', async () => {
+    const { db, execute } = clientFailingWith(deadlock({ shape: 'raw' }));
+
+    await truncateTables(db, targets);
+
+    expect(execute.mock.calls).toEqual([[statement], [statement]]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('40P01'));
+  });
+
+  it('gives up when every try deadlocks, naming the Postgres code and keeping the last error (#1727)', async () => {
+    const failures = Array.from({ length: TRUNCATE_TRIES }, () => deadlock({ shape: 'raw' }));
+    const last = failures.at(-1);
+    const { db, execute } = clientFailingWith(...failures);
+
+    const failure: unknown = await truncateTables(db, targets).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain('40P01');
+    expect((failure as Error).cause).toBe(last);
+    expect(execute).toHaveBeenCalledTimes(TRUNCATE_TRIES);
+    expect(warn).toHaveBeenCalledTimes(TRUNCATE_TRIES - 1);
+  });
+
+  it('fails at once on any other error (#1727)', async () => {
+    const other = uniqueViolation();
+    const { db, execute } = clientFailingWith(other);
+
+    await expect(truncateTables(db, targets)).rejects.toBe(other);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

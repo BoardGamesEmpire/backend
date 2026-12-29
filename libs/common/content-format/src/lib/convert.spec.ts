@@ -1,6 +1,7 @@
 import { ContentFormat } from '@bge/database';
 import type { Nodes } from 'mdast';
 import { convertToMarkdown } from './convert';
+import { growth } from './growth.fixture';
 import { parseMarkdown } from './markdown';
 import { plainTextToMarkdown } from './plain-text';
 
@@ -470,49 +471,13 @@ Next`,
   });
 
   describe('time to convert', () => {
-    /**
-     * How many times longer converting takes when the text is four times as
-     * long: about 4 when time grows in proportion to length, about 16 when it
-     * grows with its square. A ratio rather than a time, so a slow or busy
-     * machine doesn't decide it.
-     *
-     * Each side is the fastest of five rounds, taken in turn with the other
-     * side's, and each round averages as many conversions as fill 50 ms. One
-     * conversion of the markup cases takes well under a millisecond, so three
-     * back-to-back runs fit inside one burst from another test worker: CI
-     * measured 8 and 9 for cases that measure 3 to 4 when the runner is idle.
-     * A window the longer side barely fills once is as unfair the other way:
-     * the shorter side averages the fastest runs of a gap between bursts, and
-     * the longer one can't fit in it.
-     */
-    function growth(convert: (length: number) => unknown, length: number): number {
-      const timeEach = (n: number) => {
-        const started = performance.now();
-        let runs = 0;
-        let elapsed: number;
-        do {
-          convert(n);
-          runs++;
-          elapsed = performance.now() - started;
-        } while (elapsed < 50);
-
-        return elapsed / runs;
-      };
-
-      let short = Infinity;
-      let long = Infinity;
-      for (let round = 0; round < 5; round++) {
-        short = Math.min(short, timeEach(length));
-        long = Math.min(long, timeEach(length * 4));
-      }
-
-      return long / short;
-    }
-
     // Each case once took time in the square of its length. Writing a paragraph
     // out searched for each line among its siblings: 8 s for 128,000 lines.
     // Trimming a long run of spaces with a regex retried it from every space:
     // 2 s for 64,000.
+    //
+    // For four times the length, time in proportion measures about 4, and time in
+    // its square about 16.
     it.each([
       ['plain text of many lines', null, (n: number) => 'line\n'.repeat(n / 5), 40_000],
       ['plain text with a long run of spaces', null, (n: number) => 'A' + ' '.repeat(n) + 'B', 16_000],
@@ -530,7 +495,7 @@ Next`,
         4_000,
       ],
     ])('converts %s in time in proportion to its length', (_, format, text, length) => {
-      expect(growth((n) => convertToMarkdown(text(n), format), length)).toBeLessThan(8);
+      expect(growth((n) => convertToMarkdown(text(n), format), length, 4)).toBeLessThan(8);
     });
   });
 
