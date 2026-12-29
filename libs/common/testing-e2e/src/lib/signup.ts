@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { originHeader, trimTrailingSlash } from './origin.js';
 
 /**
  * The mounted BetterAuth email signup route: `AUTH_BASE_PATH` ('/api/auth')
@@ -170,16 +171,21 @@ export interface SignupResult {
   readonly username: string;
 }
 
-function trimTrailingSlash(url: string): string {
-  return url.endsWith('/') ? url.slice(0, -1) : url;
-}
-
 async function safeText(response: Response): Promise<string> {
   try {
     return await response.text();
   } catch {
     return '<unreadable body>';
   }
+}
+
+/** A JSON POST to one of the server's routes, as a page it serves sends one (see {@link originHeader}). */
+function postJson(baseUrl: string, path: string, body: unknown, fetchFn: typeof fetch): Promise<Response> {
+  return fetchFn(`${trimTrailingSlash(baseUrl)}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...originHeader(baseUrl) },
+    body: JSON.stringify(body),
+  });
 }
 
 /**
@@ -194,14 +200,6 @@ async function safeText(response: Response): Promise<string> {
  * Note: the caller must still wait for provisioning (see
  * `waitForProvisionedRoleName` in actors.ts) — a 2xx here proves the row
  * exists, not that the asynchronous provisioning listener has run.
- *
- * Sends an explicit `Origin`. BetterAuth's origin check rejects a
- * state-changing request that carries neither `Origin` nor `Referer` with
- * `MISSING_OR_NULL_ORIGIN`, and `fetch` on the server sends no `Origin` of
- * its own — only browsers do. Setting it to the base URL makes the request
- * look like what a real client sends and keeps the check ARMED; the
- * alternative, `DISABLE_ORIGIN_CHECK=true` for the suite, would switch off a
- * security control in the tests meant to prove it works.
  */
 export async function performSignup(
   baseUrl: string,
@@ -209,14 +207,7 @@ export async function performSignup(
   fetchFn: typeof fetch = fetch,
 ): Promise<SignupResult> {
   const prepared = prepareSignup(options);
-
-  const origin = trimTrailingSlash(baseUrl);
-
-  const response = await fetchFn(`${origin}${SIGN_UP_EMAIL_PATH}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify(prepared.body),
-  });
+  const response = await postJson(baseUrl, SIGN_UP_EMAIL_PATH, prepared.body, fetchFn);
 
   if (!response.ok) {
     throw new Error(signupFailureMessage(response.status, await safeText(response)));
@@ -241,20 +232,14 @@ export interface AnonymousSignInResult {
 /**
  * Signs an anonymous user in through the REAL wire path, for the reason
  * {@link performSignup} gives: the `user.create.after` hook has to run in the
- * server, where the provisioning listener is. The same explicit `Origin`, for
- * the same reason. The caller still waits for provisioning.
+ * server, where the provisioning listener is. The caller still waits for
+ * provisioning.
  */
 export async function performAnonymousSignIn(
   baseUrl: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<AnonymousSignInResult> {
-  const origin = trimTrailingSlash(baseUrl);
-
-  const response = await fetchFn(`${origin}${SIGN_IN_ANONYMOUS_PATH}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: origin },
-    body: JSON.stringify({}),
-  });
+  const response = await postJson(baseUrl, SIGN_IN_ANONYMOUS_PATH, {}, fetchFn);
 
   if (!response.ok) {
     throw new Error(

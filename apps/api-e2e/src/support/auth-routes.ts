@@ -1,25 +1,12 @@
 import type { SessionActor } from '@bge/testing-e2e';
-import { SET_AUTH_TOKEN_HEADER } from '@bge/testing-e2e';
+import { originHeader, SET_AUTH_TOKEN_HEADER } from '@bge/testing-e2e';
 import request from 'supertest';
 
 const SIGN_IN_PATH = '/api/auth/sign-in/email';
 
-/**
- * A POST to a better-auth route. It sends `Origin`, as `performSignup` does,
- * so the suite's auth-route helpers agree on what a request to `/api/auth`
- * looks like. Centralizing this with `performSignup` is #285.
- *
- * Whether better-auth's origin check applies depends on the request
- * (`api/middlewares/origin-check.mjs`): it returns early unless the request
- * carries a `Cookie` or CSRF forcing applies. `Origin` goes on every POST
- * regardless, so each stays correct with the check armed, as
- * `apiEnvOverrides` pins it.
- *
- * `baseUrl` is used verbatim: `apiEnvOverrides` puts exactly this value into
- * `TRUSTED_ORIGINS`, so any normalization here could only diverge from it.
- */
+/** A POST to a better-auth route, as a page the server serves sends one (see {@link originHeader}, #285). */
 export function postToAuth(baseUrl: string, path: string): request.Test {
-  return request(baseUrl).post(path).set('Origin', baseUrl);
+  return request(baseUrl).post(path).set(originHeader(baseUrl));
 }
 
 /**

@@ -4,10 +4,9 @@ import { createActors } from '@bge/testing-e2e';
 import type { Response } from 'supertest';
 import request from 'supertest';
 import { mintApiKey } from '../support/api-key';
-import { postToAuth } from '../support/auth-routes';
+import { browserSessionOf } from '../support/browser-session';
 import { API_CONFIGURED_SERVER_NAME, requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
-import { sessionCookieOf } from '../support/sign-in-provider';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 
@@ -99,18 +98,13 @@ describe('linking a Steam account (#935)', () => {
       .set(headers);
 
   /**
-   * `user`'s session as a browser sends it: the cookie an email-and-password
-   * sign-in sets, as the only credential.
+   * `user`'s session as their browser brings it back from Steam: the cookie an
+   * email-and-password sign-in sets, as the only credential, and no `Origin`,
+   * since a redirect from another site is a plain GET.
    */
-  const browserSessionOf = async (user: SessionActor): Promise<{ Cookie: string }> => {
-    const signIn = await postToAuth(baseUrl, '/api/auth/sign-in/email')
-      .send({ email: user.user.email, password: user.password })
-      .expect(200);
-    const cookie = sessionCookieOf(signIn.headers['set-cookie']);
-    expect(cookie).not.toBe('');
-
-    return { Cookie: cookie };
-  };
+  const returningBrowserOf = async (user: SessionActor): Promise<{ Cookie: string }> => ({
+    Cookie: (await browserSessionOf(baseUrl, user)).cookie,
+  });
 
   /** Asserts the return sent the browser on to `RETURN_TO`, its query kept, with `outcome` added. */
   const expectSentBack = (response: Response, outcome: Record<string, string>) => {
@@ -273,7 +267,7 @@ describe('linking a Steam account (#935)', () => {
       const { state, returnUrl } = await startSignIn(user);
 
       // The intruder's browser, with its own session cookie.
-      expectSentBack(await returnFromSteam(state, forgedAnswer(returnUrl), await browserSessionOf(intruder)), {
+      expectSentBack(await returnFromSteam(state, forgedAnswer(returnUrl), await returningBrowserOf(intruder)), {
         error: 'UPSTREAM_LINK_SESSION_MISMATCH',
       });
 
@@ -320,7 +314,7 @@ describe('linking a Steam account (#935)', () => {
       await seedSteamDataGateway();
       const user = await actors.user();
       const { state, returnUrl } = await startSignIn(user);
-      const browser = await browserSessionOf(user);
+      const browser = await returningBrowserOf(user);
 
       const began = Date.now();
       const response = await returnFromSteam(state, forgedAnswer(returnUrl), browser);
