@@ -358,7 +358,6 @@
     "session_invalid": "Session expired or invalid",
     "session_unresolved": "Session could not be resolved",
     "anonymous_not_permitted": "Anonymous access not permitted",
-    "untrusted_origin": "Origin missing or not trusted",
     "unauthenticated": "Unauthorized",
     "account_deleted": "Your account has been deleted, so this change wasn't saved",
     "registration_disabled": "This server is not accepting new accounts",

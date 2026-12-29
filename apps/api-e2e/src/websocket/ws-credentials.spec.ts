@@ -16,6 +16,8 @@ import { createTestDatabase } from '../support/test-db';
 type ConnectError = Error & { readonly data?: WsErrorPayload };
 
 const UNTRUSTED_ORIGIN = 'https://untrusted.e2e.invalid';
+const ORIGIN_NOT_ALLOWED_MESSAGE =
+  "This server doesn't trust the page this request came from, or can't tell which page that was. If you run this server, add the page's address to TRUSTED_ORIGINS";
 
 /** A dotted token, the shape of a signed one, whose signature is made up. */
 const FORGED_TOKEN = 'forged-session-token.Zm9yZ2VkLXNpZ25hdHVyZQ';
@@ -149,13 +151,18 @@ describe('WebSocket credentials', () => {
     it.each([
       ['an untrusted Referer', { referer: `${UNTRUSTED_ORIGIN}/` }],
       ['no origin at all', {}],
-    ])('is refused from %s on `connect_error`, without ever being accepted', async (_, origin) => {
+    ])('is refused from %s on `connect_error`, without ever being accepted (#1948)', async (_, origin) => {
       const { cookie } = await signIn(await actors.user());
       const socket = socketWith(undefined, { cookie, ...origin });
 
       expect(await refusalOf(socket)).toEqual({
-        message: 'Origin missing or not trusted',
-        data: { statusCode: 403, error: 'Forbidden', message: 'Origin missing or not trusted' },
+        message: ORIGIN_NOT_ALLOWED_MESSAGE,
+        data: {
+          statusCode: 403,
+          error: 'Forbidden',
+          message: ORIGIN_NOT_ALLOWED_MESSAGE,
+          code: 'ORIGIN_NOT_ALLOWED',
+        },
         retrying: false,
       });
     });
