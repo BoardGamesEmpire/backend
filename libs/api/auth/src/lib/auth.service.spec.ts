@@ -244,6 +244,8 @@ describe('AuthService', () => {
       ["the server's own Origin", { origin: 'http://localhost:3000' }],
       // A browser's same-origin GET, socket.io's polling handshake among them, sends no Origin.
       ['a trusted Referer, when no Origin was sent', { referer: `${TRUSTED}/games?page=2` }],
+      // Under helmet's `Referrer-Policy: no-referrer`, the server's own page submits a form like this.
+      ["the `null` Origin of the server's own page (#1948)", { origin: 'null', 'sec-fetch-site': 'same-origin' }],
     ])('accepts %s', async (_, headers) => {
       await expect(service.isTrustedCookieRequest(headers)).resolves.toBe(true);
     });
@@ -256,6 +258,11 @@ describe('AuthService', () => {
       ['neither an Origin nor a Referer', {}],
       ['an empty Origin', { origin: '' }],
       ['the opaque `null` Origin', { origin: 'null' }],
+      // Another app on the server's host, on a port of its own.
+      ['the `null` Origin of a page on the same site (#1948)', { origin: 'null', 'sec-fetch-site': 'same-site' }],
+      // A sandboxed frame, even one on the server's own page.
+      ['the `null` Origin of a sandboxed frame (#1948)', { origin: 'null', 'sec-fetch-site': 'cross-site' }],
+      ['an untrusted Origin, whatever Sec-Fetch-Site says', { origin: UNTRUSTED, 'sec-fetch-site': 'same-origin' }],
     ])('refuses %s', async (_, headers) => {
       await expect(service.isTrustedCookieRequest(headers)).resolves.toBe(false);
     });

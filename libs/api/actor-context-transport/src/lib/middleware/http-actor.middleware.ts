@@ -1,16 +1,25 @@
 import type { Actor } from '@bge/actor-context';
 import { AuditContextInternalService } from '@bge/actor-context';
 import type { AuthUser } from '@bge/auth';
-import { AuthService } from '@bge/auth';
-import { t } from '@bge/i18n';
+import { AuthService, hasSessionCookie, ORIGIN_NOT_ALLOWED } from '@bge/auth';
+import { CodedHttpException, t } from '@bge/i18n';
+import { createRefusalLog, MAX_LOGGED_ORIGIN_LENGTH } from '@bge/logger';
 import { CORRELATION_ID_HEADER, TRACEPARENT_HEADER } from '@bge/shared';
 import { firstValue, resolveCorrelationId, sessionImpersonatorId } from '@bge/utils';
 import type { NestMiddleware } from '@nestjs/common';
 import { ForbiddenException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Http } from '@status/codes';
 import type { NextFunction, Request, Response } from 'express';
+import type { IncomingHttpHeaders } from 'node:http';
 import type { AnonymousUserSession } from '../interfaces';
 
 export const API_KEY_HEADER = 'x-api-key' as const;
+
+/** The methods that change nothing, which a page on any origin may send. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** What a refused write is logged under when it named no page an operator could add. */
+const NO_PAGE = '';
 
 interface ResolvedActor {
   readonly actor: Actor | null;
@@ -33,12 +42,23 @@ interface ResolvedActor {
  *       owner is read and found able to use it. See below.
  *     - Failure → forwards `UnauthorizedException` to the next error handler.
  *  2. Otherwise → delegate to `AuthService.getSessionFromHeaders`.
+ *     - Session cookie, on a write from an untrusted page → refuse the
+ *       request (403 `ORIGIN_NOT_ALLOWED`). See below.
  *     - Impersonated   → refuse the request (`ForbiddenException`). See below.
  *     - Anonymous user → `{ kind: 'anonymous', userId }`.
  *     - Regular user  → `{ kind: 'user', userId }`.
  *     - No session    → actor populated as `null` (downstream guards reject).
  *  3. If BOTH credentials are present → prefer the API key per the locked
  *     decision; log a warning so the anomaly is visible.
+ *
+ * The page a cookie came from (#1948): a browser attaches the session cookie
+ * to a request from any page on the same site, such as another app under the
+ * operator's domain, and CORS only keeps that page from reading the answer. So
+ * a write that carries the cookie runs only for a page `AuthService` trusts.
+ * The check is on the cookie being there, even beside a bearer token:
+ * better-auth falls back to the cookie when it can't use the bearer, and some
+ * auth proxies add one of their own to every request. A bearer token alone and
+ * an API key aren't checked, since no page can make a browser attach either.
  *
  * Impersonation (#408): a session carrying `impersonatedBy` would otherwise
  * mint `{ kind: 'user', userId: <target> }`, and every `AuditLog` row written
@@ -78,6 +98,16 @@ interface ResolvedActor {
 @Injectable()
 export class HttpActorMiddleware implements NestMiddleware {
   private readonly logger = new Logger(HttpActorMiddleware.name);
+
+  private readonly refusalLog = createRefusalLog({
+    logger: this.logger,
+    refused: (origin) =>
+      origin === NO_PAGE
+        ? 'Refused a write that carried the session cookie and named no page it came from, so there is no address to trust. If a script of yours sent it, give the script an API key instead'
+        : `Refused a write that carried the session cookie, from a page at '${origin}'. If that page is yours, add its address to TRUSTED_ORIGINS`,
+    capReached: (max) =>
+      `Refused writes that carried the session cookie from ${max} different origins. Others are not logged for up to an hour`,
+  });
 
   constructor(
     private readonly auditContext: AuditContextInternalService,
@@ -150,6 +180,8 @@ export class HttpActorMiddleware implements NestMiddleware {
       return { actor: null };
     }
 
+    await this.refuseUntrustedPage(req);
+
     const session = await this.authService.getSessionFromHeaders(req.headers);
 
     if (!session) {
@@ -186,6 +218,32 @@ export class HttpActorMiddleware implements NestMiddleware {
       ...(!Number.isNaN(signedInAt.getTime()) && { sessionSignedInAt: signedInAt }),
     };
   }
+
+  /** Refuses a write that carries the session cookie unless it came from a trusted page (#1948). */
+  private async refuseUntrustedPage({ headers, method }: Request): Promise<void> {
+    if (SAFE_METHODS.has(method) || !hasSessionCookie(headers.cookie)) {
+      return;
+    }
+
+    if (await this.authService.isTrustedCookieRequest(headers)) {
+      return;
+    }
+
+    this.refusalLog(namedOrigin(headers).slice(0, MAX_LOGGED_ORIGIN_LENGTH));
+    throw new CodedHttpException(Http.Forbidden, ORIGIN_NOT_ALLOWED, t('errors.origin.not_allowed'));
+  }
+}
+
+/**
+ * The origin a request names, by the header `isTrustedCookieRequest` reads, or
+ * {@link NO_PAGE}. A `Referer` gives its origin alone: its path and query can
+ * carry a token, and would let one page fill the log. The opaque `null` origin
+ * counts as no page, because adding it to `TRUSTED_ORIGINS` changes nothing.
+ */
+function namedOrigin({ origin, referer }: IncomingHttpHeaders): string {
+  const named = origin || (referer && URL.canParse(referer) ? new URL(referer).origin : NO_PAGE);
+
+  return named === 'null' ? NO_PAGE : named;
 }
 
 /**

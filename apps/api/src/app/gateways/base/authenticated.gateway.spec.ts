@@ -231,7 +231,7 @@ describe('AuthenticatedGateway', () => {
     it.each([
       ['an untrusted origin', { origin: 'https://evil.example' }],
       ['no origin', {}],
-    ])('refuses a cookie from %s with a 403, before looking its session up', async (_, origin) => {
+    ])('refuses a cookie from %s with a 403 and its code, before looking its session up (#1948)', async (_, origin) => {
       const authService = authServiceFor(liveSession);
       const { namespace, middleware } = fakeNamespace();
       const client = connection({ token: null, acceptLanguage: 'fr', headers: { cookie: COOKIE, ...origin } });
@@ -241,8 +241,8 @@ describe('AuthenticatedGateway', () => {
 
       expect(refusal).toBeInstanceOf(WsConnectionRefusal);
       expect(refusal).toMatchObject({
-        message: 'fr:errors.auth.untrusted_origin',
-        data: { statusCode: 403, message: 'fr:errors.auth.untrusted_origin' },
+        message: 'fr:errors.origin.not_allowed',
+        data: { statusCode: 403, message: 'fr:errors.origin.not_allowed', code: 'ORIGIN_NOT_ALLOWED' },
       });
       expect(authService.getSessionFromHeaders).not.toHaveBeenCalled();
       expect(client.data).toEqual({});

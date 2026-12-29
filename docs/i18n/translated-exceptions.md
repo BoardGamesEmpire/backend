@@ -294,8 +294,9 @@ locale yet:
 
 - `HttpActorMiddleware`'s own refusals: an invalid API key, or one whose owner
   no longer exists (`errors.api_key.invalid`), an API key whose owner is banned
-  (`errors.api_key.owner_banned`), an impersonated session
-  (`errors.auth.impersonated_session`);
+  (`errors.api_key.owner_banned`), a write that carries the session cookie from
+  a page the server doesn't trust (`errors.origin.not_allowed`), an impersonated
+  session (`errors.auth.impersonated_session`);
 - body-parser's refusals, such as the 413. Its middleware comes from
   `BetterAuthModule`, a global module, and Nest registers a global module's
   middleware ahead of the app's own, so it runs before any CLS scope exists

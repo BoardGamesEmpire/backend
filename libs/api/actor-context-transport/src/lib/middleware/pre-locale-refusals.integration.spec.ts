@@ -17,6 +17,7 @@ import { LocaleResolutionMiddleware } from './locale-resolution.middleware';
 const FRENCH = {
   api_key: { invalid: "Clé d'API non valide" },
   auth: { impersonated_session: "Les sessions d'emprunt d'identité ne sont pas prises en charge" },
+  origin: { not_allowed: "Ce serveur ne fait pas confiance à la page d'où vient cette requête" },
   language: { not_found: 'Aucune langue avec l’identifiant {id}' },
 };
 
@@ -30,6 +31,7 @@ const PREFERENCES: Record<string, string> = { 'user-fr': 'fr', 'user-en': 'en' }
 
 const auth = {
   hasSessionCredential: (headers: { cookie?: string }) => headers.cookie !== undefined,
+  isTrustedCookieRequest: async () => false,
   verifyApiKey: async () => null,
   getSessionFromHeaders: async (headers: { cookie?: string }) => {
     const session = SESSIONS[headers.cookie ?? ''];
@@ -122,10 +124,12 @@ describe('Refusals thrown before the locale exists (#508)', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  const get = async (urlPath: string, headers: Record<string, string>) => {
-    const res = await fetch(`${await app.getUrl()}${urlPath}`, { headers });
+  const send = async (urlPath: string, init: RequestInit) => {
+    const res = await fetch(`${await app.getUrl()}${urlPath}`, init);
     return { status: res.status, body: (await res.json()) as { message: string } };
   };
+
+  const get = (urlPath: string, headers: Record<string, string>) => send(urlPath, { headers });
 
   describe("HttpActorMiddleware's refusals render in the Accept-Language locale", () => {
     it('an invalid API key', async () => {
@@ -143,6 +147,25 @@ describe('Refusals thrown before the locale exists (#508)', () => {
 
       expect(res.status).toBe(403);
       expect(res.body.message).toBe(FRENCH.auth.impersonated_session);
+    });
+
+    it('a cookie sent from an untrusted page, with its code (#1948)', async () => {
+      const res = await send('/languages/missing', {
+        method: 'POST',
+        headers: {
+          cookie: 'bge_auth_.session_token=abc',
+          origin: 'https://untrusted.example',
+          'accept-language': 'fr',
+        },
+      });
+
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: FRENCH.origin.not_allowed,
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
     });
 
     it('and in the fallback locale when the header names none the server ships', async () => {

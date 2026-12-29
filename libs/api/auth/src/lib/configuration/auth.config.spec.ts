@@ -62,4 +62,29 @@ describe('the auth config', () => {
       ]);
     });
   });
+
+  // With the check off, any page on the same site can write as the user who
+  // opened it, so production ignores the setting (#1948).
+  describe('DISABLE_ORIGIN_CHECK', () => {
+    const isOffWith = (variables: Record<string, string>) =>
+      withEnvironment(
+        { BETTER_AUTH_SECRET: 'a-long-enough-secret', BETTER_AUTH_URL: 'https://bge.example', ...variables },
+        () => authConfig().disableOriginCheck,
+      );
+
+    it('turns the origin check off in development (#1948)', () => {
+      expect(isOffWith({ NODE_ENV: 'development', DISABLE_ORIGIN_CHECK: 'true' })).toBe(true);
+    });
+
+    it('is ignored in production (#1948)', () => {
+      expect(isOffWith({ NODE_ENV: 'production', DISABLE_ORIGIN_CHECK: 'true' })).toBe(false);
+    });
+
+    it.each(['development', 'production'])(
+      'leaves the check on when unset, under NODE_ENV=%s (#1948)',
+      (environment) => {
+        expect(isOffWith({ NODE_ENV: environment })).toBe(false);
+      },
+    );
+  });
 });

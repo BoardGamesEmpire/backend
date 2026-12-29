@@ -1,12 +1,12 @@
 import { isOperationalRequest } from '@bge/health';
 import type { I18nPath } from '@bge/i18n';
 import { errorEnvelope, ROUTE_NOT_FOUND } from '@bge/i18n';
+import { createRefusalLog } from '@bge/logger';
 import { Logger, RequestMethod } from '@nestjs/common';
 import { Http } from '@status/codes';
 import type { Request } from 'express';
 import type { ServerResponse } from 'node:http';
 import { API_DOCUMENT_PATH } from './api-document';
-import { createRefusalLog } from './refusal-log';
 
 /** A route as `setGlobalPrefix`'s `exclude` takes one: Nest's `RouteInfo`, which its root doesn't export. */
 export interface OperationalRoute {

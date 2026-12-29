@@ -14,6 +14,7 @@ import {
   startAppSignIn,
 } from '../support/app-sign-in';
 import { postToAuth } from '../support/auth-routes';
+import { browserSessionOf } from '../support/browser-session';
 import { FAKE_PROVIDER_ID, LENIENT_FAKE_PROVIDER_ID, requireBaseUrl } from '../support/e2e-env';
 import { expireStoredLinkTicket } from '../support/link-ticket-expiry';
 import { ageStoredSession } from '../support/session-age';
@@ -23,7 +24,6 @@ import { createTestDatabase } from '../support/test-db';
 
 const DISCOVERY_PATH = '/.well-known/bge-identity';
 const GET_SESSION_PATH = '/api/auth/get-session';
-const SIGN_IN_PATH = '/api/auth/sign-in/email';
 const SIGN_OUT_PATH = '/api/auth/sign-out';
 const LINK_SOCIAL_PATH = '/api/auth/link-social';
 const A_DAY_AND_AN_HOUR_MS = 25 * 60 * 60 * 1000;
@@ -187,10 +187,7 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
   it('links to the link ticket’s user even when the browser is signed in as someone else, and keeps the browser’s session (#1049)', async () => {
     const actor = await actors.user();
     const someoneElse = await actors.user();
-    const signedIn = await postToAuth(baseUrl, SIGN_IN_PATH)
-      .send({ email: someoneElse.user.email, password: someoneElse.password })
-      .expect(200);
-    const browserCookie = sessionCookieOf(signedIn.headers['set-cookie']);
+    const { cookie: browserCookie } = await browserSessionOf(baseUrl, someoneElse);
     const claims = freshClaims();
 
     const result = await linkThroughTicket(actor, claims, browserCookie);
@@ -240,14 +237,11 @@ describe('linking a sign-in provider from a native app (#1049)', () => {
     await expect(first.json()).resolves.toEqual(refusal);
 
     const otherSession = await linkThroughTicket(actor, freshClaims());
-    const signedInAgain = await postToAuth(baseUrl, SIGN_IN_PATH)
-      .send({ email: actor.user.email, password: actor.password })
-      .expect(200);
-    const fromOtherSession = await confirmLink(
-      baseUrl,
-      { Cookie: sessionCookieOf(signedInAgain.headers['set-cookie']), Origin: baseUrl },
-      { code: otherSession.code, code_verifier: otherSession.verifier },
-    );
+    const signedInAgain = await browserSessionOf(baseUrl, actor);
+    const fromOtherSession = await confirmLink(baseUrl, signedInAgain.headers, {
+      code: otherSession.code,
+      code_verifier: otherSession.verifier,
+    });
     expect(fromOtherSession.status).toBe(400);
     await expect(fromOtherSession.json()).resolves.toEqual(refusal);
 

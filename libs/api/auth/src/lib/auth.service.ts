@@ -134,19 +134,32 @@ export class AuthService {
    * cookie, by the rule better-auth applies to its own requests that carry
    * one: the request's `Origin`, or its `Referer` when it sent no `Origin`,
    * must be trusted (`TRUSTED_ORIGINS`, matched as better-auth matches them),
-   * and a request with neither, or with the opaque `null` origin, is refused.
-   * `DISABLE_ORIGIN_CHECK` lifts the rule, as it does over HTTP.
+   * and a request with neither is refused. So is one with the opaque `null`
+   * origin, unless the browser says the server's own page sent it.
+   * `DISABLE_ORIGIN_CHECK` lifts the rule, as it does on better-auth's routes.
+   *
+   * The server's own page sends `null` when it submits a form, because its
+   * `Referrer-Policy` is helmet's `no-referrer`. `Sec-Fetch-Site`, which no
+   * page can set, tells it apart: it is `same-origin` there, `same-site` from
+   * another app on the same host, and `cross-site` from a sandboxed frame.
+   * Browsers leave it out over plain HTTP, except to `localhost`, so such a
+   * form is refused there. A `fetch` or an XHR names its origin either way.
    *
    * The `Referer` is what a browser's same-origin GET carries in place of an
    * `Origin`, and socket.io's long-polling handshake is one. A page cannot
    * write either header for another site, only leave the `Referer` out.
    *
-   * For a transport better-auth never sees, such as a WebSocket handshake.
-   * There, nothing else stops a page on another site from opening a
-   * connection the browser attaches the cookie to, and reading what it hears.
+   * For the requests better-auth never sees: the api's own routes, and a
+   * WebSocket handshake. Nothing else stops a page on another origin of the
+   * same site from sending a write the browser attaches the cookie to (#1948),
+   * or from opening a connection and reading what it hears.
    */
   async isTrustedCookieRequest(headers: IncomingHttpHeaders): Promise<boolean> {
     if (await this.isOriginCheckOff()) {
+      return true;
+    }
+
+    if (headers.origin === 'null' && headers['sec-fetch-site'] === 'same-origin') {
       return true;
     }
 

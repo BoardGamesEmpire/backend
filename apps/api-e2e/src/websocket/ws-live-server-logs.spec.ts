@@ -11,6 +11,7 @@ import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, pollUntil } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'socket.io-client';
+import { browserSessionOf } from '../support/browser-session';
 import { requireBaseUrl } from '../support/e2e-env';
 import { connectToHarnessRedis } from '../support/redis-reset';
 import { connect, nextEvent, openSocket } from '../support/socket';
@@ -90,25 +91,6 @@ describe('WebSocket live server logs (#876)', () => {
     return frames;
   };
 
-  /** The `Cookie` header a browser signed in as `actor` sends. */
-  const sessionCookie = async (actor: SessionActor): Promise<string> => {
-    const response = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: baseUrl },
-      body: JSON.stringify({ email: actor.user.email, password: actor.password }),
-    });
-    const cookie = response.headers
-      .getSetCookie()
-      .map((header) => header.split(';', 1)[0])
-      .join('; ');
-
-    if (response.status !== 200 || !cookie) {
-      throw new Error(`sign-in failed for ${actor.user.email}: ${response.status} ${await response.text()}`);
-    }
-
-    return cookie;
-  };
-
   /**
    * Sends a request whose address holds `marker` until the record of one
    * reaches `frames`, and answers the frame that holds it.
@@ -116,7 +98,7 @@ describe('WebSocket live server logs (#876)', () => {
   const requestUntilRecorded = (
     frames: readonly RecordsFrame[],
     marker: string,
-    headers: Record<string, string>,
+    headers: Readonly<Record<string, string>>,
   ): Promise<RecordsFrame> =>
     pollUntil(
       async () => {
@@ -186,11 +168,11 @@ describe('WebSocket live server logs (#876)', () => {
 
   it('an Admin following info gets the api’s own record of a request, without its headers (#876)', async () => {
     const admin = await actors.admin();
-    const cookie = await sessionCookie(admin);
+    const { cookie, headers } = await browserSessionOf(baseUrl, admin);
     const frames = await follow(admin, ['info']);
     const marker = `marker-${randomUUID()}`;
 
-    const frame = await requestUntilRecorded(frames, marker, { cookie, origin: baseUrl });
+    const frame = await requestUntilRecorded(frames, marker, headers);
 
     expect(frame.topic).toBe(serverLogTopic('info'));
     expect(frame.data).toMatchObject({ level: 'info', processRole: 'api' });
@@ -202,9 +184,9 @@ describe('WebSocket live server logs (#876)', () => {
     expect(record?.fields['req']).not.toHaveProperty('headers');
     expect(record?.fields['res']).not.toHaveProperty('headers');
 
-    // Each cookie's value as it was sent, and the session token a signed one starts with.
-    const values = cookie.split('; ').map((pair) => pair.slice(pair.indexOf('=') + 1));
-    const secrets = values.flatMap((value) => [value, decodeURIComponent(value).split('.', 1)[0] ?? value]);
+    // The cookie's value as it was sent, and the session token it starts with.
+    const value = cookie.slice(cookie.indexOf('=') + 1);
+    const secrets = [value, decodeURIComponent(value).split('.', 1)[0] ?? value];
     const sent = JSON.stringify(frame);
     for (const secret of secrets) {
       expect(sent).not.toContain(secret);

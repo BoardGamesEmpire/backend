@@ -9,7 +9,7 @@ import type { AuthUser } from '@bge/auth';
 import { AuthService } from '@bge/auth';
 import { I18nMessage, t } from '@bge/i18n';
 import { buildBasePinoOptions } from '@bge/logger';
-import { ForbiddenException, Logger, UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, HttpException, Logger, UnauthorizedException } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
@@ -20,7 +20,10 @@ import pino from 'pino';
 import { API_KEY_HEADER, HttpActorMiddleware } from './http-actor.middleware';
 
 type AuthMock = jest.Mocked<
-  Pick<AuthService, 'verifyApiKey' | 'findUserById' | 'getSessionFromHeaders' | 'hasSessionCredential'>
+  Pick<
+    AuthService,
+    'verifyApiKey' | 'findUserById' | 'getSessionFromHeaders' | 'hasSessionCredential' | 'isTrustedCookieRequest'
+  >
 >;
 
 /** A key's owner as `findUserById` returns one; unbanned unless the test says otherwise. */
@@ -33,10 +36,11 @@ const buildAuthMock = (): AuthMock =>
     findUserById: jest.fn().mockResolvedValue(owner()),
     getSessionFromHeaders: jest.fn(),
     hasSessionCredential: jest.fn().mockReturnValue(false),
+    isTrustedCookieRequest: jest.fn().mockResolvedValue(false),
   }) satisfies AuthMock;
 
-const buildRequest = (headers: Record<string, string | string[] | undefined> = {}): Request =>
-  ({ headers }) as unknown as Request;
+const buildRequest = (headers: Record<string, string | string[] | undefined> = {}, method = 'GET'): Request =>
+  ({ headers, method }) as unknown as Request;
 
 const buildResponse = (): Response => ({}) as unknown as Response;
 
@@ -130,7 +134,7 @@ describe('HttpActorMiddleware', () => {
         session: { id: 'sess-1', userId: 'user-1' },
       } as Awaited<ReturnType<AuthService['getSessionFromHeaders']>>);
 
-      const captured = await run(buildRequest({ cookie: 'bge_auth_session_token=abc123' }));
+      const captured = await run(buildRequest({ cookie: 'bge_auth_.session_token=abc123' }));
 
       expect(captured.actor).toEqual({ kind: 'user', userId: 'user-1' });
       expect(captured.nextArg).toBeUndefined();
@@ -142,7 +146,7 @@ describe('HttpActorMiddleware', () => {
         session: { id: 'sess-2', userId: 'anon-1' },
       } as Awaited<ReturnType<AuthService['getSessionFromHeaders']>>);
 
-      const captured = await run(buildRequest({ cookie: 'bge_auth_session_token=zzz' }));
+      const captured = await run(buildRequest({ cookie: 'bge_auth_.session_token=zzz' }));
 
       expect(captured.actor).toEqual({
         kind: 'anonymous',
@@ -177,7 +181,7 @@ describe('HttpActorMiddleware', () => {
         authMock.getSessionFromHeaders.mockResolvedValue(sessionCreatedAt(createdAt));
         const populate = jest.spyOn(module.get(AuditContextInternalService), 'populate');
 
-        await run(buildRequest({ cookie: 'bge_auth_session_token=abc123' }));
+        await run(buildRequest({ cookie: 'bge_auth_.session_token=abc123' }));
 
         expect(populate).toHaveBeenCalledWith(expect.objectContaining({ sessionSignedInAt: createdAt }));
       });
@@ -186,7 +190,7 @@ describe('HttpActorMiddleware', () => {
         authMock.getSessionFromHeaders.mockResolvedValue(sessionCreatedAt(createdAt.toISOString()));
         const populate = jest.spyOn(module.get(AuditContextInternalService), 'populate');
 
-        await run(buildRequest({ cookie: 'bge_auth_session_token=abc123' }));
+        await run(buildRequest({ cookie: 'bge_auth_.session_token=abc123' }));
 
         expect(populate).toHaveBeenCalledWith(expect.objectContaining({ sessionSignedInAt: createdAt }));
       });
@@ -197,7 +201,7 @@ describe('HttpActorMiddleware', () => {
         );
         const populate = jest.spyOn(module.get(AuditContextInternalService), 'populate');
 
-        await run(buildRequest({ cookie: 'bge_auth_session_token=abc123' }));
+        await run(buildRequest({ cookie: 'bge_auth_.session_token=abc123' }));
 
         expect(populate.mock.calls[0]?.[0].sessionSignedInAt).toBeUndefined();
       });
@@ -206,10 +210,139 @@ describe('HttpActorMiddleware', () => {
         authMock.getSessionFromHeaders.mockResolvedValue(sessionCreatedAt(undefined));
         const populate = jest.spyOn(module.get(AuditContextInternalService), 'populate');
 
-        const captured = await run(buildRequest({ cookie: 'bge_auth_session_token=abc123' }));
+        const captured = await run(buildRequest({ cookie: 'bge_auth_.session_token=abc123' }));
 
         expect(captured.actor).toEqual({ kind: 'user', userId: 'user-1' });
         expect(populate.mock.calls[0]?.[0].sessionSignedInAt).toBeUndefined();
+      });
+    });
+  });
+
+  // A browser attaches the cookie to a request from any page on the same site,
+  // so the cookie alone doesn't show that the user meant it. Which origins are
+  // trusted, and DISABLE_ORIGIN_CHECK, are AuthService's (auth.service.spec.ts).
+  describe('a request that carries the session cookie (#1948)', () => {
+    const COOKIE = 'bge_auth_.session_token=abc123';
+    const UNTRUSTED = 'https://untrusted.example';
+
+    beforeEach(() => {
+      authMock.hasSessionCredential.mockReturnValue(true);
+      authMock.getSessionFromHeaders.mockResolvedValue({
+        user: { id: 'user-1', isAnonymous: false } as unknown as UserSession['user'],
+        session: { id: 'sess-1', userId: 'user-1' },
+      } as Awaited<ReturnType<AuthService['getSessionFromHeaders']>>);
+    });
+
+    const expectRefused = ({ actor, nextArg }: Captured) => {
+      expect(nextArg).toBeInstanceOf(HttpException);
+      expect((nextArg as HttpException).getResponse()).toEqual({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: t('errors.origin.not_allowed'),
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
+      expect(actor).toBeUndefined();
+      expect(authMock.getSessionFromHeaders).not.toHaveBeenCalled();
+    };
+
+    it.each(['POST', 'PUT', 'PATCH', 'DELETE'])(
+      'refuses a %s from an untrusted page, before reading the session (#1948)',
+      async (method) => {
+        const headers = { cookie: COOKIE, origin: UNTRUSTED };
+
+        expectRefused(await run(buildRequest(headers, method)));
+        expect(authMock.isTrustedCookieRequest).toHaveBeenCalledWith(headers);
+      },
+    );
+
+    it('admits a write from a trusted page (#1948)', async () => {
+      authMock.isTrustedCookieRequest.mockResolvedValue(true);
+
+      const captured = await run(buildRequest({ cookie: COOKIE, origin: 'https://app.example' }, 'POST'));
+
+      expect(captured.nextArg).toBeUndefined();
+      expect(captured.actor).toEqual({ kind: 'user', userId: 'user-1' });
+    });
+
+    it.each(['GET', 'HEAD', 'OPTIONS'])(
+      'admits a %s from any page, since it changes nothing (#1948)',
+      async (method) => {
+        const captured = await run(buildRequest({ cookie: COOKIE, origin: UNTRUSTED }, method));
+
+        expect(captured.actor).toEqual({ kind: 'user', userId: 'user-1' });
+        expect(authMock.isTrustedCookieRequest).not.toHaveBeenCalled();
+      },
+    );
+
+    // better-auth falls back to the cookie when it can't use the bearer, and an
+    // auth proxy can add a bearer of its own to every request.
+    it('refuses one with a bearer token beside the cookie (#1948)', async () => {
+      expectRefused(
+        await run(buildRequest({ cookie: COOKIE, authorization: 'Bearer from-a-proxy', origin: UNTRUSTED }, 'POST')),
+      );
+    });
+
+    it('checks nothing for a bearer token alone, which no page can make a browser attach (#1948)', async () => {
+      const captured = await run(buildRequest({ authorization: 'Bearer xyz', origin: UNTRUSTED }, 'POST'));
+
+      expect(captured.actor).toEqual({ kind: 'user', userId: 'user-1' });
+      expect(authMock.isTrustedCookieRequest).not.toHaveBeenCalled();
+    });
+
+    it('checks nothing for an API key, which is used in place of a cookie beside it (#1948)', async () => {
+      authMock.verifyApiKey.mockResolvedValue({ id: 'key-1', userId: 'user-9' });
+
+      const captured = await run(
+        buildRequest({ [API_KEY_HEADER]: 'secret', cookie: COOKIE, origin: UNTRUSTED }, 'POST'),
+      );
+
+      expect(captured.actor).toEqual({ kind: 'apiKey', apiKeyId: 'key-1', userId: 'user-9' });
+      expect(authMock.isTrustedCookieRequest).not.toHaveBeenCalled();
+    });
+
+    describe('the log of refused origins', () => {
+      const logged = async (headers: Record<string, string>): Promise<string> => {
+        warnSpy.mockClear();
+        await run(buildRequest({ cookie: COOKIE, ...headers }, 'POST'));
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+
+        return String(warnSpy.mock.calls[0]?.[0]);
+      };
+
+      it('names the origin to add, once (#1948)', async () => {
+        const line = await logged({ origin: UNTRUSTED });
+
+        expect(line).toContain(`'${UNTRUSTED}'`);
+        expect(line).toContain('TRUSTED_ORIGINS');
+
+        await run(buildRequest({ cookie: COOKIE, origin: UNTRUSTED }, 'POST'));
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+      });
+
+      // The path and the query can carry a token, and would let one page fill
+      // the log with distinct addresses.
+      it('names a Referer by its origin alone, when no Origin was sent (#1948)', async () => {
+        const line = await logged({ referer: `${UNTRUSTED}/reset?token=secret` });
+
+        expect(line).toContain(`'${UNTRUSTED}'`);
+        expect(line).not.toContain('reset');
+        expect(line).not.toContain('secret');
+      });
+
+      it.each<[string, Record<string, string>]>([
+        ['neither header', {}],
+        ['the opaque origin', { origin: 'null' }],
+        ['a Referer that is not an address', { referer: 'nonsense' }],
+        ['a Referer with no origin of its own', { referer: 'data:text/html,hello' }],
+      ])('advises no address to add when the request sent %s (#1948)', async (_, headers) => {
+        const line = await logged(headers);
+
+        expect(line).toMatch(/named no page/);
+        expect(line).not.toContain('TRUSTED_ORIGINS');
+      });
+
+      it('cuts a long origin (#1948)', async () => {
+        expect((await logged({ origin: `https://${'a'.repeat(5_000)}.example` })).length).toBeLessThan(500);
       });
     });
   });
@@ -407,7 +540,7 @@ describe('HttpActorMiddleware', () => {
       const captured = await run(
         buildRequest({
           [API_KEY_HEADER]: 'secret',
-          cookie: 'bge_auth_session_token=also-here',
+          cookie: 'bge_auth_.session_token=also-here',
         }),
       );
 

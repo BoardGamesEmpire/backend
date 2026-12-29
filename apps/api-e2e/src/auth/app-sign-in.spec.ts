@@ -1,5 +1,5 @@
 import { APP_SIGN_IN_FLOW_KEY } from '@bge/auth';
-import { SIGN_IN_ANONYMOUS_PATH, waitForProvisionedRoleNames } from '@bge/testing-e2e';
+import { originHeader, SIGN_IN_ANONYMOUS_PATH, waitForProvisionedRoleNames } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { apiCacheHas } from '../support/api-cache';
@@ -219,7 +219,7 @@ describe('signing in from a native app (#1019)', () => {
     it('keeps the browser’s guest when the app signs in from it (#1019)', async () => {
       const guestSignIn = await fetch(`${baseUrl}${SIGN_IN_ANONYMOUS_PATH}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        headers: { 'Content-Type': 'application/json', ...originHeader(baseUrl) },
         body: '{}',
       });
       expect(guestSignIn.status).toBe(200);

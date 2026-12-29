@@ -1,5 +1,5 @@
 import type { SessionEnding } from '@bge/auth';
-import { AuthService } from '@bge/auth';
+import { AuthService, ORIGIN_NOT_ALLOWED } from '@bge/auth';
 import { describeDatabaseError } from '@bge/database';
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { asDatabaseUnavailable, isI18nMessage, t } from '@bge/i18n';
@@ -129,14 +129,15 @@ const REFUSAL_KEYS: Record<WsRefusalReason, I18nPath> = {
 };
 
 /**
- * A connection the handshake refuses, with the catalog key that says why. It
- * becomes a {@link WsConnectionRefusal} once rendered in the handshake's
- * locale.
+ * A connection the handshake refuses, with the catalog key that says why and
+ * any other `fields` its envelope carries, such as a stable `code`. It becomes a
+ * {@link WsConnectionRefusal} once rendered in the handshake's locale.
  */
 class HandshakeRefusal extends Error {
   constructor(
     readonly statusCode: number,
     readonly marker: I18nMessage,
+    readonly fields?: Readonly<Record<string, unknown>>,
   ) {
     super(marker.key);
     this.name = HandshakeRefusal.name;
@@ -426,7 +427,7 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
       this.logger.warn(
         `WS connection refused (untrusted origin): socketId=${client.id} origin=${headers.origin ?? 'absent'}`,
       );
-      throw new HandshakeRefusal(Http.Forbidden, t('errors.auth.untrusted_origin'));
+      throw new HandshakeRefusal(Http.Forbidden, t('errors.origin.not_allowed'), { code: ORIGIN_NOT_ALLOWED });
     }
 
     const session = await this.authService.getSessionFromHeaders(credential.headers);
@@ -481,7 +482,7 @@ export abstract class AuthenticatedGateway implements OnGatewayInit, OnGatewayCo
     if (error instanceof HandshakeRefusal) {
       const locale = await this.translator.localeOf(client);
 
-      return new WsConnectionRefusal(error.statusCode, this.translator.translate(locale, error.marker));
+      return new WsConnectionRefusal(error.statusCode, this.translator.translate(locale, error.marker), error.fields);
     }
 
     const marked = error instanceof HttpException ? markedBody(error.getResponse()) : undefined;
