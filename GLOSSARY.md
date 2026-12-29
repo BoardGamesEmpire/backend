@@ -1112,6 +1112,10 @@ _Avoid_: inbound event, webhook (that is outbound), feed or subscription on thei
 One search that looks in the game catalog and asks DataGateways at the same time, returning each DataGateway's results as they arrive. Each result says whether that game is already in the catalog. Unless asked, it leaves out tabletop RPGs and trading card games, and says which game types it left out.
 _Avoid_: fan-out search, gateway search, search session; source (for one DataGateway's results); local, in system (say in the catalog)
 
+**Product search**:
+One search that looks among the products on a server and asks DataGateways at the same time, answering with both together. Each DataGateway's result says whether that product is on the server as one the actor may see, and each list says whether it has more. Unless asked, it leaves out products for tabletop RPGs and trading card games, and says which game types it left out. The products of one game can also be asked for at its DataGateways, where nothing is left out by game type.
+_Avoid_: item search; source (for one DataGateway's results); local, in system
+
 **Import**:
 Bringing a game from a DataGateway into the game catalog, with its platforms, releases, credits and taxonomy. If the game already has a DataGateway link to that item, its data is updated instead, unless it is frozen.
 _Avoid_: upsert; fetch (that is only the first half)

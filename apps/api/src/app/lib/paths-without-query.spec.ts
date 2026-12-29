@@ -93,6 +93,8 @@ describe('PATHS_WITHOUT_QUERY', () => {
     ['a user search', '/api/users/search', { q: 'sekret-text' }],
     ["a search of an event's offered games", '/api/events/event-1/offered-games', { q: 'sekret-text' }],
     ['a search of the households', '/api/admin/households', { q: 'sekret-text' }],
+    ['a product search', '/api/products/search', { query: 'sekret-text' }],
+    ['a search of a game’s products', '/api/products/search/for-game', { externalId: 'sekret-text' }],
   ])('the text of %s (#876)', (_, path, query) => {
     const target = `${path}?${new URLSearchParams(query)}`;
 

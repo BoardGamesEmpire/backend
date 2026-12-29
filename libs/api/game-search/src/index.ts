@@ -4,4 +4,5 @@ export { GAME_SEARCH_PATH } from './lib/game-search.controller';
 export * from './lib/game-search.module';
 export * from './lib/game-search.service';
 export * from './lib/interfaces';
+export { PRODUCTS_FOR_GAME_PATH, PRODUCT_SEARCH_PATH } from './lib/product-search.controller';
 export * from './lib/search-filter';

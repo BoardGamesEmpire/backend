@@ -242,6 +242,8 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     FriendshipModule,
     GameCollectionModule,
     GameImportProducerModule,
+    // Ahead of ProductModule, or `GET /products/:id` answers the product
+    // search routes (#1574).
     GameSearchModule,
     GameModule,
     GatewayCoordinatorClientModule,
