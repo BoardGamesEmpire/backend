@@ -1,6 +1,7 @@
 import type { CodedHttpException } from '@bge/i18n';
 import { HttpStatus } from '@nestjs/common';
 import {
+  productDescriptionTooLong,
   productGameLinkedTwice,
   productGameNotFound,
   productLanguageNotFound,
@@ -46,6 +47,12 @@ describe('product refusals (#1571)', () => {
       () => productLanguageNotFound('l'),
       HttpStatus.NOT_FOUND,
       'PRODUCT_LANGUAGE_NOT_FOUND',
+    ],
+    [
+      'a description over the cap',
+      () => productDescriptionTooLong(1),
+      HttpStatus.BAD_REQUEST,
+      'PRODUCT_DESCRIPTION_TOO_LONG',
     ],
     ['a game linked twice', () => productGameLinkedTwice('g'), HttpStatus.BAD_REQUEST, 'PRODUCT_GAME_LINKED_TWICE'],
   ])('answers %s with its status and code', (_case, build, status, code) => {

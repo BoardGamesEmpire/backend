@@ -40,6 +40,9 @@ export interface ProductLinkInput {
 
 /** A product to make (#1571). */
 export interface CreateProductInput {
+  /** The key a retry of this create carries, unique per creator (#1577). */
+  clientRequestId?: string | null;
+
   createdById: string;
   description?: string | null;
   gameType?: GameType | null;
@@ -82,7 +85,9 @@ export interface CreateProductVersionInput {
  * version facts are not among them: a version is never moved, and only a
  * re-import changes its facts (#1576).
  */
-export interface UpdateProductInput extends Partial<Omit<CreateProductInput, 'createdById' | 'links'>> {
+export interface UpdateProductInput extends Partial<
+  Omit<CreateProductInput, 'clientRequestId' | 'createdById' | 'links'>
+> {
   updatedById: string;
 }
 
@@ -160,6 +165,7 @@ export async function createProduct(tx: Prisma.TransactionClient, input: CreateP
 
   return tx.product.create({
     data: {
+      clientRequestId: input.clientRequestId,
       createdById: input.createdById,
       description: input.description,
       gameType: input.gameType,

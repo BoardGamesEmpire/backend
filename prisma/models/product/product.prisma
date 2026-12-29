@@ -65,6 +65,10 @@ model Product {
   updatedBy   User?   @relation("ProductsUpdated", fields: [updatedById], references: [id], onDelete: SetNull)
   updatedById String? @map("updated_by_id")
 
+  // The key a create was made under, so a retry finds the product it made
+  // (#1577). Null on a version and on an imported product.
+  clientRequestId String? @map("client_request_id")
+
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -72,6 +76,7 @@ model Product {
   @@index([parentId])
   @@index([platformId])
   @@index([createdById])
+  @@unique([createdById, clientRequestId], map: "product_created_by_client_request_id_unique")
   @@map("products")
 }
 

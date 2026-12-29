@@ -1,19 +1,26 @@
+import { sanitizeMarkdown } from '@bge/content-format';
 import {
   Action,
+  createOrReplay,
   DatabaseService,
   isPrismaDependentRecordNotFoundError,
+  normalizeClientRequestId,
   Prisma,
+  ProductKind,
+  Reach,
   ResourceType,
   SHOWABLE_PRODUCT,
 } from '@bge/database';
 import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
-import { AbilityService, ScopeComposer } from '@bge/permissions';
+import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import { ForbiddenException, HttpException, Injectable, Logger } from '@nestjs/common';
-import type { ProductDetailDto, ProductGameLinkDto, ProductVersionDto } from './dto';
+import type { CreateProductDto, ProductDetailDto, ProductGameLinkDto, ProductVersionDto } from './dto';
+import { PRODUCT_DESCRIPTION_MAX_LENGTH } from './dto';
 import type { ProductDetailRow } from './product-detail.select';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
-import { productNotFound } from './product.errors';
+import { createProduct } from './product-writes';
+import { productDescriptionTooLong, productGameNotFound, productNotFound } from './product.errors';
 
 /** The fields of a linked game `GET /products/:id` sends. */
 const LINKED_GAME_SELECT = {
@@ -31,6 +38,7 @@ export class ProductService {
   constructor(
     private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
+    private readonly permissions: PermissionsService,
     private readonly scopeComposer: ScopeComposer,
   ) {}
 
@@ -44,7 +52,83 @@ export class ProductService {
    * failure of one is never reported as a 404 or 403 of the product.
    */
   async getProduct(id: string): Promise<ProductDetailDto> {
-    const { parent, languages, ...product } = await this.readProduct(id);
+    return this.withRelations(await this.readProduct(id));
+  }
+
+  /**
+   * Makes a product of the acting user's own (#1577). Every game it links to
+   * must be one they can read: a game that is missing, deleted or hidden from
+   * them answers the same `PRODUCT_GAME_NOT_FOUND`.
+   *
+   * Keyed by `clientRequestId` through `createOrReplay` (ADR 0002). A repeat
+   * answers the product the key made, deleted since or not, and checks nothing
+   * the create checks, so a game that has gone Private since doesn't refuse
+   * the retry.
+   */
+  async create(dto: CreateProductDto): Promise<ProductDetailDto> {
+    const userId = this.abilityService.getActingUserId();
+    const {
+      clientRequestId: sentKey,
+      description,
+      games = [],
+      kind = ProductKind.Other,
+      reach = Reach.Private,
+      ...fields
+    } = dto;
+
+    const { row, replayed } = await createOrReplay<{ id: string }>({
+      clientRequestId: normalizeClientRequestId(sentKey),
+      find: (clientRequestId) =>
+        this.db.product.findUnique({
+          where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
+          select: { id: true },
+        }),
+      label: 'product create',
+      logger: this.logger,
+      create: () => {
+        const sanitized = this.sanitizedDescription(description);
+
+        return this.db.$transaction(async (tx) => {
+          await this.assertGamesReadable(
+            tx,
+            games.map(({ gameId }) => gameId),
+          );
+
+          return createProduct(tx, {
+            ...fields,
+            clientRequestId: normalizeClientRequestId(sentKey),
+            createdById: userId,
+            description: sanitized,
+            kind,
+            links: games,
+            reach,
+          });
+        });
+      },
+    });
+
+    if (!replayed) {
+      // The creator gains grants scoped to what they created.
+      await this.permissions.invalidateUser(userId);
+    }
+
+    return this.writtenProduct(row.id);
+  }
+
+  /**
+   * The product a write answers with: the shape `GET /products/:id` sends,
+   * without its read rule or `SHOWABLE_PRODUCT`. The actor just wrote it, an
+   * API key may write what it may not read, and a replay may answer a product
+   * deleted since. Its links and versions keep their read rules.
+   */
+  private async writtenProduct(id: string): Promise<ProductDetailDto> {
+    return this.withRelations(
+      await this.db.product.findUniqueOrThrow({ where: { id }, select: PRODUCT_DETAIL_SELECT }),
+    );
+  }
+
+  private async withRelations({ parent, languages, ...product }: ProductDetailRow): Promise<ProductDetailDto> {
+    const { id } = product;
     const [versions, games] = await Promise.all([
       product.parentId === null ? this.readVersions(id) : [],
       this.readGames(product.parentId ?? id),
@@ -101,6 +185,37 @@ export class ProductService {
 
     logFailure(this.logger, `Error fetching product with id ${id}`, error);
     throw error;
+  }
+
+  /**
+   * Refuses the first of `gameIds` the actor can't read, or that is deleted,
+   * as a game that doesn't exist (#1577). One top-level read, so an actor with
+   * no `Game` read is refused: deny-all conditions are dropped from a relation
+   * filter.
+   */
+  private async assertGamesReadable(tx: Prisma.TransactionClient, gameIds: readonly string[]): Promise<void> {
+    if (gameIds.length === 0) {
+      return;
+    }
+
+    const games = await tx.game.findMany({
+      where: this.scopeComposer.compose(ResourceType.Game, Action.read, { id: { in: [...gameIds] }, deletedAt: null }),
+      select: { id: true },
+    });
+    const readable = new Set(games.map(({ id }) => id));
+    const unreadable = gameIds.find((gameId) => !readable.has(gameId));
+    if (unreadable !== undefined) {
+      throw productGameNotFound(unreadable);
+    }
+  }
+
+  /** A description as it is stored: refused past the cap, and with its raw HTML removed (#1577). */
+  private sanitizedDescription<T extends null | undefined>(description: string | T): string | T {
+    if (typeof description === 'string' && description.length > PRODUCT_DESCRIPTION_MAX_LENGTH) {
+      throw productDescriptionTooLong(PRODUCT_DESCRIPTION_MAX_LENGTH);
+    }
+
+    return sanitizeMarkdown(description);
   }
 
   /** The live versions of a product the actor may read, oldest first and unknown years last (#1571). */

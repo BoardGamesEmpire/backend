@@ -1,0 +1,329 @@
+import type { Prisma } from '@bge/database';
+import { GameMedium, ProductGameRole, ProductKind, Reach, ResourceType } from '@bge/database';
+import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
+import { createActors } from '@bge/testing-e2e';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { entryTarget, readCollectionEnvelope } from '../game-collection/game-collection-wire';
+import type { Caller } from '../support/api-key';
+import { mintApiKey } from '../support/api-key';
+import { requireBaseUrl } from '../support/e2e-env';
+import { expectErrorEnvelope } from '../support/error-envelope';
+import { expectBackendsQueuedBehind, withBarrier } from '../support/lock-barrier';
+import { tabletopPlatform } from '../support/seeded-platforms';
+import type { TestDatabase } from '../support/test-db';
+import { createTestDatabase } from '../support/test-db';
+import type { ProductWire } from './product-wire';
+import { productResponseWireSchema, productWriteResponseWireSchema } from './product-wire';
+
+/**
+ * Making, editing and deleting a product, and linking it to games (#1577),
+ * over the real routes.
+ */
+describe('writing a product over its routes (#1577)', () => {
+  const baseUrl = requireBaseUrl(process.env);
+  const PRODUCTS_PATH = '/api/products';
+
+  let db: TestDatabase;
+  let actors: Actors;
+
+  beforeAll(() => {
+    db = createTestDatabase();
+    actors = createActors({ baseUrl, prisma: db.client });
+  });
+
+  afterAll(async () => {
+    await db.close();
+  });
+
+  /** A create body with a key of its own, so two of them are two creates. */
+  const body = (fields: Record<string, unknown> = {}) => ({
+    title: 'e2e dice tower',
+    clientRequestId: randomUUID(),
+    ...fields,
+  });
+
+  const create = (caller: Caller, payload: Record<string, unknown>) =>
+    request(baseUrl).post(PRODUCTS_PATH).set(caller.headers).send(payload);
+
+  const created = async (caller: Caller, payload: Record<string, unknown>): Promise<ProductWire> =>
+    productWriteResponseWireSchema.parse((await create(caller, payload).expect(201)).body).product;
+
+  const get = (caller: Caller, id: string) => request(baseUrl).get(`${PRODUCTS_PATH}/${id}`).set(caller.headers);
+
+  const readProduct = async (caller: Caller, id: string): Promise<ProductWire> =>
+    productResponseWireSchema.parse((await get(caller, id).expect(200)).body).product;
+
+  const arrangeGame = async (data: Partial<Prisma.GameUncheckedCreateInput> = {}) =>
+    (await db.client.game.create({ data: { title: 'e2e game', ...data }, select: { id: true } })).id;
+
+  const rowsOf = (creator: AuthenticatedActor) =>
+    db.client.product.findMany({ where: { createdById: creator.user.id }, select: { id: true } });
+
+  const deleteRow = (id: string) => db.client.product.update({ where: { id }, data: { deletedAt: new Date() } });
+
+  describe('POST /products', () => {
+    it('makes a Private accessory on Tabletop, which its creator can add to their collection', async () => {
+      const [creator, other] = await Promise.all([actors.user(), actors.user()]);
+      const tabletop = await tabletopPlatform(db.client);
+
+      const product = await created(creator, body({ kind: ProductKind.Accessory }));
+
+      expect(product).toMatchObject({
+        createdById: creator.user.id,
+        games: [],
+        kind: ProductKind.Accessory,
+        platform: { id: tabletop.id },
+        reach: Reach.Private,
+        title: 'e2e dice tower',
+        versions: [],
+      });
+      await expect(readProduct(creator, product.id)).resolves.toEqual(product);
+
+      const refused = await get(other, product.id).expect(403);
+      expect(JSON.stringify(refused.body)).not.toContain('e2e dice tower');
+
+      const added = await request(baseUrl)
+        .post('/api/game-collections')
+        .set(creator.headers)
+        .send({ medium: GameMedium.Physical, productId: product.id })
+        .expect(201);
+      const entry = readCollectionEnvelope(added, 'POST /api/game-collections').collection;
+      expect(entryTarget(entry, 'the add’s answer')).toMatchObject({ productId: product.id });
+    });
+
+    it('takes every field a user names', async () => {
+      const [creator, author] = await Promise.all([actors.user(), actors.user()]);
+      const platform = await db.client.platform.create({
+        data: { name: `e2e ${randomUUID()}`, slug: `e2e-${randomUUID()}`, platformType: 'Other' },
+      });
+      const gameId = await arrangeGame({ createdById: author.user.id, reach: Reach.Public });
+      const fields = {
+        description: '**bold**',
+        gameType: 'TabletopRolePlayingGame',
+        image: 'https://example.com/image.png',
+        kind: ProductKind.Book,
+        publishYear: 2024,
+        reach: Reach.Friends,
+        subtitle: 'e2e subtitle',
+        thumbnail: 'https://example.com/thumbnail.png',
+      };
+
+      const product = await created(
+        creator,
+        body({
+          ...fields,
+          games: [{ gameId, role: ProductGameRole.Plays }],
+          platformId: platform.id,
+          title: '  padded  ',
+        }),
+      );
+
+      expect(product).toMatchObject({
+        ...fields,
+        games: [{ role: ProductGameRole.Plays, game: { id: gameId } }],
+        platform: { id: platform.id },
+        title: 'padded',
+      });
+    });
+
+    it('makes a product on no platform when platformId is null, which a Plays link refuses', async () => {
+      const creator = await actors.user();
+      const gameId = await arrangeGame({ createdById: creator.user.id });
+
+      await expect(created(creator, body({ platformId: null }))).resolves.toMatchObject({ platform: null });
+
+      expectErrorEnvelope(
+        await create(creator, body({ platformId: null, games: [{ gameId, role: ProductGameRole.Plays }] })),
+        { status: 400, code: 'PRODUCT_PLATFORM_REQUIRED' },
+      );
+      await expect(rowsOf(creator)).resolves.toHaveLength(1);
+    });
+
+    it('refuses a create with no key, and one whose key is blank', async () => {
+      const creator = await actors.user();
+
+      for (const payload of [{ title: 'e2e' }, { title: 'e2e', clientRequestId: '  ' }]) {
+        const response = await create(creator, payload);
+
+        // The validation pipe's refusal names no code; #1862 covers that.
+        expectErrorEnvelope(response, { status: 400, code: null });
+        expect(JSON.stringify(response.body.message)).toContain('clientRequestId');
+      }
+
+      await expect(rowsOf(creator)).resolves.toEqual([]);
+    });
+
+    // Also after the product is deleted, and after a linked game is no longer
+    // readable: the retry's answer is the original create's.
+    it('answers a repeat of a key with the product the key made, whatever has happened since', async () => {
+      const [creator, author] = await Promise.all([actors.user(), actors.user()]);
+      const gameId = await arrangeGame({ createdById: author.user.id, reach: Reach.Public });
+      const payload = body({ games: [{ gameId, role: ProductGameRole.Adds }] });
+      const first = await created(creator, payload);
+
+      await expect(created(creator, { ...payload, title: 'another title', games: [] })).resolves.toEqual(first);
+
+      await db.client.game.update({ where: { id: gameId }, data: { reach: Reach.Private } });
+      await expect(created(creator, payload)).resolves.toEqual({ ...first, games: [] });
+
+      await deleteRow(first.id);
+      await expect(created(creator, payload)).resolves.toMatchObject({ id: first.id, title: first.title });
+      await expect(rowsOf(creator)).resolves.toEqual([{ id: first.id }]);
+    });
+
+    // The barrier holds the creator's user row, which a create locks after it
+    // has looked its key up and before it inserts. Both are queued there, so
+    // neither found a product and one insert must trip over the other's.
+    it('makes one product for two creates with one key at once', async () => {
+      const creator = await actors.user();
+      const payload = body();
+
+      const [first, second] = await withBarrier(async (barrier) => {
+        await barrier.holder.begin();
+        await barrier.holder.query('SELECT "id" FROM "users" WHERE "id" = $1 FOR UPDATE', [creator.user.id]);
+        // `Promise.all` sends both without waiting for either answer.
+        const both = Promise.all([created(creator, payload), created(creator, payload)]);
+        both.catch(() => undefined);
+
+        const queued = await expectBackendsQueuedBehind(barrier, {
+          count: 2,
+          description: 'the two creates',
+          heldBy: barrier.holder.pid,
+          timeoutMs: 10_000,
+        });
+        expect(queued.map(({ query }) => query)).toEqual([
+          expect.stringContaining('FOR KEY SHARE'),
+          expect.stringContaining('FOR KEY SHARE'),
+        ]);
+        await barrier.holder.commit();
+
+        return both;
+      });
+
+      expect(second.id).toBe(first.id);
+      await expect(rowsOf(creator)).resolves.toEqual([{ id: first.id }]);
+    });
+
+    it('gives another user with the same key a product of their own', async () => {
+      const [creator, other] = await Promise.all([actors.user(), actors.user()]);
+      const payload = body();
+
+      const mine = await created(creator, payload);
+      const theirs = await created(other, payload);
+
+      expect(theirs.id).not.toBe(mine.id);
+      expect(theirs.createdById).toBe(other.user.id);
+    });
+
+    it('answers a link to a missing, deleted or unreadable game alike, and makes no product', async () => {
+      const [creator, other] = await Promise.all([actors.user(), actors.user()]);
+      const readable = await arrangeGame({ createdById: creator.user.id });
+      const hidden = await arrangeGame({ createdById: other.user.id, reach: Reach.Private });
+      const deleted = await arrangeGame({ createdById: creator.user.id, deletedAt: new Date() });
+
+      const messages = new Set<string>();
+      for (const gameId of [randomUUID(), hidden, deleted]) {
+        const response = await create(
+          creator,
+          body({
+            games: [
+              { gameId: readable, role: ProductGameRole.Plays },
+              { gameId, role: ProductGameRole.Adds },
+            ],
+          }),
+        );
+
+        expectErrorEnvelope(response, { status: 404, code: 'PRODUCT_GAME_NOT_FOUND' });
+        expect(response.body.message).toContain(gameId);
+        messages.add(String(response.body.message).replace(gameId, ''));
+      }
+
+      expect(messages.size).toBe(1);
+      await expect(rowsOf(creator)).resolves.toEqual([]);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a null kind', { kind: null }],
+      ['a null reach', { reach: null }],
+      ['a numeric title', { title: 5 }],
+      ['a blank title', { title: '   ' }],
+      ['a title of 501 characters', { title: 't'.repeat(501) }],
+      ['a numeric subtitle', { subtitle: 5 }],
+      ['a null character in the title', { title: 'a\u0000b' }],
+      ['a null character in the description', { description: 'a\u0000b' }],
+      ['a link with no role', { games: [{ gameId: 'g' }] }],
+      ['a link that is a list', { games: [[]] }],
+      ['null games', { games: null }],
+      ['101 links', { games: Array.from({ length: 101 }, (_, i) => ({ gameId: `g${i}`, role: 'Adds' })) }],
+    ])('refuses %s with 400', async (_case, fields) => {
+      const creator = await actors.user();
+
+      expectErrorEnvelope(await create(creator, body(fields)), { status: 400, code: null });
+      await expect(rowsOf(creator)).resolves.toEqual([]);
+    });
+
+    it('refuses two links to one game', async () => {
+      const creator = await actors.user();
+      const gameId = await arrangeGame({ createdById: creator.user.id });
+      const link = { gameId, role: ProductGameRole.Adds };
+
+      expectErrorEnvelope(await create(creator, body({ games: [link, link] })), {
+        status: 400,
+        code: 'PRODUCT_GAME_LINKED_TWICE',
+      });
+    });
+
+    it('takes a description of 20,000 characters and refuses one more', async () => {
+      const creator = await actors.user();
+
+      await created(creator, body({ description: 'd'.repeat(20_000) }));
+      expectErrorEnvelope(await create(creator, body({ description: 'd'.repeat(20_001) })), {
+        status: 400,
+        code: 'PRODUCT_DESCRIPTION_TOO_LONG',
+      });
+      await expect(rowsOf(creator)).resolves.toHaveLength(1);
+    });
+
+    it('removes raw HTML from the description', async () => {
+      const creator = await actors.user();
+
+      const { description } = await created(creator, body({ description: 'Kept <script>alert(1)</script> text' }));
+
+      expect(description).toContain('Kept');
+      expect(description).not.toContain('<script');
+    });
+
+    it('refuses an anonymous user and an API key without create:product', async () => {
+      const [creator, anonymous] = await Promise.all([actors.user(), actors.anonymous()]);
+      const key = await mintApiKey(baseUrl, db.client, creator, {
+        slugs: ['read:product'],
+        resourceType: ResourceType.Product,
+      });
+
+      for (const caller of [anonymous, key]) {
+        await create(caller, body()).expect(403);
+      }
+
+      await expect(db.client.product.count()).resolves.toBe(0);
+    });
+
+    it('answers a key holding create:product and no read its product, and lets it link no game', async () => {
+      const creator = await actors.user();
+      const gameId = await arrangeGame({ createdById: creator.user.id, reach: Reach.Public });
+      const key = await mintApiKey(baseUrl, db.client, creator, {
+        slugs: ['create:product'],
+        resourceType: ResourceType.Product,
+      });
+
+      await expect(created(key, body())).resolves.toMatchObject({ title: 'e2e dice tower' });
+
+      // It may read no game, so a game its owner can read is not found to it.
+      expectErrorEnvelope(await create(key, body({ games: [{ gameId, role: ProductGameRole.Adds }] })), {
+        status: 404,
+        code: 'PRODUCT_GAME_NOT_FOUND',
+      });
+      await expect(rowsOf(creator)).resolves.toHaveLength(1);
+    });
+  });
+});

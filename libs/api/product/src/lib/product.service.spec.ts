@@ -1,7 +1,7 @@
 import { Action, GameType, PlatformType, Prisma, ResourceType } from '@bge/database';
-import { AbilityService, ScopeComposer } from '@bge/permissions';
+import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService, MockDatabaseService } from '@bge/testing';
-import { createMockAbilityService, createTestingModuleWithDb } from '@bge/testing';
+import { createMockAbilityService, createTestingModuleWithDb, unwrapTransaction } from '@bge/testing';
 import type { HttpException } from '@nestjs/common';
 import { HttpStatus, Logger } from '@nestjs/common';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
@@ -40,15 +40,23 @@ describe('ProductService', () => {
   let db: MockDatabaseService;
   let abilityService: MockAbilityService;
   let errorLog: jest.SpyInstance;
+  let permissions: jest.Mocked<Pick<PermissionsService, 'invalidateUser'>>;
 
   beforeEach(async () => {
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     abilityService = createMockAbilityService();
     abilityService.getCurrentResourceConditions.mockReturnValue([COND]);
+    abilityService.getActingUserId.mockReturnValue('user-1');
+    permissions = { invalidateUser: jest.fn().mockResolvedValue(undefined) };
 
     const ctx = await createTestingModuleWithDb({
-      providers: [ProductService, ScopeComposer, { provide: AbilityService, useValue: abilityService }],
+      providers: [
+        ProductService,
+        ScopeComposer,
+        { provide: AbilityService, useValue: abilityService },
+        { provide: PermissionsService, useValue: permissions },
+      ],
     });
 
     db = ctx.db;
@@ -173,5 +181,81 @@ describe('ProductService', () => {
       { role: 'Supports', game: game('a') },
       { role: 'Adds', game: game('b') },
     ]);
+  });
+
+  describe('create (#1577)', () => {
+    const dto = (overrides: Record<string, unknown> = {}) => ({
+      title: 'Dice tower',
+      clientRequestId: 'key-1',
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      unwrapTransaction(db);
+      db.product.findUnique.mockResolvedValue(null);
+      db.platform.findUniqueOrThrow.mockResolvedValue({ id: 'platform-1' } as never);
+      db.product.create.mockResolvedValue({ id: 'product-1' } as never);
+    });
+
+    it('makes a Private product of kind Other for the acting user, under the key, and evicts their permissions', async () => {
+      await service.create(dto());
+
+      expect(db.product.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clientRequestId: 'key-1',
+          createdById: 'user-1',
+          kind: 'Other',
+          platformId: 'platform-1',
+          reach: 'Private',
+          title: 'Dice tower',
+        }),
+      });
+      expect(permissions.invalidateUser).toHaveBeenCalledWith('user-1');
+    });
+
+    // The retry's answer is the original's, so nothing the create checks runs.
+    it('answers a replay without checking, writing or evicting anything', async () => {
+      db.product.findUnique.mockResolvedValue({ id: 'product-1' } as never);
+
+      await service.create(dto({ description: 'd'.repeat(20_001), games: [{ gameId: 'gone', role: 'Plays' }] }));
+
+      expect(db.product.findUnique).toHaveBeenCalledWith({
+        where: { createdById_clientRequestId: { createdById: 'user-1', clientRequestId: 'key-1' } },
+        select: { id: true },
+      });
+      expect(db.game.findMany).not.toHaveBeenCalled();
+      expect(db.product.create).not.toHaveBeenCalled();
+      expect(permissions.invalidateUser).not.toHaveBeenCalled();
+    });
+
+    it('checks every linked game with one composed Game read, and refuses the first it doesn’t answer', async () => {
+      db.game.findMany.mockResolvedValue([{ id: 'a' }] as never);
+
+      await expect(
+        service.create(
+          dto({
+            games: [
+              { gameId: 'a', role: 'Plays' },
+              { gameId: 'b', role: 'Adds' },
+              { gameId: 'c', role: 'Adds' },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'PRODUCT_GAME_NOT_FOUND', response: expect.anything() });
+
+      expect(db.game.findMany).toHaveBeenCalledTimes(1);
+      expect(db.game.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['a', 'b', 'c'] }, deletedAt: null, AND: [COND] },
+        select: { id: true },
+      });
+      expect(db.product.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a description over the cap before writing', async () => {
+      await expect(service.create(dto({ description: 'd'.repeat(20_001) }))).rejects.toMatchObject({
+        code: 'PRODUCT_DESCRIPTION_TOO_LONG',
+      });
+      expect(db.product.create).not.toHaveBeenCalled();
+    });
   });
 });

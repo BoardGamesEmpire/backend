@@ -1,8 +1,10 @@
 import { Action, ResourceType } from '@bge/database';
+import { t } from '@bge/i18n';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -11,7 +13,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Http } from '@status/codes';
-import { ProductResponseDto } from './dto';
+import { CreateProductDto, ProductResponseDto, ProductWriteResponseDto } from './dto';
 import { ProductService } from './product.service';
 
 /** Products: what a user can own that is neither a game nor an edition of one (#1571). */
@@ -40,5 +42,33 @@ export class ProductController {
   @Get(':id')
   async getProduct(@Param('id') id: string): Promise<ProductResponseDto> {
     return { product: await this.products.getProduct(id) };
+  }
+
+  @ApiOperation({
+    summary: 'Create a product',
+    description:
+      'A product of your own, Private and on Tabletop unless you say otherwise. `games` links it to games you can ' +
+      'read. `clientRequestId` is required: a repeat with the same key answers the product the key made. See #1577.',
+  })
+  @ApiCreatedResponse({ type: ProductWriteResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'A field failed validation, such as a missing `clientRequestId` (no code); the description is too long ' +
+      '(PRODUCT_DESCRIPTION_TOO_LONG); a Plays link with no platform (PRODUCT_PLATFORM_REQUIRED); or two links to ' +
+      'one game (PRODUCT_GAME_LINKED_TWICE)',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'No game you can read has a linked id (PRODUCT_GAME_NOT_FOUND), or no platform has `platformId` ' +
+      '(PRODUCT_PLATFORM_NOT_FOUND)',
+  })
+  @CheckPolicies((ability) => ability.can(Action.create, ResourceType.Product))
+  @Post()
+  async createProduct(@Body() dto: CreateProductDto): Promise<ProductWriteResponseDto> {
+    return { product: await this.products.create(dto), message: t('success.product.created') };
   }
 }

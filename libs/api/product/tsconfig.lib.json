@@ -21,13 +21,19 @@
       "path": "../../common/logger/tsconfig.lib.json"
     },
     {
-      "path": "../../common/i18n/tsconfig.lib.json"
+      "path": "../../common/content-format/tsconfig.lib.json"
     },
     {
       "path": "../../common/testing/tsconfig.lib.json"
     },
     {
       "path": "../../common/permissions/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/shared/tsconfig.lib.json"
+    },
+    {
+      "path": "../../common/i18n/tsconfig.lib.json"
     },
     {
       "path": "../../database/tsconfig.lib.json"

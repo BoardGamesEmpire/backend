@@ -9,6 +9,7 @@ import {
   PublisherRole,
   Reach,
 } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
 import { ApiProperty } from '@nestjs/swagger';
 
 /** A publisher, designer or artist: its id and name. */
@@ -253,5 +254,17 @@ export class ProductDetailDto {
 /** The body of `GET /products/:id`. */
 export class ProductResponseDto {
   @ApiProperty({ type: () => ProductDetailDto })
+  product!: ProductDetailDto;
+}
+
+/** The body every product write answers (#1577). */
+export class ProductWriteResponseDto {
+  @ApiProperty({ type: String, description: 'What happened, in the caller’s language' })
+  message!: I18nMessage;
+
+  @ApiProperty({
+    type: () => ProductDetailDto,
+    description: 'The product as written, with the links and versions the caller may read',
+  })
   product!: ProductDetailDto;
 }

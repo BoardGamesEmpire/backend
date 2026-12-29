@@ -100,3 +100,8 @@ export type ProductWire = z.infer<typeof productWireSchema>;
 
 /** The body of `GET /products/:id`. */
 export const productResponseWireSchema = z.object({ product: productWireSchema }).strict();
+
+/** The body every product write answers (#1577). */
+export const productWriteResponseWireSchema = z
+  .object({ message: z.string().min(1), product: productWireSchema })
+  .strict();
