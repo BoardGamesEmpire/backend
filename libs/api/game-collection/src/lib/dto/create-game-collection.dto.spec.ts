@@ -38,6 +38,27 @@ describe.each([
   });
 });
 
+// Each id is optional here, as the service judges that exactly one is sent and
+// answers its own code. Null names nothing (#1573).
+describe('what POST /game-collections adds (#1573)', () => {
+  const base = { medium: GameMedium.Physical };
+
+  it.each<[string, PlainPayload]>([
+    ['a product', { productId: 'prod-1' }],
+    ['a product with a null platform game', { platformGameId: null, productId: 'prod-1' }],
+    ['a product with a null playAgain', { playAgain: null, productId: 'prod-1' }],
+    ['neither', {}],
+  ])('takes %s', async (_, body) => {
+    await expect(propertiesWithErrors(CreateGameCollectionDto, { ...base, ...body })).resolves.toEqual([]);
+  });
+
+  it('refuses an empty id', async () => {
+    await expect(propertiesWithErrors(CreateGameCollectionDto, { ...base, productId: '' })).resolves.toEqual([
+      'productId',
+    ]);
+  });
+});
+
 // A key on the copy says which copy the add made, and makes its retry safe (#1613).
 describe("the key of an entry add's copy", () => {
   const base = { platformGameId: 'pg-1', medium: GameMedium.Physical };

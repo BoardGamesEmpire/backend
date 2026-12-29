@@ -10,7 +10,7 @@ import { CollectionReachProperty } from './create-game-collection.dto';
  * it.
  *
  * Deliberately not writable here:
- * - `platformGameId` / `medium` — identity of the row; add a new entry instead.
+ * - `platformGameId` / `productId` / `medium` — identity of the row; add a new entry instead.
  * - `playCount` / `lastPlayed` — server-managed via play tracking.
  * - `quantity` / `releaseId` — the entry's copies hold its edition, and its
  *   quantity is the number of copies it still owns (#1231).
@@ -23,17 +23,22 @@ export class UpdateGameCollectionDto {
   @Max(10, { message: i18nValidationMessage('validation.max') })
   rating?: number | null;
 
-  @ApiPropertyOptional({ description: 'Personal comment about the game; null clears it', nullable: true })
+  @ApiPropertyOptional({ description: 'Personal comment about the game or product; null clears it', nullable: true })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   comment?: string | null;
 
-  @ApiPropertyOptional({ description: 'Whether the game is a favorite; null clears it', nullable: true })
+  @ApiPropertyOptional({ description: 'Whether the game or product is a favorite; null clears it', nullable: true })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   favorite?: boolean | null;
 
-  @ApiPropertyOptional({ description: 'Whether the user would play the game again; null clears it', nullable: true })
+  @ApiPropertyOptional({
+    description:
+      'Whether the user would play the game again; null clears it. A product takes none ' +
+      '(code COLLECTION_PLAY_AGAIN_ON_PRODUCT).',
+    nullable: true,
+  })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   playAgain?: boolean | null;

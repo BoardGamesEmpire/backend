@@ -24,7 +24,7 @@ const LIVE_COPY_NOT_FOUND = 'the copy was not found on it, or is taken back (cod
 
 // The three writes that can bring a removed entry back (#1933).
 const COLLECTION_FULL =
-  'It would bring a removed game back into a collection that holds as many as the quota allows; nothing is written ' +
+  'It would bring a removed entry back into a collection that holds as many as the quota allows; nothing is written ' +
   '(code QUOTA_EXCEEDED)';
 
 /**
@@ -67,10 +67,10 @@ export class CollectionCopyController {
   @ApiOperation({
     summary: 'Add a copy to one of your collection entries',
     description:
-      'A copy of a game you already have, with its own edition, condition, store, acquisition and price. Adding a copy ' +
-      'to an entry you removed adds the game back, and the offers its removal paused in events count again. ' +
+      'A copy of a game or product you already have, with its own edition or product version, condition, store, ' +
+      'acquisition and price. Adding a copy to an entry you removed brings the entry back, and the offers its removal paused in events count again. ' +
       'Send a `clientRequestId` to make a retry safe: a repeat answers the copy the first request added. ' +
-      'Adding the game (`POST /game-collections`) shares the entry’s keys, so a key used there may answer the ' +
+      'Adding the game or product (`POST /game-collections`) shares the entry’s keys, so a key used there may answer the ' +
       'copy that add made. ' +
       'Only the entry’s owner can add one: anyone else is told the entry was not found.',
   })
@@ -83,7 +83,9 @@ export class CollectionCopyController {
       '(code COLLECTION_STORE_PHYSICAL), an acquisition on a day that hasn’t begun anywhere on Earth yet ' +
       '(code COLLECTION_DATE_IN_FUTURE, with `field`), a price in a currency that is not an ISO 4217 code ' +
       '(code COLLECTION_CURRENCY_UNKNOWN), a release of another platform game ' +
-      '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), or a malformed body',
+      '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), an edition on a copy of a product ' +
+      '(code COLLECTION_RELEASE_NEEDS_GAME), a product version on a copy of a game ' +
+      '(code COLLECTION_VERSION_NEEDS_PRODUCT), or a malformed body',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.PaymentRequired, description: COLLECTION_FULL })
@@ -92,7 +94,8 @@ export class CollectionCopyController {
     status: Http.NotFound,
     description:
       `${ENTRY_NOT_FOUND}; the release was not found, including one deleted while the add ran ` +
-      '(code GAME_RELEASE_NOT_FOUND); or the store was not found (code STORE_NOT_FOUND)',
+      '(code GAME_RELEASE_NOT_FOUND); the product version was not found, or is one you can’t read ' +
+      '(code PRODUCT_VERSION_NOT_FOUND); or the store was not found (code STORE_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
@@ -111,8 +114,8 @@ export class CollectionCopyController {
   @ApiOperation({
     summary: 'Correct a copy (omitted fields preserved, null clears)',
     description:
-      'Changes what a copy says: its edition, condition, store, acquisition, price, value or note, and for a copy you ' +
-      'removed, its removal date and reason. Only the entry’s owner can correct one: anyone else is told the entry was ' +
+      'Changes what a copy says: its edition or product version, condition, store, acquisition, price, value or note, ' +
+      'and for a copy you removed, its removal date and reason. Only the entry’s owner can correct one: anyone else is told the entry was ' +
       'not found.',
   })
   @ApiParam({ name: 'id', type: String, description: 'The collection entry' })
@@ -126,7 +129,9 @@ export class CollectionCopyController {
       'day that hasn’t begun anywhere on Earth yet (code COLLECTION_DATE_IN_FUTURE, with `field` naming ' +
       'which), a removal before the acquisition (code COLLECTION_DATE_ORDER), a price in a currency that is ' +
       'not an ISO 4217 code (code COLLECTION_CURRENCY_UNKNOWN), a release of another platform game ' +
-      '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), or a malformed body',
+      '(code COLLECTION_RELEASE_PLATFORM_MISMATCH), an edition on a copy of a product ' +
+      '(code COLLECTION_RELEASE_NEEDS_GAME), a product version on a copy of a game ' +
+      '(code COLLECTION_VERSION_NEEDS_PRODUCT), or a malformed body',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
@@ -134,7 +139,8 @@ export class CollectionCopyController {
     status: Http.NotFound,
     description:
       `${ENTRY_NOT_FOUND}; ${LIVE_COPY_NOT_FOUND}; the release was not found (code GAME_RELEASE_NOT_FOUND); ` +
-      'or the store was not found (code STORE_NOT_FOUND)',
+      'the product version was not found, or is one you can’t read that the copy doesn’t already name ' +
+      '(code PRODUCT_VERSION_NOT_FOUND); or the store was not found (code STORE_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
@@ -154,8 +160,8 @@ export class CollectionCopyController {
     summary: 'Remove a copy from your collection',
     description:
       'The copy is marked removed, dated `removedOn`, or when none is given, today (UTC), or the copy’s ' +
-      'acquisition day when it is later, optionally with a reason. Removing the last copy you own removes the game from your collection, with that reason, as ' +
-      'removing the entry does: in every event that offers it, nominations of the game that await an outcome ' +
+      'acquisition day when it is later, optionally with a reason. Removing the last copy you own removes the entry from your collection, with that reason, as ' +
+      'removing the entry itself does: in every event that offers its game, nominations of the game that await an outcome ' +
       'pause, and the game leaves the lineup of every date still ahead. That needs permission to remove the ' +
       'entry too. Only the entry’s owner can remove one: anyone else is told the entry was not found.',
   })
@@ -195,7 +201,7 @@ export class CollectionCopyController {
       'Says the copy never existed, as when it was added by mistake: it counts as neither owned nor removed, ' +
       'leaves the entry’s quantity and its copies on the entry, and only the copies list shows it, with ' +
       '`retractedAt`. A copy taken back can’t be corrected, removed or restored until the take-back is undone. ' +
-      'The last copy you own can’t be taken back: add the right copy first, or remove the game. Taking back a ' +
+      'The last copy you own can’t be taken back: add the right copy first, or remove the entry. Taking back a ' +
       'copy taken back already answers it as it stands, and changes nothing, so a retry is safe. Only the ' +
       'entry’s owner can take one back: anyone else is told the entry was not found.',
   })
@@ -211,7 +217,7 @@ export class CollectionCopyController {
   @ApiResponse({ status: Http.NotFound, description: `${ENTRY_NOT_FOUND}; or ${COPY_NOT_FOUND}` })
   @ApiResponse({
     status: Http.Conflict,
-    description: 'The last copy you own of the game (code COLLECTION_LAST_COPY)',
+    description: 'The last copy you own on the entry (code COLLECTION_LAST_COPY)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.GameCollection))
   @HttpCode(Http.Ok)
@@ -225,8 +231,8 @@ export class CollectionCopyController {
   @ApiOperation({
     summary: 'Undo taking back a copy',
     description:
-      'The copy counts again, as a copy you own or one you removed, whichever it was. A copy you own on a game ' +
-      'you had removed adds the game back to your collection, and the offers its removal paused in events count ' +
+      'The copy counts again, as a copy you own or one you removed, whichever it was. A copy you own on an entry ' +
+      'you had removed brings the entry back to your collection, and the offers its removal paused in events count ' +
       'again. Undoing it for a copy that isn’t taken back answers the copy as it stands, and changes nothing, so ' +
       'a retry is safe. Only the entry’s owner can undo one: anyone else is told the entry was not found.',
   })
@@ -253,7 +259,8 @@ export class CollectionCopyController {
     summary: 'List the revisions of a copy',
     description:
       'Each edit, removal or restore of a copy first keeps what it said before as a revision. Newest first, ' +
-      'each in the shape you read the copy. An edition deleted since reads as none. A copy taken back keeps its ' +
+      'each in the shape you read the copy. An edition or product version deleted since reads as none, ' +
+      'except a product version the copy still names. A copy taken back keeps its ' +
       'revisions readable. Only the ' +
       'entry’s owner sees them: anyone else is told the entry was not found.',
   })
@@ -273,11 +280,12 @@ export class CollectionCopyController {
     summary: 'Restore a revision of a copy',
     description:
       'Writes a revision’s values back to the copy, and keeps what the copy says now as a revision of its own, so ' +
-      'a restore can be undone the same way. An edition deleted since is restored as none. A store retired ' +
+      'a restore can be undone the same way. An edition or product version deleted since is restored as none, ' +
+      'except a product version the copy still names, which stays. A store retired ' +
       'since is put back, and one no longer there is restored as none. Restoring a revision ' +
-      'from before a removal makes the copy yours again, and adds the game back to your collection if it had ' +
+      'from before a removal makes the copy yours again, and brings the entry back to your collection if it had ' +
       'left, and the offers its removal paused in events count again. Restoring a removal of the last copy you ' +
-      'own removes the game, as removing the copy does, and needs permission to remove the entry too. Only the ' +
+      'own removes the entry, as removing the copy does, and needs permission to remove the entry too. Only the ' +
       'entry’s owner can restore one: anyone else is told the entry was not found.',
   })
   @ApiParam({ name: 'id', type: String, description: 'The collection entry' })

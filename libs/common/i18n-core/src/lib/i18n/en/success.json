@@ -5,9 +5,9 @@
     "deleted": "Game deleted successfully"
   },
   "game_collection": {
-    "added": "Game added to collection successfully",
+    "added": "Added to your collection",
     "updated": "Collection entry updated successfully",
-    "removed": "Game removed from collection successfully",
+    "removed": "Removed from your collection",
     "copy_added": "Copy added successfully",
     "copy_updated": "Copy updated successfully",
     "copy_removed": "Copy removed successfully",

@@ -1,13 +1,24 @@
 import type { Prisma } from '@bge/database';
-import { GameRemovalReason, PlatformType, ProductKind, Reach } from '@bge/database';
+import {
+  GameMedium,
+  GameRemovalReason,
+  PlatformType,
+  ProductKind,
+  QuotaScope,
+  Reach,
+  ResourceType,
+} from '@bge/database';
 import { addProductVersion, createProduct } from '@bge/product';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import request from 'supertest';
-import { findWishlist } from '../list/list-fixtures';
+import { arrangeGame, arrangePlatformGame, findWishlist } from '../list/list-fixtures';
+import type { Caller } from '../support/api-key';
+import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
+import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { arrangeCollectionEntry, arrangeProductEntry } from './game-collection-fixtures';
@@ -17,6 +28,7 @@ import {
   entryTarget,
   listCollectionsEnvelope,
   listCopiesEnvelope,
+  listRatingsEnvelope,
   listRevisionsEnvelope,
   ownerRowCopies,
   publicRowCopies,
@@ -326,9 +338,6 @@ describe('products in a collection (#1573)', () => {
     const send = (method: 'delete' | 'patch' | 'post', path: string, body: Record<string, unknown> = {}) =>
       request(baseUrl)[method](path).set(owner.headers).send(body);
 
-    // A second copy, naming no version, so removing the first leaves the entry owned.
-    expect(copyEnvelope(await send('post', copiesPath(entryId)).expect(201), 'POST copies').productVersion).toBeNull();
-
     const everyRoute = async () => {
       const edited = copyEnvelope(await send('patch', copyPath, { note: randomUUID() }).expect(200), 'PATCH copy');
       const [revision] = listRevisionsEnvelope(
@@ -356,6 +365,11 @@ describe('products in a collection (#1573)', () => {
     };
 
     const shown = { productVersion: { format: 'PDF', id: versionId, publishYear: 2024, title: versionTitle } };
+    // A second copy, so removing the first leaves the entry owned.
+    expect(
+      copyEnvelope(await send('post', copiesPath(entryId), { productVersionId: versionId }).expect(201), 'POST copies'),
+    ).toMatchObject(shown);
+
     const everywhere = {
       again: shown,
       edited: shown,
@@ -369,8 +383,414 @@ describe('products in a collection (#1573)', () => {
 
     await db.client.product.update({ where: { id: versionId }, data: { deletedAt: new Date() } });
 
-    const afterDelete = copyEnvelope(await send('patch', copyPath, { note: 'After' }).expect(200), 'PATCH copy');
-    expect(afterDelete).toMatchObject(shown);
-    expect((await copiesOf(owner, entryId)).find(({ id }) => id === copyId)).toMatchObject(shown);
+    expect(await everyRoute()).toMatchObject(everywhere);
+  });
+
+  const add = (caller: Caller, body: Record<string, unknown>) =>
+    request(baseUrl)
+      .post(COLLECTIONS_PATH)
+      .set(caller.headers)
+      .send({ medium: GameMedium.Physical, ...body });
+
+  const added = async (caller: Caller, body: Record<string, unknown>) =>
+    readCollectionEnvelope(await add(caller, body).expect(201), 'POST /api/game-collections').collection;
+
+  const patchEntry = (caller: Caller, entryId: string, body: Record<string, unknown>) =>
+    request(baseUrl).patch(`${COLLECTIONS_PATH}/${entryId}`).set(caller.headers).send(body);
+
+  const removeEntry = (caller: Caller, entryId: string) =>
+    request(baseUrl).delete(`${COLLECTIONS_PATH}/${entryId}`).set(caller.headers).expect(200);
+
+  const addCopy = (caller: Caller, entryId: string, body: Record<string, unknown>) =>
+    request(baseUrl).post(copiesPath(entryId)).set(caller.headers).send(body);
+
+  const patchCopy = (caller: Caller, entryId: string, copyId: string, body: Record<string, unknown>) =>
+    request(baseUrl)
+      .patch(`${copiesPath(entryId)}/${copyId}`)
+      .set(caller.headers)
+      .send(body);
+
+  const revisionsOf = async (caller: Caller, entryId: string, copyId: string) =>
+    listRevisionsEnvelope(
+      await request(baseUrl)
+        .get(`${copiesPath(entryId)}/${copyId}/revisions`)
+        .set(caller.headers)
+        .expect(200),
+      'GET /api/game-collections/:id/copies/:copyId/revisions',
+    );
+
+  const restoreNewest = async (caller: Caller, entryId: string, copyId: string) => {
+    const [newest] = await revisionsOf(caller, entryId, copyId);
+
+    return copyEnvelope(
+      await request(baseUrl)
+        .post(`${copiesPath(entryId)}/${copyId}/revisions/${newest?.id}/restore`)
+        .set(caller.headers)
+        .expect(200),
+      'POST /api/game-collections/:id/copies/:copyId/revisions/:revisionId/restore',
+    );
+  };
+
+  /** Everything the user's collection holds, for a refusal that must write nothing. */
+  const held = (userId: string) =>
+    db.client.gameCollection.findMany({
+      where: { userId },
+      include: { copies: { orderBy: { id: 'asc' } } },
+      orderBy: { id: 'asc' },
+    });
+
+  const setProductReach = (productId: string, reach: Reach) =>
+    db.client.product.updateMany({ where: { OR: [{ id: productId }, { parentId: productId }] }, data: { reach } });
+
+  const addVersion = (productId: string, title: string) =>
+    inTransaction((tx) => addProductVersion(tx, productId, { title }));
+
+  describe('adding a product', () => {
+    it('adds it with one copy, again without another, and acquires it again once removed', async () => {
+      const owner = await actors.user();
+      const { productId, title, versionId } = await arrangeProduct(owner, Reach.Private);
+
+      const first = await added(owner, { productId, copy: { productVersionId: versionId } });
+      expect(entryTarget(first, 'the add’s answer')).toMatchObject({
+        entity: 'product',
+        product: { title },
+        productId,
+      });
+      expect(ownerRowCopies(first, 'the add’s answer')).toMatchObject([{ productVersion: { id: versionId } }]);
+
+      expect(await added(owner, { productId })).toMatchObject({ id: first.id, quantity: 1 });
+
+      await removeEntry(owner, first.id);
+      const again = await added(owner, { productId });
+
+      expect(again).toMatchObject({ deletedAt: null, id: first.id, quantity: 1 });
+      expect(await db.client.collectionCopy.count({ where: { entryId: first.id } })).toBe(2);
+    });
+
+    it('takes a rating, comment and favorite, and keeps the rating’s history', async () => {
+      const owner = await actors.user();
+      const { productId } = await arrangeProduct(owner, Reach.Private);
+
+      const { id } = await added(owner, { comment: 'Well made', favorite: true, productId, rating: 7 });
+      const patched = readCollectionEnvelope(await patchEntry(owner, id, { rating: 9 }).expect(200), 'PATCH the entry');
+
+      expect(patched.collection).toMatchObject({ comment: 'Well made', favorite: true, rating: 9 });
+      const history = listRatingsEnvelope(
+        await request(baseUrl).get(`${COLLECTIONS_PATH}/${id}/ratings`).set(owner.headers).expect(200),
+        'GET /api/game-collections/:id/ratings',
+      );
+      expect(history.map(({ rating }) => rating).sort()).toEqual([7, 9]);
+    });
+
+    it('takes a place in the collection quota, and is refused past it', async () => {
+      const owner = await actors.user();
+      const { productId } = await arrangeProduct(owner, Reach.Private);
+      await db.client.quota.create({
+        data: { limit: 0n, resource: 'collection_entry_count', scope: QuotaScope.User, scopeId: owner.user.id },
+      });
+
+      expect((await add(owner, { productId })).status).toBe(402);
+      expect(await held(owner.user.id)).toEqual([]);
+    });
+
+    it('refuses a target that isn’t exactly one', async () => {
+      const owner = await actors.user();
+      const { productId } = await arrangeProduct(owner, Reach.Private);
+      const { platformGameId } = await arrangePlatformGame(db.client);
+
+      for (const body of [{}, { platformGameId: null, productId: null }, { platformGameId, productId }]) {
+        expectErrorEnvelope(await add(owner, body), { status: 400, code: 'COLLECTION_ENTRY_ONE_TARGET' });
+      }
+
+      expect(await held(owner.user.id)).toEqual([]);
+    });
+
+    it('refuses a version named as the product, telling only someone who can read it that it is one', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const open = await arrangeProduct(creator, Reach.Public);
+      const hidden = await arrangeProduct(creator, Reach.Private);
+
+      expectErrorEnvelope(await add(owner, { productId: open.versionId }), {
+        status: 400,
+        code: 'COLLECTION_ENTRY_NAMES_VERSION',
+      });
+      expectErrorEnvelope(await add(owner, { productId: hidden.versionId }), {
+        status: 404,
+        code: 'PRODUCT_NOT_FOUND',
+      });
+      expect(await held(owner.user.id)).toEqual([]);
+    });
+
+    // No answer may tell a user that someone else's private product exists.
+    it('answers an unreadable product as it answers a missing one', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { productId } = await arrangeProduct(creator, Reach.Private);
+
+      const unreadable = await add(owner, { productId });
+      const missing = await add(owner, { productId: 'no-such-product' });
+
+      expectErrorEnvelope(unreadable, { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      expectErrorEnvelope(missing, { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      expect(unreadable.body.message.replace(productId, 'no-such-product')).toBe(missing.body.message);
+      expect(await held(owner.user.id)).toEqual([]);
+
+      // The control: its creator adds it.
+      await add(creator, { productId }).expect(201);
+    });
+
+    // No product entry can ever hold a play-again, so it is refused whatever
+    // the add would do, before anything is read.
+    it('refuses playAgain on a first add, on an entry still owned and on a keyed repeat, and takes null', async () => {
+      const owner = await actors.user();
+      const { productId } = await arrangeProduct(owner, Reach.Private);
+      const copy = { clientRequestId: 'e2e-play-again' };
+      const refused = { status: 400, code: 'COLLECTION_PLAY_AGAIN_ON_PRODUCT' };
+
+      expectErrorEnvelope(await add(owner, { playAgain: true, productId }), refused);
+      expect(await held(owner.user.id)).toEqual([]);
+
+      const { id } = await added(owner, { copy, playAgain: null, productId });
+      expectErrorEnvelope(await add(owner, { playAgain: true, productId }), refused);
+      expectErrorEnvelope(await add(owner, { copy, playAgain: false, productId }), refused);
+      expectErrorEnvelope(await patchEntry(owner, id, { playAgain: true }), refused);
+      await patchEntry(owner, id, { playAgain: null }).expect(200);
+    });
+  });
+
+  /**
+   * An add that would make a copy needs a game or product the actor can read.
+   * One that makes none is about what they own already, so it doesn't.
+   */
+  describe('adding what you can’t read', () => {
+    /** A game of `creator`'s, Private, with one platform game. */
+    const arrangePrivateGame = async (creator: AuthenticatedActor) => {
+      const { id: gameId } = await arrangeGame(db.client, { createdById: creator.user.id, reach: Reach.Private });
+
+      return arrangePlatformGame(db.client, { gameId });
+    };
+
+    it('refuses another user’s Private game as a missing one, and writes nothing', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { platformGameId } = await arrangePrivateGame(creator);
+
+      expectErrorEnvelope(await add(owner, { platformGameId }), { status: 404, code: 'PLATFORM_GAME_NOT_FOUND' });
+      expect(await held(owner.user.id)).toEqual([]);
+
+      // The control: its creator adds it.
+      await add(creator, { platformGameId }).expect(201);
+    });
+
+    it('refuses to acquire a removed entry again once its game or product has gone Private', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { gameId, platformGameId } = await arrangePlatformGame(db.client);
+      const { productId } = await arrangeProduct(creator, Reach.Public);
+      for (const target of [{ platformGameId }, { productId }]) {
+        await removeEntry(owner, (await added(owner, target)).id);
+      }
+
+      await db.client.game.update({
+        where: { id: gameId },
+        data: { createdById: creator.user.id, reach: Reach.Private },
+      });
+      await setProductReach(productId, Reach.Private);
+      const before = await held(owner.user.id);
+
+      expectErrorEnvelope(await add(owner, { platformGameId }), { status: 404, code: 'PLATFORM_GAME_NOT_FOUND' });
+      expectErrorEnvelope(await add(owner, { productId }), { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      expect(await held(owner.user.id)).toEqual(before);
+    });
+
+    it('still rates an entry you own through a repeated add, though its game or product has gone Private', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { gameId, platformGameId } = await arrangePlatformGame(db.client);
+      const { productId } = await arrangeProduct(creator, Reach.Public);
+      await added(owner, { platformGameId });
+      await added(owner, { productId });
+
+      await db.client.game.update({
+        where: { id: gameId },
+        data: { createdById: creator.user.id, reach: Reach.Private },
+      });
+      await setProductReach(productId, Reach.Private);
+
+      for (const target of [{ platformGameId }, { productId }]) {
+        expect(await added(owner, { ...target, rating: 8 })).toMatchObject({ quantity: 1, rating: 8 });
+      }
+    });
+
+    // The first request may have been answered and the answer lost. Whatever
+    // has happened to the product since, the retry says what the add did.
+    it('answers the retry of a keyed add after the product was deleted, owned or removed since', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { productId } = await arrangeProduct(creator, Reach.Public);
+      const body = { copy: { clientRequestId: 'e2e-retried-product' }, productId };
+      const { id } = await added(owner, body);
+      await deleteProduct(productId);
+
+      expect(await added(owner, body)).toMatchObject({ deletedAt: null, id, quantity: 1 });
+
+      await removeEntry(owner, id);
+      expect(await added(owner, body)).toMatchObject({ deletedAt: expect.any(String), id, quantity: 0 });
+      // The control: with no key it would make a copy, so it is refused.
+      expectErrorEnvelope(await add(owner, { productId }), { status: 404, code: 'PRODUCT_NOT_FOUND' });
+    });
+
+    it('refuses an API key that may add games but read none, and takes one that may read them', async () => {
+      const owner = await actors.user();
+      const { platformGameId } = await arrangePlatformGame(db.client);
+      const create = { slugs: ['create:game_collection'], resourceType: ResourceType.GameCollection };
+      const blind = await mintApiKey(baseUrl, db.client, owner, create);
+      const reading = await mintApiKey(baseUrl, db.client, owner, [
+        create,
+        { slugs: ['read:game:public'], resourceType: ResourceType.Game },
+      ]);
+
+      expectErrorEnvelope(await add(blind, { platformGameId }), { status: 404, code: 'PLATFORM_GAME_NOT_FOUND' });
+      expect(await held(owner.user.id)).toEqual([]);
+
+      await add(reading, { platformGameId }).expect(201);
+    });
+  });
+
+  describe('the version a copy is', () => {
+    it('keeps an edition to games and a version to products, on every route that takes one', async () => {
+      const owner = await actors.user();
+      const { productId, versionId } = await arrangeProduct(owner, Reach.Private);
+      const { platformGameId } = await arrangePlatformGame(db.client);
+      const release = await db.client.gameRelease.create({
+        data: { editionKey: `e2e-${randomUUID()}`, platformGameId },
+        select: { id: true },
+      });
+      const onProduct = { status: 400, code: 'COLLECTION_RELEASE_NEEDS_GAME' };
+      const onGame = { status: 400, code: 'COLLECTION_VERSION_NEEDS_PRODUCT' };
+
+      expectErrorEnvelope(await add(owner, { copy: { releaseId: release.id }, productId }), onProduct);
+      expectErrorEnvelope(await add(owner, { copy: { productVersionId: versionId }, platformGameId }), onGame);
+      expect(await held(owner.user.id)).toEqual([]);
+
+      const { id: productEntry } = await added(owner, { productId });
+      const { id: gameEntry } = await added(owner, { platformGameId });
+      const before = await held(owner.user.id);
+
+      expectErrorEnvelope(await addCopy(owner, productEntry, { releaseId: release.id }), onProduct);
+      expectErrorEnvelope(await addCopy(owner, gameEntry, { productVersionId: versionId }), onGame);
+      const [productCopy, gameCopy] = [await onlyCopyOf(productEntry), await onlyCopyOf(gameEntry)];
+      expectErrorEnvelope(await patchCopy(owner, productEntry, productCopy, { releaseId: release.id }), onProduct);
+      expectErrorEnvelope(await patchCopy(owner, gameEntry, gameCopy, { productVersionId: versionId }), onGame);
+      expect((await held(owner.user.id)).map(({ copies }) => copies)).toEqual(before.map(({ copies }) => copies));
+    });
+
+    // One answer for each, so an id never says that someone else's version is
+    // there.
+    it('answers a version that is missing, deleted or another product’s with PRODUCT_VERSION_NOT_FOUND', async () => {
+      const owner = await actors.user();
+      const { productId, versionId } = await arrangeProduct(owner, Reach.Private);
+      const other = await arrangeProduct(owner, Reach.Private);
+      const deleted = await addVersion(productId, 'e2e deleted version');
+      await db.client.product.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
+      const refused = { status: 404, code: 'PRODUCT_VERSION_NOT_FOUND' };
+      const bad = ['no-such-version', deleted.id, other.versionId, productId];
+
+      for (const productVersionId of bad) {
+        expectErrorEnvelope(await add(owner, { copy: { productVersionId }, productId }), refused);
+      }
+
+      expect(await held(owner.user.id)).toEqual([]);
+
+      const { id } = await added(owner, { copy: { productVersionId: versionId }, productId });
+      for (const productVersionId of bad) {
+        expectErrorEnvelope(await addCopy(owner, id, { productVersionId }), refused);
+        expectErrorEnvelope(await patchCopy(owner, id, await onlyCopyOf(id), { productVersionId }), refused);
+      }
+    });
+
+    // Owning the product doesn't open versions its creator adds after making
+    // it Private. What the copy names already, and its history, stay the
+    // owner's.
+    it('refuses a new version the owner can’t read, and leaves them the one their copy names', async () => {
+      const [owner, creator] = await Promise.all([actors.user(), actors.user()]);
+      const { productId, versionId, versionTitle } = await arrangeProduct(creator, Reach.Public);
+      const { id } = await added(owner, { copy: { productVersionId: versionId }, productId });
+      const copyId = await onlyCopyOf(id);
+
+      await setProductReach(productId, Reach.Private);
+      const later = await addVersion(productId, 'e2e later version');
+      const refused = { status: 404, code: 'PRODUCT_VERSION_NOT_FOUND' };
+
+      expectErrorEnvelope(await patchCopy(owner, id, copyId, { productVersionId: later.id }), refused);
+      expectErrorEnvelope(await addCopy(owner, id, { productVersionId: later.id }), refused);
+
+      const kept = copyEnvelope(
+        await patchCopy(owner, id, copyId, { note: 'Signed', productVersionId: versionId }).expect(200),
+        'PATCH the copy, sending the version it names',
+      );
+      expect(kept).toMatchObject({ note: 'Signed', productVersion: { title: versionTitle } });
+
+      const cleared = copyEnvelope(
+        await patchCopy(owner, id, copyId, { productVersionId: null }).expect(200),
+        'PATCH the copy, clearing its version',
+      );
+      expect(cleared.productVersion).toBeNull();
+      expect(await restoreNewest(owner, id, copyId)).toMatchObject({ productVersion: { id: versionId } });
+    });
+
+    it('is corrected, kept as a revision, and restored while it is there', async () => {
+      const owner = await actors.user();
+      const { productId, versionId } = await arrangeProduct(owner, Reach.Private);
+      const { id: second } = await addVersion(productId, 'e2e second version');
+      const { id } = await added(owner, { copy: { productVersionId: versionId }, productId });
+      const copyId = await onlyCopyOf(id);
+
+      const corrected = copyEnvelope(
+        await patchCopy(owner, id, copyId, { productVersionId: second }).expect(200),
+        'PATCH the copy’s version',
+      );
+      expect(corrected).toMatchObject({ productVersion: { id: second, title: 'e2e second version' } });
+      expect((await revisionsOf(owner, id, copyId)).map(({ values }) => values.productVersion?.id)).toEqual([
+        versionId,
+      ]);
+      expect(await restoreNewest(owner, id, copyId)).toMatchObject({ productVersion: { id: versionId } });
+
+      // The newest revision now names the second version. Once that is
+      // deleted, the list and the restore both say none.
+      await db.client.product.update({ where: { id: second }, data: { deletedAt: new Date() } });
+      expect((await revisionsOf(owner, id, copyId))[0]?.values.productVersion).toBeNull();
+      expect(await restoreNewest(owner, id, copyId)).toMatchObject({ productVersion: null });
+    });
+
+    it('stays on the copy when an earlier revision is restored after the version is deleted', async () => {
+      const owner = await actors.user();
+      const { productId, versionId, versionTitle } = await arrangeProduct(owner, Reach.Private);
+      const { id } = await added(owner, { copy: { productVersionId: versionId }, productId });
+      const copyId = await onlyCopyOf(id);
+      await db.client.product.update({ where: { id: versionId }, data: { deletedAt: new Date() } });
+
+      // The only copy, so this removes the entry and the restore brings it back.
+      await request(baseUrl)
+        .delete(`${copiesPath(id)}/${copyId}`)
+        .set(owner.headers)
+        .expect(200);
+
+      const [revision] = await revisionsOf(owner, id, copyId);
+      expect(revision?.values.productVersion).toMatchObject({ id: versionId, title: versionTitle });
+      expect(await restoreNewest(owner, id, copyId)).toMatchObject({
+        productVersion: { id: versionId, title: versionTitle },
+        removedAt: null,
+      });
+    });
+
+    it('stays on the copy when another field is changed after the version is deleted', async () => {
+      const owner = await actors.user();
+      const { productId, versionId, versionTitle } = await arrangeProduct(owner, Reach.Private);
+      const { id } = await added(owner, { copy: { productVersionId: versionId }, productId });
+      await db.client.product.update({ where: { id: versionId }, data: { deletedAt: new Date() } });
+
+      const patched = copyEnvelope(
+        await patchCopy(owner, id, await onlyCopyOf(id), { note: 'Worn' }).expect(200),
+        'PATCH the copy’s note',
+      );
+
+      expect(patched).toMatchObject({ note: 'Worn', productVersion: { title: versionTitle } });
+    });
   });
 });

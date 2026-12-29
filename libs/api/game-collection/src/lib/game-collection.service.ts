@@ -1,3 +1,4 @@
+import type { GameMedium } from '@bge/database';
 import {
   Action,
   constraintIdentity,
@@ -15,22 +16,25 @@ import {
   readWishlistedPlatformGames,
   readWishlistedProducts,
   ResourceType,
+  SHOWABLE_PRODUCT,
   showsProfileTo,
 } from '@bge/database';
 import type { CodedHttpException } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { AbilityService, resolveActingUserIdOrNull, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
+import { productNotFound } from '@bge/product';
 import { QuotaExceededException, QuotaService } from '@bge/quota';
 import { PaginatedRows, PaginationQueryDto, pickDefined } from '@bge/shared';
 import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import type { CopyDescription } from './collection-copy-data';
 import {
   addCopy,
   assertRemovableOn,
   copyCreateData,
   copyRemovalData,
   copyUnderKey,
-  isCopyReleaseViolation,
   removalOf,
+  vanishedEdition,
 } from './collection-copy-data';
 import { appendRatingChangeIfChanged } from './collection-rating.service';
 import { COPY_REVISION_SELECT, recordCopyRevisions } from './collection-revisions';
@@ -50,7 +54,13 @@ import {
   toCollectionProductVersionDto,
   UpdateGameCollectionDto,
 } from './dto';
-import { collectionEntryNotFound, platformGameNotFound, releaseNotFound } from './game-collection.errors';
+import {
+  collectionEntryNotFound,
+  entryNamesVersion,
+  entryOneTarget,
+  platformGameNotFound,
+  playAgainOnProduct,
+} from './game-collection.errors';
 import type { PartialDate } from './values/partial-date';
 import { defaultRemovalDate, sentDate } from './values/partial-date';
 import { writeMoment } from './values/write-moment';
@@ -64,13 +74,57 @@ const ENTRY_IDENTITY_SPELLINGS = [
   ['game_collections_user_id_platform_game_id_medium_key'],
   ['user_id', 'platform_game_id', 'medium'],
   ['userId', 'platformGameId', 'medium'],
+  ['game_collections_user_id_product_id_medium_key'],
+  ['user_id', 'product_id', 'medium'],
+  ['userId', 'productId', 'medium'],
 ] as const;
+
+/** What an entry is for: one platform game, or one product (#1573). */
+type EntryTarget =
+  | { readonly platformGameId: string; readonly productId: null }
+  | { readonly platformGameId: null; readonly productId: string };
+
+/** What tells one of a user's entries from another: what it is for, and its medium (#1231, #1573). */
+type EntryIdentity = EntryTarget & { readonly medium: GameMedium; readonly userId: string };
+
+/**
+ * The one thing an add names, or `COLLECTION_ENTRY_ONE_TARGET` (#1573). A JSON
+ * `null` names nothing, as an omitted id does. The database's CHECK holds the
+ * same rule; checking it here first means a client never meets that refusal.
+ */
+function targetOf({
+  platformGameId,
+  productId,
+}: Pick<CreateGameCollectionDto, 'platformGameId' | 'productId'>): EntryTarget {
+  if (platformGameId != null && productId == null) {
+    return { platformGameId, productId: null };
+  }
+
+  if (productId != null && platformGameId == null) {
+    return { platformGameId: null, productId };
+  }
+
+  throw entryOneTarget();
+}
+
+/**
+ * The refusal for a target that is missing, gone since it was read, or that
+ * the actor can't read (#1573). An actor who may add the entry gets this one
+ * answer for all three, so it doesn't say that someone else's private game or
+ * product is there. An API key pinned to one entry can tell: its ability
+ * check comes first, so a hidden target answers 403 and a missing one 404, as
+ * `GET /products/:id` does.
+ */
+function targetNotFound(target: EntryTarget): CodedHttpException {
+  return target.productId === null ? platformGameNotFound(target.platformGameId) : productNotFound(target.productId);
+}
 
 /**
  * Whether `error` is a unique violation on the entry's identity, the race of
- * two first adds (#1231). One whose constraint can't be named counts: the
- * entry table's only other unique is its generated key, so the identity is by
- * far the likelier, and the retry it earns runs once.
+ * two first adds (#1231). A game's entry and a product's have a unique each
+ * (#1573). One whose constraint can't be named counts: the entry table's only
+ * other unique is its generated key, so the identity is by far the likelier,
+ * and the retry it earns runs once.
  */
 function isEntryIdentityViolation(error: unknown): boolean {
   const identity = constraintIdentity(error);
@@ -89,23 +143,16 @@ function isEntryOwnerViolation(error: unknown): boolean {
 
 /**
  * The refusal for a new entry's insert that failed on a foreign key (#1231):
- * a row read before the insert went since. The copy's release, named by its
- * trigger or its foreign key, answers `GAME_RELEASE_NOT_FOUND`; anything else
- * answers `PLATFORM_GAME_NOT_FOUND`. That includes a failure whose constraint
+ * a row read before the insert went since. The copy's release or product
+ * version, named by its trigger or its foreign key, answers
+ * `GAME_RELEASE_NOT_FOUND` or `PRODUCT_VERSION_NOT_FOUND`; anything else
+ * answers as a missing target does ({@link targetNotFound}). That includes a failure whose constraint
  * can't be named, which is the answer this insert gave before it could tell
  * them apart. The entry's own user is not one of these: see
  * {@link isEntryOwnerViolation}.
  */
-function vanishedReference(
-  error: unknown,
-  platformGameId: string,
-  releaseId: string | null | undefined,
-): CodedHttpException {
-  if (releaseId != null && isCopyReleaseViolation(error)) {
-    return releaseNotFound(releaseId);
-  }
-
-  return platformGameNotFound(platformGameId);
+function vanishedReference(error: unknown, target: EntryTarget, described: CopyDescription): CodedHttpException {
+  return vanishedEdition(error, described) ?? targetNotFound(target);
 }
 
 /**
@@ -397,8 +444,11 @@ export class GameCollectionService {
   }
 
   /**
-   * Add a game to the acting user's collection, idempotent on the
-   * `(user, platformGame, medium)` identity (#1231):
+   * Add a game or a product to the acting user's collection, idempotent on
+   * the user, what the entry is for and its medium (#1231). An add names one
+   * platform game or one product, never both (`COLLECTION_ENTRY_ONE_TARGET`),
+   * and a product itself rather than one version of it
+   * (`COLLECTION_ENTRY_NAMES_VERSION`, #1573):
    *
    * - **No entry yet:** a new entry, created with one copy from `copy`.
    * - **A removed entry:** acquired again. Its own fields are updated and it
@@ -422,11 +472,23 @@ export class GameCollectionService {
    * checked against `update` and before the write, so it is no way past that
    * check.
    *
+   * An add that would make a copy needs a game or product the actor can read,
+   * and is otherwise refused as one that isn't there is (#1573). One that makes
+   * none, a repeat on an entry still owned or a replay, is about what the user
+   * owns already, so it goes through though the game or product was made
+   * private or deleted since. The refusal comes under the lock, where which of
+   * the two this add is gets known, after the ability check and before any
+   * write.
+   *
+   * No product is ever marked to play again, so an add of one that sends
+   * `playAgain` is refused whatever it would do, a replay included
+   * (`COLLECTION_PLAY_AGAIN_ON_PRODUCT`, #1573).
+   *
    * Play history (`playCount`, `lastPlayed`) and every field the add leaves
    * out survive a removal and an acquisition.
    *
    * Each case is checked against the row it writes (#1288): a new entry
-   * against `create` with its user, platform game and medium, as
+   * against `create` with its user, target and medium, as
    * `ListService.create` checks a list; an existing one against `update`, on
    * the locked row and inside its write's `where`, as `PATCH` is. A key whose
    * grants are pinned to one entry therefore adds no other.
@@ -456,28 +518,35 @@ export class GameCollectionService {
    * existing entry only when it differs from the rating the locked row holds,
    * so a repeat of the rating the entry still holds appends nothing (#1231).
    *
-   * The platform game and the copy's release are read without a lock, so
-   * either can go before the insert commits. The insert's foreign key then
-   * fails, and answers the same 404 as a platform game or release that was
-   * never there: `PLATFORM_GAME_NOT_FOUND` or `GAME_RELEASE_NOT_FOUND`.
+   * The platform game and the copy's release are read without a lock, so each
+   * can go before the insert commits. The insert's foreign key then fails, and
+   * answers the same 404 as one that was never there
+   * ({@link vanishedReference}). A product or version is deleted by stamping
+   * it, which no foreign key sees, so an add racing that goes through. It does
+   * no harm: the user keeps what they own when it is deleted later, too.
    */
   async addToCollection(dto: CreateGameCollectionDto): Promise<GameCollectionDto> {
     const userId = this.abilityService.getActingUserId();
-    const { platformGameId, medium, copy, ...attributes } = dto;
+    const { platformGameId, productId, medium, copy, ...attributes } = dto;
+    const target = targetOf({ platformGameId, productId });
 
-    const platformGame = await this.db.platformGame.findUnique({
-      where: { id: platformGameId },
-      select: { id: true },
-    });
-    if (!platformGame) {
-      throw platformGameNotFound(platformGameId);
+    if (target.productId !== null && attributes.playAgain != null) {
+      throw playAgainOnProduct();
     }
 
-    const identity = { userId, platformGameId, medium };
+    const targetReadable = await this.canReadTarget(target);
+    const readable = this.scopeComposer.compose(ResourceType.Product, Action.read, {});
+    const identity: EntryIdentity = { ...target, medium, userId };
     const { clientRequestId: sentKey, ...described } = copy ?? {};
     const clientRequestId = normalizeClientRequestId(sentKey);
     const provided = pickDefined(attributes);
     const initiatedAt = new Date();
+    // Each identity has its own unique index, which a plain equality uses in
+    // full; `IS NOT DISTINCT FROM` on both columns can't.
+    const namesTarget =
+      target.productId === null
+        ? Prisma.sql`platform_game_id = ${target.platformGameId}`
+        : Prisma.sql`product_id = ${target.productId}`;
     let foundEntry = false;
 
     const acquire = () =>
@@ -489,7 +558,7 @@ export class GameCollectionService {
           >(Prisma.sql`
             SELECT id, deleted_at AS "deletedAt", last_updated AS "lastUpdated", rating
             FROM game_collections
-            WHERE user_id = ${userId} AND platform_game_id = ${platformGameId} AND medium = ${medium}::game_mediums
+            WHERE user_id = ${userId} AND ${namesTarget} AND medium = ${medium}::game_mediums
             FOR UPDATE
           `);
           foundEntry = locked !== undefined;
@@ -502,8 +571,12 @@ export class GameCollectionService {
           if (locked === undefined) {
             this.abilityService.assertCurrentActorCan(Action.create, ResourceType.GameCollection, identity);
 
+            if (!targetReadable) {
+              throw targetNotFound(target);
+            }
+
             const copyData = {
-              ...(await copyCreateData(tx, described, identity, now)),
+              ...(await copyCreateData(tx, described, identity, now, { readable })),
               ...(clientRequestId === undefined ? {} : { clientRequestId }),
             };
             const softOverages = await this.quotas.take('collection_entry_count', 1n, { userId }, tx);
@@ -516,7 +589,7 @@ export class GameCollectionService {
               createdId = created.id;
             } catch (error) {
               if (isPrismaForeignKeyConstraintError(error) && !isEntryOwnerViolation(error)) {
-                throw vanishedReference(error, platformGameId, described.releaseId);
+                throw vanishedReference(error, target, described);
               }
 
               throw error;
@@ -536,6 +609,11 @@ export class GameCollectionService {
           });
 
           const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, locked.id, clientRequestId);
+
+          if (!targetReadable && locked.deletedAt !== null && replayed === null) {
+            throw targetNotFound(target);
+          }
+
           await writeEntryUnder(
             tx,
             this.abilityService,
@@ -552,7 +630,7 @@ export class GameCollectionService {
           await appendRatingChangeIfChanged(tx, locked.id, provided.rating, locked.rating, now);
 
           if (locked.deletedAt !== null) {
-            await addCopy(tx, { ...identity, id: locked.id }, described, now, clientRequestId);
+            await addCopy(tx, { ...identity, id: locked.id }, described, now, { readable }, clientRequestId);
           }
 
           return { entryId: locked.id, now, stamp };
@@ -565,14 +643,68 @@ export class GameCollectionService {
     return this.writtenRow(
       () => this.onceMoreIf(acquire, (error) => this.lostToSameAdd(error, identity, foundEntry)),
       (error) =>
-        this.unexpected(error, `Error adding platform game ${platformGameId} to collection for user ${userId}`),
+        this.unexpected(
+          error,
+          `Error adding ${
+            target.productId === null ? `platform game ${target.platformGameId}` : `product ${target.productId}`
+          } to collection for user ${userId}`,
+        ),
     );
+  }
+
+  /**
+   * Whether the actor can read what an add names (#1573): the platform game's
+   * game, or the product, live and under their read rule. A target with no row
+   * at all is refused here, as no entry can name it; one that is there but
+   * hidden is left to the add, which may not need it read.
+   *
+   * No entry names a version, so one is refused here too: a version the actor
+   * can read by saying so, and any other as a product that isn't there.
+   */
+  private async canReadTarget(target: EntryTarget): Promise<boolean> {
+    if (target.productId === null) {
+      const platformGame = await this.db.platformGame.findUnique({
+        where: { id: target.platformGameId },
+        select: { gameId: true },
+      });
+
+      if (platformGame === null) {
+        throw targetNotFound(target);
+      }
+
+      const game = await this.db.game.findFirst({
+        where: this.scopeComposer.compose(ResourceType.Game, Action.read, { id: platformGame.gameId, deletedAt: null }),
+        select: { id: true },
+      });
+
+      return game !== null;
+    }
+
+    const product = await this.db.product.findUnique({ where: { id: target.productId }, select: { parentId: true } });
+
+    if (product === null) {
+      throw targetNotFound(target);
+    }
+
+    const shown = await this.db.product.findFirst({
+      where: this.scopeComposer.compose(ResourceType.Product, Action.read, {
+        id: target.productId,
+        ...SHOWABLE_PRODUCT,
+      }),
+      select: { id: true },
+    });
+
+    if (product.parentId !== null) {
+      throw shown === null ? targetNotFound(target) : entryNamesVersion();
+    }
+
+    return shown !== null;
   }
 
   /**
    * Patch the mutable fields of an entry. Standard REST semantics: omitted
    * fields are preserved, explicit `null` clears nullable fields. Identity
-   * (`platformGameId`/`medium`) and play history (`playCount`/`lastPlayed`)
+   * (`platformGameId`/`productId`/`medium`) and play history (`playCount`/`lastPlayed`)
    * are not writable here, and neither are the copies' edition and count
    * (#1231).
    *
@@ -584,6 +716,9 @@ export class GameCollectionService {
    * update conditions (`lockEntryUnder`), and the entry is then written
    * under them, as ever; a miss answers `COLLECTION_ENTRY_NOT_FOUND` and the
    * transaction keeps nothing.
+   *
+   * A product takes no `playAgain` but null (`COLLECTION_PLAY_AGAIN_ON_PRODUCT`,
+   * #1573).
    *
    * The patch changes no copy, so it needs no reconcile, supply sync or emit
    * (#1221): a plain transaction, not the write runner.
@@ -597,7 +732,11 @@ export class GameCollectionService {
     return this.writtenRow(
       () =>
         this.db.$transaction(async (tx) => {
-          const { now, stamp } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
+          const { entry, now, stamp } = await this.writes.lockEntryUnder(tx, this.abilityService, id, Action.update);
+
+          if (entry.productId !== null && data.playAgain != null) {
+            throw playAgainOnProduct();
+          }
 
           const current =
             data.rating === undefined
@@ -716,17 +855,13 @@ export class GameCollectionService {
   }
 
   /**
-   * Whether an add failed because another add of the same game got there first
+   * Whether an add failed because another add of the same game or product got there first
    * (#1231, #1933): its insert tripped the entry's identity, or, having found
    * no entry, it was refused by a quota and there is one now. An add refused
    * at the limit with no such entry lost to nobody, and running it again would
    * only refuse it again.
    */
-  private async lostToSameAdd(
-    error: unknown,
-    identity: Prisma.GameCollectionUserIdPlatformGameIdMediumCompoundUniqueInput,
-    foundEntry: boolean,
-  ): Promise<boolean> {
+  private async lostToSameAdd(error: unknown, identity: EntryIdentity, foundEntry: boolean): Promise<boolean> {
     if (isEntryIdentityViolation(error)) {
       return true;
     }
@@ -735,10 +870,9 @@ export class GameCollectionService {
       return false;
     }
 
-    const entry = await this.db.gameCollection.findUnique({
-      where: { userId_platformGameId_medium: identity },
-      select: { id: true },
-    });
+    // Not by the entry's compound unique: one of the two ids is null, which it
+    // can't take (#1573).
+    const entry = await this.db.gameCollection.findFirst({ where: identity, select: { id: true } });
 
     return entry !== null;
   }

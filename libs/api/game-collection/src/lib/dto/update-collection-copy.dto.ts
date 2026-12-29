@@ -27,13 +27,27 @@ import { IsPartialDate } from './partial-date.decorator';
  */
 export class UpdateCollectionCopyDto {
   @ApiPropertyOptional({
-    description: "The copy's edition: a release of the entry's platform game; null clears it",
+    description:
+      "The copy's edition: a release of the entry's platform game; null clears it. A copy of a product has none " +
+      '(code COLLECTION_RELEASE_NEEDS_GAME).',
     nullable: true,
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   releaseId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Which version of the product this copy is; null clears it. Only for a copy of a product (code ' +
+      'COLLECTION_VERSION_NEEDS_PRODUCT), and only one of its own versions (code PRODUCT_VERSION_NOT_FOUND). One the copy ' +
+      'doesn’t already name must be one you can read.',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productVersionId?: string | null;
 
   @ApiPropertyOptional({
     enum: GameCondition,

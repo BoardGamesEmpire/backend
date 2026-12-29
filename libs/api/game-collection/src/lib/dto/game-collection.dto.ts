@@ -423,6 +423,6 @@ export class GameCollectionMessageResponseDto {
   @ApiProperty({ type: GameCollectionDto })
   collection!: GameCollectionDto;
 
-  @ApiProperty({ example: 'Game added to collection successfully' })
+  @ApiProperty({ example: 'Added to your collection' })
   message!: string;
 }

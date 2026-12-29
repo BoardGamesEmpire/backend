@@ -48,11 +48,29 @@ export function CollectionReachProperty(defaultReach?: CollectionReach): Propert
   });
 }
 
+/**
+ * A new entry is for one platform game (`platformGameId`) or one product
+ * (`productId`), never both and never neither: the service answers
+ * `COLLECTION_ENTRY_ONE_TARGET` otherwise (#1573).
+ */
 export class CreateGameCollectionDto {
-  @ApiProperty({ description: 'ID of the PlatformGame to add to the collection' })
+  @ApiPropertyOptional({
+    description: 'The platform game to add to the collection. Give this or `productId`, not both.',
+  })
+  @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
-  platformGameId!: string;
+  platformGameId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The product to add to the collection. Give this or `platformGameId`, not both. Name the product itself: ' +
+      'which version you own goes on the copy, as `productVersionId`.',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productId?: string;
 
   @ApiProperty({ enum: GameMedium, description: 'Medium of the copy being added (Physical or Digital)' })
   @IsEnum(GameMedium, { message: i18nValidationMessage('validation.isEnum') })
@@ -65,17 +83,20 @@ export class CreateGameCollectionDto {
   @Max(10, { message: i18nValidationMessage('validation.max') })
   rating?: number;
 
-  @ApiPropertyOptional({ description: 'Personal comment about the game' })
+  @ApiPropertyOptional({ description: 'Personal comment about the game or product' })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   comment?: string;
 
-  @ApiPropertyOptional({ description: 'Whether the game is a favorite' })
+  @ApiPropertyOptional({ description: 'Whether the game or product is a favorite' })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   favorite?: boolean;
 
-  @ApiPropertyOptional({ description: 'Whether the user would play the game again' })
+  @ApiPropertyOptional({
+    description:
+      'Whether the user would play the game again. A product takes none (code COLLECTION_PLAY_AGAIN_ON_PRODUCT).',
+  })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   playAgain?: boolean;

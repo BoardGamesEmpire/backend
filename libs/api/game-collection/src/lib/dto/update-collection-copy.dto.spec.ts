@@ -34,6 +34,8 @@ describe('UpdateCollectionCopyDto (#1231)', () => {
     ['removeReason', null],
     ['acquiredOn', null],
     ['releaseId', null],
+    ['productVersionId', null],
+    ['productVersionId', 'ver-1'],
     ['condition', null],
     ['note', null],
     ['acquiredFrom', null],

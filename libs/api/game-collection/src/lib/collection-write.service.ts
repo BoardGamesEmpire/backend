@@ -21,11 +21,15 @@ import { collectionEntryNotFound } from './game-collection.errors';
 import type { WriteMoment } from './values/write-moment';
 import { writeMoment } from './values/write-moment';
 
-/** A collection entry as {@link CollectionWriteService.lockEntry} holds it. */
+/**
+ * A collection entry as {@link CollectionWriteService.lockEntry} holds it. It
+ * is for a platform game or a product, so one of the two ids is null (#1573).
+ */
 export interface LockedEntry {
   deletedAt: Date | null;
   medium: GameMedium;
-  platformGameId: string;
+  platformGameId: string | null;
+  productId: string | null;
   userId: string;
 }
 
@@ -252,7 +256,7 @@ export class CollectionWriteService {
   /**
    * Locks the row of `ownerId`, the entry's user, `FOR KEY SHARE`, then the
    * entry's `FOR UPDATE`, and answers what a write checks it against: the
-   * entry's owner, platform game and medium, and whether it is removed.
+   * entry's owner, platform game or product, and medium, and whether it is removed.
    * With it comes the write's moment, read once the lock is held, so a write
    * that waited is dated after the wait, and its stamp later than the entry's
    * last one (#1592). Null when no entry of that user's has the id: another
@@ -263,7 +267,7 @@ export class CollectionWriteService {
     await lockUserKeyShare(tx, ownerId);
 
     const [locked] = await tx.$queryRaw<Array<LockedEntry & { lastUpdated: Date | null }>>(Prisma.sql`
-      SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId"
+      SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", product_id AS "productId", user_id AS "userId"
       FROM game_collections
       WHERE id = ${entryId} AND user_id = ${ownerId}
       FOR UPDATE
@@ -290,7 +294,7 @@ export class CollectionWriteService {
    * are. Another user's entry, or any entry for an actor that is no user,
    * answers `COLLECTION_ENTRY_NOT_FOUND` before anything is read or written,
    * as the reads of your own entry do. Answers what the write is checked
-   * against, the entry's medium and platform game, and the write's moment,
+   * against, the entry's medium and its platform game or product, and the write's moment,
    * whose stamp every stamp the write sets itself carries.
    *
    * The `lastUpdated` write runs even for a write that turns out to change
