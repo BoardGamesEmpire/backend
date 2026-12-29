@@ -399,11 +399,14 @@ describe('InMemoryGatewayDriver fetchExpansions', () => {
     ]);
   });
 
-  it('answers a base game with no expansions SOURCE_DONE alone (#1778)', async () => {
-    await expect(expansions('no-such-id')).resolves.toEqual([
-      { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
-    ]);
-  });
+  it.each(['no-such-id', 'constructor'])(
+    'answers a base game with no expansions SOURCE_DONE alone, here %s (#1778)',
+    async (baseExternalId) => {
+      await expect(expansions(baseExternalId)).resolves.toEqual([
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
+      ]);
+    },
+  );
 });
 
 // A throttled DataGateway answers in-band, never as an errored stream (#925).
@@ -459,6 +462,13 @@ describe('InMemoryGatewayDriver throttling', () => {
       status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
       retryAfterMs: 5_000,
     });
+  });
+
+  // Object.prototype's members must not read as throttled (#1572).
+  it('answers an id named like an object member NOT_FOUND on fetchGame, not throttled', async () => {
+    await expect(
+      firstValueFrom(driver().fetchGame({ correlationId: 'c', externalId: 'constructor' })),
+    ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND });
   });
 
   it('answers a throttled id RATE_LIMITED with its wait on fetchGames', async () => {
@@ -805,6 +815,14 @@ describe('InMemoryGatewayDriver product lists (#1572)', () => {
     await expect(
       firstValueFrom(driver.fetchProduct({ correlationId: 'x', externalId: 'slow' })),
     ).resolves.toMatchObject({ status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 5_000 });
+  });
+
+  it('answers a product id named like an object member NOT_FOUND, not throttled', async () => {
+    const driver = new InMemoryGatewayDriver({ throttledExternalIds: {} });
+
+    await expect(
+      firstValueFrom(driver.fetchProduct({ correlationId: 'x', externalId: 'constructor' })),
+    ).resolves.toEqual({ correlationId: 'x', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND });
   });
 
   it('answers each operation it doesn’t declare UNIMPLEMENTED', async () => {

@@ -806,6 +806,45 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           expect(statuses[statuses.length - 1]).toBe(proto.ResultStatus.RESULT_STATUS_SOURCE_DONE);
         });
 
+        // Compared with one wider page, not with the total: a driver may leave
+        // out a product it can't use, and its pages then hold fewer (#1572).
+        itWhenDeclared(operation, `${name} sends the same products one at a time as in one page`, async () => {
+          const limit = 5;
+          const whole = await list(ctx, { limit });
+          const single: proto.GatewayProductResult[] = [];
+
+          for (let offset = 0; offset < limit; offset++) {
+            single.push(...(await list(ctx, { limit: 1, offset })));
+          }
+
+          // A throttled or failed page says nothing about the products.
+          if (
+            [...whole, ...single].some(
+              ({ status }) =>
+                status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED ||
+                status === proto.ResultStatus.RESULT_STATUS_ERROR,
+            )
+          ) {
+            return;
+          }
+
+          expect(productIdsOf(single)).toEqual(productIdsOf(whole));
+        });
+
+        // Only offset + limit >= total ends a list, so a total too small
+        // hides the products after it (#1572).
+        itWhenDeclared(operation, `${name} sends a total that covers the page`, async () => {
+          for (const offset of [0, 1]) {
+            const frames = await list(ctx, { limit: 2, offset });
+            const sent = productsOf(frames).length;
+            const total = totalOf(frames);
+
+            if (total !== undefined && sent > 0) {
+              expect(total).toBeGreaterThanOrEqual(offset + sent);
+            }
+          }
+        });
+
         itWhenDeclared(operation, `${name} filtered on each declared axis ends as it does unfiltered`, async () => {
           const { coverage } = await firstValueFrom(ctx.driver.describe({ correlationId: 'contract-coverage' }));
           const unfiltered = await list(ctx, {});
@@ -895,21 +934,6 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           expect([proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, proto.ResultStatus.RESULT_STATUS_ERROR]).toContain(
             statuses[statuses.length - 1],
           );
-        },
-      );
-
-      itWhenDeclared(
-        proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
-        'fetchProductsForGame sends a total that covers the page',
-        async () => {
-          const offset = 1;
-          const frames = await gameProductList.list(ctx, { limit: 2, offset });
-          const sent = productsOf(frames).length;
-          const total = totalOf(frames);
-
-          if (total !== undefined && sent > 0) {
-            expect(total).toBeGreaterThanOrEqual(offset + sent);
-          }
         },
       );
     });

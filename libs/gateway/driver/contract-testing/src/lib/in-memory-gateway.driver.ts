@@ -132,6 +132,10 @@ const UNIMPLEMENTED = 12;
 /** The batch limit an in-memory driver declares unless its fixtures set one. */
 const DEFAULT_FETCH_GAMES_MAX_IDS = 50;
 
+/** The fixture listed for an external ID. An own key only: `constructor` names no fixture (#1450). */
+const fixtureFor = <T>(fixtures: Record<string, T> | undefined, externalId: string): T | undefined =>
+  fixtures && Object.hasOwn(fixtures, externalId) ? fixtures[externalId] : undefined;
+
 /** Whether a game type passes both of the filter's game type lists (#1570). */
 const gameTypeMatches = (filter: proto.SearchFilter | undefined, gameType: proto.GameType): boolean =>
   listMatches(filter?.gameTypes, [gameType], proto.GameType.GAME_TYPE_UNSPECIFIED) &&
@@ -397,7 +401,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
 
   /** One game from the fixtures, as fetchGame answers it and fetchGames answers each id. */
   private lookUp(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
-    const retryAfterMs = this.fixtures.throttledExternalIds?.[request.externalId];
+    const retryAfterMs = fixtureFor(this.fixtures.throttledExternalIds, request.externalId);
     if (retryAfterMs !== undefined) {
       return of<proto.FetchGameResponse>({
         correlationId: request.correlationId,
@@ -436,7 +440,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       return of(throttled);
     }
 
-    const expansions = this.fixtures.expansionsByBaseExternalId?.[request.baseExternalId] ?? [];
+    const expansions = fixtureFor(this.fixtures.expansionsByBaseExternalId, request.baseExternalId) ?? [];
 
     // SOURCE_DONE even when there are none: the coordinator caches a list,
     // and tells the client the source is finished, only on it (#1778).
@@ -466,10 +470,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       return of(throttled);
     }
 
-    const families = this.fixtures.families;
-    // An own key only: a family named like an object member has no list (#1450).
-    const games =
-      families && Object.hasOwn(families, request.familyExternalId) ? families[request.familyExternalId] : [];
+    const games = fixtureFor(this.fixtures.families, request.familyExternalId) ?? [];
 
     return concat(
       from(
@@ -519,9 +520,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       return of(throttled);
     }
 
-    const lists = this.fixtures.productsByGameExternalId;
-    // An own key only, as for a family's games (#1450).
-    const products = lists && Object.hasOwn(lists, request.gameExternalId) ? lists[request.gameExternalId] : [];
+    const products = fixtureFor(this.fixtures.productsByGameExternalId, request.gameExternalId) ?? [];
 
     // Over gRPC a limit of 0 arrives missing, and still asks for no products (#1572).
     return this.productPage(request, products, request.limit ?? 0);
@@ -533,7 +532,7 @@ export class InMemoryGatewayDriver implements DataGatewayDriver {
       return refused;
     }
 
-    const retryAfterMs = this.fixtures.throttledExternalIds?.[request.externalId];
+    const retryAfterMs = fixtureFor(this.fixtures.throttledExternalIds, request.externalId);
     if (retryAfterMs !== undefined) {
       return of<proto.FetchProductResponse>({
         correlationId: request.correlationId,
