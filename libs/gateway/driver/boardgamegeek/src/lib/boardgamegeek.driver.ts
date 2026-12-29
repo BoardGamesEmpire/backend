@@ -10,7 +10,7 @@ import {
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
-import { concat, defer, EMPTY, from, merge, of, throwError } from 'rxjs';
+import { concat, defer, EMPTY, forkJoin, from, merge, of, throwError } from 'rxjs';
 import { catchError, concatMap, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
 import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-caller';
 import { bggNumberOf, isBggId, parseBggGameId, parseBggId } from './bgg-id';
@@ -20,6 +20,7 @@ import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, MAX_THINGS_PER_BATCH } from './
 import { decodeText } from './mappers/decode-text';
 import {
   getOutboundExpansionIds,
+  rpgLineItemToGameSearchData,
   rpgLineToGameData,
   searchItemToGameSearchData,
   TABLETOP_PLATFORM,
@@ -27,21 +28,22 @@ import {
   thingToGameSearchData,
   toContentTypes,
   toFamilyData,
-  toThingTypes,
+  toSearchTypes,
 } from './mappers/game.mapper';
 import { toGatewayLanguageEntries } from './mappers/language.mapper';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
-import type { ThingFetchOptions } from './requests/game.requests';
+import type { BggGameSearchItem, ThingFetchOptions } from './requests/game.requests';
 import {
   chunk,
   fetchFamilyRequest,
   fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
+  isRpgLineItem,
   searchGamesRequest,
 } from './requests/game.requests';
 import { findUserRequest } from './requests/user.requests';
-import type { BggFamily, BggFamilyId, BggThing, BggThingId, BggThingSearchItem, BggUser } from './types';
+import type { BggFamily, BggFamilyId, BggRpgLine, BggThing, BggThingId, BggUser } from './types';
 
 const FETCH_GAME_TYPES = [BggThingType.BoardGame, BggThingType.BoardGameExpansion] as const;
 const EXPANSION_BATCH_TYPES = [BggThingType.BoardGameExpansion] as const;
@@ -53,7 +55,7 @@ type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId'>;
 const SEARCH_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: FETCH_GAME_TYPES };
 
 /**
- * How long after a search begins its page's `/thing` batches may run before
+ * How long after a search begins its page's batches of details may run before
  * their results go out as search found them. The page waits on every batch,
  * so a stalled one would hold back results search already has (#880).
  *
@@ -194,18 +196,19 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
       coverage: {
         platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP],
         contentTypes: toContentTypes([...DEFAULT_BGG_SEARCH_TYPES, ...FETCH_GAME_TYPES, ...EXPANSION_BATCH_TYPES]),
-        // Every thing it asks for is a board game; RPG lines come later (#1568, #1575).
-        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME],
+        // Every thing it asks for is a board game, and every RPG line a tabletop RPG (#1568, #1575).
+        gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME, proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME],
       },
 
       /**
-       * Search narrows by content type through the thing types it asks BGG
-       * for. Its coverage is tabletop alone, which settles platform type. It
+       * Search narrows by content type and game type through what it asks BGG
+       * for (#1575). Its coverage is tabletop alone, which settles platform type. It
        * narrows by publish year too: BGG pages in memory, so the range applies
        * before paging and pages fill with games in it (#719).
        */
       filterableAxes: [
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE,
+        proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE,
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR,
       ],
 
@@ -261,22 +264,21 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /**
-   * Searches BGG for the request's query. A filter on content types narrows
-   * the thing types search keeps; BGG itself is always asked for both, since
-   * it labels expansions as base games in a base-game search (#777). A Bundle
-   * filter keeps `boardgame` things, since a bundle is one that lists
-   * contents; the server drops the results that aren't bundles (#1394). A filter
-   * naming nothing BGG has ends the search at once, without asking BGG. A
-   * publish-year range narrows the games it keeps before they're paged (#719).
-   * Each page's results are filled in from their things, and a failed lookup
-   * sends them as search found them (#880).
+   * Searches BGG for the request's query. A filter on game types and content
+   * types narrows what search keeps (`toSearchTypes`), and RPG lines are asked
+   * for only when they're kept (#1575). BGG is asked for both thing types when
+   * either is kept, since it labels expansions as base games in a base-game
+   * search (#777). A Bundle filter keeps `boardgame` things, since a bundle is
+   * one that lists contents; the server drops the results that aren't bundles
+   * (#1394). A filter that leaves nothing BGG has ends the search at once,
+   * without asking BGG. A publish-year range narrows the games it keeps before
+   * they're paged (#719). Each page's results are filled in from their things
+   * and RPG lines, and a failed lookup sends them as search found them (#880).
    */
   searchGames(request: proto.GatewaySearchRequest): Observable<proto.GatewaySearchResult> {
     const limit = request.limit ?? undefined;
     const offset = request.offset ?? undefined;
-    const contentTypes = request.filter?.contentTypes ?? [];
-    const types =
-      contentTypes.length > 0 ? toThingTypes(contentTypes, DEFAULT_BGG_SEARCH_TYPES) : DEFAULT_BGG_SEARCH_TYPES;
+    const types = toSearchTypes(request.filter ?? undefined);
 
     if (types.length === 0) {
       return of({
@@ -286,14 +288,14 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     }
 
     const search = searchGamesRequest(request.query, limit, offset, types, request.filter?.publishYear);
-    const thingsDeadline = new Date(Date.now() + this.searchThingsDeadlineMs);
+    const detailsDeadline = new Date(Date.now() + this.searchThingsDeadlineMs);
 
     return this.caller.call(search).pipe(
       tap((items) =>
         this.logger.info(`searchGames found ${items.length} results for correlationId=${request.correlationId}`),
       ),
 
-      mergeMap((items) => this.withThings(items, request.correlationId, thingsDeadline)),
+      mergeMap((items) => this.withDetails(items, request.correlationId, detailsDeadline)),
       map(
         (game) =>
           ({
@@ -336,30 +338,64 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /**
-   * A page's results in search order, each filled in from its thing (#880).
-   *
-   * The things are asked for in batches of MAX_THINGS_PER_BATCH, all at once,
-   * each through its own `caller.call` and so its own retry boundary. A
-   * batch that still fails or runs out of time logs a warning and sends its
-   * results as search found them, leaving the other batches' alone; so does a
-   * result whose thing BGG's answer leaves out or that can't be read. An empty
-   * page asks BGG nothing, and neither does a search that used up the time.
+   * A page's results in search order, each filled in from its thing (#880) or
+   * its RPG line (#1575). A result whose details BGG didn't answer for, or
+   * that can't be read, goes out as search found it.
    */
-  private withThings(
-    items: BggThingSearchItem[],
+  private withDetails(
+    items: BggGameSearchItem[],
     correlationId: string,
     deadline: Date,
   ): Observable<proto.GameSearchData> {
-    const batches = chunk(
-      items.map((item) => item.id),
-      MAX_THINGS_PER_BATCH,
-    );
+    const lineIds: BggFamilyId[] = [];
+    const thingIds: BggThingId[] = [];
 
-    return from(batches).pipe(
+    for (const item of items) {
+      if (isRpgLineItem(item)) {
+        lineIds.push(item.id);
+      } else {
+        thingIds.push(item.id);
+      }
+    }
+
+    return forkJoin({
+      linesById: this.detailsById<BggRpgLine>(lineIds, fetchRpgLinesRequest, correlationId, deadline),
+      thingsById: this.detailsById<BggThing>(
+        thingIds,
+        (batch) => fetchThingsRequest(batch, SEARCH_THING_OPTIONS),
+        correlationId,
+        deadline,
+      ),
+    }).pipe(
+      mergeMap(({ linesById, thingsById }) =>
+        items.map((item) =>
+          isRpgLineItem(item)
+            ? this.fillIn(item, linesById.get(item.id), rpgLineItemToGameSearchData, correlationId)
+            : this.fillIn(item, thingsById.get(item.id), searchItemToGameSearchData, correlationId),
+        ),
+      ),
+    );
+  }
+
+  /**
+   * What BGG answers for a page's ids, by id. They're asked for in batches of
+   * MAX_THINGS_PER_BATCH, all at once, each through its own `caller.call` and
+   * so its own retry boundary. A batch that still fails or runs out of time
+   * logs a warning and adds nothing, leaving the other batches' alone; an id
+   * BGG's answer leaves out is logged too. No ids ask BGG nothing, and neither
+   * does a search that used up the time (#880).
+   */
+  private detailsById<Item extends { id: string }>(
+    ids: readonly Item['id'][],
+    toRequest: (batch: Item['id'][]) => BggRequest<Item[]>,
+    correlationId: string,
+    deadline: Date,
+  ): Observable<Map<Item['id'], Item>> {
+    return from(chunk(ids, MAX_THINGS_PER_BATCH)).pipe(
       mergeMap((batch) =>
-        this.thingsBefore(deadline, batch).pipe(
-          tap((things) => {
-            const answered = new Set(things.map((thing) => thing.id));
+        this.callBefore(deadline, toRequest(batch)).pipe(
+          tap((items) => {
+            const answered = new Set(items.map((item) => item.id));
             const missing = batch.filter((id) => !answered.has(id));
 
             if (missing.length > 0) {
@@ -373,42 +409,44 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
             const message = err instanceof Error ? err.message : String(err);
             this.logger.warn(`searchGames sent results without details for correlationId=${correlationId}: ${message}`);
 
-            return of<BggThing[]>([]);
+            return of<Item[]>([]);
           }),
         ),
       ),
       toArray(),
-      mergeMap((answers) => {
-        const thingsById = new Map(answers.flat().map((thing) => [thing.id, thing]));
-        return items.map((item) => this.fillIn(item, thingsById.get(item.id), correlationId));
-      }),
+      map((answers) => new Map(answers.flat().map((item) => [item.id, item]))),
     );
   }
 
-  /** A batch's things, failing at the deadline, without asking BGG if it has passed (#880). */
-  private thingsBefore(deadline: Date, batch: BggThingId[]): Observable<BggThing[]> {
+  /** A call for a batch's details, failing at the deadline, without asking BGG if it has passed (#880). */
+  private callBefore<T>(deadline: Date, request: BggRequest<T>): Observable<T> {
     if (Date.now() >= deadline.getTime()) {
       return throwError(() => new Error('search left no time to ask for details'));
     }
 
-    return this.caller.call(fetchThingsRequest(batch, SEARCH_THING_OPTIONS)).pipe(timeout({ first: deadline }));
+    return this.caller.call(request).pipe(timeout({ first: deadline }));
   }
 
   /**
-   * A result filled in from its thing, or as search found it when the thing
+   * A result filled in from its details, or as search found it when they
    * can't be read: one game's details shouldn't fail a search that succeeded
    * (#880).
    */
-  private fillIn(item: BggThingSearchItem, thing: BggThing | undefined, correlationId: string): proto.GameSearchData {
+  private fillIn<Item extends BggGameSearchItem, Details>(
+    item: Item,
+    details: Details | undefined,
+    toGameSearchData: (item: Item, details?: Details) => proto.GameSearchData,
+    correlationId: string,
+  ): proto.GameSearchData {
     try {
-      return searchItemToGameSearchData(item, thing);
+      return toGameSearchData(item, details);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         `searchGames sent results without details for correlationId=${correlationId}: couldn't read ${item.id}: ${message}`,
       );
 
-      return searchItemToGameSearchData(item);
+      return toGameSearchData(item);
     }
   }
 

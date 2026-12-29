@@ -1,6 +1,14 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { bggNumberOf, formatBggId } from '../bgg-id';
-import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../constants';
+import type { BggSearchType } from '../constants';
+import {
+  BGG_RPG_LINE_TYPE,
+  BggLinkType,
+  BggNameType,
+  BggThingType,
+  DEFAULT_BGG_SEARCH_TYPES,
+  DEFAULT_EDITION_KEY,
+} from '../constants';
 import type {
   BggLink,
   BggName,
@@ -54,6 +62,38 @@ export function toThingTypes(
   return thingTypes.filter((type) => {
     return (BGG_CONTENT_TYPES[type] ?? []).some((contentType) => contentTypes.includes(contentType));
   });
+}
+
+/**
+ * What a search with `filter` keeps, or nothing when BGG has nothing the
+ * filter leaves (#1575). A list that is empty or not sent narrows nothing,
+ * which is how the api asks for everything. Every thing search asks for is a
+ * board game. An RPG line is a tabletop RPG and always a base game, so a
+ * search for bundles or expansions alone keeps none.
+ */
+export function toSearchTypes(filter: proto.SearchFilter | undefined): BggSearchType[] {
+  const contentTypes = filter?.contentTypes ?? [];
+  const excludedGameTypes = filter?.excludedGameTypes ?? [];
+  const gameTypes = filter?.gameTypes ?? [];
+  const isWanted = (gameType: proto.GameType) =>
+    (gameTypes.length === 0 || gameTypes.includes(gameType)) && !excludedGameTypes.includes(gameType);
+
+  const types: BggSearchType[] = [];
+
+  if (isWanted(proto.GameType.GAME_TYPE_BOARD_GAME)) {
+    types.push(
+      ...(contentTypes.length > 0 ? toThingTypes(contentTypes, DEFAULT_BGG_SEARCH_TYPES) : DEFAULT_BGG_SEARCH_TYPES),
+    );
+  }
+
+  if (
+    isWanted(proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME) &&
+    (contentTypes.length === 0 || contentTypes.includes(proto.ContentType.CONTENT_TYPE_BASE_GAME))
+  ) {
+    types.push(BGG_RPG_LINE_TYPE);
+  }
+
+  return types;
 }
 
 const COMPLEXITY_WEIGHT_SCALE = 1000;

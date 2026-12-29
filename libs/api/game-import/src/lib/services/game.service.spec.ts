@@ -556,6 +556,43 @@ describe('GameUpsertService', () => {
       );
     });
 
+    // The Dungeon Crawler Carl RPG as the BoardGameGeek driver sends it: no
+    // release, so its Tabletop platform game is all that says where it's played.
+    it('stores an RPG line as a tabletop RPG on Tabletop, with no release (#1575)', async () => {
+      const line = bggGameData({
+        externalId: 'family:118267',
+        title: 'Dungeon Crawler Carl Role Playing Game',
+        gameType: GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+        minPlayers: undefined,
+        maxPlayers: undefined,
+        minPlaytime: undefined,
+        maxPlaytime: undefined,
+        releases: [],
+      });
+      const platformGames: PlatformGameMap = new Map([['platform-tabletop', 'pg-1']]);
+      platformService.upsertPlatformGames.mockResolvedValue(platformGames);
+      db.gameSource.findUnique.mockResolvedValue(null);
+      db.game.create.mockResolvedValue({ id: 'game-1' } as never);
+
+      await service.upsert(line, GATEWAY_ID, ContentFormat.PlainText);
+
+      expect(db.game.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            contentType: StoredContentType.BaseGame,
+            gameType: StoredGameType.TabletopRolePlayingGame,
+          }),
+        }),
+      );
+      expect(platformService.upsertPlatformGames).toHaveBeenCalledWith(
+        'game-1',
+        [expect.objectContaining({ platformType: ProtoPlatformType.PLATFORM_TYPE_TABLETOP })],
+        line,
+        GATEWAY_ID,
+      );
+      expect(platformService.upsertReleases).toHaveBeenCalledWith(platformGames, [], GATEWAY_ID);
+    });
+
     it('fills a missing type on a re-import', async () => {
       stubStoredType(null);
 

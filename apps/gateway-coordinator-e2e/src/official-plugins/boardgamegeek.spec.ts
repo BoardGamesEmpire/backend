@@ -87,6 +87,7 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
     ],
     filterableAxes: [
       proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE,
+      proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE,
       proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR,
     ],
     upstream: proto.Upstream.UPSTREAM_BOARDGAMEGEEK,

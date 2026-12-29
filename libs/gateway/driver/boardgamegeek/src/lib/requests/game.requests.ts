@@ -3,12 +3,14 @@ import type * as proto from '@boardgamesempire/proto-gateway';
 import { map } from 'rxjs/operators';
 import { bggNumberOf, isBggId } from '../bgg-id';
 import type { BggRequest } from '../client/bgg-client.interface';
-import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
+import type { BggSearchType } from '../constants';
+import { BGG_RPG_LINE_TYPE, BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
 import type {
   BggFamily,
   BggFamilyId,
   BggRpgLine,
+  BggRpgLineSearchItem,
   BggSearchItem,
   BggThing,
   BggThingId,
@@ -38,19 +40,28 @@ export interface ThingFetchOptions {
   versions?: 0 | 1;
 }
 
+/** An item a search answers with: a thing, or an RPG line (#1575). */
+export type BggGameSearchItem = BggRpgLineSearchItem | BggThingSearchItem;
+
+/** Whether an item is an RPG line rather than a thing (#1575). */
+export const isRpgLineItem = (item: BggSearchItem): item is BggRpgLineSearchItem =>
+  isBggId('family', item.id) && item.type === BGG_RPG_LINE_TYPE;
+
+const isThingItem = (item: BggSearchItem): item is BggThingSearchItem => isBggId('thing', item.id);
+
 /**
- * Search BGG for things matching a free-text query, keeping the thing types
- * in `keep`, and the games published within `publishYear` when it's given.
+ * Search BGG for games matching a free-text query, keeping the types in
+ * `keep`, and the games published within `publishYear` when it's given.
  *
- * BGG is always asked for base games and expansions together. Asked for base
- * games alone, it returns expansions labelled as base games; asked for both,
- * it answers an expansion twice, once under each label. So the items are
- * collapsed to one per game, then filtered to `keep` and to the publish year,
- * and only then paged, so that `offset` and `limit` count distinct games that
- * match (#777, #719).
+ * When any thing type is kept, BGG is asked for base games and expansions
+ * together. Asked for base games alone, it returns expansions labelled as base
+ * games; asked for both, it answers an expansion twice, once under each label.
+ * So the items are collapsed to one per game, then filtered to `keep` and to
+ * the publish year, and only then paged, so that `offset` and `limit` count
+ * distinct games that match (#777, #719).
  *
- * Only things come back. An RPG line is a family, which `/thing` can't answer
- * for, and no thing type in `keep` names one (#1567).
+ * RPG lines are asked for only when they're kept. BGG lists them after every
+ * thing, so things and lines are alternated before they're paged (#1575).
  *
  * BGG's `/search` endpoint does not paginate server-side; `offset` and
  * `limit` are applied client-side after the response is received.
@@ -64,22 +75,31 @@ export function searchGamesRequest(
   query: string,
   limit: number = DEFAULT_SEARCH_LIMIT,
   offset = 0,
-  keep: readonly BggThingType[] = DEFAULT_BGG_SEARCH_TYPES,
+  keep: readonly BggSearchType[] = DEFAULT_BGG_SEARCH_TYPES,
   publishYear?: proto.IntRange,
-): BggRequest<BggThingSearchItem[]> {
+): BggRequest<BggGameSearchItem[]> {
   const kept = new Set<string>(keep);
   const inYearRange = publishYearMatcher(publishYear);
-  const isKept = (item: BggSearchItem): item is BggThingSearchItem =>
-    isBggId('thing', item.id) && kept.has(item.type) && inYearRange(item);
+  const type = [
+    ...(keep.some((searchType) => searchType !== BGG_RPG_LINE_TYPE) ? DEFAULT_BGG_SEARCH_TYPES : []),
+    ...(kept.has(BGG_RPG_LINE_TYPE) ? [BGG_RPG_LINE_TYPE] : []),
+  ];
 
   return (client) =>
-    fromAbortable((signal) => client.search.query({ query, type: [...DEFAULT_BGG_SEARCH_TYPES] }, signal)).pipe(
-      map((results) =>
-        collapseSearchItems(results.flatMap((result) => result.items ?? []))
-          .filter(isKept)
-          .slice(offset, offset + limit),
-      ),
+    fromAbortable((signal) => client.search.query({ query, type }, signal)).pipe(
+      map((results) => {
+        const games = collapseSearchItems(results.flatMap((result) => result.items ?? [])).filter(
+          (item) => kept.has(item.type) && inYearRange(item),
+        );
+
+        return alternate(games.filter(isThingItem), games.filter(isRpgLineItem)).slice(offset, offset + limit);
+      }),
     );
+}
+
+/** Items of `first` and `second` by turns, `first` leading, then what's left of the longer, each in its own order. */
+function alternate<A, B>(first: readonly A[], second: readonly B[]): (A | B)[] {
+  return [...first.flatMap((item, index) => [item, ...second.slice(index, index + 1)]), ...second.slice(first.length)];
 }
 
 /**

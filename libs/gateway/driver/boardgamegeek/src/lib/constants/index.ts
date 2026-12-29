@@ -20,6 +20,9 @@ export enum BggThingType {
  */
 export const BGG_RPG_LINE_TYPE = 'rpg';
 
+/** What a search can keep: things by their type, and RPG lines (#1575). */
+export type BggSearchType = BggThingType | typeof BGG_RPG_LINE_TYPE;
+
 /**
  * BGG link `type` values embedded inside thing responses.
  *
@@ -61,9 +64,9 @@ export enum BggNameType {
 }
 
 /**
- * Default `type` filter used on search queries — restricts results to
- * board-game-domain items, excluding RPGs, video games, and accessories
- * which BGE does not import via this gateway.
+ * The thing types a search asks for: board games and their expansions, not
+ * RPG items, video games or accessories, which BGE does not import via this
+ * gateway. RPG lines are games too, but no thing type names them (#1575).
  */
 export const DEFAULT_BGG_SEARCH_TYPES: readonly BggThingType[] = [
   BggThingType.BoardGame,

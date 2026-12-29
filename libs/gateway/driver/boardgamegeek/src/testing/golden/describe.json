@@ -22,11 +22,13 @@
       "CONTENT_TYPE_EXPANSION"
     ],
     "gameTypes": [
-      "GAME_TYPE_BOARD_GAME"
+      "GAME_TYPE_BOARD_GAME",
+      "GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME"
     ]
   },
   "filterableAxes": [
     "SEARCH_FILTER_AXIS_CONTENT_TYPE",
+    "SEARCH_FILTER_AXIS_GAME_TYPE",
     "SEARCH_FILTER_AXIS_PUBLISH_YEAR"
   ],
   "languageCodeFormats": {
