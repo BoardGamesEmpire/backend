@@ -47,8 +47,12 @@ import type { GatewayInboundEvent } from './types.js';
  *    types, excluded game types and publish year apply to products, on
  *    declared axes. SOURCE_DONE carries `total`, counted before the kinds,
  *    when the driver knows it, and `filtered_after_paging` when the kinds
- *    were applied to a page already cut. Only `offset + limit >= total` ends
- *    the list: a page may be short or empty while products remain (#1572).
+ *    were applied to a page already cut. A list sent with `total` has ended
+ *    at `offset + limit >= total`, and until then a page may be short or
+ *    empty. Without a `total`, a page with no products says the list has
+ *    ended, so a driver sends one only past the end. One that may send an
+ *    empty page sooner, as when it filters after paging, sends `total`
+ *    (#1572).
  *  - `fetchProduct` takes a product's external ID and sends every version it
  *    knows. An ID that names no product, a version's included, answers
  *    NOT_FOUND with no product, as `fetchGame` does for a game (#1572).

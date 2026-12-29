@@ -55,9 +55,10 @@ service GatewayService {
   // product, at most limit of them, then SOURCE_DONE. A search ends as
   // SearchGames does. A game's products that fail end with an ERROR frame
   // instead, and throttled ones are a lone RATE_LIMITED frame. An offset past
-  // the end streams no products and still ends with SOURCE_DONE. Only
-  // offset + limit >= total says a list has ended: a page may be short or
-  // empty while products remain.
+  // the end streams no products and still ends with SOURCE_DONE. A list sent
+  // with total has ended at offset + limit >= total, and until then a page may
+  // be short or empty. Without a total, a page with no products says the list
+  // has ended, so a DataGateway sends one only past the end.
   rpc SearchProducts(SearchProductsRequest) returns (stream GatewayProductResult);
   rpc FetchProductsForGame(FetchProductsForGameRequest) returns (stream GatewayProductResult);
 
@@ -517,7 +518,9 @@ message GatewayProductResult {
   optional int32 retry_after_ms = 5;
 
   // Set only on SOURCE_DONE, when the DataGateway knows it: the number of
-  // products across every page, counted before `product_kinds` (#1572).
+  // products across every page, counted before `product_kinds`. Required with
+  // `filtered_after_paging`, and by any DataGateway that may send a page with
+  // no products before the end (#1572).
   optional int32 total = 6;
 
   // Set only on SOURCE_DONE, when `product_kinds` was applied to a page

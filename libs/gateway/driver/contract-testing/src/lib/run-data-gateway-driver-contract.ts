@@ -831,8 +831,8 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           expect(productIdsOf(single)).toEqual(productIdsOf(whole));
         });
 
-        // Only offset + limit >= total ends a list, so a total too small
-        // hides the products after it (#1572).
+        // A list sent with a total ends at offset + limit >= total, so a
+        // total too small hides the products after it (#1572).
         itWhenDeclared(operation, `${name} sends a total that covers the page`, async () => {
           for (const offset of [0, 1]) {
             const frames = await list(ctx, { limit: 2, offset });
@@ -841,6 +841,49 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
 
             if (total !== undefined && sent > 0) {
               expect(total).toBeGreaterThanOrEqual(offset + sent);
+            }
+          }
+        });
+
+        // A page filtered after it was cut can be empty before the end, and
+        // only the total tells that apart from the end (#1572).
+        itWhenDeclared(operation, `${name} sends a total when it filtered after paging`, async () => {
+          for (const kind of PRODUCT_KINDS) {
+            const frames = await list(ctx, { limit: 1, productKinds: [kind] });
+
+            if (frames.some((frame) => frame.filteredAfterPaging)) {
+              expect(totalOf(frames)).toBeDefined();
+            }
+          }
+        });
+
+        // Without a total, a page with no products says the list has ended
+        // (#1572).
+        itWhenDeclared(operation, `${name} sends no products after an empty page without a total`, async () => {
+          for (const productKinds of [[], ...PRODUCT_KINDS.map((kind) => [kind])]) {
+            let ended = false;
+
+            for (let offset = 0; offset < 5; offset++) {
+              const frames = await list(ctx, { limit: 1, offset, productKinds });
+
+              // A throttled or failed page says nothing about the products.
+              const unanswered = frames.some(
+                ({ status }) =>
+                  status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED ||
+                  status === proto.ResultStatus.RESULT_STATUS_ERROR,
+              );
+
+              if (unanswered || totalOf(frames) !== undefined) {
+                break;
+              }
+
+              const sent = productsOf(frames).length;
+
+              if (ended) {
+                expect(sent).toBe(0);
+              }
+
+              ended ||= sent === 0;
             }
           }
         });
@@ -885,8 +928,8 @@ export function runDataGatewayDriverContract(description: string, setup: Setup, 
           }
         });
 
-        // Only offset + limit >= total ends a list, so total can't count
-        // what the kinds left (#1572).
+        // The total says where a list ends, so it can't count only what the
+        // kinds left (#1572).
         itWhenDeclared(operation, `${name} counts total before the product kinds`, async () => {
           const total = totalOf(await list(ctx, {}));
 
