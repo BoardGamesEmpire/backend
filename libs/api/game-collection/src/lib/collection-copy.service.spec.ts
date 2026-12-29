@@ -61,6 +61,7 @@ const copyRow = (overrides: Partial<CollectionCopy> & { release?: unknown; store
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  productVersionId: null,
   release: null,
   releaseId: null,
   store: null,

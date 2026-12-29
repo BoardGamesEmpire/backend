@@ -407,7 +407,7 @@ describe('EventGameNominationService', () => {
       expect.objectContaining({
         select: expect.objectContaining({
           availableGames: {
-            where: { removedAt: null, collection: { is: { deletedAt: null } } },
+            where: { removedAt: null, collection: { is: { deletedAt: null, productId: null } } },
             select: { id: true },
             take: 1,
           },
@@ -430,7 +430,7 @@ describe('EventGameNominationService', () => {
               attendee: {
                 select: expect.objectContaining({
                   availableGames: {
-                    where: { removedAt: null, collection: { is: { deletedAt: null } } },
+                    where: { removedAt: null, collection: { is: { deletedAt: null, productId: null } } },
                     select: { id: true },
                     take: 1,
                   },

@@ -2,7 +2,7 @@ import { Reach, ResourceType, SystemRole } from '@bge/database';
 import type { Actors, HouseholdRoleName, SessionActor } from '@bge/testing-e2e';
 import { createActors, createHouseholdWithMembers, pollUntil } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from '../game-collection/game-collection-fixtures';
 import { gamePoolSampleEnvelope } from '../game/game-wire';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
@@ -121,13 +121,7 @@ describe('collection sharing and excluded games (#170)', () => {
       .sort();
 
   /** The game a collection entry holds. */
-  const gameOf = async (entryId: string) =>
-    (
-      await db.client.gameCollection.findUniqueOrThrow({
-        where: { id: entryId },
-        select: { platformGame: { select: { gameId: true } } },
-      })
-    ).platformGame.gameId;
+  const gameOf = async (entryId: string) => (await platformGameOf(db.client, entryId)).gameId;
 
   /** The collection entries `GET /api/households/:id` samples for one member, sorted (#514). */
   const memberSampleOf = async (viewer: SessionActor, householdId: string, member: SessionActor) =>

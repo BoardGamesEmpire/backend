@@ -13,18 +13,31 @@ enum GameRemovalReason {
   @@map("game_removal_reasons")
 }
 
-// A collection entry: one game in a user's collection, with its copies
-// (#1231). The entry keeps the user's relationship with the game (rating,
-// comment, favorite, play history, reach); each copy keeps its own
-// acquisition, condition, edition and removal.
+// A collection entry: one game or one product in a user's collection, with its
+// copies (#1231, #1573). The entry keeps the user's relationship with it
+// (rating, comment, favorite, reach, and for a game its play history); each
+// copy keeps its own acquisition, condition, edition and removal.
+//
+// Exactly one of `platformGame` and `product` is set
+// (`game_collections_one_target`). A product is not played, so its entry has no
+// `playCount`, `playAgain` or `lastPlayed`
+// (`game_collections_product_has_no_play_stats`), and it is the product itself,
+// never a version of it (`game_collections_product_not_version`): a copy names
+// the version. All three are hand-written in the migration, because Prisma
+// cannot model them (#1573).
 model GameCollection {
   id String @id @default(cuid(2))
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId String @map("user_id")
 
-  platformGame   PlatformGame @relation(fields: [platformGameId], references: [id], onDelete: Cascade)
-  platformGameId String       @map("platform_game_id")
+  platformGame   PlatformGame? @relation(fields: [platformGameId], references: [id], onDelete: Cascade)
+  platformGameId String?       @map("platform_game_id")
+
+  // Restrict, because a product is only ever soft-deleted: a hard delete would
+  // take the user's record of owning it along.
+  product   Product? @relation("ProductEntries", fields: [productId], references: [id], onDelete: Restrict)
+  productId String?  @map("product_id")
 
   medium GameMedium
 
@@ -61,7 +74,10 @@ model GameCollection {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  // NULLs are distinct in Postgres, so each unique only bites its own kind of entry.
   @@unique([userId, platformGameId, medium])
+  @@unique([userId, productId, medium])
   @@index([platformGameId])
+  @@index([productId])
   @@map("game_collections")
 }

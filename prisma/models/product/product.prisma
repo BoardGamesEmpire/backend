@@ -49,6 +49,14 @@ model Product {
   designers  ProductDesigner[]
   artists    ProductArtist[]
 
+  // A product's own entries, and the copies and list entries that name one of
+  // its versions (#1573). Each user's ownership is theirs, whoever made the
+  // product.
+  collectionEntries  GameCollection[] @relation("ProductEntries")
+  versionCopies      CollectionCopy[] @relation("ProductVersionCopies")
+  listEntries        ListEntry[]      @relation("ProductListEntries")
+  versionListEntries ListEntry[]      @relation("ProductVersionListEntries")
+
   // Access control. A version's reach and creator are its parent's.
   reach       Reach   @default(Private)
   createdBy   User?   @relation("ProductsCreated", fields: [createdById], references: [id], onDelete: SetNull)

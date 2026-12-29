@@ -294,8 +294,9 @@ export class HouseholdService {
   }
 
   /**
-   * Up to five of a member's collection entries, sampled at random from those
-   * the viewer may read.
+   * Up to five of the games in a member's collection, sampled at random from
+   * the entries the viewer may read. An entry for a product is no game, so the
+   * sample leaves it out (#1573).
    *
    * Both reads compose the `GameCollection` read ceiling, top-level, so the
    * sample can never show an entry the viewer could not read by id (#514).
@@ -330,7 +331,7 @@ export class HouseholdService {
           deletedAt: null,
           ...(sampled ? { id: { in: sampled } } : {}),
         }),
-        { excludedFromHouseholds: { none: { householdMemberId } } },
+        { excludedFromHouseholds: { none: { householdMemberId } }, productId: null },
       ],
     });
 
@@ -344,7 +345,7 @@ export class HouseholdService {
       return { gameCollections: [], memberId };
     }
 
-    const gameCollections = await this.db.gameCollection.findMany({
+    const entries = await this.db.gameCollection.findMany({
       where: memberEntriesWhere(sampledIds),
       select: {
         id: true,
@@ -359,7 +360,7 @@ export class HouseholdService {
     });
 
     return {
-      gameCollections,
+      gameCollections: entries.flatMap(({ id, platformGame }) => (platformGame === null ? [] : [{ id, platformGame }])),
       memberId,
     };
   }

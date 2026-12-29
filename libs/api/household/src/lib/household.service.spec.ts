@@ -343,6 +343,9 @@ describe('HouseholdService', () => {
       return { id: 'hh-1' } as unknown as HouseholdWithMembers;
     };
 
+    /** A product isn't a game, so it is no game of the member's (#1573). */
+    const gamesOnly = { productId: null };
+
     /** The games the member excluded from this household, by their membership. */
     const notExcluded = { excludedFromHouseholds: { none: { householdMemberId: 'hm-1' } } };
 
@@ -377,7 +380,12 @@ describe('HouseholdService', () => {
       await service.getHouseholdById('hh-1');
 
       expect(db.gameCollection.findMany).toHaveBeenCalledWith({
-        where: { AND: [{ userId: 'member-1', deletedAt: null, AND: [COND] }, notExcluded] },
+        where: {
+          AND: [
+            { userId: 'member-1', deletedAt: null, AND: [COND] },
+            { ...notExcluded, ...gamesOnly },
+          ],
+        },
         select: { id: true },
       });
     });
@@ -411,7 +419,10 @@ describe('HouseholdService', () => {
       expect(db.gameCollection.findMany).toHaveBeenLastCalledWith(
         expect.objectContaining({
           where: {
-            AND: [{ userId: 'member-1', deletedAt: null, id: { in: sampledIds() }, AND: [COND] }, notExcluded],
+            AND: [
+              { userId: 'member-1', deletedAt: null, id: { in: sampledIds() }, AND: [COND] },
+              { ...notExcluded, ...gamesOnly },
+            ],
           },
         }),
       );

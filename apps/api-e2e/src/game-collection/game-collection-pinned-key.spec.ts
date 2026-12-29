@@ -9,7 +9,7 @@ import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeCollectionEntry } from './game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from './game-collection-fixtures';
 import { readCollectionEnvelope } from './game-collection-wire';
 
 /**
@@ -78,10 +78,7 @@ describe('a key pinned to one collection entry (#1288)', () => {
   /** An entry of `ownerId`'s with one copy, and the platform game it holds. */
   const arrangeEntry = async (ownerId: string) => {
     const id = await arrangeCollectionEntry(db.client, ownerId, Reach.Private);
-    const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id },
-      select: { platformGameId: true },
-    });
+    const { platformGameId } = await platformGameOf(db.client, id);
 
     return { id, platformGameId };
   };

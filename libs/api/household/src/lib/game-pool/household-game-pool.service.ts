@@ -240,7 +240,12 @@ export class HouseholdGamePoolService {
         }
 
         const ownerEntries = await tx.gameCollection.findMany({
-          where: { AND: [entries, { platformGame: { gameId: { in: games.map((game) => game.id) } } }] },
+          where: {
+            AND: [
+              entries,
+              { platformGame: { gameId: { in: games.map((game) => game.id) } }, platformGameId: { not: null } },
+            ],
+          },
           select: OWNER_ENTRY_SELECT,
         });
         const members = await tx.householdMember.findMany({
@@ -251,23 +256,24 @@ export class HouseholdGamePoolService {
 
         const ownersOf = new Map<string, GamePoolOwner[]>();
 
-        for (const entry of ownerEntries) {
+        for (const { platformGame, ...entry } of ownerEntries) {
           const memberId = memberIdOf.get(entry.user.id);
 
-          // Unreachable inside the snapshot: the entries where admits an entry
-          // only through its owner's membership in this household.
-          if (memberId === undefined) {
+          // Unreachable: inside the snapshot the entries where admits an entry
+          // only through its owner's membership in this household, and the
+          // owners read asks for entries of games, never of products (#1573).
+          if (memberId === undefined || platformGame === null) {
             continue;
           }
 
-          const owners = ownersOf.get(entry.platformGame.gameId) ?? [];
+          const owners = ownersOf.get(platformGame.gameId) ?? [];
           owners.push({
             memberId,
             user: entry.user,
             collectionEntryId: entry.id,
-            platform: entry.platformGame.platform,
+            platform: platformGame.platform,
           });
-          ownersOf.set(entry.platformGame.gameId, owners);
+          ownersOf.set(platformGame.gameId, owners);
         }
 
         const rows = games.map((game) => ({

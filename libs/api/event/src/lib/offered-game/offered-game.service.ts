@@ -1,6 +1,7 @@
 import {
   Action,
   DatabaseService,
+  findWishlistId,
   ListKind,
   Prisma,
   readBaseGameLinksOnPlatform,
@@ -18,6 +19,7 @@ import { assertEventExists } from '../event-access.helpers';
 import type { ListOfferedGamesQueryDto } from './dto/list-offered-games.query.dto';
 import { OFFERED_GAME_ORDER, OFFERED_GAME_SELECT } from './offered-game.select';
 import type { OfferedGame, OfferedGameEntry, OfferedGameRow } from './offered-game.types';
+import { isGameOffer } from './offered-game.types';
 import { offeredGamesFilter } from './offered-games.filter';
 
 /**
@@ -72,6 +74,9 @@ export class OfferedGameService {
    * One page of the offered games matching `where` that the caller may read,
    * plus the total for the envelope (#1001, #1187).
    *
+   * `where` names {@link LIVE_OFFER}, which keeps an offered product out of
+   * the rows and the total alike (#1573).
+   *
    * The offered-games read ceiling is composed over `where` at the top level.
    * The rows and the count share one REPEATABLE READ snapshot, so `total`
    * agrees with the rows. The order is {@link OFFERED_GAME_ORDER}. Pages are
@@ -100,7 +105,7 @@ export class OfferedGameService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    return { rows: await this.enrich(entries, now), total };
+    return { rows: await this.enrich(entries.filter(isGameOffer), now), total };
   }
 
   /**
@@ -130,7 +135,7 @@ export class OfferedGameService {
       orderBy: OFFERED_GAME_ORDER,
     });
 
-    for (const game of await this.enrich(entries, now)) {
+    for (const game of await this.enrich(entries.filter(isGameOffer), now)) {
       byAttendee.get(game.attendeeId)?.push(game);
     }
 
@@ -213,7 +218,10 @@ export class OfferedGameService {
     return readWishlistedPlatformGames(
       this.db,
       entries.map(({ collection: { platformGame } }) => ({ id: platformGame.id, gameId: platformGame.game.id })),
-      this.scopeComposer.compose(ResourceType.List, Action.read, { userId, kind: ListKind.Wishlist }),
+      await findWishlistId(
+        this.db,
+        this.scopeComposer.compose(ResourceType.List, Action.read, { userId, kind: ListKind.Wishlist }),
+      ),
     );
   }
 

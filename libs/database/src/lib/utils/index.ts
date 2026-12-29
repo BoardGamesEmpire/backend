@@ -19,6 +19,7 @@ export * from './plugin-registry.constants';
 export * from './plugin-secret-names';
 export * from './plugin-unit-enablement';
 export * from './prisma-errors';
+export * from './product-summary';
 export * from './profile-conditions';
 export * from './risk-ordering';
 export * from './server-admin';

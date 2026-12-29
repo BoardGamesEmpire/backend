@@ -6,11 +6,14 @@ import {
   GameCondition,
   GameMedium,
   GameRemovalReason,
+  GameType,
   ListKind,
   Prisma,
+  ProductKind,
   QuotaScope,
   Reach,
   ResourceType,
+  SHOWABLE_PRODUCT,
   lockUserKeyShare,
   showsProfileTo,
 } from '@bge/database';
@@ -101,10 +104,13 @@ const entry = (overrides: Partial<GameCollection> = {}): GameCollection =>
     id: 'gc-1',
     userId: ME,
     platformGameId: 'pg-1',
+    productId: null,
     medium: GameMedium.Physical,
     // The include counts the entry's owned copies, which the row sends as
     // its `quantity` (#1231).
     _count: { copies: 1 },
+    // Its owned copies, none given unless a spec says what they are (#1231).
+    copies: [],
     reach: Reach.Private,
     rating: null,
     playCount: 3,
@@ -507,6 +513,20 @@ describe('GameCollectionService', () => {
           // Each owned copy's store is embedded too, and a server admin renames it
           // without touching the entry (#933).
           { copies: { some: { removedAt: null, retractedAt: null, store: { is: { updatedAt: { gte: since } } } } } },
+          // The product, its platform and each owned copy's version are read
+          // apart, but the row shows them all the same (#1573).
+          {
+            product: {
+              is: {
+                OR: [{ updatedAt: { gte: since } }, { platform: { is: { updatedAt: { gte: since } } } }],
+              },
+            },
+          },
+          {
+            copies: {
+              some: { removedAt: null, retractedAt: null, productVersion: { is: { updatedAt: { gte: since } } } },
+            },
+          },
         ],
       };
 
@@ -543,8 +563,9 @@ describe('GameCollectionService', () => {
 
     // The numbers are the list's: the same rows, under the same clause. The
     // clause is the read's own top-level `where`, the one place a deny-all
-    // ceiling is enforced.
-    it('counts the entries the list would show the same viewer', async () => {
+    // ceiling is enforced. A product is no game, so its entry is left out
+    // (#1573).
+    it('counts the entries of games the list would show the same viewer', async () => {
       db.gameCollection.findMany.mockResolvedValue([
         counted('g1', ContentType.BaseGame),
         counted('g1', ContentType.BaseGame),
@@ -556,7 +577,7 @@ describe('GameCollectionService', () => {
       const scope = { userId: 'user-2', deletedAt: null, user: { is: showsProfileTo(ME) } };
       expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, scope);
       expect(db.gameCollection.findMany).toHaveBeenCalledWith({
-        where: { ...scope, AND: [COND] },
+        where: { AND: [{ ...scope, AND: [COND] }, { productId: null }] },
         select: {
           platformGame: { select: { contentType: true, game: { select: { contentType: true } }, gameId: true } },
         },
@@ -2604,7 +2625,7 @@ describe('GameCollectionService', () => {
           select: expect.objectContaining(basePlatformGamesOn(['plat-1'])),
         }),
       );
-      expect(page.rows[0]?.platformGame.game.baseGames).toEqual([{ gameId: 'b-1', isStandalone: true }]);
+      expect(page.rows[0]?.platformGame?.game.baseGames).toEqual([{ gameId: 'b-1', isStandalone: true }]);
     });
 
     // One game held on two platforms gives two rows. Each lists the base games
@@ -2623,7 +2644,7 @@ describe('GameCollectionService', () => {
         where: { expansionGameId: { in: ['g-1'] } },
         select: basePlatformGamesOn(['plat-1', 'plat-pc']),
       });
-      expect(page.rows.map((row) => [row.id, row.platformGame.game.baseGames])).toEqual([
+      expect(page.rows.map((row) => [row.id, row.platformGame?.game.baseGames])).toEqual([
         ['gc-1', [{ gameId: 'b-1', isStandalone: true }]],
         ['gc-2', []],
       ]);
@@ -2645,7 +2666,7 @@ describe('GameCollectionService', () => {
 
       const page = await service.listOwn(paginationQuery({ limit: 20 }));
 
-      expect(page.rows.map((row) => row.platformGame.game.baseGames)).toEqual([
+      expect(page.rows.map((row) => row.platformGame?.game.baseGames)).toEqual([
         [{ gameId: 'b-1', isStandalone: true }],
         [{ gameId: 'b-1', isStandalone: false }],
       ]);
@@ -2661,7 +2682,7 @@ describe('GameCollectionService', () => {
 
       expect(db.gameExpansion.findMany).toHaveBeenCalledTimes(1);
       expect(db.gameExpansion.findMany.mock.calls[0][0]?.where).toMatchObject({ expansionGameId: { in: ['g-1'] } });
-      expect(page.rows.map((returned) => returned.platformGame.game.baseGames)).toEqual([
+      expect(page.rows.map((returned) => returned.platformGame?.game.baseGames)).toEqual([
         [{ gameId: 'b-1', isStandalone: true }],
         [{ gameId: 'b-1', isStandalone: true }],
       ]);
@@ -2675,7 +2696,7 @@ describe('GameCollectionService', () => {
       expect(db.gameExpansion.findMany.mock.calls[0][0]?.where).toMatchObject({
         expansionGameId: { in: ['g-1', 'g-2'] },
       });
-      expect(page.rows[1]?.platformGame.game).toHaveProperty('baseGames', []);
+      expect(page.rows[1]?.platformGame?.game).toHaveProperty('baseGames', []);
     });
 
     it('issues no link read for an empty page', async () => {
@@ -2697,7 +2718,7 @@ describe('GameCollectionService', () => {
             where: { expansionGameId: { in: ['g-1'] }, baseGame: { is: LIVE_GAMES_THE_VIEWER_COULD_OPEN } },
           }),
         );
-        expect(returned.platformGame.game.baseGames).toEqual([{ gameId: 'b-1', isStandalone: true }]);
+        expect(returned.platformGame?.game.baseGames).toEqual([{ gameId: 'b-1', isStandalone: true }]);
       },
     );
 
@@ -2717,14 +2738,148 @@ describe('GameCollectionService', () => {
   });
 
   /**
+   * #1573. A row for a product names it, and each copy its version, as far as
+   * the reader may see them. The reader's own rows show both whatever has
+   * happened to them; on anyone else's, what the reader can't see goes blank
+   * while the row stays.
+   */
+  describe('products on collection rows (#1573)', () => {
+    const summary = (id: string, title: string) => ({
+      id,
+      title,
+      subtitle: null,
+      image: null,
+      thumbnail: null,
+      publishYear: 2024,
+      kind: ProductKind.Book,
+      gameType: GameType.TabletopRolePlayingGame,
+      format: 'PDF',
+      parentId: null,
+      platform: null,
+    });
+
+    /** An entry of `p-1` as the include returns it, its one copy naming the version `v-1`. */
+    const productEntry = (overrides: Partial<GameCollection> = {}) =>
+      ({
+        ...entry(overrides),
+        platformGameId: null,
+        platformGame: null,
+        productId: 'p-1',
+        copies: [{ condition: GameCondition.Good, id: 'copy-1', productVersionId: 'v-1', release: null, store: null }],
+      }) as GameCollection;
+
+    const productReadRule = { AND: [COND] };
+
+    beforeEach(() => {
+      db.gameCollection.count.mockResolvedValue(1);
+      db.product.findMany.mockResolvedValue([
+        summary('p-1', 'Player’s Handbook'),
+        summary('v-1', 'Player’s Handbook, PDF'),
+      ] as never);
+    });
+
+    it("reads another user's product and version in one read, under the reader's Product rule", async () => {
+      db.gameCollection.findMany.mockResolvedValue([productEntry({ userId: 'user-2' })]);
+
+      const page = await service.listForUser('user-2', paginationQuery({ limit: 20 }));
+
+      expect(compose).toHaveBeenCalledWith(ResourceType.Product, Action.read, {});
+      expect(db.product.findMany).toHaveBeenCalledTimes(1);
+      expect(db.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { AND: [{ id: { in: ['p-1', 'v-1'] } }, SHOWABLE_PRODUCT, productReadRule] },
+        }),
+      );
+      expect(page.rows[0]).toMatchObject({
+        entity: 'product',
+        platformGame: null,
+        platformGameId: null,
+        product: { id: 'p-1', title: 'Player’s Handbook', kind: ProductKind.Book },
+        productId: 'p-1',
+        copies: [{ id: 'copy-1', productVersion: { id: 'v-1', title: 'Player’s Handbook, PDF', format: 'PDF' } }],
+      });
+      expect(page.rows[0]?.product).not.toHaveProperty('parentId');
+      expect(page.rows[0]?.copies[0]).not.toHaveProperty('productVersionId');
+    });
+
+    // A version's title names the product, so it can't outlive the product on
+    // the row, whatever the version's own reach says.
+    it('leaves a hidden product’s row in place, a product with nothing that says which', async () => {
+      db.gameCollection.findMany.mockResolvedValue([productEntry({ userId: 'user-2' })]);
+      db.product.findMany.mockResolvedValue([summary('v-1', 'Player’s Handbook, PDF')] as never);
+      db.listEntry.findMany.mockResolvedValue([{ productId: 'p-1' }] as never);
+
+      const page = await service.listForUser('user-2', paginationQuery({ limit: 20 }));
+
+      expect(page.total).toBe(1);
+      expect(page.rows[0]).toMatchObject({
+        entity: 'product',
+        onWishlist: null,
+        product: null,
+        productId: null,
+        copies: [{ id: 'copy-1', productVersion: null }],
+      });
+      expect(JSON.stringify(page.rows)).not.toMatch(/p-1|v-1|Handbook/);
+    });
+
+    it('says a product the reader sees is on their wishlist, or isn’t', async () => {
+      db.gameCollection.findMany.mockResolvedValue([productEntry({ userId: 'user-2' })]);
+      db.listEntry.findMany.mockResolvedValueOnce([{ productId: 'p-1' }] as never).mockResolvedValueOnce([]);
+
+      const listed = await service.listForUser('user-2', paginationQuery({ limit: 20 }));
+      const unlisted = await service.listForUser('user-2', paginationQuery({ limit: 20 }));
+
+      expect([listed.rows[0]?.onWishlist, unlisted.rows[0]?.onWishlist]).toEqual([true, false]);
+    });
+
+    it('reads the acting user’s own product by id alone, whatever has happened to it', async () => {
+      db.gameCollection.findUnique.mockResolvedValue(productEntry());
+
+      const row = await service.getById('gc-1');
+
+      expect(db.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: ['p-1', 'v-1'] } } }),
+      );
+      expect(row.product?.title).toBe('Player’s Handbook');
+      expect(db.gameExpansion.findMany).not.toHaveBeenCalled();
+    });
+
+    it('reads no product for a page of games, whose rows say they are games', async () => {
+      db.gameCollection.findMany.mockResolvedValue([entryOn('g-1')]);
+
+      const page = await service.listOwn(paginationQuery({ limit: 20 }));
+
+      expect(page.rows[0]).toMatchObject({ entity: 'game', product: null, productId: null });
+      expect(db.product.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
    * #1231. A row carries the entry's owned copies. Every reader gets each
-   * copy's id, edition, condition and store (#933), from the include; the entry's owner gets the
-   * copy as the copy routes send it, read in a query of its own whose `where`
-   * names the acting user as the entry's owner. That bound, not a branch on
-   * who is reading, keeps the private fields to the entry's owner.
+   * copy's id, edition, condition and store (#933), from the include, and its
+   * product version when they may see it (#1573), from a read of its own. The
+   * entry's owner gets the copy as the copy routes send it, read in a query of
+   * its own whose `where` names the acting user as the entry's owner. That
+   * bound, not a branch on who is reading, keeps the private fields to the
+   * entry's owner.
    */
   describe('copies on collection rows (#1231)', () => {
-    const PUBLIC_COPY = { condition: GameCondition.Good, id: 'copy-1', release: null, store: null };
+    const PUBLIC_COPY = {
+      condition: GameCondition.Good,
+      id: 'copy-1',
+      productVersionId: null,
+      release: null,
+      store: null,
+    };
+
+    /** `copy-1` as every reader but the entry's owner is sent it: its version, and never the version's bare id (#1573). */
+    const SHOWN_PUBLIC_COPY = {
+      condition: GameCondition.Good,
+      id: 'copy-1',
+      productVersion: null,
+      release: null,
+      store: null,
+    };
 
     /** `copy-1` as the entry owner's query reads it: every field the copy routes send, and its entry. */
     const ownersCopyRow = (entryId = 'gc-1', id = 'copy-1') => ({
@@ -2745,6 +2900,7 @@ describe('GameCollectionService', () => {
       removedOnPrecision: null,
       removeReason: null,
       clientRequestId: 'key-1',
+      productVersionId: null,
       release: null,
       store: null,
     });
@@ -2763,6 +2919,7 @@ describe('GameCollectionService', () => {
       removedOn: null,
       removeReason: null,
       clientRequestId: 'key-1',
+      productVersion: null,
       release: null,
       store: null,
     });
@@ -2786,6 +2943,7 @@ describe('GameCollectionService', () => {
         select: {
           condition: true,
           id: true,
+          productVersionId: true,
           release: { select: { editionName: true, id: true, releaseYear: true } },
           store: { select: { id: true, name: true } },
         },
@@ -2812,7 +2970,7 @@ describe('GameCollectionService', () => {
       const row = await service.getById('gc-1');
 
       expect(db.collectionCopy.findMany).toHaveBeenCalledWith(ownerCopyQuery(['gc-1']));
-      expect(row.copies).toEqual([PUBLIC_COPY]);
+      expect(row.copies).toEqual([SHOWN_PUBLIC_COPY]);
     });
 
     // A plugin, the system or an external actor has no user behind it, so it
@@ -2826,7 +2984,7 @@ describe('GameCollectionService', () => {
       const row = await service.getById('gc-1');
 
       expect(db.collectionCopy.findMany).not.toHaveBeenCalled();
-      expect(row.copies).toEqual([PUBLIC_COPY]);
+      expect(row.copies).toEqual([SHOWN_PUBLIC_COPY]);
     });
 
     // An API key acts for the user who made it, the entry's owner here, and the
@@ -2883,7 +3041,7 @@ describe('GameCollectionService', () => {
       const page = await service.listForUser(ME, paginationQuery({ limit: 20 }));
 
       expect(db.collectionCopy.findMany).not.toHaveBeenCalled();
-      expect(page.rows[0]?.copies).toEqual([PUBLIC_COPY]);
+      expect(page.rows[0]?.copies).toEqual([SHOWN_PUBLIC_COPY]);
     });
 
     // A row's `quantity` is the include's count of owned copies, and the

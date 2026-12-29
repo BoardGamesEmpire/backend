@@ -272,6 +272,7 @@ describe('EventAttendeeController', () => {
         'notAnExpansionOfBase',
         'differentPlatform',
         'baseRefused',
+        'productNotOfferable',
       ]);
     });
   });

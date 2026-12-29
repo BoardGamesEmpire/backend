@@ -67,12 +67,17 @@ const OWN_MEMBERSHIP_SELECT = {
 
 type MembershipAction = typeof Action.read | typeof Action.update;
 
-function toExcludedGameView(row: ExcludedGameRow): ExcludedGameView {
+/** The view of an excluded game, or null for an entry that names a product, which these routes don't hold back yet (#1573). */
+function toExcludedGameView({ gameCollection, ...row }: ExcludedGameRow): ExcludedGameView | null {
+  if (gameCollection.platformGame === null) {
+    return null;
+  }
+
   return {
     collectionEntryId: row.gameCollectionId,
     reason: row.excludedReason,
     excludedAt: row.excludedAt,
-    platformGame: row.gameCollection.platformGame,
+    platformGame: gameCollection.platformGame,
   };
 }
 
@@ -191,12 +196,12 @@ export class CollectionSharingService {
     const own = await this.findOwnMembership(this.db, householdId, userId, Action.read, OWN_MEMBERSHIP_SELECT);
 
     const rows = await this.db.excludedGame.findMany({
-      where: { householdMemberId: own.id, gameCollection: { userId, deletedAt: null } },
+      where: { householdMemberId: own.id, gameCollection: { userId, deletedAt: null, productId: null } },
       orderBy: [{ excludedAt: 'desc' }, { id: 'desc' }],
       select: EXCLUDED_GAME_SELECT,
     });
 
-    return rows.map(toExcludedGameView);
+    return rows.map(toExcludedGameView).filter((view) => view !== null);
   }
 
   /**
@@ -227,11 +232,11 @@ export class CollectionSharingService {
     const initiatedAt = new Date();
     const userId = resolveScopeSubjectId(this.abilityService);
 
-    const { created, own, row } = await this.db.$transaction(async (tx) => {
+    const { created, own, view } = await this.db.$transaction(async (tx) => {
       const own = await this.findOwnMembership(tx, householdId, userId, Action.update, OWN_MEMBERSHIP_SELECT);
 
       const entry = await tx.gameCollection.findFirst({
-        where: { id: dto.collectionEntryId, userId, deletedAt: null },
+        where: { id: dto.collectionEntryId, userId, deletedAt: null, productId: null },
         select: { id: true },
       });
 
@@ -248,8 +253,13 @@ export class CollectionSharingService {
         where: { householdMemberId_gameCollectionId: key },
         select: EXCLUDED_GAME_SELECT,
       });
+      const view = toExcludedGameView(row);
 
-      return { created, own, row };
+      if (view === null) {
+        throw collectionEntryNotFound();
+      }
+
+      return { created, own, view };
     });
 
     if (created) {
@@ -257,13 +267,13 @@ export class CollectionSharingService {
         householdId,
         memberId: own.id,
         userId: own.userId,
-        collectionEntryId: row.gameCollectionId,
+        collectionEntryId: view.collectionEntryId,
       };
 
       this.publisher.publish(new HouseholdExcludedGameAddedEvent(excluded, initiatedAt));
     }
 
-    return toExcludedGameView(row);
+    return view;
   }
 
   /**

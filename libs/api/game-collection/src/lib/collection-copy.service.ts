@@ -28,11 +28,13 @@ import {
   REVISION_LIST_READ,
   takeBackData,
 } from './collection-revisions';
+import type { OwnerCopyRow } from './collection-row';
 import {
   COPY_ORDER,
   OWNED_COPY,
   OWNER_COPY_SELECT,
   readOwnEntry,
+  readOwnVersions,
   removedWithEntry,
   STORE_SUMMARY_SELECT,
 } from './collection-row';
@@ -110,7 +112,7 @@ export class CollectionCopyService {
       copies: { select: OWNER_COPY_SELECT, orderBy: COPY_ORDER },
     });
 
-    return entry.copies.map(toCollectionCopyDto);
+    return this.copyDtos(this.db, entry.copies);
   }
 
   /**
@@ -144,7 +146,7 @@ export class CollectionCopyService {
             const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, entryId, clientRequestId);
             const copy = replayed ?? (await addCopy(tx, { ...entry, id: entryId }, description, now, clientRequestId));
 
-            return { entryId, now, stamp, result: toCollectionCopyDto(copy) };
+            return { entryId, now, stamp, result: await this.copyDto(tx, copy) };
           },
           resolveActingUserIdOrNull(this.abilityService),
           initiatedAt,
@@ -222,7 +224,7 @@ export class CollectionCopyService {
           entryId,
           now,
           stamp,
-          result: toCollectionCopyDto(edited),
+          result: await this.copyDto(tx, edited),
           ...(removeReason !== undefined && removedWithEntry(copy, entry) ? { removeReason } : {}),
         };
       },
@@ -281,7 +283,7 @@ export class CollectionCopyService {
           select: OWNER_COPY_SELECT,
         });
 
-        return { entryId, now, stamp, result: toCollectionCopyDto(removed) };
+        return { entryId, now, stamp, result: await this.copyDto(tx, removed) };
       },
       resolveActingUserIdOrNull(this.abilityService),
       initiatedAt,
@@ -439,7 +441,7 @@ export class CollectionCopyService {
           entryId,
           now,
           stamp,
-          result: toCollectionCopyDto(restored),
+          result: await this.copyDto(tx, restored),
           // The entry's removal is this restore's, so it takes the restored
           // reason, not one read back from another copy; and a copy removed
           // with the entry that stays removed hands the entry its restored
@@ -529,7 +531,7 @@ export class CollectionCopyService {
         }
 
         if (isAlreadyTakenBackAs(copy, takenBack)) {
-          return { entryId, now, stamp, result: toCollectionCopyDto(copy) };
+          return { entryId, now, stamp, result: await this.copyDto(tx, copy) };
         }
 
         // Neither taken back nor removed, the copy is owned.
@@ -547,11 +549,33 @@ export class CollectionCopyService {
           select: OWNER_COPY_SELECT,
         });
 
-        return { entryId, now, stamp, result: toCollectionCopyDto(written) };
+        return { entryId, now, stamp, result: await this.copyDto(tx, written) };
       },
       resolveActingUserIdOrNull(this.abilityService),
       initiatedAt,
     );
+  }
+
+  /**
+   * `rows` as their entry's owner reads them, each with the product version it
+   * names (#1573). Every route here serves the entry's owner alone, so a
+   * version shows also once it is deleted or made private. A write reads them
+   * in its own transaction.
+   */
+  private async copyDtos(
+    db: Pick<Prisma.TransactionClient, 'product'>,
+    rows: readonly OwnerCopyRow[],
+  ): Promise<CollectionCopyDto[]> {
+    const versionOf = await readOwnVersions(db, rows);
+
+    return rows.map((row) => toCollectionCopyDto(row, versionOf(row)));
+  }
+
+  /** {@link copyDtos} for the one copy a write answers. */
+  private async copyDto(tx: Prisma.TransactionClient, row: OwnerCopyRow): Promise<CollectionCopyDto> {
+    const [copy] = await this.copyDtos(tx, [row]);
+
+    return copy;
   }
 
   /**

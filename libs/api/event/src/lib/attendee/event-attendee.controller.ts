@@ -249,7 +249,8 @@ export class EventAttendeeController {
     status: Http.BadRequest,
     description:
       'The attendee was added by name, so has no collection to offer from (code ATTENDEE_HAS_NO_COLLECTION), ' +
-      'the entry was removed from its collection, or a malformed body',
+      'the entry was removed from its collection, the entry is for a product, which an event can’t be offered yet ' +
+      '(code PRODUCT_NOT_OFFERABLE), or a malformed body',
   })
   @ApiResponse({
     status: Http.Forbidden,
@@ -281,7 +282,8 @@ export class EventAttendeeController {
       `(${OFFER_REFUSALS.join(', ')}) beside a translated \`message\`. The expansions of a refused game are ` +
       '`baseRefused`; those of a game already offered go ahead. An expansion linked to its game but on another ' +
       'platform is `differentPlatform`. An entry removed from its collection is `removedFromCollection`, even one ' +
-      'already offered. For an attendee added by name, who has no collection, every entry is refused, even one ' +
+      'already offered. An entry for a product is `productNotOfferable`, named as a game or as an expansion: events ' +
+      'take only games for now. For an attendee added by name, who has no collection, every entry is refused, even one ' +
       'already offered: `attendeeHasNoCollection`, or `notFound` for an id that names no entry.',
   })
   @ApiParam({ name: 'eventId', type: String })

@@ -350,7 +350,10 @@ describe('CollectionSharingService', () => {
         select: { id: true, householdId: true, userId: true },
       });
       expect(db.excludedGame.findMany).toHaveBeenCalledWith({
-        where: { householdMemberId: 'member-1', gameCollection: { userId: 'user-1', deletedAt: null } },
+        where: {
+          householdMemberId: 'member-1',
+          gameCollection: { userId: 'user-1', deletedAt: null, productId: null },
+        },
         orderBy: [{ excludedAt: 'desc' }, { id: 'desc' }],
         select: EXCLUDED_GAME_SELECT,
       });
@@ -446,7 +449,7 @@ describe('CollectionSharingService', () => {
       await expect(routes.excludeGame()).rejects.toMatchObject(COLLECTION_ENTRY_NOT_FOUND);
 
       expect(db.gameCollection.findFirst).toHaveBeenCalledWith({
-        where: { id: 'entry-1', userId: 'user-1', deletedAt: null },
+        where: { id: 'entry-1', userId: 'user-1', deletedAt: null, productId: null },
         select: { id: true },
       });
       expectNoWrite();

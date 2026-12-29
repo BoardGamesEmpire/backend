@@ -1069,7 +1069,10 @@ describe('EventAttendeeService', () => {
           expect.objectContaining({
             where: expect.objectContaining({
               suppliedFrom: {
-                is: expect.objectContaining({ attendeeId: 'att-1', collection: { is: { deletedAt: null } } }),
+                is: expect.objectContaining({
+                  attendeeId: 'att-1',
+                  collection: { is: { deletedAt: null } },
+                }),
               },
             }),
           }),
@@ -1470,7 +1473,7 @@ describe('EventAttendeeService', () => {
       const scope = {
         attendeeId: 'att-1',
         removedAt: null,
-        collection: { is: { deletedAt: null } },
+        collection: { is: { deletedAt: null, productId: null } },
         attendee: { is: { eventId: 'event-1', removedAt: null } },
       };
       const where = { ...scope, AND: [COND] };
@@ -1507,7 +1510,11 @@ describe('EventAttendeeService', () => {
 
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
       db.eventAttendeeGameList.update.mockResolvedValue(makeOfferedGameEntry('gl-2') as never);
 
@@ -1528,7 +1535,11 @@ describe('EventAttendeeService', () => {
     it('answers the add with the offered game, its base games and supplies read (#1187)', async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockResolvedValue(
         makeOfferedGameEntry('gl-1', 'game-exp', 'att-1', ContentType.Expansion) as never,
       );
@@ -1552,7 +1563,11 @@ describe('EventAttendeeService', () => {
     it('addGameToList emits a GameAddedToListEvent (create) for the new row', async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
 
       await service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' });
@@ -1573,7 +1588,11 @@ describe('EventAttendeeService', () => {
       const removedAt = new Date('2026-10-15T12:00:00Z');
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.findFirst.mockResolvedValue(
         makeEventAttendeeGameList('att-1', 'col-1', { id: 'gl-1', removedAt }),
       );
@@ -1599,7 +1618,11 @@ describe('EventAttendeeService', () => {
       const removedAt = new Date('2026-10-15T12:00:00Z');
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.findFirst.mockResolvedValue(
         makeEventAttendeeGameList('att-1', 'col-1', { id: 'gl-1', removedAt }),
       );
@@ -1622,7 +1645,11 @@ describe('EventAttendeeService', () => {
     it('addGameToList checks the create against the entry it is about to write', async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
 
       await service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' });
@@ -1640,7 +1667,11 @@ describe('EventAttendeeService', () => {
     it('addGameToList refuses an attendee added by name with 400 ATTENDEE_HAS_NO_COLLECTION, and writes nothing (#1210)', async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: null } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-2', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-2',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
 
       const attempt = service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' });
 
@@ -1662,7 +1693,11 @@ describe('EventAttendeeService', () => {
     it('addGameToList refuses an attendee added by name offered a removed entry with 400 ATTENDEE_HAS_NO_COLLECTION (#1210)', async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: null } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-2', deletedAt: new Date() } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-2',
+        deletedAt: new Date(),
+        productId: null,
+      } as GameCollection);
 
       const attempt = service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' });
 
@@ -1858,13 +1893,13 @@ describe('EventAttendeeService', () => {
       expect(compose).toHaveBeenCalledWith(ResourceType.EventAttendeeGameList, Action.read, {
         attendeeId: { in: ['att-1', 'att-2'] },
         removedAt: null,
-        collection: { is: { deletedAt: null } },
+        collection: { is: { deletedAt: null, productId: null } },
       });
       expect(db.eventAttendeeGameList.findMany).toHaveBeenCalledWith({
         where: {
           attendeeId: { in: ['att-1', 'att-2'] },
           removedAt: null,
-          collection: { is: { deletedAt: null } },
+          collection: { is: { deletedAt: null, productId: null } },
           AND: [COND],
         },
         select: OFFERED_GAME_SELECT,
@@ -1978,7 +2013,11 @@ describe('EventAttendeeService', () => {
       forAttendees.mockRejectedValueOnce(noRow);
       await expect(service.updateStatus('event-1', 'att-1', { status: 'Attending' } as never)).rejects.toBe(noRow);
 
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
       db.gameExpansion.findMany.mockRejectedValueOnce(unique);
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toBe(unique);
@@ -2067,7 +2106,11 @@ describe('EventAttendeeService', () => {
     });
 
     it("addGameToList refuses it under the event's row lock (#1065)", async () => {
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.findFirst.mockResolvedValue(null);
       deletedAtLock();
 
@@ -2103,8 +2146,8 @@ describe('EventAttendeeService', () => {
     // before it stay, as they do when any other failure stops the batch.
     it('offerGames fails the whole batch when the event is deleted mid-batch (#1065)', async () => {
       db.gameCollection.findMany.mockResolvedValue([
-        { id: 'col-1', userId: 'user-1', deletedAt: null, platformGame: { gameId: 'g-1' } },
-        { id: 'col-2', userId: 'user-1', deletedAt: null, platformGame: { gameId: 'g-2' } },
+        { id: 'col-1', userId: 'user-1', deletedAt: null, productId: null, platformGame: { gameId: 'g-1' } },
+        { id: 'col-2', userId: 'user-1', deletedAt: null, productId: null, platformGame: { gameId: 'g-2' } },
       ] as never);
       db.eventAttendeeGameList.findMany.mockResolvedValue([]);
       db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
@@ -2130,13 +2173,14 @@ describe('EventAttendeeService', () => {
     const owned = (
       id: string,
       gameId: string,
-      overrides: { deletedAt?: Date | null; userId?: string } = {},
+      overrides: { deletedAt?: Date | null; productId?: string | null; userId?: string } = {},
       platformId = 'plat-tabletop',
       contentType: ContentType | null = null,
     ) => ({
       id,
       userId: 'user-1',
       deletedAt: null,
+      productId: null as string | null,
       platformGame: { gameId, platformId, contentType, game: { contentType: ContentType.Expansion } },
       ...overrides,
     });
@@ -2549,6 +2593,61 @@ describe('EventAttendeeService', () => {
       expect(db.eventAttendeeGameList.create).toHaveBeenCalledTimes(1);
     });
 
+    // Judged last, so a stranger's entry, or one no longer owned, is refused
+    // for that and never said to be a product (#1573).
+    it('refuses a product as productNotOfferable, once it is the attendee’s and still owned (#1573)', async () => {
+      const product = (id: string, overrides: { deletedAt?: Date; userId?: string } = {}) => ({
+        ...owned(id, 'unused', { ...overrides, productId: 'p-1' }),
+        platformGame: null,
+      });
+      arrange({
+        collections: [
+          product('col-product'),
+          product('col-stranger', { userId: 'user-9' }),
+          product('col-gone', { deletedAt: removedAt }),
+          owned('col-expansion', 'game-expansion'),
+          owned('col-game', 'game-1'),
+          product('col-accessory'),
+        ] as never,
+      });
+
+      const results = await service.offerGames('event-1', 'att-1', {
+        items: [
+          { collectionId: 'col-product', expansionCollectionIds: ['col-expansion'] },
+          { collectionId: 'col-stranger' },
+          { collectionId: 'col-gone' },
+          { collectionId: 'col-game', expansionCollectionIds: ['col-accessory'] },
+        ],
+      });
+
+      expect(outcomes(results)).toEqual([
+        ['col-product', 'productNotOfferable'],
+        ['col-expansion', 'baseRefused'],
+        ['col-stranger', 'notInAttendeesCollection'],
+        ['col-gone', 'removedFromCollection'],
+        ['col-game', 'added'],
+        ['col-accessory', 'productNotOfferable'],
+      ]);
+      expect(results[0]).toMatchObject({ message: t('errors.attendee.product_not_offerable') });
+      expect(db.eventAttendeeGameList.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers the single add of a product with 400 PRODUCT_NOT_OFFERABLE, and writes nothing (#1573)', async () => {
+      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: 'p-1',
+      } as GameCollection);
+
+      await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toMatchObject({
+        status: 400,
+        code: 'PRODUCT_NOT_OFFERABLE',
+      });
+      expect(db.eventAttendeeGameList.create).not.toHaveBeenCalled();
+    });
+
     // The link's direction says which game is the base, as base games are
     // read on a row (#1069).
     it("refuses an expansion not linked to its item's game, or linked the other way round", async () => {
@@ -2712,7 +2811,11 @@ describe('EventAttendeeService', () => {
     it("answers the single add's create that finds no collection entry to connect with 404, as the batch does (#1188, #238)", async () => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('No record was found for a connect.', {
           code: 'P2025',
@@ -2767,15 +2870,27 @@ describe('EventAttendeeService', () => {
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
         NotFoundException,
       );
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-9', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-9',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
         ForbiddenException,
       );
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: removedAt } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: removedAt,
+        productId: null,
+      } as GameCollection);
       await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
         BadRequestException,
       );
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.eventAttendeeGameList.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
       );
@@ -2794,9 +2909,13 @@ describe('EventAttendeeService', () => {
     beforeEach(() => {
       db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
-      db.gameCollection.findUnique.mockResolvedValue({ userId: 'user-1', deletedAt: null } as GameCollection);
+      db.gameCollection.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        deletedAt: null,
+        productId: null,
+      } as GameCollection);
       db.gameCollection.findMany.mockResolvedValue([
-        { id: 'col-1', userId: 'user-1', deletedAt: null, platformGame: { gameId: 'g-1' } },
+        { id: 'col-1', userId: 'user-1', deletedAt: null, productId: null, platformGame: { gameId: 'g-1' } },
       ] as never);
       db.eventAttendeeGameList.findFirst.mockResolvedValue(null);
       db.eventAttendeeGameList.findUnique.mockResolvedValue(

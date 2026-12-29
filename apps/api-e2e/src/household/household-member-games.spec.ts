@@ -1,8 +1,8 @@
-import { Reach, SystemRole } from '@bge/database';
+import { ProductKind, Reach, SystemRole } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { befriend, createActors, createHouseholdWithMembers } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
+import { arrangeCollectionEntry, arrangeProductEntry } from '../game-collection/game-collection-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
@@ -88,6 +88,22 @@ describe('household member game sample', () => {
 
     await readEntry(viewer, privateEntry).expect(200);
     await readEntry(viewer, excludedEntry).expect(404);
+  });
+
+  // The sample says which games a member brings, and a product is no game
+  // (#1573).
+  it('samples no product, so a member with only products has an empty sample', async () => {
+    const { household, viewer, member } = await arrangeHousehold();
+    const product = await db.client.product.create({
+      data: { title: 'e2e product', kind: ProductKind.Accessory, reach: Reach.Public },
+      select: { id: true },
+    });
+    const entry = await arrangeProductEntry(db.client, member.user.id, { productId: product.id, reach: Reach.Public });
+
+    expect(await viewersSample(viewer, household.id, member.user.id)).toEqual([]);
+
+    // The control: the viewer can read the entry itself.
+    await readEntry(viewer, entry).expect(200);
   });
 
   /**

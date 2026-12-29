@@ -2,8 +2,26 @@ import type { ExpansionLink, Prisma } from '@bge/database';
 import type { AttendeeSummary } from '../attendee/attendee-summary';
 import type { OFFERED_GAME_SELECT } from './offered-game.select';
 
-/** An offered entry as {@link OFFERED_GAME_SELECT} reads it. */
-export type OfferedGameEntry = Prisma.EventAttendeeGameListGetPayload<{ select: typeof OFFERED_GAME_SELECT }>;
+/**
+ * An offered entry as {@link OFFERED_GAME_SELECT} reads it. Its collection
+ * entry may name a product, which has no platform game (#1573).
+ */
+type OfferedEntryRow = Prisma.EventAttendeeGameListGetPayload<{ select: typeof OFFERED_GAME_SELECT }>;
+
+/** An offered entry that offers a game. {@link isGameOffer} is the only way to one. */
+export type OfferedGameEntry = Omit<OfferedEntryRow, 'collection'> & {
+  collection: Omit<OfferedEntryRow['collection'], 'platformGame'> & {
+    platformGame: NonNullable<OfferedEntryRow['collection']['platformGame']>;
+  };
+};
+
+/**
+ * Whether an offered entry offers a game. A product can't be offered until
+ * #1578, so the reads leave one out and the writes refuse it (#1573).
+ */
+export function isGameOffer<T extends OfferedEntryRow>(row: T): row is OfferedGameEntry & T {
+  return row.collection.platformGame !== null;
+}
 
 type EntryCollection = OfferedGameEntry['collection'];
 type EntryPlatformGame = EntryCollection['platformGame'];

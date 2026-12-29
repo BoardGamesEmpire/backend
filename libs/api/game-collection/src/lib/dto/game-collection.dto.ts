@@ -1,23 +1,16 @@
 import type { GameCollection } from '@bge/database';
-import {
-  ContentType,
-  GameCondition,
-  GameMedium,
-  GameRemovalReason,
-  GameType,
-  PlatformType,
-  Reach,
-} from '@bge/database';
+import { ContentType, GameCondition, GameMedium, GameRemovalReason, GameType, Reach } from '@bge/database';
 import { ExpansionLinkDto } from '@bge/shared';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { GameCollectionRow, PublicCopyRow } from '../collection-row';
+import type { GameCollectionRow, ShownPublicCopy } from '../collection-row';
 import type { Money } from '../values/money';
 import type { CollectionCopyDto } from './collection-copy.dto';
 import { CollectionReleaseSummaryDto, CollectionStoreSummaryDto } from './collection-copy.dto';
+import { CollectionPlatformSummaryDto } from './collection-platform.dto';
+import { CollectionEntryEntity, CollectionProductDto, CollectionProductVersionDto } from './collection-product.dto';
 import { MoneyDto } from './money.dto';
 
-type CollectionPlatformGame = GameCollectionRow['platformGame'];
-type CollectionPlatform = CollectionPlatformGame['platform'];
+type CollectionPlatformGame = NonNullable<GameCollectionRow['platformGame']>;
 type CollectionGame = CollectionPlatformGame['game'];
 
 /**
@@ -79,20 +72,6 @@ export class CollectionGameSummaryDto implements CollectionGame {
       '`isStandalone` on this platform. Empty for any other game.',
   })
   baseGames!: ExpansionLinkDto[];
-}
-
-export class CollectionPlatformSummaryDto implements CollectionPlatform {
-  @ApiProperty({ description: 'Unique platform identifier' })
-  id!: string;
-
-  @ApiProperty({ description: 'Platform name' })
-  name!: string;
-
-  @ApiProperty({ description: 'Platform slug' })
-  slug!: string;
-
-  @ApiProperty({ enum: PlatformType, enumName: 'PlatformType', description: 'Kind of platform' })
-  platformType!: PlatformType;
 }
 
 export class CollectionPlatformGameSummaryDto implements CollectionPlatformGame {
@@ -161,7 +140,7 @@ type EveryFieldOf<T, Row> = [Exclude<keyof T, keyof Row>, Exclude<keyof Row, key
 
 /**
  * A copy on a collection row (#1231). Every reader of the entry gets its id,
- * edition, condition and store (#933). The entry's owner, reading their own
+ * edition or product version (#1573), condition and store (#933). The entry's owner, reading their own
  * entries, also gets every other field the copy routes send; no one else ever
  * does.
  *
@@ -169,12 +148,21 @@ type EveryFieldOf<T, Row> = [Exclude<keyof T, keyof Row>, Exclude<keyof Row, key
  * entry owner's copy, so a field added to either without this class fails the
  * typecheck.
  */
-export class CollectionRowCopyDto implements PublicCopyRow, EveryFieldOf<CollectionCopyDto, CollectionRowCopyDto> {
+export class CollectionRowCopyDto implements ShownPublicCopy, EveryFieldOf<CollectionCopyDto, CollectionRowCopyDto> {
   @ApiProperty({ description: 'Unique copy identifier' })
   id!: string;
 
   @ApiProperty({ type: CollectionReleaseSummaryDto, nullable: true, description: "The copy's edition" })
   release!: CollectionReleaseSummaryDto | null;
+
+  @ApiProperty({
+    type: CollectionProductVersionDto,
+    nullable: true,
+    description:
+      'The version of the product this copy is. Null for a copy of a game, when the copy names no version, and when ' +
+      'the reader can’t see the product or the version. The entry’s owner always sees it.',
+  })
+  productVersion!: CollectionProductVersionDto | null;
 
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
@@ -280,6 +268,7 @@ export class GameCollectionDto implements Pick<
   | 'id'
   | 'userId'
   | 'platformGameId'
+  | 'productId'
   | 'medium'
   | 'reach'
   | 'rating'
@@ -300,8 +289,24 @@ export class GameCollectionDto implements Pick<
   @ApiProperty({ description: 'ID of the owning user' })
   userId!: string;
 
-  @ApiProperty({ description: 'ID of the platform game' })
-  platformGameId!: string;
+  @ApiProperty({
+    enum: CollectionEntryEntity,
+    enumName: 'CollectionEntryEntity',
+    description:
+      'What the entry is for: `game`, with `platformGame` set, or `product`, with `product` set when the reader can ' +
+      'see it',
+  })
+  entity!: CollectionEntryEntity;
+
+  @ApiProperty({ type: String, nullable: true, description: 'ID of the platform game. Null for a product.' })
+  platformGameId!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'ID of the product. Null for a game, and when the reader can’t see the product.',
+  })
+  productId!: string | null;
 
   @ApiProperty({ enum: GameMedium, description: 'Medium of the owned copy' })
   medium!: GameMedium;
@@ -314,9 +319,10 @@ export class GameCollectionDto implements Pick<
     readOnly: true,
     description:
       'The copies the entry’s owner still has, oldest first. Every reader sees each one’s id, edition, condition ' +
-      'and store: until the owner can hide a copy’s store (#1560), it reaches everyone the entry reaches. ' +
+      'and store: until the owner can hide a copy’s store (#1560), it reaches everyone the entry reaches. They ' +
+      'see each one’s product version too, when they can see that version. ' +
       'The entry’s owner also gets the rest on `GET /game-collections`, `GET /game-collections/:id` and the answers to their ' +
-      'writes; `GET /users/:userId/game-collections` sends every caller the first four only.',
+      'writes; `GET /users/:userId/game-collections` sends every caller only what every reader sees.',
   })
   copies!: CollectionRowCopyDto[];
 
@@ -330,19 +336,30 @@ export class GameCollectionDto implements Pick<
   @ApiPropertyOptional({ description: 'Personal rating (1-10)', nullable: true })
   rating!: number | null;
 
-  @ApiPropertyOptional({ description: 'Number of recorded plays (server-managed)', nullable: true })
+  @ApiPropertyOptional({
+    description: 'Number of recorded plays (server-managed). Always null for a product.',
+    nullable: true,
+  })
   playCount!: number | null;
 
-  @ApiPropertyOptional({ description: 'Whether the user would play again', nullable: true })
+  @ApiPropertyOptional({
+    description: 'Whether the user would play again. Always null for a product.',
+    nullable: true,
+  })
   playAgain!: boolean | null;
 
-  @ApiPropertyOptional({ description: 'Whether the game is a favorite', nullable: true })
+  @ApiPropertyOptional({ description: 'Whether the game or product is a favorite', nullable: true })
   favorite!: boolean | null;
 
   @ApiPropertyOptional({ description: 'Personal comment', nullable: true })
   comment!: string | null;
 
-  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Last recorded play', nullable: true })
+  @ApiPropertyOptional({
+    type: String,
+    format: 'date-time',
+    description: 'Last recorded play. Always null for a product.',
+    nullable: true,
+  })
   lastPlayed!: Date | null;
 
   @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Last user-driven change', nullable: true })
@@ -356,7 +373,11 @@ export class GameCollectionDto implements Pick<
   })
   deletedAt!: Date | null;
 
-  @ApiPropertyOptional({ enum: GameRemovalReason, description: 'Why the game left the collection', nullable: true })
+  @ApiPropertyOptional({
+    enum: GameRemovalReason,
+    description: 'Why the game or product left the collection',
+    nullable: true,
+  })
   deleteReason!: GameRemovalReason | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
@@ -365,17 +386,30 @@ export class GameCollectionDto implements Pick<
   @ApiProperty({ type: String, format: 'date-time' })
   updatedAt!: Date;
 
-  @ApiProperty({ type: CollectionPlatformGameSummaryDto })
-  platformGame!: CollectionPlatformGameSummaryDto;
+  @ApiProperty({
+    type: CollectionPlatformGameSummaryDto,
+    nullable: true,
+    description: 'The game, on the platform it is owned for. Null for a product.',
+  })
+  platformGame!: CollectionPlatformGameSummaryDto | null;
+
+  @ApiProperty({
+    type: CollectionProductDto,
+    nullable: true,
+    description:
+      'The product. Null for a game, and when the reader can’t see the product: it is private to someone else, or ' +
+      'deleted. The entry’s owner always sees it.',
+  })
+  product!: CollectionProductDto | null;
 
   @ApiPropertyOptional({
     type: Boolean,
     nullable: true,
     description:
-      'Sent on `GET /users/:userId/game-collections` only: whether this game is on your wishlist. A wishlisted ' +
-      'game matches every platform game of it; a wishlisted platform game matches only itself. Null, never false, ' +
-      'when you have no wishlist you can read: as an anonymous user, a plugin, or an API key whose list grant ' +
-      'does not reach your wishlist.',
+      'Sent on `GET /users/:userId/game-collections` only: whether this game or product is on your wishlist. A ' +
+      'wishlisted game matches every platform game of it; a wishlisted platform game matches only itself. Null, ' +
+      'never false, when you have no wishlist you can read: as an anonymous user, a plugin, or an API key whose ' +
+      'list grant does not reach your wishlist. Null too on a product you can’t see.',
   })
   onWishlist?: boolean | null;
 }

@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@bge/database';
 import { ContentType, EventParticipationStatus, GameMedium, PlatformType, Reach, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
-import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from '../game-collection/game-collection-fixtures';
 import { tabletopPlatform } from '../support/seeded-platforms';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -57,10 +57,7 @@ export async function arrangeListEntry(
   ownerId: string,
 ): Promise<{ platformGameId: string; suppliedById: string }> {
   const collectionId = await arrangeCollectionEntry(prisma, ownerId, Reach.Private);
-  const { platformGameId } = await prisma.gameCollection.findUniqueOrThrow({
-    where: { id: collectionId },
-    select: { platformGameId: true },
-  });
+  const { platformGameId } = await platformGameOf(prisma, collectionId);
   const attendee = await prisma.eventAttendee.findUniqueOrThrow({
     where: { eventId_userId: { eventId, userId: ownerId } },
     select: { id: true },

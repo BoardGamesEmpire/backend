@@ -1,8 +1,12 @@
-import { GameMedium, Reach, SystemRole } from '@bge/database';
+import { GameMedium, ProductGameRole, ProductKind, Reach, SystemRole } from '@bge/database';
 import type { Actors, SessionActor } from '@bge/testing-e2e';
 import { createActors, createHouseholdWithMembers } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
+import {
+  arrangeCollectionEntry,
+  arrangeProductEntry,
+  platformGameOf,
+} from '../game-collection/game-collection-fixtures';
 import { gamePoolSampleEnvelope } from '../game/game-wire';
 import { requireBaseUrl } from '../support/e2e-env';
 import { tabletopPlatform } from '../support/seeded-platforms';
@@ -68,13 +72,7 @@ describe('household game pool sample', () => {
       .expect(201);
 
   /** The game a collection entry holds. */
-  const gameOf = async (entryId: string) =>
-    (
-      await db.client.gameCollection.findUniqueOrThrow({
-        where: { id: entryId },
-        select: { platformGame: { select: { gameId: true } } },
-      })
-    ).platformGame.gameId;
+  const gameOf = async (entryId: string) => (await platformGameOf(db.client, entryId)).gameId;
 
   /** Another collection entry for `ownerId` on the same platform game as `entryId`. */
   const secondCopy = async (entryId: string, ownerId: string) => {
@@ -162,6 +160,33 @@ describe('household game pool sample', () => {
     const sample = await sampleOf(viewer);
 
     expect(gameIdsOf(sample)).toEqual([await gameOf(kept)]);
+    expect(sample.gameCount).toBe(1);
+  });
+
+  // A product can be played for a game, as a boxed set is, without the game
+  // being anyone's in the household (#1573).
+  it('leaves out the game a collected product Plays', async () => {
+    const [viewer, m1] = [await actors.user(), await actors.user()];
+    await household(viewer, [m1]);
+    const game = await db.client.game.create({ data: { title: 'e2e played game' }, select: { id: true } });
+    const platform = await tabletopPlatform(db.client);
+    const product = await db.client.product.create({
+      data: {
+        title: 'e2e product',
+        kind: ProductKind.Book,
+        platformId: platform.id,
+        reach: Reach.Public,
+        gameLinks: { create: { gameId: game.id, role: ProductGameRole.Plays } },
+      },
+      select: { id: true },
+    });
+    await arrangeProductEntry(db.client, m1.user.id, { productId: product.id, reach: Reach.Public });
+    // The control: m1's game is in the game pool.
+    const owned = await arrangeCollectionEntry(db.client, m1.user.id, Reach.Private);
+
+    const sample = await sampleOf(viewer);
+
+    expect(gameIdsOf(sample)).toEqual([await gameOf(owned)]);
     expect(sample.gameCount).toBe(1);
   });
 

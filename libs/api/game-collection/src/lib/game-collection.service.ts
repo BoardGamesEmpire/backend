@@ -2,6 +2,7 @@ import {
   Action,
   constraintIdentity,
   DatabaseService,
+  findWishlistId,
   foreignKeyIdentity,
   identifiesConstraint,
   isPrismaForeignKeyConstraintError,
@@ -10,7 +11,9 @@ import {
   normalizeClientRequestId,
   Prisma,
   readBaseGameLinksOnPlatform,
+  readShownProducts,
   readWishlistedPlatformGames,
+  readWishlistedProducts,
   ResourceType,
   showsProfileTo,
 } from '@bge/database';
@@ -31,17 +34,20 @@ import {
 } from './collection-copy-data';
 import { appendRatingChangeIfChanged } from './collection-rating.service';
 import { COPY_REVISION_SELECT, recordCopyRevisions } from './collection-revisions';
-import type { GameCollectionRow, GameCollectionWithRelations } from './collection-row';
+import type { GameCollectionRow, GameCollectionWithRelations, UnshownCollectionRow } from './collection-row';
 import { changedSince, COLLECTION_INCLUDE, OWNED_COPY, ownedCopyFromStore, readOwnerCopies } from './collection-row';
 import type { CollectionStats } from './collection-stats';
 import { countCollection, COUNTED_ENTRY_SELECT } from './collection-stats';
 import { CollectionWriteService, writeEntryUnder } from './collection-write.service';
 import {
+  CollectionEntryEntity,
   CreateGameCollectionDto,
   GameCollectionDto,
   ListGameCollectionsQueryDto,
   ListUserGameCollectionsQueryDto,
   RemoveGameCollectionQueryDto,
+  toCollectionProductDto,
+  toCollectionProductVersionDto,
   UpdateGameCollectionDto,
 } from './dto';
 import { collectionEntryNotFound, platformGameNotFound, releaseNotFound } from './game-collection.errors';
@@ -204,11 +210,12 @@ export class GameCollectionService {
    * them nothing counts zero.
    *
    * It reads each entry rather than grouping in the database, since what an
-   * entry counts as depends on the game's other entries too.
+   * entry counts as depends on the game's other entries too. A product is
+   * neither, and isn't read (#1573).
    */
   async statsForUser(targetUserId: string): Promise<CollectionStats> {
     const entries = await this.db.gameCollection.findMany({
-      where: this.userEntriesScope(targetUserId),
+      where: { AND: [this.userEntriesScope(targetUserId), { productId: null }] },
       select: COUNTED_ENTRY_SELECT,
     });
 
@@ -232,8 +239,10 @@ export class GameCollectionService {
 
   /**
    * Each row with `onWishlist` (#1241): one read of the acting user's
-   * wishlist entries for the whole page. A wishlisted game marks every
-   * platform game of it, a wishlisted platform game only itself.
+   * wishlist entries for the whole page's games, and one for its products. A
+   * wishlisted game marks every platform game of it, a wishlisted platform game
+   * only itself, and a wishlisted product, whichever version it names, that
+   * product (#1573).
    *
    * - `null`, not `false`, when the actor has no wishlist they can read: no
    *   acting user (plugin, system, external actors), no list read access (an
@@ -241,6 +250,9 @@ export class GameCollectionService {
    *   doesn't reach the wishlist (a key whose list grant is pinned to one
    *   custom list). `false` would claim a wishlist was checked and lacked the
    *   game.
+   * - `null` too on a product hidden from the actor. They may have wishlisted
+   *   it before it was made private, and either answer would say whether this
+   *   is that product (#1573).
    * - The wishlist read is composed under the actor's list ceiling and sits in
    *   its own top-level query, so a deny-all fails closed and answers `null`.
    *   The access check up front only saves that query when the answer is
@@ -253,15 +265,35 @@ export class GameCollectionService {
       return rows.map((row) => ({ ...row, onWishlist: null }));
     }
 
-    const wishlisted = await readWishlistedPlatformGames(
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const wishlistId = await findWishlistId(
       this.db,
-      rows.map(({ platformGame }) => ({ id: platformGame.id, gameId: platformGame.game.id })),
       this.scopeComposer.compose(ResourceType.List, Action.read, { userId, kind: ListKind.Wishlist }),
+    );
+    const platformGames = await readWishlistedPlatformGames(
+      this.db,
+      rows.flatMap(({ platformGame }) =>
+        platformGame === null ? [] : [{ id: platformGame.id, gameId: platformGame.game.id }],
+      ),
+      wishlistId,
+    );
+    const products = await readWishlistedProducts(
+      this.db,
+      rows.flatMap(({ product }) => (product === null ? [] : [product.id])),
+      wishlistId,
     );
 
     return rows.map((row) => ({
       ...row,
-      onWishlist: wishlisted === null ? null : wishlisted.has(row.platformGame.id),
+      onWishlist:
+        row.platformGame !== null
+          ? (platformGames?.has(row.platformGame.id) ?? null)
+          : row.product !== null
+            ? (products?.has(row.product.id) ?? null)
+            : null,
     }));
   }
 
@@ -348,8 +380,8 @@ export class GameCollectionService {
    */
   private async rowsWithOwnerCopies(
     tx: Prisma.TransactionClient,
-    rows: GameCollectionRow[],
-  ): Promise<GameCollectionRow[]> {
+    rows: UnshownCollectionRow[],
+  ): Promise<UnshownCollectionRow[]> {
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
     if (actingUserId === null || rows.length === 0) {
       return rows;
@@ -760,22 +792,25 @@ export class GameCollectionService {
    * - The ceiling needs no user, so an anonymous viewer of another user's
    *   collection gets the base games it could open, the Public ones.
    *
+   * A row for a product has no game, so its `platformGame` stays null and
+   * nothing is read for it (#1573).
+   *
    * Each row also sends the include's count of owned copies as its
    * `quantity`, and not the count's own shape (#1231).
    */
   private async rowsWithBaseGames(
     tx: Prisma.TransactionClient,
     rows: readonly GameCollectionWithRelations[],
-  ): Promise<GameCollectionRow[]> {
+  ): Promise<UnshownCollectionRow[]> {
     const links = await readBaseGameLinksOnPlatform(
       tx,
-      rows.map(({ platformGame }) => platformGame),
+      rows.flatMap(({ platformGame }) => (platformGame === null ? [] : [platformGame])),
       this.scopeComposer.compose(ResourceType.Game, Action.read, { deletedAt: null }),
     );
 
     return rows.map(({ _count, platformGame, ...row }) => ({
       ...row,
-      platformGame: {
+      platformGame: platformGame && {
         ...platformGame,
         game: { ...platformGame.game, baseGames: links.get(platformGame.id) ?? [] },
       },
@@ -784,9 +819,67 @@ export class GameCollectionService {
   }
 
   /**
+   * Each row with its product, and each public copy with its product version,
+   * as far as the reader may see them (#1573), in one read for both
+   * (`readShownProducts`).
+   *
+   * - On a row of the acting user's own, both show whatever has happened to
+   *   them since: what someone owns is their own record.
+   * - On anyone else's, a product the reader can't read, or a deleted one,
+   *   leaves the row in place, still a product, with its id, its product and
+   *   every version null. The row stays because it is the owner's entry, which
+   *   the reader may read, and leaving it out would make `total` lie.
+   * - A hidden product hides its versions too, whatever a version's own answer
+   *   is: a version's title names the product.
+   *
+   * It runs last, so a copy in the entry owner's shape has its version already
+   * ({@link rowsWithOwnerCopies}), and only a public copy still carries the
+   * bare id.
+   */
+  private async rowsWithProducts(
+    tx: Prisma.TransactionClient,
+    rows: readonly UnshownCollectionRow[],
+  ): Promise<GameCollectionRow[]> {
+    const actingUserId = resolveActingUserIdOrNull(this.abilityService);
+    const shown = await readShownProducts(
+      tx,
+      rows.flatMap((row) =>
+        [row.productId, ...row.copies.map((copy) => ('productVersionId' in copy ? copy.productVersionId : null))]
+          .filter((productId) => productId !== null)
+          .map((productId) => ({ ownRow: row.userId === actingUserId, productId })),
+      ),
+      this.scopeComposer.compose(ResourceType.Product, Action.read, {}),
+    );
+
+    return rows.map((row) => {
+      const ownRow = row.userId === actingUserId;
+      const product = row.productId === null ? null : shown({ ownRow, productId: row.productId });
+
+      return {
+        ...row,
+        copies: row.copies.map((copy) => {
+          if (!('productVersionId' in copy)) {
+            return copy;
+          }
+
+          const { productVersionId, ...publicCopy } = copy;
+          const version =
+            product === null || productVersionId === null ? null : shown({ ownRow, productId: productVersionId });
+
+          return { ...publicCopy, productVersion: toCollectionProductVersionDto(version) };
+        }),
+        entity: row.productId === null ? CollectionEntryEntity.Game : CollectionEntryEntity.Product,
+        product: product && toCollectionProductDto(product),
+        productId: product?.id ?? null,
+      };
+    });
+  }
+
+  /**
    * `rows` as the routes send them (#1231): each with its game's base games
    * ({@link rowsWithBaseGames}), and, given `ownerCopies`, the entry owner's
-   * copies on the rows the acting user owns ({@link rowsWithOwnerCopies}).
+   * copies on the rows the acting user owns ({@link rowsWithOwnerCopies}), then
+   * its product ({@link rowsWithProducts}).
    *
    * Read in `tx`, the transaction that read `rows`, so a row's `quantity`,
    * the include's count, and the copies it carries are one state of the
@@ -802,7 +895,7 @@ export class GameCollectionService {
   ): Promise<GameCollectionRow[]> {
     const withBaseGames = await this.rowsWithBaseGames(tx, rows);
 
-    return ownerCopies ? this.rowsWithOwnerCopies(tx, withBaseGames) : withBaseGames;
+    return this.rowsWithProducts(tx, ownerCopies ? await this.rowsWithOwnerCopies(tx, withBaseGames) : withBaseGames);
   }
 
   /**

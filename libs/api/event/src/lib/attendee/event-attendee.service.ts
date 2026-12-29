@@ -45,6 +45,7 @@ import { stillSendableBy } from '../invite/event-invite-authority';
 import { OFFERED_GAME_SELECT } from '../offered-game/offered-game.select';
 import { OfferedGameService } from '../offered-game/offered-game.service';
 import type { OfferedGame, OfferedGameEntry } from '../offered-game/offered-game.types';
+import { isGameOffer } from '../offered-game/offered-game.types';
 import { shareLiveEvent } from '../utils/lock-live-event.util';
 import { rsvpDateFor } from '../utils/rsvp-date.util';
 import type { AttendeeRow } from './attendance';
@@ -651,7 +652,7 @@ export class EventAttendeeService {
 
     const collection = await this.db.gameCollection.findUnique({
       where: { id: dto.collectionId },
-      select: { userId: true, deletedAt: true },
+      select: { userId: true, deletedAt: true, productId: true },
     });
     const refusal = judgeCollectionEntry(attendee, collection);
 
@@ -720,6 +721,9 @@ export class EventAttendeeService {
    *   refused as `baseRefused`; those of a game already offered go ahead.
    *   For an attendee added by name each expansion is judged as its game
    *   is, so it's `attendeeHasNoCollection` too, or `notFound` (#1210).
+   * - A product can't be offered until #1578, so one is refused as
+   *   `productNotOfferable`, whether an item names it or an expansion does
+   *   (#1573).
    * - An entry already offered is `alreadyOffered`, with its entry, and
    *   emits nothing, before any judgement: nothing is written for it, so
    *   nothing is refused. One taken back earlier comes back with its id.
@@ -753,6 +757,7 @@ export class EventAttendeeService {
           id: true,
           userId: true,
           deletedAt: true,
+          productId: true,
           platformGame: {
             select: { gameId: true, platformId: true, contentType: true, game: { select: { contentType: true } } },
           },
@@ -764,18 +769,20 @@ export class EventAttendeeService {
       }),
     ]);
     const collectionById = new Map(collections.map((collection) => [collection.id, collection]));
-    const listedByCollection = new Map(listed.map((entry) => [entry.collectionId, entry]));
+    const listedByCollection = new Map(listed.filter(isGameOffer).map((entry) => [entry.collectionId, entry]));
     const links = await this.expansionLinks(dto.items, collectionById);
 
     // Whether an id goes ahead unjudged: an entry already offered and live,
     // which `offerOne` answers `alreadyOffered`, writing nothing. An attendee
     // added by name is judged for every id, even one listed before the rule
     // (#1210). An entry removed from its collection is judged too, so it's
-    // refused even while its row is still listed (#1221).
+    // refused even while its row is still listed (#1221), and so is a product,
+    // which nothing but a write straight to the database could list (#1573).
     const goesAheadUnjudged = (collectionId: string) =>
       attendee.userId !== null &&
       listedByCollection.get(collectionId)?.removedAt === null &&
-      collectionById.get(collectionId)?.deletedAt === null;
+      collectionById.get(collectionId)?.deletedAt === null &&
+      collectionById.get(collectionId)?.productId === null;
 
     const judged: { baseId?: string; collectionId: string; refusal: OfferRefusal | null }[] = [];
     for (const item of dto.items) {
@@ -1097,7 +1104,7 @@ export class EventAttendeeService {
     const entry = await this.db.$transaction(async (tx) => {
       await shareLiveEvent(tx, eventId);
 
-      return removed
+      const offered = await (removed
         ? tx.eventAttendeeGameList.update({
             // Matches nothing once a concurrent add has revived it, which
             // answers as the duplicate it then is.
@@ -1111,7 +1118,15 @@ export class EventAttendeeService {
               collection: { connect: { id: collectionId } },
             },
             select: OFFERED_GAME_SELECT,
-          });
+          }));
+
+      // Each caller has refused a product, and an entry never changes what it
+      // names, so this is a server fault rather than an answer (#1573).
+      if (!isGameOffer(offered)) {
+        throw new Error(`Collection entry ${collectionId} names a product, which can't be offered`);
+      }
+
+      return offered;
     });
 
     this.eventEmitter.emit(
@@ -1191,7 +1206,7 @@ export class EventAttendeeService {
           select: OFFERED_GAME_SELECT,
         });
 
-        if (entry) {
+        if (entry && isGameOffer(entry)) {
           return { outcome: 'alreadyOffered', entry };
         }
 
@@ -1213,13 +1228,13 @@ export class EventAttendeeService {
    */
   private async expansionLinks(
     items: readonly OfferGameItemDto[],
-    collectionById: ReadonlyMap<string, { platformGame: { gameId: string } }>,
+    collectionById: ReadonlyMap<string, { platformGame: { gameId: string } | null }>,
   ): Promise<ReadonlySet<string>> {
     const pairs = items.flatMap((item) => {
-      const game = collectionById.get(item.collectionId)?.platformGame.gameId;
+      const game = collectionById.get(item.collectionId)?.platformGame?.gameId;
 
       return (item.expansionCollectionIds ?? []).flatMap((expansionId) => {
-        const expansion = collectionById.get(expansionId)?.platformGame.gameId;
+        const expansion = collectionById.get(expansionId)?.platformGame?.gameId;
 
         return game && expansion ? [{ game, expansion }] : [];
       });
@@ -1294,10 +1309,14 @@ const linkKey = (baseGameId: string, expansionGameId: string) => `${baseGameId} 
  * name has no collection, so every existing entry is refused as
  * `attendeeHasNoCollection`, after the existence check, and stays so until
  * #488 (#1210).
+ *
+ * A product is refused last, until #1578 lets one be offered (#1573): an entry
+ * that isn't the attendee's answers as any other does, so the refusal never
+ * tells a stranger that it names a product.
  */
 function judgeCollectionEntry(
   attendee: Pick<EventAttendee, 'userId'>,
-  collection: Pick<GameCollection, 'userId' | 'deletedAt'> | null | undefined,
+  collection: Pick<GameCollection, 'deletedAt' | 'productId' | 'userId'> | null | undefined,
 ): OfferRefusal | null {
   if (!collection) {
     return OfferRefusal.NotFound;
@@ -1311,7 +1330,11 @@ function judgeCollectionEntry(
     return OfferRefusal.NotInAttendeesCollection;
   }
 
-  return collection.deletedAt ? OfferRefusal.RemovedFromCollection : null;
+  if (collection.deletedAt) {
+    return OfferRefusal.RemovedFromCollection;
+  }
+
+  return collection.productId === null ? null : OfferRefusal.ProductNotOfferable;
 }
 
 /**
@@ -1326,7 +1349,7 @@ function judgeCollectionEntry(
  * before this.
  */
 function judgeExpansionOfBase(
-  game: { platformGame: { gameId: string; platformId: string } } | undefined,
+  game: { platformGame: { gameId: string; platformId: string } | null } | undefined,
   expansion:
     | {
         platformGame: {
@@ -1334,14 +1357,14 @@ function judgeExpansionOfBase(
           game: { contentType: ContentType };
           gameId: string;
           platformId: string;
-        };
+        } | null;
       }
     | undefined,
   links: ReadonlySet<string>,
 ): OfferRefusal | null {
   if (
-    !game ||
-    !expansion ||
+    !game?.platformGame ||
+    !expansion?.platformGame ||
     !links.has(linkKey(game.platformGame.gameId, expansion.platformGame.gameId)) ||
     !ADD_ON_CONTENT_TYPES.has(
       effectiveContentType(expansion.platformGame.contentType, expansion.platformGame.game.contentType),
@@ -1357,7 +1380,7 @@ function judgeExpansionOfBase(
  * The single add's answer to a refusal: the status it always gave. The
  * refusal for an attendee added by name also carries the code
  * `ATTENDEE_HAS_NO_COLLECTION`, so a client can tell it from the other 400s
- * (#1210); the older refusals get theirs under #822.
+ * (#1210), and the one for a product `PRODUCT_NOT_OFFERABLE` (#1573); the older refusals get theirs under #822.
  */
 function offerRefusalException(reason: OfferRefusal, collectionId: string): HttpException {
   const message = offerRefusalMessage(reason, collectionId);
@@ -1369,6 +1392,8 @@ function offerRefusalException(reason: OfferRefusal, collectionId: string): Http
       return new ForbiddenException(message);
     case OfferRefusal.AttendeeHasNoCollection:
       return new CodedHttpException(Http.BadRequest, 'ATTENDEE_HAS_NO_COLLECTION', message);
+    case OfferRefusal.ProductNotOfferable:
+      return new CodedHttpException(Http.BadRequest, 'PRODUCT_NOT_OFFERABLE', message);
     default:
       return new BadRequestException(message);
   }

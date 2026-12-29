@@ -6,7 +6,7 @@ import { arrangePlatformGame } from '../list/list-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeCollectionEntry } from './game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from './game-collection-fixtures';
 import {
   copyEnvelope,
   listCopiesEnvelope,
@@ -208,10 +208,7 @@ describe('the entry add under a client request id (#1613)', () => {
   it('an add that made no copy keeps no key, so its repeat is an ordinary add', async () => {
     const owner = await actors.user();
     const entryId = await arrangeCollectionEntry(db.client, owner.user.id, Reach.Private);
-    const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id: entryId },
-      select: { platformGameId: true },
-    });
+    const { platformGameId } = await platformGameOf(db.client, entryId);
 
     const first = await keyedAdd(owner, platformGameId, { rating: 5 });
     expect(first.entry).toMatchObject({ id: entryId, quantity: 1, rating: 5 });
@@ -236,15 +233,9 @@ describe('the entry add under a client request id (#1613)', () => {
   it("one key is the entry's, shared by both adds and by no other entry", async () => {
     const owner = await actors.user();
     const entryId = await arrangeCollectionEntry(db.client, owner.user.id, Reach.Private);
-    const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id: entryId },
-      select: { platformGameId: true },
-    });
+    const { platformGameId } = await platformGameOf(db.client, entryId);
     const otherEntryId = await arrangeCollectionEntry(db.client, owner.user.id, Reach.Private);
-    const other = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id: otherEntryId },
-      select: { platformGameId: true },
-    });
+    const other = await platformGameOf(db.client, otherEntryId);
 
     // The copy add's key is found by the entry add, owned or removed.
     const added = await addCopy(owner, entryId, { clientRequestId: KEY });

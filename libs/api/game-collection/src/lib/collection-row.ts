@@ -1,9 +1,14 @@
-import type { ExpansionLink, Prisma } from '@bge/database';
-import { Action, ResourceType } from '@bge/database';
+import type { ExpansionLink, Prisma, ProductSummary } from '@bge/database';
+import { Action, readShownProducts, ResourceType } from '@bge/database';
 import type { AbilityService } from '@bge/permissions';
 import { resolveActingUserIdOrNull } from '@bge/permissions';
 import type { CollectionCopyDto } from './dto/collection-copy.dto';
 import { toCollectionCopyDto } from './dto/collection-copy.dto';
+import type {
+  CollectionEntryEntity,
+  CollectionProductDto,
+  CollectionProductVersionDto,
+} from './dto/collection-product.dto';
 import { collectionEntryNotFound } from './game-collection.errors';
 
 /**
@@ -39,6 +44,9 @@ export const STORE_SUMMARY_SELECT = { id: true, name: true } as const satisfies 
  * its release's name and year, its store's name (#933), and the client request
  * id its add carried (#1613). When the user last edited it, and the upstream
  * account that synced it, are never selected, so they never ship.
+ *
+ * `productVersionId` never ships either: it is what the version is read by, in
+ * a read of its own ({@link readOwnVersions}, #1573).
  */
 export const OWNER_COPY_SELECT = {
   id: true,
@@ -58,6 +66,7 @@ export const OWNER_COPY_SELECT = {
   removeReason: true,
   retractedAt: true,
   clientRequestId: true,
+  productVersionId: true,
   release: { select: { id: true, editionName: true, releaseYear: true } },
   store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
@@ -66,21 +75,31 @@ export type OwnerCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof OWNE
 
 /**
  * A copy as every reader of its entry but the entry's owner sees it (#1231): its id,
- * its edition, its condition, and the store a digital copy was bought from,
- * as its id and name (#933). The store follows the entry's reach until #1560
- * lets the user choose who sees it. What it cost, what it is worth, where and
- * when it was acquired, its note, and the client request id its add carried
- * (#1613) are the entry owner's alone, whatever the entry's reach, so they are
- * not selected here and can't ship to anyone else.
+ * its edition or the product version they may see (#1573), its condition, and
+ * the store a digital copy was bought from, as its id and name (#933). The
+ * store follows the entry's reach until #1560 lets the user choose who sees it.
+ * What it cost, what it is worth, where and when it was acquired, its note, and
+ * the client request id its add carried (#1613) are the entry owner's alone,
+ * whatever the entry's reach, so they are not selected here and can't ship to
+ * anyone else.
+ *
+ * `productVersionId` is here only to read the version by, and never ships: a
+ * reader who can't see the product must not learn which version it is (#1573).
  */
 export const PUBLIC_COPY_SELECT = {
   condition: true,
   id: true,
+  productVersionId: true,
   release: { select: { editionName: true, id: true, releaseYear: true } },
   store: { select: STORE_SUMMARY_SELECT },
 } as const satisfies Prisma.CollectionCopySelect;
 
 export type PublicCopyRow = Prisma.CollectionCopyGetPayload<{ select: typeof PUBLIC_COPY_SELECT }>;
+
+/** A public copy as a row sends it: the version the reader may see, and never its bare id (#1573). */
+export type ShownPublicCopy = Omit<PublicCopyRow, 'productVersionId'> & {
+  productVersion: CollectionProductVersionDto | null;
+};
 
 /**
  * The collection lists' `storeId` filter (#933): the entries with an owned
@@ -102,6 +121,31 @@ export function ownedCopyFromStore(storeId: string | undefined): Prisma.GameColl
 export const COPY_ORDER: Prisma.CollectionCopyOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
 
 /**
+ * A read rule that admits nothing: what {@link readOwnVersions} passes for rows
+ * of other users, of which it has none, so a mistake there shows nothing.
+ */
+const NO_PRODUCT = { id: { in: [] } } satisfies Prisma.ProductWhereInput;
+
+/**
+ * What an entry's owner sees of the product version each of their copies names,
+ * by its id (#1573): the version whatever has happened to it since, deleted or
+ * made private included, as what someone owns is their own record. Only the
+ * entry's owner may be answered from this.
+ */
+export async function readOwnVersions(
+  db: Pick<Prisma.TransactionClient, 'product'>,
+  copies: readonly { readonly productVersionId: string | null }[],
+): Promise<(copy: { readonly productVersionId: string | null }) => ProductSummary | null> {
+  const references = copies.flatMap(({ productVersionId }) =>
+    productVersionId === null ? [] : [{ ownRow: true, productId: productVersionId }],
+  );
+  const shown = await readShownProducts(db, references, NO_PRODUCT);
+
+  return ({ productVersionId }) =>
+    productVersionId === null ? null : shown({ ownRow: true, productId: productVersionId });
+}
+
+/**
  * The owned copies of `entryIds` in the entry owner's shape, by entry (#1231), for
  * the entries among them that `actingUserId` owns; any other entry is left
  * out, and its row keeps the public copies `COLLECTION_INCLUDE` read.
@@ -113,9 +157,10 @@ export const COPY_ORDER: Prisma.CollectionCopyOrderByWithRelationInput[] = [{ cr
  *   include, where Prisma can drop a filter (`docs/agents/gotchas.md`).
  * - Removed and taken-back copies are left out, as on every row: the copy
  *   routes list them.
+ * - The product versions they name are read once for them all (#1573).
  */
 export async function readOwnerCopies(
-  db: Pick<Prisma.TransactionClient, 'collectionCopy'>,
+  db: Pick<Prisma.TransactionClient, 'collectionCopy' | 'product'>,
   entryIds: readonly string[],
   actingUserId: string,
 ): Promise<Map<string, CollectionCopyDto[]>> {
@@ -130,12 +175,14 @@ export async function readOwnerCopies(
     orderBy: COPY_ORDER,
   });
 
+  const versionOf = await readOwnVersions(db, copies);
+
   for (const { entryId, ...copy } of copies) {
     const entryCopies = byEntry.get(entryId);
     if (entryCopies) {
-      entryCopies.push(toCollectionCopyDto(copy));
+      entryCopies.push(toCollectionCopyDto(copy, versionOf(copy)));
     } else {
-      byEntry.set(entryId, [toCollectionCopyDto(copy)]);
+      byEntry.set(entryId, [toCollectionCopyDto(copy, versionOf(copy))]);
     }
   }
 
@@ -188,6 +235,10 @@ export async function readOwnEntry<S extends Prisma.GameCollectionSelect>(
  * owned copies becomes the row's `quantity`, and each owned copy is read in
  * its public shape, which every reader may see (#1231), its store included
  * (#933). The entry owner's shape is read apart, by `readOwnerCopies`.
+ *
+ * It names no product (#1573): whether the reader may see one is a read rule,
+ * and an include drops a deny-all one. The service reads the products in a read
+ * of their own.
  */
 export const COLLECTION_INCLUDE = {
   _count: { select: { copies: { where: OWNED_COPY } } },
@@ -229,6 +280,9 @@ export type GameCollectionWithRelations = Prisma.GameCollectionGetPayload<{ incl
  *
  * - Each owned copy's release has an arm: a re-import renames a release in
  *   place without touching the entry (#1231).
+ * - The product, its platform and each owned copy's version have arms, as the
+ *   row shows them all (#1573). A product made private or deleted takes a new
+ *   `updatedAt` too.
  * - Each owned copy's store has one too: a server admin renames or retires a
  *   store without touching the entries whose copies name it (#933).
  * - The copies themselves, and their count, need no arm: every write of a
@@ -298,16 +352,27 @@ export function changedSince(since: Date): Prisma.GameCollectionWhereInput {
       },
       { copies: { some: { ...OWNED_COPY, release: { is: changed } } } },
       { copies: { some: { ...OWNED_COPY, store: { is: changed } } } },
+      { product: { is: { OR: [changed, { platform: { is: changed } }] } } },
+      { copies: { some: { ...OWNED_COPY, productVersion: { is: changed } } } },
     ],
   };
 }
 
-type IncludedPlatformGame = GameCollectionWithRelations['platformGame'];
+type IncludedPlatformGame = NonNullable<GameCollectionWithRelations['platformGame']>;
+
+/**
+ * A row while it is composed: its game's base games read, its owner's copies
+ * put in where the acting user owns it, and its product and its public copies'
+ * versions still to read (#1573).
+ */
+export type UnshownCollectionRow = Omit<GameCollectionRow, 'copies' | 'entity' | 'onWishlist' | 'product'> & {
+  copies: (CollectionCopyDto | PublicCopyRow)[];
+};
 
 /**
  * A collection row as the routes send it: the include's row, with its game's
  * `baseGames`, read after it by a link read of its own (#1070), its count of
- * owned copies as `quantity`, and its owned copies (#1231).
+ * owned copies as `quantity`, its owned copies (#1231), and its product (#1573).
  */
 export type GameCollectionRow = Omit<GameCollectionWithRelations, '_count' | 'copies' | 'platformGame'> & {
   /**
@@ -315,18 +380,28 @@ export type GameCollectionRow = Omit<GameCollectionWithRelations, '_count' | 'co
    * shape on the rows `readOwnerCopies` finds them for, and in the public
    * shape on every other row.
    */
-  copies: (CollectionCopyDto | PublicCopyRow)[];
+  copies: (CollectionCopyDto | ShownPublicCopy)[];
+
+  /** Whether the entry is for a game or a product, which its reader learns even of a hidden product (#1573). */
+  entity: CollectionEntryEntity;
 
   /**
-   * Whether the entry's game is on the acting user's wishlist (#1241). Set on
-   * the rows `GET /users/:userId/game-collections` serves only; `null` for an
-   * actor with no wishlist they can read.
+   * Whether the entry's game or product is on the acting user's wishlist
+   * (#1241). Set on the rows `GET /users/:userId/game-collections` serves only;
+   * `null` for an actor with no wishlist they can read, and on a product hidden
+   * from them, since a match would say which product it is (#1573).
    */
   onWishlist?: boolean | null;
 
-  platformGame: Omit<IncludedPlatformGame, 'game'> & {
-    game: IncludedPlatformGame['game'] & { baseGames: ExpansionLink[] };
-  };
+  /** Null for a product (#1573). */
+  platformGame:
+    | (Omit<IncludedPlatformGame, 'game'> & {
+        game: IncludedPlatformGame['game'] & { baseGames: ExpansionLink[] };
+      })
+    | null;
+
+  /** Null for a game, and when the reader can't see the product: then `productId` is null too (#1573). */
+  product: CollectionProductDto | null;
 
   /** The number of copies the entry's owner still has: neither removed nor taken back (#1231). */
   quantity: number;

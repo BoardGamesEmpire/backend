@@ -1,7 +1,8 @@
-// One copy of a game in a collection entry, physical or digital, with its own
-// acquisition, condition, edition and removal (#1231). A game sold and bought
-// again is two copies. A copy is owned while it is neither removed nor taken
-// back, and an entry is removed with its last owned copy.
+// One copy of a game or a product in a collection entry, physical or digital,
+// with its own acquisition, condition, edition (for a product, its product
+// version) and removal (#1231, #1573). A game sold and bought again is two
+// copies. A copy is owned while it is neither removed nor taken back, and an
+// entry is removed with its last owned copy.
 //
 // The price paid, current value, where and when the copy was acquired, and the
 // note are the entry owner's alone, whatever the entry's reach (#1231).
@@ -17,9 +18,15 @@ model CollectionCopy {
   entry   GameCollection @relation(fields: [entryId], references: [id], onDelete: Cascade)
   entryId String         @map("entry_id")
 
-  // The copy's edition. Set to null when the release is deleted.
+  // The copy's edition, for a game. Set to null when the release is deleted.
   release   GameRelease? @relation(fields: [releaseId], references: [id], onDelete: SetNull)
   releaseId String?      @map("release_id")
+
+  // The version of the entry's product this copy is, for a product (#1573). A
+  // version is only ever soft-deleted through the api, and its owner still sees
+  // it then. Set to null when the row itself is deleted.
+  productVersion   Product? @relation("ProductVersionCopies", fields: [productVersionId], references: [id], onDelete: SetNull)
+  productVersionId String?  @map("product_version_id")
 
   // Physical copies only.
   condition GameCondition?
@@ -82,6 +89,7 @@ model CollectionCopy {
   @@unique([entryId, clientRequestId], map: "collection_copy_entry_client_request_id_unique")
   @@index([entryId])
   @@index([releaseId])
+  @@index([productVersionId])
   @@index([storeId])
   @@map("collection_copies")
 }

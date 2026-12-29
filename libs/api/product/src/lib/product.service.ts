@@ -1,4 +1,11 @@
-import { Action, DatabaseService, isPrismaDependentRecordNotFoundError, Prisma, ResourceType } from '@bge/database';
+import {
+  Action,
+  DatabaseService,
+  isPrismaDependentRecordNotFoundError,
+  Prisma,
+  ResourceType,
+  SHOWABLE_PRODUCT,
+} from '@bge/database';
 import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
@@ -7,15 +14,6 @@ import type { ProductDetailDto, ProductGameLinkDto, ProductVersionDto } from './
 import type { ProductDetailRow } from './product-detail.select';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
 import { productNotFound } from './product.errors';
-
-/**
- * A live product that can be shown: not deleted, and for a version not the
- * version of a deleted product, whose facts it would show (#1571).
- */
-const SHOWABLE_PRODUCT = {
-  deletedAt: null,
-  OR: [{ parentId: null }, { parent: { is: { deletedAt: null } } }],
-} satisfies Prisma.ProductWhereInput;
 
 /** The fields of a linked game `GET /products/:id` sends. */
 const LINKED_GAME_SELECT = {
