@@ -334,6 +334,21 @@ export async function updateProduct(
 }
 
 /**
+ * Deletes a product and its live versions, by their tombstones (#1577). The
+ * rows stay, so an entry or copy that names one still says what it is to its
+ * owner. Deleting a version leaves its product and the other versions.
+ */
+export async function softDeleteProduct(tx: Prisma.TransactionClient, id: string, deletedById: string): Promise<void> {
+  // Before the product, which may not name this user yet.
+  await lockUserKeyShare(tx, deletedById);
+  await lockLiveProduct(tx, id);
+  await tx.product.updateMany({
+    where: { OR: [{ id }, { parentId: id }], deletedAt: null },
+    data: { deletedAt: new Date(), updatedById: deletedById },
+  });
+}
+
+/**
  * Locks the users the product `id` names, in id order (#1571). A user already
  * deleted leaves nothing to lock, and the read after the product lock finds
  * the product no longer naming them.

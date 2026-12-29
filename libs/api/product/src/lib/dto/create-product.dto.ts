@@ -90,6 +90,15 @@ export function ProductKindProperty(defaultKind?: ProductKind): PropertyDecorato
   );
 }
 
+/** A product's platform, by id; null means none. A create and a patch differ in what leaving it out does. */
+export function ProductPlatformProperty(description: string): PropertyDecorator {
+  return applyDecorators(
+    ApiPropertyOptional({ type: String, nullable: true, description }),
+    IsOptional(),
+    StringAsSent(),
+  );
+}
+
 /** A product's reach: every rung a product read rule serves. An update names no default. */
 export function ProductReachProperty(defaultReach?: ProductReach): PropertyDecorator {
   return ReachProperty({
@@ -179,15 +188,9 @@ export class CreateProductDto {
   @IsEnum(GameType, { message: i18nValidationMessage('validation.isEnum') })
   gameType?: GameType | null;
 
-  @ApiPropertyOptional({
-    type: String,
-    nullable: true,
-    description:
-      'The platform it is for. Left out, it is Tabletop; null means none, which a product with a Plays link ' +
-      'cannot have.',
-  })
-  @IsOptional()
-  @StringAsSent()
+  @ProductPlatformProperty(
+    'The platform it is for. Left out, it is Tabletop; null means none, which a product with a Plays link cannot have.',
+  )
   platformId?: string | null;
 
   @ProductReachProperty(Reach.Private)

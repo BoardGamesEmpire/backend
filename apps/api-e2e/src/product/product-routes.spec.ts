@@ -1,10 +1,19 @@
 import type { Prisma } from '@bge/database';
 import { GameMedium, ProductGameRole, ProductKind, Reach, ResourceType } from '@bge/database';
+import { addProductVersion } from '@bge/product';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { entryTarget, readCollectionEnvelope } from '../game-collection/game-collection-wire';
+import { arrangeProductEntry } from '../game-collection/game-collection-fixtures';
+import {
+  entryTarget,
+  ownerRowCopies,
+  publicRowCopies,
+  readCollectionEnvelope,
+} from '../game-collection/game-collection-wire';
+import { findWishlist } from '../list/list-fixtures';
+import { listEntriesEnvelope } from '../list/list-wire';
 import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
@@ -61,6 +70,20 @@ describe('writing a product over its routes (#1577)', () => {
     db.client.product.findMany({ where: { createdById: creator.user.id }, select: { id: true } });
 
   const deleteRow = (id: string) => db.client.product.update({ where: { id }, data: { deletedAt: new Date() } });
+
+  const patch = (caller: Caller, id: string, payload: Record<string, unknown>) =>
+    request(baseUrl).patch(`${PRODUCTS_PATH}/${id}`).set(caller.headers).send(payload);
+
+  const patched = async (caller: Caller, id: string, payload: Record<string, unknown>): Promise<ProductWire> =>
+    productWriteResponseWireSchema.parse((await patch(caller, id, payload).expect(200)).body).product;
+
+  const remove = (caller: Caller, id: string) => request(baseUrl).delete(`${PRODUCTS_PATH}/${id}`).set(caller.headers);
+
+  const rowOf = (id: string) => db.client.product.findUniqueOrThrow({ where: { id } });
+
+  /** A version, which no route makes, written as `@bge/product` writes one. */
+  const arrangeVersion = async (parentId: string) =>
+    (await db.client.$transaction((tx) => addProductVersion(tx, parentId, { title: 'e2e version' }))).id;
 
   describe('POST /products', () => {
     it('makes a Private accessory on Tabletop, which its creator can add to their collection', async () => {
@@ -324,6 +347,249 @@ describe('writing a product over its routes (#1577)', () => {
         code: 'PRODUCT_GAME_NOT_FOUND',
       });
       await expect(rowsOf(creator)).resolves.toHaveLength(1);
+    });
+  });
+
+  describe('PATCH /products/:id', () => {
+    it('changes each field the creator sends, and clears a nullable one sent as null', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const platform = await db.client.platform.create({
+        data: { name: `e2e ${randomUUID()}`, slug: `e2e-${randomUUID()}`, platformType: 'Other' },
+      });
+      const fields = {
+        description: '**bold**',
+        gameType: 'BoardGame',
+        image: 'https://example.com/image.png',
+        kind: ProductKind.Deck,
+        publishYear: 2001,
+        reach: Reach.Friends,
+        subtitle: 'e2e subtitle',
+        thumbnail: 'https://example.com/thumbnail.png',
+        title: 'renamed',
+      };
+
+      await expect(patched(creator, id, { ...fields, platformId: platform.id })).resolves.toMatchObject({
+        ...fields,
+        platform: { id: platform.id },
+      });
+      await expect(rowOf(id)).resolves.toMatchObject({ updatedById: creator.user.id });
+
+      const cleared = {
+        description: null,
+        gameType: null,
+        image: null,
+        publishYear: null,
+        subtitle: null,
+        thumbnail: null,
+      };
+      await expect(patched(creator, id, { ...cleared, platformId: null })).resolves.toMatchObject({
+        ...cleared,
+        kind: ProductKind.Deck,
+        platform: null,
+        reach: Reach.Friends,
+        title: 'renamed',
+      });
+    });
+
+    it('removes raw HTML from a new description', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+
+      const { description } = await patched(creator, id, { description: 'Kept <script>alert(1)</script>' });
+
+      expect(description).toContain('Kept');
+      expect(description).not.toContain('<script');
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['an empty body', {}],
+      ['a null title', { title: null }],
+      ['a null kind', { kind: null }],
+      ['a null reach', { reach: null }],
+      ['a numeric title', { title: 5 }],
+      ['a list of games', { games: [] }],
+      ['a new key', { clientRequestId: 'another' }],
+    ])('refuses %s with 400 and changes nothing', async (_case, payload) => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const before = await rowOf(id);
+
+      expectErrorEnvelope(await patch(creator, id, payload), { status: 400, code: null });
+      await expect(rowOf(id)).resolves.toEqual(before);
+    });
+
+    it('writes a new reach and kind to the versions, and refuses either on a version', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const versionId = await arrangeVersion(id);
+
+      await patched(creator, id, { kind: ProductKind.Deck, reach: Reach.Public });
+      await expect(rowOf(versionId)).resolves.toMatchObject({ kind: ProductKind.Deck, reach: Reach.Public });
+
+      for (const payload of [{ kind: ProductKind.Book }, { reach: Reach.Private }]) {
+        expectErrorEnvelope(await patch(creator, versionId, payload), {
+          status: 400,
+          code: 'PRODUCT_VERSION_FOLLOWS_PARENT',
+        });
+      }
+
+      await expect(patched(creator, versionId, { title: 'renamed' })).resolves.toMatchObject({
+        reach: Reach.Public,
+        title: 'renamed',
+      });
+    });
+
+    // An import may store a description longer than a user may write, and a
+    // client that sends back what it read must not be refused.
+    it('takes a description longer than the cap sent back unchanged, and refuses a new one', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const long = 'd'.repeat(20_001);
+      await db.client.product.update({ where: { id }, data: { description: long } });
+
+      await expect(patched(creator, id, { description: long, title: 'renamed' })).resolves.toMatchObject({
+        description: long,
+        title: 'renamed',
+      });
+      expectErrorEnvelope(await patch(creator, id, { description: `${long}d` }), {
+        status: 400,
+        code: 'PRODUCT_DESCRIPTION_TOO_LONG',
+      });
+    });
+
+    it('refuses to clear the platform while a Plays link stands, and changes nothing', async () => {
+      const creator = await actors.user();
+      const gameId = await arrangeGame({ createdById: creator.user.id });
+      const { id } = await created(creator, body({ games: [{ gameId, role: ProductGameRole.Plays }] }));
+      const before = await rowOf(id);
+
+      expectErrorEnvelope(await patch(creator, id, { platformId: null, title: 'renamed' }), {
+        status: 400,
+        code: 'PRODUCT_PLATFORM_REQUIRED',
+      });
+      await expect(rowOf(id)).resolves.toEqual(before);
+    });
+  });
+
+  describe('DELETE /products/:id', () => {
+    it('deletes the product and its versions for everyone, once', async () => {
+      const [creator, admin] = await Promise.all([actors.user(), actors.admin()]);
+      const { id } = await created(creator, body({ reach: Reach.Public }));
+      const versionId = await arrangeVersion(id);
+
+      const response = await remove(creator, id).expect(200);
+      expect(productWriteResponseWireSchema.parse(response.body).product).toMatchObject({ id, versions: [] });
+
+      for (const caller of [creator, admin]) {
+        for (const productId of [id, versionId]) {
+          expectErrorEnvelope(await get(caller, productId), { status: 404, code: 'PRODUCT_NOT_FOUND' });
+        }
+      }
+
+      for (const productId of [id, versionId]) {
+        await expect(rowOf(productId)).resolves.toMatchObject({
+          deletedAt: expect.any(Date),
+          updatedById: creator.user.id,
+        });
+      }
+
+      expectErrorEnvelope(await remove(creator, id), { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      expectErrorEnvelope(await patch(creator, id, { title: 'renamed' }), { status: 404, code: 'PRODUCT_NOT_FOUND' });
+    });
+
+    it('deletes one version and leaves the product and its other versions', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const [gone, kept] = [await arrangeVersion(id), await arrangeVersion(id)];
+
+      await remove(creator, gone).expect(200);
+
+      const product = await readProduct(creator, id);
+      expect(product.versions.map((version) => version.id)).toEqual([kept]);
+    });
+
+    it('leaves the rows of those who own or listed it, showing it to them and to no one else', async () => {
+      const [creator, holder, reader] = await Promise.all([actors.user(), actors.user(), actors.user()]);
+      const { id: productId, title } = await created(creator, body({ reach: Reach.Public }));
+      const versionId = await arrangeVersion(productId);
+      const entryId = await arrangeProductEntry(db.client, holder.user.id, {
+        productId,
+        reach: Reach.Public,
+        versionId,
+      });
+      const { id: listId } = await findWishlist(db.client, holder.user.id);
+      await db.client.list.update({ where: { id: listId }, data: { reach: Reach.Public } });
+      await db.client.listEntry.create({ data: { listId, productId } });
+
+      const entryOf = async (caller: AuthenticatedActor) =>
+        readCollectionEnvelope(
+          await request(baseUrl).get(`/api/game-collections/${entryId}`).set(caller.headers).expect(200),
+          'GET /api/game-collections/:id',
+        ).collection;
+      const listedOf = async (caller: AuthenticatedActor) =>
+        listEntriesEnvelope(
+          await request(baseUrl).get(`/api/lists/${listId}/entries`).set(caller.headers).expect(200),
+          'GET /api/lists/:listId/entries',
+        ).entries;
+
+      // The control: before the delete the reader sees it on both rows.
+      expect(entryTarget(await entryOf(reader), 'the reader’s read')).toMatchObject({ product: { title } });
+      await expect(listedOf(reader)).resolves.toMatchObject([{ product: { title } }]);
+
+      await remove(creator, productId).expect(200);
+
+      const own = await entryOf(holder);
+      expect(entryTarget(own, 'the owner’s read')).toMatchObject({ product: { id: productId, title }, productId });
+      expect(ownerRowCopies(own, 'the owner’s read')).toMatchObject([{ productVersion: { id: versionId } }]);
+      await expect(listedOf(holder)).resolves.toMatchObject([{ product: { id: productId, title }, productId }]);
+
+      const seen = await entryOf(reader);
+      expect(entryTarget(seen, 'the reader’s read')).toMatchObject({ product: null, productId: null });
+      expect(publicRowCopies(seen, 'the reader’s read')).toMatchObject([{ productVersion: null }]);
+      await expect(listedOf(reader)).resolves.toMatchObject([{ entity: 'product', product: null, productId: null }]);
+    });
+  });
+
+  // Each write reads the product under the action's own conditions before it
+  // writes, so the refusal names that action.
+  describe('who may change it', () => {
+    it('refuses another user with the message for what they tried, and changes nothing', async () => {
+      const [creator, other] = await Promise.all([actors.user(), actors.user()]);
+      const { id } = await created(creator, body({ reach: Reach.Public }));
+      const before = await rowOf(id);
+
+      // The control: they can read it.
+      await get(other, id).expect(200);
+
+      const update = await patch(other, id, { title: 'theirs' }).expect(403);
+      expect(update.body.message).toBe("You don't have permission to update this resource.");
+
+      const deletion = await remove(other, id).expect(403);
+      expect(deletion.body.message).toBe("You don't have permission to delete this resource.");
+
+      await expect(rowOf(id)).resolves.toEqual(before);
+    });
+
+    it('answers 404 for a product that doesn’t exist', async () => {
+      const creator = await actors.user();
+
+      for (const refused of [patch(creator, randomUUID(), { title: 'renamed' }), remove(creator, randomUUID())]) {
+        expectErrorEnvelope(await refused, { status: 404, code: 'PRODUCT_NOT_FOUND' });
+      }
+    });
+
+    it('refuses an API key that may only read products', async () => {
+      const creator = await actors.user();
+      const { id } = await created(creator, body());
+      const key = await mintApiKey(baseUrl, db.client, creator, {
+        slugs: ['read:product'],
+        resourceType: ResourceType.Product,
+      });
+
+      await patch(key, id, { title: 'renamed' }).expect(403);
+      await remove(key, id).expect(403);
+      await expect(rowOf(id)).resolves.toMatchObject({ deletedAt: null, title: 'e2e dice tower' });
     });
   });
 });

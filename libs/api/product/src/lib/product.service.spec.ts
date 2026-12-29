@@ -258,4 +258,67 @@ describe('ProductService', () => {
       expect(db.product.create).not.toHaveBeenCalled();
     });
   });
+
+  // Both read the product under the action's own conditions before they write,
+  // so a refusal names what the actor tried (#1577).
+  describe('update and delete (#1577)', () => {
+    beforeEach(() => {
+      unwrapTransaction(db);
+      // The row `lockLiveProduct` reads, and the users it stamps.
+      db.product.findUnique.mockResolvedValue({
+        createdById: 'user-1',
+        id: 'product-1',
+        kind: 'Book',
+        parentId: null,
+        platformId: null,
+        reach: 'Private',
+        updatedById: null,
+      } as never);
+      db.product.update.mockResolvedValue({ id: 'product-1' } as never);
+      db.product.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('refuses an empty patch before reading anything', async () => {
+      await expect(service.update('product-1', {})).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+
+      expect(db.product.findUniqueOrThrow).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['update', Action.update, () => service.update('product-1', { title: 'renamed' })],
+      ['delete', Action.delete, () => service.delete('product-1')],
+    ] as const)('refuses a %s the actor may not make, and writes nothing', async (verb, action, write) => {
+      db.product.findUniqueOrThrow.mockRejectedValue(dependentRecordNotFound());
+      db.product.count.mockResolvedValue(1);
+
+      const error = (await write().catch((thrown: unknown) => thrown)) as HttpException;
+
+      expect(error.getStatus()).toBe(HttpStatus.FORBIDDEN);
+      expect(error.getResponse()).toMatchObject({ message: `common.forbidden.${verb}` });
+      expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Product, action);
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
+    // An import may have stored one longer than the cap.
+    it('leaves a description sent back unchanged as it is', async () => {
+      const description = 'd'.repeat(20_001);
+      db.product.findUniqueOrThrow.mockResolvedValue(row({ description }));
+
+      await service.update('product-1', { description, title: 'renamed' });
+
+      expect(db.product.update).toHaveBeenCalledWith({
+        where: { id: 'product-1' },
+        data: expect.objectContaining({ description: undefined, title: 'renamed', updatedById: 'user-1' }),
+      });
+    });
+
+    it('tombstones the live rows among the product and its versions', async () => {
+      await service.delete('product-1');
+
+      expect(db.product.updateMany).toHaveBeenCalledWith({
+        where: { OR: [{ id: 'product-1' }, { parentId: 'product-1' }], deletedAt: null },
+        data: { deletedAt: expect.any(Date), updatedById: 'user-1' },
+      });
+    });
+  });
 });

@@ -1,7 +1,7 @@
 import { Action, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
 import { CheckPolicies, PoliciesGuard } from '@bge/permissions';
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -13,7 +13,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Http } from '@status/codes';
-import { CreateProductDto, ProductResponseDto, ProductWriteResponseDto } from './dto';
+import { CreateProductDto, ProductResponseDto, ProductWriteResponseDto, UpdateProductDto } from './dto';
 import { ProductService } from './product.service';
 
 /** Products: what a user can own that is neither a game nor an edition of one (#1571). */
@@ -70,5 +70,52 @@ export class ProductController {
   @Post()
   async createProduct(@Body() dto: CreateProductDto): Promise<ProductWriteResponseDto> {
     return { product: await this.products.create(dto), message: t('success.product.created') };
+  }
+
+  @ApiOperation({
+    summary: 'Edit a product',
+    description:
+      'Changes the fields sent; `null` clears a nullable one. A new reach or kind is written to its versions. ' +
+      'Links to games have routes of their own. See #1577.',
+  })
+  @ApiParam({ name: 'id', type: String })
+  @ApiOkResponse({ type: ProductWriteResponseDto })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description:
+      'An empty body or a field that failed validation (no code); a new description that is too long ' +
+      '(PRODUCT_DESCRIPTION_TOO_LONG); clearing the platform while a Plays link stands ' +
+      '(PRODUCT_PLATFORM_REQUIRED); or a new kind, platform, game type or reach on a version ' +
+      '(PRODUCT_VERSION_FOLLOWS_PARENT)',
+  })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({
+    status: Http.NotFound,
+    description:
+      'No live product has that id (PRODUCT_NOT_FOUND), or no platform has `platformId` ' +
+      '(PRODUCT_PLATFORM_NOT_FOUND)',
+  })
+  @CheckPolicies((ability) => ability.can(Action.update, ResourceType.Product))
+  @Patch(':id')
+  async updateProduct(@Param('id') id: string, @Body() dto: UpdateProductDto): Promise<ProductWriteResponseDto> {
+    return { product: await this.products.update(id, dto), message: t('success.product.updated') };
+  }
+
+  @ApiOperation({
+    summary: 'Delete a product',
+    description:
+      'Deletes a product with its versions, or one version alone. Entries, copies and list entries that name it ' +
+      'are kept: their owners still see what it was, and nobody else does. See #1577.',
+  })
+  @ApiParam({ name: 'id', type: String })
+  @ApiOkResponse({ type: ProductWriteResponseDto })
+  @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
+  @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.NotFound, description: 'No live product has that id (PRODUCT_NOT_FOUND)' })
+  @CheckPolicies((ability) => ability.can(Action.delete, ResourceType.Product))
+  @Delete(':id')
+  async deleteProduct(@Param('id') id: string): Promise<ProductWriteResponseDto> {
+    return { product: await this.products.delete(id), message: t('success.product.deleted') };
   }
 }

@@ -14,12 +14,19 @@ import {
 import { t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
-import { ForbiddenException, HttpException, Injectable, Logger } from '@nestjs/common';
-import type { CreateProductDto, ProductDetailDto, ProductGameLinkDto, ProductVersionDto } from './dto';
+import { pickDefined } from '@bge/shared';
+import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger } from '@nestjs/common';
+import type {
+  CreateProductDto,
+  ProductDetailDto,
+  ProductGameLinkDto,
+  ProductVersionDto,
+  UpdateProductDto,
+} from './dto';
 import { PRODUCT_DESCRIPTION_MAX_LENGTH } from './dto';
 import type { ProductDetailRow } from './product-detail.select';
 import { PRODUCT_DETAIL_SELECT, PRODUCT_VERSION_SELECT } from './product-detail.select';
-import { createProduct } from './product-writes';
+import { createProduct, softDeleteProduct, updateProduct } from './product-writes';
 import { productDescriptionTooLong, productGameNotFound, productNotFound } from './product.errors';
 
 /** The fields of a linked game `GET /products/:id` sends. */
@@ -116,6 +123,60 @@ export class ProductService {
   }
 
   /**
+   * Changes a product the actor may update (#1577). `null` clears a nullable
+   * field. A description sent back as it is stored is left alone, however
+   * long: an import may have stored one past the cap, and it is Markdown the
+   * server already sanitized.
+   */
+  async update(id: string, dto: UpdateProductDto): Promise<ProductDetailDto> {
+    const changes = pickDefined(dto);
+    if (Object.keys(changes).length === 0) {
+      throw new BadRequestException(t('common.at_least_one_field'));
+    }
+
+    const userId = this.abilityService.getActingUserId();
+    const existing = await this.readForWrite(id, 'update');
+    const description =
+      changes.description === existing.description ? undefined : this.sanitizedDescription(changes.description);
+
+    await this.db.$transaction((tx) => updateProduct(tx, id, { ...changes, description, updatedById: userId }));
+
+    return this.writtenProduct(id);
+  }
+
+  /** Deletes a product the actor may delete, with its versions (#1577). */
+  async delete(id: string): Promise<ProductDetailDto> {
+    const userId = this.abilityService.getActingUserId();
+    await this.readForWrite(id, 'delete');
+    await this.db.$transaction((tx) => softDeleteProduct(tx, id, userId));
+
+    return this.writtenProduct(id);
+  }
+
+  /**
+   * The product a write is about, read under the action's own conditions
+   * before the write and outside it, so a refusal names what the actor tried
+   * (#1577). The conditions name only the creator, whom no write changes, and
+   * `deletedAt`, which `lockLiveProduct` tests again under the lock.
+   */
+  private async readForWrite(id: string, action: 'update' | 'delete'): Promise<{ description: string | null }> {
+    try {
+      return await this.db.product.findUniqueOrThrow({
+        where: {
+          id,
+          ...SHOWABLE_PRODUCT,
+          // eslint-disable-next-line no-restricted-syntax -- single-row fetch by id, not a collection read
+          AND: this.abilityService.getCurrentResourceConditions(ResourceType.Product, Action[action]),
+        },
+
+        select: { description: true },
+      });
+    } catch (error) {
+      return this.refuseProduct(id, error, action);
+    }
+  }
+
+  /**
    * The product a write answers with: the shape `GET /products/:id` sends,
    * without its read rule or `SHOWABLE_PRODUCT`. The actor just wrote it, an
    * API key may write what it may not read, and a replay may answer a product
@@ -159,31 +220,32 @@ export class ProductService {
         select: PRODUCT_DETAIL_SELECT,
       });
     } catch (error) {
-      return this.refuseProductRead(id, error);
+      return this.refuseProduct(id, error, 'view');
     }
   }
 
   /**
-   * The failure of a read of one product by id: 404 when no showable product
-   * has the id, 403 when one does but the actor may not read it. Any other
-   * error is rethrown, as `GameService` answers a failed game read (#238).
+   * The failure of a scoped read of one product by id: 404 when no showable
+   * product has the id, 403 when one does but the actor may not `action` it.
+   * Any other error is rethrown, as `GameService` answers a failed game read
+   * (#238).
    */
-  private async refuseProductRead(id: string, error: unknown): Promise<never> {
+  private async refuseProduct(id: string, error: unknown, action: 'view' | 'update' | 'delete'): Promise<never> {
     if (error instanceof HttpException && error.getStatus() < 500) {
       throw error;
     }
 
     if (isPrismaDependentRecordNotFoundError(error)) {
-      this.logger.debug(`Fetching product with id ${id}: the scoped read matched no row`);
+      this.logger.debug(`Reading product with id ${id} to ${action} it: the scoped read matched no row`);
       const showable = await this.db.product.count({ where: { id, ...SHOWABLE_PRODUCT } });
       if (showable === 0) {
         throw productNotFound(id);
       }
 
-      throw new ForbiddenException(t('common.forbidden.view'));
+      throw new ForbiddenException(t(`common.forbidden.${action}`));
     }
 
-    logFailure(this.logger, `Error fetching product with id ${id}`, error);
+    logFailure(this.logger, `Error reading product with id ${id}`, error);
     throw error;
   }
 

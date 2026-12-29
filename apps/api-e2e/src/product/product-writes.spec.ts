@@ -6,6 +6,7 @@ import {
   createProduct,
   removeProductGameLink,
   setProductGameLink,
+  softDeleteProduct,
   updateProduct,
 } from '@bge/product';
 import { randomUUID } from 'node:crypto';
@@ -565,6 +566,46 @@ describe('writing products (#1571)', () => {
       );
 
       await expect(read(versionId)).resolves.toMatchObject({ reach: Reach.Public });
+    });
+
+    it('refuses a link to a product that is being deleted', async () => {
+      const gameId = await arrangeGame();
+      const { id } = await create();
+
+      await expect(
+        behind(
+          (tx) => softDeleteProduct(tx, id, createdById),
+          (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
+        ),
+      ).rejects.toMatchObject({ code: 'PRODUCT_NOT_FOUND' });
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('deletes a product only once a link being added to it is committed', async () => {
+      const gameId = await arrangeGame();
+      const { id } = await create();
+
+      await behind(
+        (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
+        (tx) => softDeleteProduct(tx, id, createdById),
+      );
+
+      await expect(read(id)).resolves.toMatchObject({ deletedAt: expect.any(Date), updatedById: createdById });
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Adds }]);
+    });
+
+    it('deletes a version added while the delete waited for the product', async () => {
+      const { id: parentId } = await create();
+      let versionId = '';
+
+      await behind(
+        async (tx) => {
+          ({ id: versionId } = await addProductVersion(tx, parentId, { title: 'e2e version' }));
+        },
+        (tx) => softDeleteProduct(tx, parentId, createdById),
+      );
+
+      await expect(read(versionId)).resolves.toMatchObject({ deletedAt: expect.any(Date) });
     });
 
     // Games are hard-deleted, so the link's write locks the game it names.
