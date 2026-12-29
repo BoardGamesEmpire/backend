@@ -236,20 +236,20 @@ jobs:
   # the shards by file count, not by duration. Off Nx Cloud, the shards don't
   # count against its free plan's 10 concurrent CI connections.
   #
-  # Five shards: at two, each shard's suites took 13 to 19 minutes, so a
+  # Six shards: at two, each shard's suites took 13 to 19 minutes, so a
   # runner about 12% slower than usual ran a shard into the suite step's
   # 20-minute cap with every test still passing. The suite then outgrew three
   # by #1718, and four by #2041: the two longest shards took 11 to 20 minutes
   # by runner, and one of them ran into the cap on two pushes to master and on
-  # that PR. Add a shard when one reaches about 15 minutes again, rather than
-  # raising the cap.
+  # that PR. Five still left three shards at 16 to 17 minutes. Add a shard when
+  # one reaches about 15 minutes again, rather than raising the cap.
   e2e:
     name: e2e (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     # Hard stop for the whole job, setup included: npm ci, generation and the
     # affected build all land before the suites start. Those take a few
     # minutes even cold, so a suite step that runs into its own 20-minute cap
