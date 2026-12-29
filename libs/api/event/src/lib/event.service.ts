@@ -14,6 +14,7 @@ import {
   OccurrenceStatus,
   Prisma,
   ResourceType,
+  showsProfileTo,
   SystemRole,
 } from '@bge/database';
 import { lockExistingHousehold } from '@bge/household';
@@ -262,7 +263,9 @@ export class EventService {
    * attendance would tell the actor where they go. The ceiling only limits
    * the set, so a friend gets the events open to friends, and a stranger, or
    * an id that names no one, gets an empty page with no check for hidden rows,
-   * which would tell them the user exists.
+   * which would tell them the user exists. While the user's profile is closed
+   * to the actor there are none at all; an event the actor reads by another
+   * route stays there (#1909).
    *
    * Upcoming only, as on a household's list (#506): `pageUpcomingEvents` keeps
    * out past, cancelled, archived and deleted events, and events in a deleted
@@ -270,17 +273,22 @@ export class EventService {
    * its dates and policy are read under their own ceilings (#1026).
    *
    * Not first-person, so `resolveScopeSubjectId` doesn't apply: an actor with
-   * no user gets the same list, with `attendance` `null`.
+   * no user is answered too, with `attendance` `null`, and only a `Public`
+   * profile is open to it.
    */
   async getUserEvents(userId: string, query: DefaultPaginationQueryDto): Promise<PaginatedRows<EventListRow>> {
-    const where = this.scopeComposer.compose(ResourceType.Event, Action.read, { createdById: userId });
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+    const where = this.scopeComposer.compose(ResourceType.Event, Action.read, {
+      createdById: userId,
+      createdBy: { is: showsProfileTo(viewerId) },
+    });
 
     return pageUpcomingEvents(
       this.db,
       where,
       { skip: query.skip, take: query.pageSize },
       new Date(),
-      this.ownAttendeeWhere(resolveActingUserIdOrNull(this.abilityService)),
+      this.ownAttendeeWhere(viewerId),
       this.listPartsWhere(),
       this.readChatStandings,
     );

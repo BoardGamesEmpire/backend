@@ -8,6 +8,7 @@ import {
   QuotaScope,
   Reach,
   ResourceType,
+  showsProfileTo,
   SystemRole,
 } from '@bge/database';
 import { uniqueViolationWithoutMeta } from '@bge/database/testing';
@@ -1942,6 +1943,9 @@ describe('HouseholdService', () => {
   // #485. Another user's households: the target's memberships, clipped by the
   // actor's read ceiling, so a stranger gets an empty page rather than a 403.
   describe('getHouseholdsOfUser (#485)', () => {
+    /** The target's memberships, while their profile is open to the acting user (#1909). */
+    const MEMBERSHIPS = { userId: 'user-2', user: { is: showsProfileTo('user-1') } };
+
     beforeEach(() => {
       unwrapTransaction(db);
       db.household.findMany.mockResolvedValue([]);
@@ -1955,9 +1959,9 @@ describe('HouseholdService', () => {
     it("reads the target's memberships under the member read ceiling", async () => {
       await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
 
-      expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, { userId: 'user-2' });
+      expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, MEMBERSHIPS);
       expect(db.householdMember.findMany).toHaveBeenNthCalledWith(1, {
-        where: { userId: 'user-2', AND: [COND] },
+        where: { ...MEMBERSHIPS, AND: [COND] },
         select: { householdId: true },
       });
     });
@@ -1985,10 +1989,17 @@ describe('HouseholdService', () => {
 
     // The target is named by the path, not by the actor: a plugin or system
     // actor names a user as well as anyone, so nothing refuses it here.
-    it('does not ask for the acting user', async () => {
+    it('answers an actor with no user, to whom only a Public profile is open (#1909)', async () => {
+      abilityService.getActingUserId.mockImplementation(() => {
+        throw new ForbiddenException();
+      });
+
       await service.getHouseholdsOfUser('user-2', paginationQuery({ limit: 10 }));
 
-      expect(abilityService.getActingUserId).not.toHaveBeenCalled();
+      expect(compose).toHaveBeenCalledWith(ResourceType.HouseholdMember, Action.read, {
+        ...MEMBERSHIPS,
+        user: { is: showsProfileTo(null) },
+      });
     });
 
     it("reads each row's roster under the member read ceiling", async () => {

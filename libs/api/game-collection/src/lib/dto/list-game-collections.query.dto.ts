@@ -18,6 +18,11 @@ const STORE_ID_DESCRIPTION =
   'Only entries with a copy, still owned, bought from this store (an id from GET /stores). A copy removed or ' +
   'taken back does not match. A store id that names no store matches nothing: the page is empty, not an error.';
 
+/** The `favorite` filter both collection lists take (#1980). */
+const FAVORITE_DESCRIPTION =
+  '`true` returns only favorites. `false` returns only entries marked as not a favorite: one never marked either ' +
+  'way matches neither.';
+
 export class ListGameCollectionsQueryDto extends GameCollectionPaginationQueryDto {
   @ApiPropertyOptional({
     description: 'Include removed (previously owned) entries alongside active ones',
@@ -51,7 +56,7 @@ export class ListGameCollectionsQueryDto extends GameCollectionPaginationQueryDt
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   storeId?: string;
 
-  @ApiPropertyOptional({ description: 'Return only favorites' })
+  @ApiPropertyOptional({ description: FAVORITE_DESCRIPTION })
   @IsOptional()
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   @TransformBoolean()
@@ -93,4 +98,10 @@ export class ListUserGameCollectionsQueryDto extends GameCollectionPaginationQue
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   storeId?: string;
+
+  @ApiPropertyOptional({ description: `${FAVORITE_DESCRIPTION} Only entries you may see are matched.` })
+  @IsOptional()
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  @TransformBoolean()
+  favorite?: boolean;
 }

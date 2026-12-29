@@ -49,3 +49,28 @@ describe.each([
     expect(constraints).toContain('isString');
   });
 });
+
+describe.each([
+  ['ListGameCollectionsQueryDto', ListGameCollectionsQueryDto],
+  ['ListUserGameCollectionsQueryDto', ListUserGameCollectionsQueryDto],
+])('%s favorite (#1980)', (_, dtoClass) => {
+  // Implicit conversion would read any text as true, "false" included. Only
+  // "true" is, as in every filter `TransformBoolean` reads.
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['maybe', false],
+  ])('reads %s as a boolean', async (sent, expected) => {
+    const { dto, properties } = await validated(dtoClass, { favorite: sent });
+
+    expect(properties).toEqual([]);
+    expect(dto.favorite).toBe(expected);
+  });
+
+  it('is unset when it is not sent', async () => {
+    const { dto, properties } = await validated(dtoClass, {});
+
+    expect(properties).toEqual([]);
+    expect(dto.favorite).toBeUndefined();
+  });
+});

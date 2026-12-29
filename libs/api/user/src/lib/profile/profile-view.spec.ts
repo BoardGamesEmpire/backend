@@ -5,6 +5,7 @@ import { OWNER_ONLY_PROFILE_FIELDS, toProfileView } from './profile-view';
 describe('toProfileView', () => {
   it("serves the profile's owner every field, the username flattened", () => {
     expect(toProfileView(makeProfileRow(), true)).toStrictEqual({
+      closed: false,
       userId: 'u-ada',
       username: 'ada',
       displayName: 'Ada Lovelace',
@@ -32,6 +33,7 @@ describe('toProfileView', () => {
     expect(Object.keys(view).sort()).toEqual([
       'avatarUrl',
       'bio',
+      'closed',
       'displayName',
       'hostingCapability',
       'houseRulesPreference',
@@ -44,6 +46,12 @@ describe('toProfileView', () => {
       'willingToTeach',
     ]);
     expect(OWNER_ONLY_PROFILE_FIELDS).toEqual(['dietaryRestrictions', 'accessibilityNeeds', 'reach', 'isSearchable']);
+  });
+
+  // The profile's own id is read for the permission check alone. A profile is
+  // addressed by its owner's id.
+  it("never serves the profile's own id", () => {
+    expect(toProfileView(makeProfileRow(), true)).not.toHaveProperty('id');
   });
 
   it('leaves the row it was given as it was', () => {

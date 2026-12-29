@@ -11,6 +11,7 @@ import {
   Prisma,
   Reach,
   ResourceType,
+  showsProfileTo,
   SystemRole,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
@@ -722,7 +723,9 @@ export class HouseholdService {
    * One page of another user's households (#485), at
    * `GET /users/:id/households`: the live households `userId` is a member of,
    * clipped by the actor's `Household` read ceiling, the way
-   * `GET /users/:userId/lists` clips another user's lists (#1241).
+   * `GET /users/:userId/lists` clips another user's lists (#1241). While that
+   * user's profile is closed to the actor there are none, even the ones they
+   * share: the household's own page still lists them both (#1909).
    *
    * The memberships are read first, under the `HouseholdMember` read ceiling:
    * a membership is a roster row read from the other end, so under the
@@ -730,10 +733,10 @@ export class HouseholdService {
    * members would learn a roster one user at a time (#1837). The page is then
    * those households, live, under the `Household` read ceiling, all in one
    * snapshot. The user is the one the path names rather than the acting one,
-   * so no actor kind is refused: what an actor reads is decided by its
-   * ceilings alone. A stranger,
-   * or an id that names no one, gets an empty page rather than a 403, so the
-   * route says nothing about whether a user exists (#514).
+   * so no actor kind is refused: what an actor reads is decided by the user's
+   * profile and its own ceilings. A stranger, or an id that names no one, gets
+   * an empty page rather than a 403, so the route says nothing about whether a
+   * user exists (#514).
    *
    * Each row's roster is read under its own ceiling ({@link paginateHouseholds},
    * #1837).
@@ -742,9 +745,14 @@ export class HouseholdService {
     userId: string,
     pagination: PaginationQueryDto,
   ): Promise<PaginatedRows<HouseholdWithRelations>> {
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+
     return this.paginateHouseholds(async (tx) => {
       const memberships = await tx.householdMember.findMany({
-        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, { userId }),
+        where: this.scopeComposer.compose(ResourceType.HouseholdMember, Action.read, {
+          userId,
+          user: { is: showsProfileTo(viewerId) },
+        }),
         select: { householdId: true },
       });
 

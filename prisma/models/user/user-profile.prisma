@@ -38,7 +38,9 @@ model UserProfile {
   // Who may read the profile, and so find it in user search (#495).
   // `isSearchable` decides whether it is offered to search at all. The
   // display name and avatar are not covered: they show with the user
-  // wherever the user appears, such as a roster or an invite.
+  // wherever the user appears, such as a roster or an invite. A viewer this
+  // reach leaves out sees the username alone, and the routes under the user
+  // (collection, households, events and lists) give them an empty page (#1909).
   reach        Reach   @default(Public)
   isSearchable Boolean @default(true) @map("is_searchable")
 

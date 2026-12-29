@@ -12,6 +12,7 @@ import {
   Reach,
   ResourceType,
   lockUserKeyShare,
+  showsProfileTo,
 } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
@@ -535,6 +536,40 @@ describe('GameCollectionService', () => {
     });
   });
 
+  describe('statsForUser (#1910)', () => {
+    const counted = (gameId: string, contentType: ContentType) => ({
+      platformGame: { contentType: null, game: { contentType }, gameId },
+    });
+
+    // The numbers are the list's: the same rows, under the same clause. The
+    // clause is the read's own top-level `where`, the one place a deny-all
+    // ceiling is enforced.
+    it('counts the entries the list would show the same viewer', async () => {
+      db.gameCollection.findMany.mockResolvedValue([
+        counted('g1', ContentType.BaseGame),
+        counted('g1', ContentType.BaseGame),
+        counted('g2', ContentType.Expansion),
+      ] as never);
+
+      await expect(service.statsForUser('user-2')).resolves.toStrictEqual({ games: 1, expansions: 1 });
+
+      const scope = { userId: 'user-2', deletedAt: null, user: { is: showsProfileTo(ME) } };
+      expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, scope);
+      expect(db.gameCollection.findMany).toHaveBeenCalledWith({
+        where: { ...scope, AND: [COND] },
+        select: {
+          platformGame: { select: { contentType: true, game: { select: { contentType: true } }, gameId: true } },
+        },
+      });
+    });
+
+    it('answers zeros when the viewer sees nothing', async () => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+
+      await expect(service.statsForUser('user-2')).resolves.toStrictEqual({ games: 0, expansions: 0 });
+    });
+  });
+
   /**
    * #514. `GET /users/:userId/game-collections` declares the path user's live
    * entries, and the viewer's ceiling decides which of them they may see:
@@ -543,15 +578,15 @@ describe('GameCollectionService', () => {
    * filtered on `userId`; it is the envelope guard's precondition.
    */
   describe('listForUser', () => {
-    it("asks the composer for its where clause, declaring the path user's live entries", async () => {
+    /** The path user's live entries, while their profile is open to the acting user (#1909). */
+    const SCOPE = { userId: 'user-2', deletedAt: null, user: { is: showsProfileTo(ME) } };
+
+    it("asks the composer for its where clause, declaring the path user's live entries while their profile is open", async () => {
       db.gameCollection.findMany.mockResolvedValue([]);
 
       await service.listForUser('user-2', paginationQuery({ limit: 20 }));
 
-      expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, {
-        userId: 'user-2',
-        deletedAt: null,
-      });
+      expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, SCOPE);
     });
 
     it("queries with the composed clause, the viewer's ceiling clipping the path user's entries", async () => {
@@ -561,7 +596,7 @@ describe('GameCollectionService', () => {
 
       expect(db.gameCollection.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { AND: [{ userId: 'user-2', deletedAt: null, AND: [COND] }, {}] },
+          where: { AND: [{ ...SCOPE, AND: [COND] }, {}] },
         }),
       );
     });
@@ -576,7 +611,7 @@ describe('GameCollectionService', () => {
       );
 
       expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual({
-        AND: [{ userId: 'user-2', deletedAt: null, AND: [COND] }, { medium: GameMedium.Digital }],
+        AND: [{ ...SCOPE, AND: [COND] }, { medium: GameMedium.Digital }],
       });
     });
 
@@ -593,7 +628,7 @@ describe('GameCollectionService', () => {
 
       const where = {
         AND: [
-          { userId: 'user-2', deletedAt: null, AND: [COND] },
+          { ...SCOPE, AND: [COND] },
           {
             medium: GameMedium.Digital,
             copies: { some: { storeId: 'store-steam', removedAt: null, retractedAt: null } },
@@ -604,8 +639,35 @@ describe('GameCollectionService', () => {
       expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
     });
 
-    // The viewer need not be a user: a guest reads Public entries through its
-    // own role (#484), so this read must not ask who the viewer is.
+    it.each([true, false])('applies favorite=%s beside the medium and store filters (#1980)', async (favorite) => {
+      db.gameCollection.findMany.mockResolvedValue([]);
+      db.gameCollection.count.mockResolvedValue(0);
+
+      await service.listForUser(
+        'user-2',
+        Object.assign(paginationQuery({ limit: 20 }), {
+          favorite,
+          medium: GameMedium.Digital,
+          storeId: 'store-steam',
+        }),
+      );
+
+      const where = {
+        AND: [
+          { ...SCOPE, AND: [COND] },
+          {
+            medium: GameMedium.Digital,
+            favorite,
+            copies: { some: { storeId: 'store-steam', removedAt: null, retractedAt: null } },
+          },
+        ],
+      };
+      expect(db.gameCollection.findMany.mock.calls[0][0]?.where).toEqual(where);
+      expect(db.gameCollection.count).toHaveBeenCalledWith({ where });
+    });
+
+    // The viewer need not be a user. With none, only a Public profile is open
+    // to it (#1909).
     it('does not require the viewer to be a user', async () => {
       db.gameCollection.findMany.mockResolvedValue([]);
       db.gameCollection.count.mockResolvedValue(0);
@@ -616,6 +678,10 @@ describe('GameCollectionService', () => {
       await expect(service.listForUser('user-2', paginationQuery({ limit: 20 }))).resolves.toEqual({
         rows: [],
         total: 0,
+      });
+      expect(compose).toHaveBeenCalledWith(ResourceType.GameCollection, Action.read, {
+        ...SCOPE,
+        user: { is: showsProfileTo(null) },
       });
     });
 

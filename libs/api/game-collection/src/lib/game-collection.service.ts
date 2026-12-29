@@ -12,6 +12,7 @@ import {
   readBaseGameLinksOnPlatform,
   readWishlistedPlatformGames,
   ResourceType,
+  showsProfileTo,
 } from '@bge/database';
 import type { CodedHttpException } from '@bge/i18n';
 import { t } from '@bge/i18n';
@@ -32,6 +33,8 @@ import { appendRatingChangeIfChanged } from './collection-rating.service';
 import { COPY_REVISION_SELECT, recordCopyRevisions } from './collection-revisions';
 import type { GameCollectionRow, GameCollectionWithRelations } from './collection-row';
 import { changedSince, COLLECTION_INCLUDE, OWNED_COPY, ownedCopyFromStore, readOwnerCopies } from './collection-row';
+import type { CollectionStats } from './collection-stats';
+import { countCollection, COUNTED_ENTRY_SELECT } from './collection-stats';
 import { CollectionWriteService, writeEntryUnder } from './collection-write.service';
 import {
   CreateGameCollectionDto,
@@ -159,10 +162,11 @@ export class GameCollectionService {
    * reaches Public entries only, through those same conditions rather than a
    * branch of its own (#484). Tombstones are never exposed through this view.
    *
-   * The scope is the path user's live entries; the viewer's ceiling is what
-   * clips them (#514), so the viewer need not be a user at all. The medium
-   * and store (#933) filters are caller input and sit beside the composed
-   * clause, so they only narrow what the viewer may see.
+   * The scope is the path user's live entries while their profile is open to
+   * the viewer (#1909); the viewer's ceiling is what clips them (#514), so the
+   * viewer need not be a user at all. The medium, store (#933) and favorite
+   * (#1980) filters are caller input and sit beside the composed clause, so
+   * they only narrow what the viewer may see.
    *
    * Each row also says whether its game is on the acting user's wishlist
    * (`onWishlist`, #1241), so a client can show "a friend's copy of a game you
@@ -176,16 +180,54 @@ export class GameCollectionService {
     targetUserId: string,
     query: ListUserGameCollectionsQueryDto,
   ): Promise<PaginatedRows<GameCollectionDto>> {
+    const { favorite, medium, storeId } = query;
     const where = {
       AND: [
-        this.scopeComposer.compose(ResourceType.GameCollection, Action.read, { userId: targetUserId, deletedAt: null }),
-        { ...(query.medium ? { medium: query.medium } : {}), ...ownedCopyFromStore(query.storeId) },
+        this.userEntriesScope(targetUserId),
+        {
+          ...(medium ? { medium } : {}),
+          ...ownedCopyFromStore(storeId),
+          ...(favorite !== undefined ? { favorite } : {}),
+        },
       ],
     } satisfies Prisma.GameCollectionWhereInput;
 
     const { rows, total } = await this.paginate(where, query, false);
 
     return { rows: await this.rowsWithOnWishlist(rows), total };
+  }
+
+  /**
+   * How many games and expansions of another user's collection the acting user
+   * may see (#1910): a count of the entries {@link listForUser} would give them
+   * with no filter, so two viewers can get different numbers. A user who shows
+   * them nothing counts zero.
+   *
+   * It reads each entry rather than grouping in the database, since what an
+   * entry counts as depends on the game's other entries too.
+   */
+  async statsForUser(targetUserId: string): Promise<CollectionStats> {
+    const entries = await this.db.gameCollection.findMany({
+      where: this.userEntriesScope(targetUserId),
+      select: COUNTED_ENTRY_SELECT,
+    });
+
+    return countCollection(entries);
+  }
+
+  /**
+   * The path user's live entries the acting user may see, while that user's
+   * profile is open to them (#1909). The list and the stats both read it, so
+   * the two can't disagree on what is visible.
+   */
+  private userEntriesScope(targetUserId: string): Prisma.GameCollectionWhereInput {
+    const viewerId = resolveActingUserIdOrNull(this.abilityService);
+
+    return this.scopeComposer.compose(ResourceType.GameCollection, Action.read, {
+      userId: targetUserId,
+      deletedAt: null,
+      user: { is: showsProfileTo(viewerId) },
+    });
   }
 
   /**

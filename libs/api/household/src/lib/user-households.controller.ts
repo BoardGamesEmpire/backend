@@ -36,7 +36,8 @@ export class UserHouseholdsController {
       'too and the ones whose reach admits you as a friend of one of their members. A membership is listed only ' +
       'when you may read the household and its members both, so a household whose roster you may not read is ' +
       'left out (#1837). A user who shows you none, or an id that names no user, gives an empty page, not an ' +
-      'error. The rows are the `GET /households` rows. ' +
+      'error. So does a user whose profile is closed to you, whatever you share with them, and staff get the same ' +
+      '(#1909). The rows are the `GET /households` rows. ' +
       HOUSEHOLD_ROSTER_DESCRIPTION +
       ' Paginated: `?page=` (1-based) and `?limit=`, with the `pagination` envelope `GET /households` ' +
       'carries. An **API key** is additionally floored by its own permissions (effective access is key ∩ ' +

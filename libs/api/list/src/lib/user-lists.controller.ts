@@ -34,8 +34,9 @@ export class UserListsController {
     description:
       'The lists you may see, by each list’s reach: what reaches the owner’s friends when you are one, what ' +
       'reaches friends of friends or the owner’s extended network when you are that close and no block stands ' +
-      'between you, and what is `Public`. Signed-in users only: an anonymous user holds no list permission and ' +
-      'gets 403.',
+      'between you, and what is `Public`. While the owner’s profile is closed to you the page is empty, whatever ' +
+      'you share with them, and staff get the same (#1909). Signed-in users only: an anonymous user holds no ' +
+      'list permission and gets 403.',
   })
   @ApiParam({ name: 'userId', type: String })
   @ApiResponse({ status: Http.Ok, type: PaginatedListResponse })

@@ -1,12 +1,14 @@
-import { FriendshipStatus, Reach } from '@bge/database';
-import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
+import { FriendshipStatus, Reach, ResourceType } from '@bge/database';
+import type { Actors, AuthenticatedActor, SessionActor } from '@bge/testing-e2e';
 import { arrangeExtendedNetwork, arrangeFriendship, befriend, createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import type { Caller } from '../support/api-key';
+import { mintApiKey, mintApiKeyWithArrangedScopes } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { userProfile, userSearchPage } from './user-wire';
+import { closedProfile, userProfile, userSearchPage } from './user-wire';
 
 /** Served to the profile's owner alone, staff included (#819). */
 const OWNER_ONLY = ['dietaryRestrictions', 'accessibilityNeeds', 'reach', 'isSearchable'];
@@ -18,10 +20,13 @@ const OWNER_ONLY = ['dietaryRestrictions', 'accessibilityNeeds', 'reach', 'isSea
  *
  * A profile is read under its reach: by its owner, by their accepted friends
  * when it reaches friends, and by every signed-in user when it is `Public`.
- * Staff read every profile. Anything else answers 404, as a missing profile
- * does. The owner-only fields go to the profile's owner alone. A user reading
- * by reach gets 404 for a banned user's profile, and staff still read it
- * (#840).
+ * Staff read every profile. The owner-only fields go to the profile's owner
+ * alone.
+ *
+ * A profile closed to the reader answers with its owner's id and username and
+ * nothing else (#1909). A banned user's profile answers 404, as a missing one
+ * does, and staff still read it (#840). So does one that isn't open to the
+ * reader where either has blocked the other.
  */
 describe('user profile', () => {
   const baseUrl = requireBaseUrl(process.env);
@@ -38,11 +43,10 @@ describe('user profile', () => {
     await db.close();
   });
 
-  const readProfile = (caller: AuthenticatedActor, userId: string) =>
+  const readProfile = (caller: Caller, userId: string) =>
     request(baseUrl).get(`/api/users/${userId}/profile`).set(caller.headers);
 
-  const readOwnProfile = (caller: AuthenticatedActor) =>
-    request(baseUrl).get('/api/users/me/profile').set(caller.headers);
+  const readOwnProfile = (caller: Caller) => request(baseUrl).get('/api/users/me/profile').set(caller.headers);
 
   /** A user whose profile has the given reach and holds every owner-only field, a friend of theirs, and a stranger. */
   const arrange = async (reach: Reach) => {
@@ -56,11 +60,21 @@ describe('user profile', () => {
     return { profileOwner, friend, stranger };
   };
 
+  /** Asserts the profile is closed to the caller: whose it is, and nothing more (#1909). */
+  const expectClosed = async (caller: Caller, profileOwner: AuthenticatedActor): Promise<void> => {
+    const profile = closedProfile(
+      await readProfile(caller, profileOwner.user.id).expect(200),
+      'GET /api/users/:id/profile of a closed profile',
+    );
+
+    expect(profile).toEqual({ closed: true, userId: profileOwner.user.id, username: profileOwner.user.username });
+  };
+
   /** Bans the user, writing the columns directly, as the API key spec does. */
   const ban = (actor: AuthenticatedActor, data: { banExpires?: Date } = {}) =>
     db.client.user.update({ where: { id: actor.user.id }, data: { banned: true, ...data } });
 
-  it('lets a friend read a Friends profile, and answers a stranger 404', async () => {
+  it('lets a friend read a Friends profile, and tells a stranger only whose it is (#1909)', async () => {
     const { profileOwner, friend, stranger } = await arrange(Reach.Friends);
 
     const asFriend = userProfile(
@@ -69,11 +83,12 @@ describe('user profile', () => {
     );
     expect(asFriend.userId).toBe(profileOwner.user.id);
     expect(asFriend.username).toBe(profileOwner.user.username);
+    expect(asFriend['closed']).toBe(false);
     for (const field of OWNER_ONLY) {
       expect(asFriend).not.toHaveProperty(field);
     }
 
-    await readProfile(stranger, profileOwner.user.id).expect(404);
+    await expectClosed(stranger, profileOwner);
   });
 
   // Searchable decides whether a profile is offered to search, not who may
@@ -89,26 +104,41 @@ describe('user profile', () => {
     expect(asStranger.userId).toBe(profileOwner.user.id);
   });
 
-  it('answers a friend 404 for a Private profile', async () => {
+  it('tells a friend only whose a Private profile is (#1909)', async () => {
     const { profileOwner, friend } = await arrange(Reach.Private);
 
-    await readProfile(friend, profileOwner.user.id).expect(404);
+    await expectClosed(friend, profileOwner);
   });
 
   // Which friendships admit a friend (#294). The accepted friend reads the
-  // same profile first, so the 404 is the friendship's state, not the
-  // profile's.
+  // same profile first, so what the viewer gets is the friendship's state, not
+  // the profile's.
   it.each([
-    ['a pending request from the viewer', FriendshipStatus.Pending, 'viewer'],
-    ["a pending request from the profile's owner", FriendshipStatus.Pending, 'profileOwner'],
-    ['a block by the viewer', FriendshipStatus.Blocked, 'viewer'],
-    ["a block by the profile's owner", FriendshipStatus.Blocked, 'profileOwner'],
-  ] as const)('answers 404 for a Friends profile over %s', async (_case, status, requester) => {
+    ['the viewer', 'viewer'],
+    ["the profile's owner", 'profileOwner'],
+  ] as const)('keeps a Friends profile closed over a pending request from %s (#1909)', async (_case, requester) => {
     const { profileOwner, friend, stranger: viewer } = await arrange(Reach.Friends);
     const [from, to] = requester === 'viewer' ? [viewer, profileOwner] : [profileOwner, viewer];
-    await arrangeFriendship(db.client, from, to, status);
+    await arrangeFriendship(db.client, from, to, FriendshipStatus.Pending);
 
     await readProfile(friend, profileOwner.user.id).expect(200);
+    await expectClosed(viewer, profileOwner);
+  });
+
+  // The viewer is told whose it is before the block, so the 404 is the block's
+  // (#1909).
+  it.each([
+    ['the viewer', Reach.Friends, 'viewer'],
+    ["the profile's owner", Reach.Friends, 'profileOwner'],
+    ['the viewer', Reach.Private, 'viewer'],
+    ["the profile's owner", Reach.Private, 'profileOwner'],
+  ] as const)('answers 404 across a block by %s for a closed %s profile', async (_case, reach, requester) => {
+    const { profileOwner, stranger: viewer } = await arrange(reach);
+    const [from, to] = requester === 'viewer' ? [viewer, profileOwner] : [profileOwner, viewer];
+    await expectClosed(viewer, profileOwner);
+
+    await arrangeFriendship(db.client, from, to, FriendshipStatus.Blocked);
+
     await readProfile(viewer, profileOwner.user.id).expect(404);
   });
 
@@ -136,17 +166,17 @@ describe('user profile', () => {
     }
 
     await readProfile(blockedViewer, profileOwner.user.id).expect(404);
-    await readProfile(stranger, profileOwner.user.id).expect(404);
+    await expectClosed(stranger, profileOwner);
   });
 
   // Each wider rung keeps to its own permissions: friends of friends are
   // read from the friendships, and the extended network rows open only the extended
   // network's rung (#497).
-  it('answers 404 for a FriendsOfFriends profile to a reader only the extended network table puts three steps away (#497)', async () => {
+  it('keeps a FriendsOfFriends profile closed to a reader only the extended network table puts three steps away (#497)', async () => {
     const { profileOwner, stranger: viewer } = await arrange(Reach.FriendsOfFriends);
     await arrangeExtendedNetwork(db.client, profileOwner, viewer, 3);
 
-    await readProfile(viewer, profileOwner.user.id).expect(404);
+    await expectClosed(viewer, profileOwner);
 
     // The control: the same reader reads it once it reaches the extended network.
     await db.client.userProfile.update({
@@ -252,7 +282,7 @@ describe('user profile', () => {
       await readProfile(admin, profileOwner.user.id).expect(200),
       'GET /api/users/:id/profile as staff',
     );
-    expect(asAdmin.userId).toBe(profileOwner.user.id);
+    expect(asAdmin).toMatchObject({ closed: false, userId: profileOwner.user.id });
     for (const field of OWNER_ONLY) {
       expect(asAdmin).not.toHaveProperty(field);
     }
@@ -274,6 +304,129 @@ describe('user profile', () => {
     expect(row.image).toBeNull();
   });
 
+  /**
+   * A key acts for the user who made it, so by id it is always the profile's
+   * owner. What it is served follows its key scopes (#1909, #1960).
+   */
+  describe('through an API key', () => {
+    const keyHolding = (owner: SessionActor, slug: string) =>
+      mintApiKey(baseUrl, db.client, owner, { resourceType: ResourceType.UserProfile, slugs: [slug] });
+
+    it("serves a key scoped to public profiles its owner's Public one without the owner-only fields (#1960)", async () => {
+      const { profileOwner } = await arrange(Reach.Public);
+      const key = await keyHolding(profileOwner, 'read:user:profile:public');
+
+      const answers = [
+        userProfile(await readOwnProfile(key).expect(200), 'GET /api/users/me/profile as a key'),
+        userProfile(await readProfile(key, profileOwner.user.id).expect(200), 'GET /api/users/:id/profile as a key'),
+      ];
+
+      for (const profile of answers) {
+        expect(profile).toMatchObject({ closed: false, userId: profileOwner.user.id });
+        for (const field of OWNER_ONLY) {
+          expect(profile).not.toHaveProperty(field);
+        }
+      }
+    });
+
+    // `POST /api/api-keys` takes no pin on a profile today, so the pinned key
+    // is arranged straight in the database: the check has to name the profile
+    // for a pin to admit it.
+    it.each([
+      ['unpinned', false],
+      ['pinned to that profile', true],
+    ])('serves a key holding the own-profile read, %s, the owner-only fields (#1960)', async (_scope, pinned) => {
+      const { profileOwner } = await arrange(Reach.Private);
+      const { id } = await db.client.userProfile.findUniqueOrThrow({
+        where: { userId: profileOwner.user.id },
+        select: { id: true },
+      });
+      const key = pinned
+        ? await mintApiKeyWithArrangedScopes(baseUrl, db.client, profileOwner, {
+            resourceId: id,
+            resourceType: ResourceType.UserProfile,
+            slugs: ['read:user:profile:own'],
+          })
+        : await keyHolding(profileOwner, 'read:user:profile:own');
+
+      expect(userProfile(await readOwnProfile(key).expect(200), 'GET /api/users/me/profile as a key')).toMatchObject({
+        closed: false,
+        dietaryRestrictions: 'No nuts',
+        accessibilityNeeds: 'Step-free access',
+        reach: Reach.Private,
+        isSearchable: true,
+      });
+    });
+
+    it('serves a key that may edit the profile and not read it no owner-only fields (#1960)', async () => {
+      const { profileOwner } = await arrange(Reach.Private);
+      const key = await keyHolding(profileOwner, 'update:user:profile:own');
+      const edit = (caller: Caller) =>
+        request(baseUrl).patch('/api/users/me/profile').set(caller.headers).send({ location: 'London' });
+
+      const asOwner = userProfile(await edit(profileOwner).expect(200), 'PATCH /api/users/me/profile');
+      const asKey = userProfile(await edit(key).expect(200), 'PATCH /api/users/me/profile as a key');
+
+      expect(asKey).toMatchObject({ closed: false, location: 'London' });
+      for (const field of OWNER_ONLY) {
+        expect(asOwner).toHaveProperty(field);
+        expect(asKey).not.toHaveProperty(field);
+      }
+    });
+
+    // Closed describes the two people. Its owner reads this profile, so it is
+    // open, and the key simply has no key scope for it. Calling it closed
+    // would hand the key the username (#1909).
+    it.each([
+      ["a stranger's Public", Reach.Public, 'stranger'],
+      ["a friend's Friends", Reach.Friends, 'friend'],
+    ] as const)('answers 404, not closed, to a key without the key scope for %s profile (#1909)', async (...row) => {
+      const [, reach, readerKey] = row;
+      const arranged = await arrange(reach);
+      const reader = arranged[readerKey];
+      const key = await keyHolding(reader, 'read:user:profile:own');
+
+      const asReader = userProfile(
+        await readProfile(reader, arranged.profileOwner.user.id).expect(200),
+        "GET /api/users/:id/profile as the key's owner",
+      );
+      expect(asReader['closed']).toBe(false);
+
+      const refusal = await readProfile(key, arranged.profileOwner.user.id).expect(404);
+      expect(refusal.text).not.toContain(arranged.profileOwner.user.username);
+    });
+
+    // Its owner is told whose this profile is. The key has no key scope that
+    // would read it at any reach, so it isn't given the username (#1909).
+    it("answers 404, not closed, to a key scoped to its owner's own profile for a stranger's Private one (#1909)", async () => {
+      const { profileOwner, stranger } = await arrange(Reach.Private);
+      const [ownOnly, publicToo] = await Promise.all([
+        keyHolding(stranger, 'read:user:profile:own'),
+        keyHolding(stranger, 'read:user:profile:public'),
+      ]);
+      await expectClosed(stranger, profileOwner);
+
+      const refusal = await readProfile(ownOnly, profileOwner.user.id).expect(404);
+      expect(refusal.text).not.toContain(profileOwner.user.username);
+      await expectClosed(publicToo, profileOwner);
+    });
+
+    // Staff permissions read every profile, but they don't open one, so a key
+    // that holds none of them is told what any user is (#1909).
+    it("tells a staff member's key without their staff permissions that a Private profile is closed (#1909)", async () => {
+      const [{ profileOwner }, admin] = await Promise.all([arrange(Reach.Private), actors.admin()]);
+      const key = await keyHolding(admin, 'read:user:profile:public');
+
+      const asAdmin = userProfile(
+        await readProfile(admin, profileOwner.user.id).expect(200),
+        "GET /api/users/:id/profile as the key's owner",
+      );
+      expect(asAdmin['closed']).toBe(false);
+
+      await expectClosed(key, profileOwner);
+    });
+  });
+
   it('answers 404 for a user id that does not exist', async () => {
     const caller = await actors.user();
 
@@ -290,7 +443,7 @@ describe('user profile', () => {
   });
 
   describe('the edit', () => {
-    const editOwnProfile = (caller: AuthenticatedActor, body: Record<string, unknown>) =>
+    const editOwnProfile = (caller: Caller, body: Record<string, unknown>) =>
       request(baseUrl).patch('/api/users/me/profile').set(caller.headers).send(body);
 
     const search = (caller: AuthenticatedActor, q: string) =>
@@ -314,26 +467,26 @@ describe('user profile', () => {
       );
       expect(edited).toMatchObject({ userId: profileOwner.user.id, reach: Reach.Private, isSearchable: false });
 
-      await readProfile(stranger, profileOwner.user.id).expect(404);
+      await expectClosed(stranger, profileOwner);
       const after = userSearchPage(await search(stranger, term).expect(200), 'GET /api/users/search after');
       expect(after.users.map((user) => user.id)).not.toContain(profileOwner.user.id);
     });
 
     it('lets a friend read the profile once its owner sets it to Friends', async () => {
       const { profileOwner, friend, stranger } = await arrange(Reach.Private);
-      await readProfile(friend, profileOwner.user.id).expect(404);
+      await expectClosed(friend, profileOwner);
 
       await editOwnProfile(profileOwner, { reach: Reach.Friends }).expect(200);
 
       await readProfile(friend, profileOwner.user.id).expect(200);
-      await readProfile(stranger, profileOwner.user.id).expect(404);
+      await expectClosed(stranger, profileOwner);
     });
 
     it('lets a friend of a friend read the profile once its owner sets it to FriendsOfFriends (#496)', async () => {
       const { profileOwner, friend, stranger } = await arrange(Reach.Private);
       const friendOfFriend = await actors.user();
       await befriend(db.client, friendOfFriend, friend);
-      await readProfile(friendOfFriend, profileOwner.user.id).expect(404);
+      await expectClosed(friendOfFriend, profileOwner);
 
       const edited = userProfile(
         await editOwnProfile(profileOwner, { reach: Reach.FriendsOfFriends }).expect(200),
@@ -343,14 +496,14 @@ describe('user profile', () => {
 
       await readProfile(friendOfFriend, profileOwner.user.id).expect(200);
       await readProfile(friend, profileOwner.user.id).expect(200);
-      await readProfile(stranger, profileOwner.user.id).expect(404);
+      await expectClosed(stranger, profileOwner);
     });
 
     it('lets a reader three steps away read the profile once its owner sets it to ExtendedNetwork (#497)', async () => {
       const { profileOwner, friend, stranger } = await arrange(Reach.Private);
       const viewer = await actors.user();
       await arrangeExtendedNetwork(db.client, profileOwner, viewer, 3);
-      await readProfile(viewer, profileOwner.user.id).expect(404);
+      await expectClosed(viewer, profileOwner);
 
       const edited = userProfile(
         await editOwnProfile(profileOwner, { reach: Reach.ExtendedNetwork }).expect(200),
@@ -360,7 +513,7 @@ describe('user profile', () => {
 
       await readProfile(viewer, profileOwner.user.id).expect(200);
       await readProfile(friend, profileOwner.user.id).expect(200);
-      await readProfile(stranger, profileOwner.user.id).expect(404);
+      await expectClosed(stranger, profileOwner);
     });
 
     it('refuses an avatar change for now', async () => {
