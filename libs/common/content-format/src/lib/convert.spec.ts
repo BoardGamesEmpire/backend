@@ -477,10 +477,13 @@ Next`,
      * machine doesn't decide it.
      *
      * Each side is the fastest of five rounds, taken in turn with the other
-     * side's, and each round averages as many conversions as fill 10 ms. One
+     * side's, and each round averages as many conversions as fill 50 ms. One
      * conversion of the markup cases takes well under a millisecond, so three
      * back-to-back runs fit inside one burst from another test worker: CI
      * measured 8 and 9 for cases that measure 3 to 4 when the runner is idle.
+     * A window the longer side barely fills once is as unfair the other way:
+     * the shorter side averages the fastest runs of a gap between bursts, and
+     * the longer one can't fit in it.
      */
     function growth(convert: (length: number) => unknown, length: number): number {
       const timeEach = (n: number) => {
@@ -491,7 +494,7 @@ Next`,
           convert(n);
           runs++;
           elapsed = performance.now() - started;
-        } while (elapsed < 10);
+        } while (elapsed < 50);
 
         return elapsed / runs;
       };
