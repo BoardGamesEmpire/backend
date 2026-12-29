@@ -52,6 +52,7 @@ model LanguageTag {
 
   dlcReleases     GameReleaseDlcLanguage[]
   gameReleases    GameReleaseLanguage[]
+  products        ProductLanguage[]
   gatewayLinks    LanguageGatewayLink[]
   households      Household[]
   privacyPolicy   PrivacyPolicy?

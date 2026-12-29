@@ -74,6 +74,7 @@ model DataGateway {
   lastInterviewFailure  DataGatewayInterviewFailure? @map("last_interview_failure")
 
   gameSources      GameSource[]
+  productSources   ProductSource[]
   importActivities ImportActivity[]
   sections         DataGatewaySection[]
 

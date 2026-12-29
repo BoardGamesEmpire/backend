@@ -18,6 +18,7 @@ model Publisher {
   frozenAt         DateTime? @map("frozen_at") @db.Timestamptz(3)
 
   games             GamePublisher[]
+  products          ProductPublisher[]
   sources           GameSource[]
   publishedFamilies Family[]
   gatewayLinks      PublisherGatewayLink[]

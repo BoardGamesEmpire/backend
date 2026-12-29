@@ -867,15 +867,15 @@ _Avoid_: average rating, Bayes rating, geek rating (forms of the same idea); rat
 ### Products
 
 **Product**:
-Planned: something a user can own that is neither a game nor an edition of one, such as an RPG book, a dice tower or a deck of cards. It is linked to each game it belongs to, and can belong to none.
+Something a user can own that is neither a game nor an edition of one, such as an RPG book, a dice tower or a deck of cards. It is linked to each game it belongs to, and can belong to none. Owning one is planned (#1573).
 _Avoid_: item, accessory (one kind of product); product for a game, an edition or a bundle
 
 **Product version**:
-Planned: one printing or format of a product, such as a rulebook's first printing or its PDF. A copy of a product can name one, as a copy of a game can name an edition.
+One printing or format of a product, such as a rulebook's first printing or its PDF. Naming one on a copy of a product is planned, as a copy of a game can name an edition.
 _Avoid_: edition or release, for a product
 
 **Product role**:
-Planned: what a product does for a game it is linked to, which decides what owning the product lets a user do. It **Plays** a game when owning it is enough to play, as with a starter set. It **Adds** to a game it extends, as an adventure does. It **Supports** a game it only makes better to play, as a dice tower does. It is a **Component** when it is one piece of a game, such as a single Magic card.
+What a product does for a game it is linked to, which decides what owning the product lets a user do. It **Plays** a game when owning it is enough to play, as with a starter set. It **Adds** to a game it extends, as an adventure does. It **Supports** a game it only makes better to play, as a dice tower does. It is a **Component** when it is one piece of a game, such as a single Magic card.
 _Avoid_: role on its own, link type; component on its own for the Component role
 
 ### Owning games

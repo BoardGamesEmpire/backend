@@ -42,6 +42,7 @@ import { PermissionCatalogModule } from '@bge/permission-catalog';
 import { AbilityContextMiddleware, PermissionsModule } from '@bge/permissions';
 import { PluginModule } from '@bge/plugin';
 import { PluginsApiModule } from '@bge/plugins';
+import { ProductModule } from '@bge/product';
 import { FeedbackQueueProducerModule } from '@bge/queue-feedback';
 import { WebhookQueueProducerModule } from '@bge/queue-webhooks';
 import { QuotasModule } from '@bge/quotas';
@@ -286,6 +287,7 @@ import { apiPluginModuleOptions } from './plugin-module.options';
     PrivacyPolicyModule,
     QuotasModule,
     SafeHttpModule,
+    ProductModule,
     StoreModule,
     SystemSettingsModule,
     // A user's own upstream accounts under users/me/upstream-accounts (#935).

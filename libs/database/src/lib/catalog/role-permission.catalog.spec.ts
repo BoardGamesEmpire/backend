@@ -163,18 +163,20 @@ describe('the shipped catalogs', () => {
       expect(ROLE_PERMISSION_CATALOG[SystemRole.Owner]).toEqual(['manage:all']);
     });
 
-    it('grant AnonymousUser the Public collection, game and platform game reads and nothing else', () => {
+    it('grant AnonymousUser the Public collection, game, platform game and product reads and nothing else', () => {
       // Anyone who opens an anonymous session holds this role, so the list grows
       // one consumer at a time, each driven through its route (#484). Pinned
       // exactly, so an addition is an edit someone makes here on purpose rather
       // than a line that arrives unread. The game and platform game reads serve
       // the game routes and the base games named on the collection rows an
-      // anonymous user reads (#1076). An anonymous user's event rights are not
+      // anonymous user reads (#1076), and the product read serves
+      // `GET /products/:id` (#1571). An anonymous user's event rights are not
       // here: they come from the event role on their attendee row.
       expect(ROLE_PERMISSION_CATALOG[SystemRole.AnonymousUser]).toEqual([
         'read:game_collection:public',
         'read:game:public',
         'read:platform_game:public',
+        'read:product:public',
       ]);
     });
 
@@ -422,6 +424,42 @@ describe('the shipped catalogs', () => {
       });
       expect(ROLE_PERMISSION_CATALOG[SystemRole.User]).toEqual(
         expect.arrayContaining(['read:game', 'read:game:friends', 'read:game:public', 'read:game:shared']),
+      );
+    });
+
+    // As the game reads are pinned: `User` is held by every signed-in actor,
+    // so a clause that goes missing here hands someone else's product to
+    // everyone (#1571). Products have no shares yet (#2038), so no `:shared`.
+    it('let User read its own products, a friend’s that reach friends and everyone’s Public ones, and write its own', () => {
+      const conditionsOf = (slug: string) => PERMISSION_CATALOG.find((entry) => entry.slug === slug)?.conditions;
+      const own = { deletedAt: null, createdById: '{{ user.id }}' };
+
+      expect(conditionsOf('read:product')).toStrictEqual(own);
+      expect(conditionsOf('read:product:friends')).toStrictEqual({
+        deletedAt: null,
+        reach: { in: ['Friends', 'FriendsOfFriends', 'ExtendedNetwork', 'Public'] },
+        createdBy: { is: ACCEPTED_FRIEND_OF_ACTING_USER },
+      });
+      expect(conditionsOf('read:product:friends-of-friends')).toStrictEqual({
+        deletedAt: null,
+        AND: [{ reach: 'FriendsOfFriends' }, { createdBy: { is: expect.any(Object) } }],
+      });
+      expect(conditionsOf('read:product:extended-network')).toStrictEqual({
+        deletedAt: null,
+        AND: [{ reach: 'ExtendedNetwork' }, { createdBy: { is: expect.any(Object) } }],
+      });
+      expect(conditionsOf('read:product:public')).toStrictEqual({ deletedAt: null, reach: 'Public' });
+      expect(conditionsOf('update:product:own')).toStrictEqual(own);
+      expect(conditionsOf('delete:product:own')).toStrictEqual(own);
+      expect(conditionsOf('read:product:shared')).toBeUndefined();
+
+      // The wider circles are exactly Game's.
+      expect(conditionsOf('read:product:friends-of-friends')).toStrictEqual(
+        conditionsOf('read:game:friends-of-friends'),
+      );
+      expect(conditionsOf('read:product:extended-network')).toStrictEqual(conditionsOf('read:game:extended-network'));
+      expect(ROLE_PERMISSION_CATALOG[SystemRole.User]).toEqual(
+        expect.arrayContaining(['create:product', 'update:product:own', 'delete:product:own']),
       );
     });
 

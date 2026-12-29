@@ -1042,6 +1042,97 @@ export const PERMISSION_CATALOG = [
     reason: 'Remove a game share from the household',
   }),
 
+  // --- Products ---
+  //
+  // Game's ladder, without `:shared`: products have no shares yet (#1571,
+  // #2038). A version carries its parent's reach and creator, so these rules
+  // need no version clause. Staff read everything through
+  // `read:public_content`, and that read tests no `deletedAt`, so a route that
+  // reads a product by id tests it itself.
+  permission({
+    action: Action.read,
+    subject: ResourceType.Product,
+    conditions: { deletedAt: null, createdById: '{{ user.id }}' },
+    slug: 'read:product',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the products you created',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Product,
+    conditions: { deletedAt: null, reach: 'Public' },
+    slug: 'read:product:public',
+    riskLevel: RiskLevel.Low,
+    reason: 'View public products',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Product,
+    conditions: { deletedAt: null, reach: reachAdmittingFriends, createdBy: { is: acceptedFriendOfActingUser } },
+    slug: 'read:product:friends',
+    riskLevel: RiskLevel.Low,
+    reason: "View a friend's products that reach their friends",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Product,
+    conditions: {
+      deletedAt: null,
+      AND: [{ reach: 'FriendsOfFriends' }, { createdBy: { is: friendOfFriendOfActingUser } }],
+    },
+    slug: 'read:product:friends-of-friends',
+    riskLevel: RiskLevel.Low,
+    reason: "View a friend of a friend's products that reach friends of friends",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.Product,
+    conditions: {
+      deletedAt: null,
+      AND: [{ reach: 'ExtendedNetwork' }, { createdBy: { is: withinExtendedNetworkOfActingUser } }],
+    },
+    slug: 'read:product:extended-network',
+    riskLevel: RiskLevel.Low,
+    reason: 'View a product in your extended network that reaches it',
+  }),
+  permission({
+    action: Action.create,
+    subject: ResourceType.Product,
+    slug: 'create:product',
+    riskLevel: RiskLevel.Low,
+    reason: 'Create products',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Product,
+    slug: 'update:product',
+    riskLevel: RiskLevel.High,
+    reason: 'Update products',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.Product,
+    slug: 'delete:product',
+    riskLevel: RiskLevel.High,
+    reason: 'Delete products',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.Product,
+    conditions: { deletedAt: null, createdById: '{{ user.id }}' },
+    slug: 'update:product:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Update own products',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.Product,
+    conditions: { deletedAt: null, createdById: '{{ user.id }}' },
+    slug: 'delete:product:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Delete own products',
+  }),
+
   // --- PlatformGame ---
   permission({
     action: Action.read,

@@ -164,6 +164,11 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['update:game', SystemRole.Admin, Action.update, ResourceType.Game],
   ['update:game', SystemRole.Moderator, Action.update, ResourceType.Game],
   ['delete:game', SystemRole.Admin, Action.delete, ResourceType.Game],
+  // The product catalog is server-wide reference data, as the games catalog is
+  // (#1571).
+  ['update:product', SystemRole.Admin, Action.update, ResourceType.Product],
+  ['update:product', SystemRole.Moderator, Action.update, ResourceType.Product],
+  ['delete:product', SystemRole.Admin, Action.delete, ResourceType.Product],
 
   // Operations surfaces, install-wide for the same reason: the audit log,
   // operator-set quota caps, the outbound-request policy, the plugin registry,

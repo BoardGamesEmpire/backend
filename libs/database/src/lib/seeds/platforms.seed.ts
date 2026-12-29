@@ -1,13 +1,14 @@
 import type { Logger } from '@nestjs/common';
 import type { PrismaClient } from '../client';
 import { PlatformType } from '../client';
+import { TABLETOP_PLATFORM_SLUG } from '../utils/tabletop-platform';
 
 /**
  * The platforms the server ships: the tabletop, and the sites and apps that
  * stand in for one (#1569).
  */
 export const SEEDED_PLATFORMS = [
-  { slug: 'tabletop', name: 'Tabletop', platformType: PlatformType.Tabletop },
+  { slug: TABLETOP_PLATFORM_SLUG, name: 'Tabletop', platformType: PlatformType.Tabletop },
   { slug: 'board-game-arena', name: 'Board Game Arena', platformType: PlatformType.VirtualTabletop },
   { slug: 'tabletopia', name: 'Tabletopia', platformType: PlatformType.VirtualTabletop },
   { slug: 'tabletop-simulator', name: 'Tabletop Simulator', platformType: PlatformType.VirtualTabletop },

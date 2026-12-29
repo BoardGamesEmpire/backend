@@ -16,6 +16,7 @@ model Platform {
   gatewayLinks  PlatformGatewayLink[]
   dlcReleases   GameDlcRelease[]
   platformGames PlatformGame[]
+  products      Product[]
 
   // Event policy platform restrictions
   eventPolicies      EventPolicyPlatform[]

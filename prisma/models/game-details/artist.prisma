@@ -13,6 +13,7 @@ model Artist {
   frozenAt         DateTime? @map("frozen_at") @db.Timestamptz(3)
 
   games        GameArtist[]
+  products     ProductArtist[]
   gatewayLinks ArtistGatewayLink[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

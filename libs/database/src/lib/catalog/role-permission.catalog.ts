@@ -315,6 +315,10 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:game',
     'delete:game',
 
+    // The product catalog (#1571), for the same reason.
+    'update:product',
+    'delete:product',
+
     // PlatformGame
     'create:platform_game',
     'update:platform_game',
@@ -384,6 +388,9 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:game',
     'delete:play:moderate',
 
+    // product
+    'update:product',
+
     'read:safe_http_policy',
 
     // media
@@ -440,6 +447,16 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:game:shared',
     'read:job',
     'update:game:own',
+
+    // product
+    'create:product',
+    'delete:product:own',
+    'read:product',
+    'read:product:friends',
+    'read:product:friends-of-friends',
+    'read:product:extended-network',
+    'read:product:public',
+    'update:product:own',
 
     // game share
     'create:game_share',
@@ -536,7 +553,12 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'manage:webhook_subscription:own',
     'read:webhook_subscription:own',
   ],
-  [SystemRole.AnonymousUser]: ['read:game_collection:public', 'read:game:public', 'read:platform_game:public'],
+  [SystemRole.AnonymousUser]: [
+    'read:game_collection:public',
+    'read:game:public',
+    'read:platform_game:public',
+    'read:product:public',
+  ],
   [SystemRole.HouseholdOwner]: HOUSEHOLD_OWNER,
   [SystemRole.HouseholdAdmin]: [
     ...HOUSEHOLD_OWNER.filter((slug) => !HOUSEHOLD_OWNER_ONLY.includes(slug)),

@@ -37,6 +37,9 @@
       "path": "./libs/api/store"
     },
     {
+      "path": "./libs/api/product"
+    },
+    {
       "path": "./libs/api/system-settings"
     },
     {

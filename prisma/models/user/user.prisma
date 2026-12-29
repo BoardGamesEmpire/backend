@@ -109,6 +109,8 @@ model User {
   gameTags           GameTag[]
   gamesCreated       Game[]                  @relation("GamesCreated")
   gamesUpdated       Game[]                  @relation("GamesUpdated")
+  productsCreated    Product[]               @relation("ProductsCreated")
+  productsUpdated    Product[]               @relation("ProductsUpdated")
   gameCustomizations UserGameCustomization[]
 
   dataGatewaysCreated DataGateway[] @relation("DataGatewayCreator")

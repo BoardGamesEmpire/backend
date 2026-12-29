@@ -17,6 +17,7 @@ model Designer {
   frozenAt         DateTime? @map("frozen_at") @db.Timestamptz(3)
 
   games        GameDesigner[]
+  products     ProductDesigner[]
   gatewayLinks DesignerGatewayLink[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

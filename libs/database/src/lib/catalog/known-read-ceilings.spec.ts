@@ -167,6 +167,17 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     },
     AnonymousUser: { 'read:game:public': 'fixed filter' },
   },
+  // Game's ladder without `:shared`: products have no shares yet (#1571, #2038).
+  Product: {
+    User: {
+      'read:product': 'binds user.id',
+      'read:product:friends': 'binds user.id',
+      'read:product:friends-of-friends': 'binds user.id',
+      'read:product:extended-network': 'binds user.id',
+      'read:product:public': 'fixed filter',
+    },
+    AnonymousUser: { 'read:product:public': 'fixed filter' },
+  },
   GameCollection: {
     User: {
       'read:game_collection': 'binds user.id',
