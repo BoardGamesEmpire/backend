@@ -267,6 +267,78 @@ describe('GameSearchService', () => {
     });
   });
 
+  // Left out of the answer, a failed half would read as one that found nothing.
+  describe('search (REST): what a failed half answers', () => {
+    const LOCAL_FAILED = { local: { message: t('errors.game_search.local_failed') } };
+    const EXTERNAL_FAILED = { coordinator: { message: t('errors.game_search.external_failed') } };
+
+    const search = (fields: Record<string, unknown> = {}) =>
+      firstValueFrom(service.search(plainToInstance(SearchQueryDto, { query: 'brass', ...fields })));
+
+    const rowFrom = (gatewayId: string): proto.SearchGameResult => ({
+      correlationId: 'c1',
+      gatewayId,
+      status: proto.ResultStatus.RESULT_STATUS_RESULT,
+      game: {
+        externalId: '1',
+        title: 'Brass',
+        contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+        gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+        availablePlatforms: [],
+        availableReleases: [],
+        baseGameExternalIds: [],
+        crossReferences: [],
+      },
+    });
+
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      coordinator.searchGames.mockReturnValue(of());
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('lists no error when both halves answer', async () => {
+      await expect(search()).resolves.not.toHaveProperty('errors');
+    });
+
+    it('lists local as failed when the game catalog can’t be read, and keeps the DataGateways’ rows', async () => {
+      db.game.findMany.mockRejectedValue(new Error('timeout'));
+      coordinator.searchGames.mockReturnValue(of(rowFrom('bgg')));
+
+      const response = await search();
+
+      expect(response.errors).toEqual(LOCAL_FAILED);
+      expect(response.resultsBySource).toEqual({ bgg: [expect.objectContaining({ externalId: '1' })] });
+    });
+
+    it('lists the coordinator as failed when the call fails, keeping what it sent and never its text', async () => {
+      coordinator.searchGames.mockReturnValue(
+        concat(
+          of(rowFrom('bgg')),
+          throwError(() => new Error('connect ECONNREFUSED 10.0.3.7:1')),
+        ),
+      );
+
+      const response = await search();
+
+      expect(response.errors).toEqual(EXTERNAL_FAILED);
+      expect(response.resultsBySource).toHaveProperty('bgg');
+    });
+
+    it('lists the coordinator as failed for a search it refused', async () => {
+      coordinator.searchGames.mockReturnValue(
+        of({
+          correlationId: 'c1',
+          gatewayId: '',
+          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          message: 'gatewayIds may name at most 50',
+        }),
+      );
+
+      expect((await search()).errors).toEqual(EXTERNAL_FAILED);
+    });
+  });
+
   describe('search (REST): asking the DataGateways', () => {
     const withDataGateways = () => plainToInstance(SearchQueryDto, { query: 'brass' });
 
@@ -1429,10 +1501,13 @@ describe('GameSearchService', () => {
         return answer;
       };
 
-      it('answers a search with the results of the game catalog alone', async () => {
+      it('answers a search with the results of the game catalog alone, and lists the coordinator as failed', async () => {
         await expect(
           atTheDeadline(service.search(plainToInstance(SearchQueryDto, { query: 'brass' }))),
-        ).resolves.toEqual(expect.objectContaining({ resultsBySource: {} }));
+        ).resolves.toMatchObject({
+          resultsBySource: {},
+          errors: { coordinator: { message: t('errors.game_search.external_failed') } },
+        });
         expect(coordinator.searchGames).not.toHaveBeenCalled();
       });
 

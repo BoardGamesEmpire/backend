@@ -11,5 +11,9 @@ export interface WsClientData extends BaseClientData {
 
 export interface SearchGamesResponse {
   correlationId: string;
+
+  /** Whether the search as a whole failed, so DataGateways may be missing from the results. */
+  failed?: boolean;
+
   results: SearchGameResult[];
 }

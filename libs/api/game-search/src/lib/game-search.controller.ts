@@ -15,6 +15,12 @@ import { GameSearchService } from './game-search.service';
  */
 export const GAME_SEARCH_PATH = '/api/games/search';
 
+/** A game's expansions, whose query names what someone is looking at, withheld as {@link GAME_SEARCH_PATH}'s is. */
+export const GAME_EXPANSIONS_PATH = '/api/games/search/expansions';
+
+/** A game's families, withheld as {@link GAME_EXPANSIONS_PATH} is. */
+export const GAME_FAMILIES_PATH = '/api/games/search/families';
+
 @ApiBearerAuth()
 @ApiSecurity('api_key')
 @ApiTags('games/search')
@@ -91,9 +97,9 @@ export class GameSearchController {
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Game))
   @Get('expansions')
   expansions(@Query() dto: ExpansionsQueryDto) {
-    this.logger.debug(
-      `REST expansions: gatewayId=${dto.gatewayId ?? ''} externalId=${dto.externalId ?? ''} gameId=${dto.gameId ?? ''}`,
-    );
+    // The DataGateway alone: this path's query is withheld for naming what
+    // someone looks at (#876).
+    this.logger.debug(`REST expansions: gatewayId=${dto.gatewayId ?? ''}`);
     return this.gameSearchService.fetchExpansions(dto);
   }
 
@@ -137,10 +143,8 @@ export class GameSearchController {
   @CheckPolicies((ability) => ability.can(Action.read, ResourceType.Game))
   @Get('families')
   families(@Query() dto: FamiliesQueryDto) {
-    this.logger.debug(
-      `REST families: gatewayId=${dto.gatewayId} externalId=${dto.externalId ?? ''} ` +
-        `familyExternalId=${dto.familyExternalId ?? ''} limit=${dto.pageSize} offset=${dto.offset}`,
-    );
+    // Never the game or family, as for expansions (#876).
+    this.logger.debug(`REST families: gatewayId=${dto.gatewayId} limit=${dto.pageSize} offset=${dto.offset}`);
     return this.gameSearchService.fetchFamilies(dto);
   }
 }

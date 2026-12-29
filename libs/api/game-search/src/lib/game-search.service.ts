@@ -15,6 +15,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger } from '@ne
 import * as crypto from 'node:crypto';
 import { defer, forkJoin, from, merge, Observable, of, timer } from 'rxjs';
 import { catchError, defaultIfEmpty, map, mergeMap, takeUntil, tap, toArray } from 'rxjs/operators';
+import { framesByDeadline } from './coordinator-frames';
 import type { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import type { FamiliesQueryDto } from './dto/families-query.dto';
 import type { FamiliesResponseDto, FamilyAnswerDto, FamilyHeaderDto } from './dto/families-response.dto';
@@ -91,10 +92,20 @@ export class GameSearchService {
       dto.includeExternal !== false ? this.searchExternal(correlationId, dto, requestedLanguage) : of(null);
 
     return forkJoin({ local: local$, external: external$ }).pipe(
-      map(({ local, external }) => ({
-        ...this.buildResponse(correlationId, local, external),
-        filter: resolveGameTypeFilter(dto),
-      })),
+      map(({ local, external }) => {
+        const response = this.buildResponse(correlationId, local ?? [], external);
+        const errors: SearchResponseDto['errors'] = {
+          ...response.errors,
+          ...(local === null && { local: { message: t('errors.game_search.local_failed') } }),
+          ...(external?.failed && { coordinator: { message: t('errors.game_search.external_failed') } }),
+        };
+
+        return {
+          ...response,
+          ...(Object.keys(errors).length > 0 && { errors }),
+          filter: resolveGameTypeFilter(dto),
+        };
+      }),
     );
   }
 
@@ -267,11 +278,12 @@ export class GameSearchService {
     return (await this.localeResolution.storedLanguage(userId)) ?? undefined;
   }
 
-  private searchLocal(dto: SearchQueryDto, scope: LocalSearchScope): Observable<WsGameSearchResult[]> {
+  /** The game catalog's page, or null when it couldn't be read. */
+  private searchLocal(dto: SearchQueryDto, scope: LocalSearchScope): Observable<WsGameSearchResult[] | null> {
     return from(this.queryLocalGames(dto.query, scope, dto.pageSize, dto.offset, dto)).pipe(
       catchError((err) => {
         logFailure(this.logger, 'Local search failed', err);
-        return of([]);
+        return of(null);
       }),
     );
   }
@@ -280,8 +292,8 @@ export class GameSearchService {
    * Runs the local-DB title search and maps each row into a WsGameSearchResult.
    * Shared by the REST search path ({@link searchLocal}) and the WS
    * GameSearchGateway so the query/select and row→DTO mapping live in one place.
-   * Rejects on DB error; callers decide how to surface it (REST swallows to `[]`,
-   * WS emits a SearchError frame).
+   * Rejects on DB error; callers decide how to surface it (REST lists `local` in
+   * `errors`, WS emits a SearchError frame).
    *
    * `scope` is the caller's {@link localSearchScope}, and it is required
    * rather than built here so that a refusal to build it never reaches the
@@ -432,7 +444,7 @@ export class GameSearchService {
     dto: SearchQueryDto,
     requestedLanguage: string | undefined,
   ): Observable<SearchGamesResponse> {
-    return defer(() => this.languageToAskIn(requestedLanguage)).pipe(
+    const call$ = defer(() => this.languageToAskIn(requestedLanguage)).pipe(
       mergeMap((searchLanguage) =>
         this.coordinator.searchGames({
           correlationId,
@@ -444,17 +456,11 @@ export class GameSearchService {
           filter: toProtoSearchFilter(dto),
         }),
       ),
-      takeUntil(timer(15000)),
-      toArray(),
-      map<SearchGameResult[], SearchGamesResponse>((results) => ({
-        correlationId,
-        results,
-      })),
-      catchError((err) => {
-        logFailure(this.logger, 'External search failed', err);
-        return of({ correlationId, results: [] } satisfies SearchGamesResponse);
-      }),
     );
+
+    return framesByDeadline(call$, DATA_GATEWAY_DEADLINE_MS, (err) =>
+      logFailure(this.logger, 'External search failed', err),
+    ).pipe(map(({ failed, frames }) => ({ correlationId, failed, results: frames })));
   }
 
   /**
