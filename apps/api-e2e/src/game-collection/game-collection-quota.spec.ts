@@ -90,7 +90,7 @@ describe('collection quota (#1933)', () => {
 
     expect(refused.body).toMatchObject({
       code: 'QUOTA_EXCEEDED',
-      message: 'The limit on games in this collection has been reached.',
+      message: 'The limit on entries in this collection has been reached.',
       resource: RESOURCE,
       scope: QuotaScope.User,
       limit: '1',

@@ -7,7 +7,7 @@ import type { Caller } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeCollectionEntry } from './game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from './game-collection-fixtures';
 import { collectionStatsEnvelope, listCollectionsEnvelope } from './game-collection-wire';
 
 /**
@@ -111,17 +111,14 @@ describe("another user's collection, counted and filtered", () => {
     const id = await arrangeEntryOf(ownerId, Reach.Public, ContentType.DLC);
     expect(await statsOf(stranger, ownerId)).toEqual({ games: 0, expansions: 1 });
 
-    const { platformGame } = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id },
-      select: { platformGame: { select: { gameId: true } } },
-    });
+    const { gameId } = await platformGameOf(db.client, id);
     const slug = `e2e-${randomUUID()}`;
     const platform = await db.client.platform.create({
       data: { name: slug, platformType: PlatformType.PC, slug },
       select: { id: true },
     });
     const { id: platformGameId } = await db.client.platformGame.create({
-      data: { contentType: ContentType.BaseGame, gameId: platformGame.gameId, platformId: platform.id },
+      data: { contentType: ContentType.BaseGame, gameId, platformId: platform.id },
       select: { id: true },
     });
     await db.client.gameCollection.create({

@@ -185,3 +185,61 @@ export function releasePlatformMismatch(releaseId: string, platformGameId: strin
     t('errors.game_collection.release_platform_mismatch', { releaseId, platformGameId }),
   );
 }
+
+/** An add that names no platform game and no product, or both (#1573). */
+export function entryOneTarget(): CodedHttpException {
+  return new CodedHttpException(Http.BadRequest, 'COLLECTION_ENTRY_ONE_TARGET', t('errors.game_collection.one_target'));
+}
+
+/**
+ * The product an add names is one version of a product, which an entry never
+ * names: its copies do (#1573). Only for a version the actor can read, since
+ * it says the version is there.
+ */
+export function entryNamesVersion(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'COLLECTION_ENTRY_NAMES_VERSION',
+    t('errors.game_collection.names_version'),
+  );
+}
+
+/** Only a game is played, so an entry for a product can't be marked to play again (#1573). */
+export function playAgainOnProduct(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'COLLECTION_PLAY_AGAIN_ON_PRODUCT',
+    t('errors.game_collection.play_again_on_product'),
+  );
+}
+
+/** A copy of a product names an edition, which only a copy of a game has (#1573). */
+export function releaseNeedsGame(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'COLLECTION_RELEASE_NEEDS_GAME',
+    t('errors.game_collection.release_needs_game'),
+  );
+}
+
+/** A copy of a game names a product version, which only a copy of a product has (#1573). */
+export function versionNeedsProduct(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'COLLECTION_VERSION_NEEDS_PRODUCT',
+    t('errors.game_collection.version_needs_product'),
+  );
+}
+
+/**
+ * The version a copy names isn't one of its entry's product, or is deleted,
+ * or is newly chosen and the actor can't read it (#1573). One answer for them
+ * all, so an id never says that someone else's version is there.
+ */
+export function productVersionNotFound(id: string): CodedHttpException {
+  return new CodedHttpException(
+    Http.NotFound,
+    'PRODUCT_VERSION_NOT_FOUND',
+    t('errors.product.version_not_found', { id }),
+  );
+}

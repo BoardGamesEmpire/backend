@@ -6,7 +6,7 @@ import { EXCLUDED_GAME_MAX_REASON_LENGTH } from '../constants/household.constant
 
 /**
  * `POST /households/:householdId/members/me/excluded-games` (#170): holds one
- * of the caller's collection entries back from this household's game pool. A
+ * of the caller's collection entries back from this household. A
  * repeat for the same entry that sends a reason replaces it, one that sends it
  * `null` or blank clears it, and one that leaves it out keeps it.
  */

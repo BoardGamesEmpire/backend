@@ -1,16 +1,26 @@
 import type { CollectionCopy, DatePrecision, GameCondition, GameRemovalReason, Prisma } from '@bge/database';
-import { foreignKeyIdentity, GameMedium, identifiesConstraint, isPrismaForeignKeyConstraintError } from '@bge/database';
+import {
+  foreignKeyIdentity,
+  GameMedium,
+  identifiesConstraint,
+  isPrismaForeignKeyConstraintError,
+  SHOWABLE_PRODUCT,
+} from '@bge/database';
+import type { CodedHttpException } from '@bge/i18n';
 import type { OwnerCopyRow } from './collection-row';
 import { OWNED_COPY, OWNER_COPY_SELECT } from './collection-row';
 import type { CollectionCopyDescriptionDto } from './dto/create-collection-copy.dto';
 import {
   conditionOnDigital,
   copyLimitReached,
+  productVersionNotFound,
+  releaseNeedsGame,
   releaseNotFound,
   releasePlatformMismatch,
   storeNotFound,
   storeOnPhysical,
   storeRetired,
+  versionNeedsProduct,
 } from './game-collection.errors';
 import type { Money } from './values/money';
 import { assertKnownCurrency } from './values/money';
@@ -30,10 +40,15 @@ import {
  */
 export const COLLECTION_COPY_LIMIT = 100;
 
-/** What a copy belongs to: the entry's medium decides whether it has a condition, its platform game which releases it may be. */
-interface CopyEntry {
+/**
+ * What a copy belongs to: the entry's medium decides whether it has a
+ * condition, its platform game which releases it may be, and its product which
+ * versions (#1573). One of the last two is null.
+ */
+export interface CopyEntry {
   medium: GameMedium;
-  platformGameId: string;
+  platformGameId: string | null;
+  productId: string | null;
 }
 
 /**
@@ -56,6 +71,10 @@ export interface CopyColumns {
   note: string | null;
   pricePaidAmount: number | null;
   pricePaidCurrency: string | null;
+
+  /** Which version of the entry's product the copy is (#1573). */
+  productVersionId: string | null;
+
   releaseId: string | null;
 
   /** Where a digital copy was bought (#933). */
@@ -73,6 +92,20 @@ export interface CopyColumnsOptions {
    * after a server admin retires it (#933).
    */
   acceptRetiredStoreId?: string | null;
+
+  /**
+   * The product version the copy names now, for an edit (#1573). Sending it
+   * back unchanged passes, though it was deleted or made private since. Null
+   * or left out for an add, which names no version yet.
+   */
+  keepVersionId?: string | null;
+
+  /**
+   * The actor's composed Product read rule: a version newly put on a copy must
+   * be one they can read (#1573). Owning the product doesn't open the versions
+   * added to it since.
+   */
+  readable: Prisma.ProductWhereInput;
 }
 
 /** A copy nothing is known about (#1231). */
@@ -86,6 +119,7 @@ const UNKNOWN_COPY: CopyColumns = {
   note: null,
   pricePaidAmount: null,
   pricePaidCurrency: null,
+  productVersionId: null,
   releaseId: null,
   storeId: null,
 };
@@ -100,8 +134,9 @@ export async function copyCreateData(
   dto: CopyDescription,
   entry: CopyEntry,
   now: Date,
+  options: CopyColumnsOptions,
 ): Promise<Prisma.CollectionCopyUncheckedCreateWithoutEntryInput> {
-  return { ...UNKNOWN_COPY, ...(await copyColumns(tx, dto, entry, now)) };
+  return { ...UNKNOWN_COPY, ...(await copyColumns(tx, dto, entry, now, options)) };
 }
 
 /**
@@ -113,22 +148,25 @@ export async function copyCreateData(
  * - a condition on a digital copy (`COLLECTION_CONDITION_DIGITAL`);
  * - an acquisition on a day that is today nowhere yet (`COLLECTION_DATE_IN_FUTURE`);
  * - a release that doesn't exist (`GAME_RELEASE_NOT_FOUND`), or that belongs
- *   to another platform game (`COLLECTION_RELEASE_PLATFORM_MISMATCH`);
+ *   to another platform game (`COLLECTION_RELEASE_PLATFORM_MISMATCH`), and any
+ *   release on a copy of a product (`COLLECTION_RELEASE_NEEDS_GAME`, #1573);
+ * - a product version on a copy of a game (`COLLECTION_VERSION_NEEDS_PRODUCT`),
+ *   or one the copy may not name (`PRODUCT_VERSION_NOT_FOUND`, #1573);
  * - a store on a physical copy (`COLLECTION_STORE_PHYSICAL`, #933);
  * - a store that doesn't exist (`STORE_NOT_FOUND`), or that is retired, unless
  *   it is `options.acceptRetiredStoreId`, the one the copy names already or a
  *   restored revision names (`STORE_RETIRED`, #933).
  *
  * The acquisition date has already passed the DTO's `@IsPartialDate()`, so it
- * parses. The release and the store are read through `tx`, in the write's
- * transaction.
+ * parses. The release, the product version and the store are read through
+ * `tx`, in the write's transaction.
  */
 export async function copyColumns(
   tx: Prisma.TransactionClient,
   dto: CopyDescription,
   entry: CopyEntry,
   now: Date,
-  options: CopyColumnsOptions = {},
+  options: CopyColumnsOptions,
 ): Promise<Partial<CopyColumns>> {
   const columns: Partial<CopyColumns> = {};
 
@@ -172,10 +210,29 @@ export async function copyColumns(
 
   if (dto.releaseId !== undefined) {
     if (dto.releaseId !== null) {
+      if (entry.platformGameId === null) {
+        throw releaseNeedsGame();
+      }
+
       await assertReleaseBelongsTo(tx, dto.releaseId, entry.platformGameId);
     }
 
     columns.releaseId = dto.releaseId;
+  }
+
+  if (dto.productVersionId !== undefined) {
+    if (dto.productVersionId !== null) {
+      if (entry.productId === null) {
+        throw versionNeedsProduct();
+      }
+
+      await assertVersionOf(tx, dto.productVersionId, entry.productId, {
+        keep: options.keepVersionId ?? null,
+        readable: options.readable,
+      });
+    }
+
+    columns.productVersionId = dto.productVersionId;
   }
 
   if (dto.acquiredFrom !== undefined) {
@@ -211,21 +268,22 @@ export async function assertCopyRoom(tx: Prisma.TransactionClient, entryId: stri
  * then the copy is written, keyed by `clientRequestId` when the client sent
  * one. Answers the copy in the entry owner's shape.
  *
- * A release read by {@link copyColumns} can still go before the insert; its
- * failure then answers `GAME_RELEASE_NOT_FOUND`, as a release never there
- * does ({@link writingRelease}).
+ * A release or product version read by {@link copyColumns} can still go
+ * before the insert; its failure then answers as one never there does
+ * ({@link writingEdition}).
  */
 export async function addCopy(
   tx: Prisma.TransactionClient,
   entry: CopyEntry & { id: string },
   description: CopyDescription,
   now: Date,
+  options: CopyColumnsOptions,
   clientRequestId?: string,
 ): Promise<OwnerCopyRow> {
   await assertCopyRoom(tx, entry.id);
-  const data = await copyCreateData(tx, description, entry, now);
+  const data = await copyCreateData(tx, description, entry, now, options);
 
-  return writingRelease(description.releaseId, () =>
+  return writingEdition(description, () =>
     tx.collectionCopy.create({
       data: { entryId: entry.id, ...data, ...(clientRequestId === undefined ? {} : { clientRequestId }) },
       select: OWNER_COPY_SELECT,
@@ -305,31 +363,80 @@ const COPY_RELEASE_SPELLINGS = [
   ['releaseId'],
 ] as const;
 
-/** Whether `error` is a copy's release failing the rule above: gone since it was read (#1231). */
-export function isCopyReleaseViolation(error: unknown): boolean {
-  return identifiesConstraint(foreignKeyIdentity(error), ...COPY_RELEASE_SPELLINGS);
+/**
+ * The rule that a copy's product version exists and is a version of its
+ * entry's product, spelled as {@link COPY_RELEASE_SPELLINGS} spells the
+ * release's (#1573).
+ */
+const COPY_VERSION_SPELLINGS = [
+  ['collection_copies_product_version_match'],
+  ['collection_copies_product_version_id_fkey'],
+  ['product_version_id'],
+  ['productVersionId'],
+] as const;
+
+/** Which edition of its entry's game, or version of its product, a copy write names (#1573). */
+export type NamedEdition = Pick<CopyDescription, 'productVersionId' | 'releaseId'>;
+
+/**
+ * The refusal for a copy write that `error` says failed on the release or the
+ * product version it names, gone since it was read (#1231, #1573). Null when
+ * it failed on something else, or on a constraint that can't be named.
+ */
+export function vanishedEdition(
+  error: unknown,
+  { productVersionId, releaseId }: NamedEdition,
+): CodedHttpException | null {
+  const identity = foreignKeyIdentity(error);
+
+  if (releaseId != null && identifiesConstraint(identity, ...COPY_RELEASE_SPELLINGS)) {
+    return releaseNotFound(releaseId);
+  }
+
+  if (productVersionId != null && identifiesConstraint(identity, ...COPY_VERSION_SPELLINGS)) {
+    return productVersionNotFound(productVersionId);
+  }
+
+  return null;
 }
 
 /**
- * Runs a copy write that may set `releaseId` (#1231). The release was read
- * first, without a lock, so it can go before the write; the write's foreign
- * key then fails, and answers `GAME_RELEASE_NOT_FOUND`, as a release never
- * there does, rather than a 500.
+ * Runs a copy write that may set the release or the product version `named`
+ * (#1231, #1573). Each was read first, without a lock, so it can go before
+ * the write; the write's foreign key then fails, and answers
+ * `GAME_RELEASE_NOT_FOUND` or `PRODUCT_VERSION_NOT_FOUND`, as one never there
+ * does, rather than a 500.
  *
- * A failure whose constraint can't be named counts when the write sets a
- * release: a copy written under its entry's lock has no other reference that
- * can go meanwhile, as the entry's row is held.
+ * A version is deleted by stamping it, which its foreign key never sees, so a
+ * write racing that goes through; only a version whose row goes fails here.
+ *
+ * A failure whose constraint can't be named counts as the one the write sets:
+ * a copy names a release or a version, never both, and written under its
+ * entry's lock it has no other reference that can go meanwhile, as the entry's
+ * row is held.
  */
-export async function writingRelease<T>(releaseId: string | null | undefined, write: () => Promise<T>): Promise<T> {
+export async function writingEdition<T>(named: NamedEdition, write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
-    if (
-      releaseId != null &&
-      isPrismaForeignKeyConstraintError(error) &&
-      (isCopyReleaseViolation(error) || foreignKeyIdentity(error).source === 'unknown')
-    ) {
-      throw releaseNotFound(releaseId);
+    if (!isPrismaForeignKeyConstraintError(error)) {
+      throw error;
+    }
+
+    const vanished = vanishedEdition(error, named);
+
+    if (vanished !== null) {
+      throw vanished;
+    }
+
+    if (foreignKeyIdentity(error).source === 'unknown') {
+      if (named.releaseId != null) {
+        throw releaseNotFound(named.releaseId);
+      }
+
+      if (named.productVersionId != null) {
+        throw productVersionNotFound(named.productVersionId);
+      }
     }
 
     throw error;
@@ -368,6 +475,31 @@ async function assertReleaseBelongsTo(
 
   if (release.platformGameId !== platformGameId) {
     throw releasePlatformMismatch(releaseId, platformGameId);
+  }
+}
+
+/**
+ * Refuses a version that isn't one of the entry's product, or, unless it is
+ * `keep`, the version the copy names already, one that is deleted or that
+ * `readable` doesn't let the actor read (`PRODUCT_VERSION_NOT_FOUND`, #1573).
+ * A copy keeps its version whatever happens to it since, but none newly
+ * chooses one the actor couldn't open.
+ */
+async function assertVersionOf(
+  tx: Prisma.TransactionClient,
+  versionId: string,
+  productId: string,
+  { keep, readable }: { readonly keep: string | null; readonly readable: Prisma.ProductWhereInput },
+): Promise<void> {
+  const version = await tx.product.findFirst({
+    where: {
+      AND: [{ id: versionId, parentId: productId }, ...(versionId === keep ? [] : [SHOWABLE_PRODUCT, readable])],
+    },
+    select: { id: true },
+  });
+
+  if (version === null) {
+    throw productVersionNotFound(versionId);
   }
 }
 

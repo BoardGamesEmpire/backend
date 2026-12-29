@@ -1,5 +1,5 @@
 import type { Game, GameCollection, Platform, PlatformGame } from '@bge/database';
-import { GameCondition, GameRemovalReason } from '@bge/database';
+import { GameCondition, GameRemovalReason, GameType, PlatformType, ProductKind } from '@bge/database';
 import { z } from 'zod';
 import type { ExpansionLinkWire } from '../game/game-wire';
 import type { HttpResponseLike, RequestDescription, Wire } from '../support/wire';
@@ -177,6 +177,17 @@ const copyStoreWireSchema = z
   .strict()
   .nullable();
 
+/** The product version a copy is, on the wire (#1573). */
+const copyProductVersionWireSchema = z
+  .object({
+    format: z.string().nullable(),
+    id: z.string().min(1),
+    publishYear: z.number().nullable(),
+    title: z.string(),
+  })
+  .strict()
+  .nullable();
+
 /**
  * A copy as the entry's owner reads it (#1231). Strict, so a field the
  * entry owner's shape doesn't name, such as when the user last edited it
@@ -193,6 +204,7 @@ export const collectionCopyWireSchema = z
     id: z.string().min(1),
     note: z.string().nullable(),
     pricePaid: moneyWireSchema.nullable(),
+    productVersion: copyProductVersionWireSchema,
     release: copyReleaseWireSchema,
     removedAt: z.string().nullable(),
     removedOn: z.string().nullable(),
@@ -206,19 +218,72 @@ export type CollectionCopyWire = z.infer<typeof collectionCopyWireSchema>;
 
 /**
  * A copy as every reader but its owner sees it on a collection row (#1231):
- * its id, edition, condition and store (#933), and nothing else. Strict, so a
- * private field on the wire fails the parse.
+ * its id, edition or product version (#1573), condition and store (#933), and
+ * nothing else. Strict, so a private field on the wire, or a version's bare id,
+ * fails the parse.
  */
 export const publicCopyWireSchema = z
   .object({
     condition: z.enum(GameCondition).nullable(),
     id: z.string().min(1),
+    productVersion: copyProductVersionWireSchema,
     release: copyReleaseWireSchema,
     store: copyStoreWireSchema,
   })
   .strict();
 
 export type PublicCopyWire = z.infer<typeof publicCopyWireSchema>;
+
+/** The product a collection row embeds (#1573). Strict, so no field of the product ships unnoticed. */
+const collectionProductWireSchema = z
+  .object({
+    gameType: z.enum(GameType).nullable(),
+    id: z.string().min(1),
+    image: z.string().nullable(),
+    kind: z.enum(ProductKind),
+    platform: z
+      .object({ id: z.string().min(1), name: z.string(), platformType: z.enum(PlatformType), slug: z.string() })
+      .strict()
+      .nullable(),
+    publishYear: z.number().nullable(),
+    subtitle: z.string().nullable(),
+    thumbnail: z.string().nullable(),
+    title: z.string(),
+  })
+  .strict();
+
+/** What a collection row says it is for (#1573). */
+const entryTargetWireSchema = z.discriminatedUnion('entity', [
+  z.object({
+    entity: z.literal('game'),
+    platformGame: z.looseObject({ id: z.string().min(1) }),
+    platformGameId: z.string().min(1),
+    product: z.null(),
+    productId: z.null(),
+  }),
+  z.object({
+    entity: z.literal('product'),
+    platformGame: z.null(),
+    platformGameId: z.null(),
+    product: collectionProductWireSchema.nullable(),
+    productId: z.string().min(1).nullable(),
+  }),
+]);
+
+export type EntryTargetWire = z.infer<typeof entryTargetWireSchema>;
+
+/** What a collection row is for: a game, or a product, null on both its fields when hidden (#1573). */
+export function entryTarget(row: GameCollectionWire, request: RequestDescription): EntryTargetWire {
+  const parsed = entryTargetWireSchema.safeParse(row);
+  if (!parsed.success) {
+    throw new Error(
+      `${request}: collection row ${row.id} names no one target (${parsed.error.message}). ` +
+        'Update apps/api-e2e/src/game-collection/game-collection-wire.ts if the row changed on purpose.',
+    );
+  }
+
+  return parsed.data;
+}
 
 /**
  * A collection row's `copies` (#1231), each parsed with `schema`: the owner's
@@ -339,7 +404,7 @@ export function listRatingsEnvelope(
  * What a copy said before a correction, as the entry's owner reads a revision
  * (#1231): the copy's shape without its id, creation time, take-back and client
  * request id. Its store shows as the copy's does, as an id and a name, never
- * as a bare store id (#933).
+ * as a bare store id (#933), and so does its product version (#1573).
  * Strict, so a field the revision must never carry, such as when the user
  * last edited the copy, whether it is taken back, its upstream account, the
  * add's client request id or a bare store id, fails the parse.

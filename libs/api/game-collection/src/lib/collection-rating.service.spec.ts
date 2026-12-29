@@ -34,7 +34,14 @@ const COND = { id: 'sentinel-condition' };
 const ME = 'user-1';
 
 /** The entry's row as the lock's query reads it, with its last stamp, none yet (#1231, #1592). */
-const LOCKED = { deletedAt: null, lastUpdated: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: ME };
+const LOCKED = {
+  deletedAt: null,
+  lastUpdated: null,
+  medium: GameMedium.Physical,
+  platformGameId: 'pg-1',
+  productId: null,
+  userId: ME,
+};
 
 /** A rating change row as the routes read it: a 7 on 2019-03-02, unless given (#1231). */
 const changeRow = (overrides: Partial<CollectionRatingChange> = {}) => ({

@@ -347,7 +347,7 @@ describe('OfferedGameService (#1185, #1187)', () => {
       expect(compose).toHaveBeenCalledWith(ResourceType.EventAttendeeGameList, Action.read, {
         attendeeId: { in: ['att-1', 'att-2', 'att-3'] },
         removedAt: null,
-        collection: { is: { deletedAt: null } },
+        collection: { is: { deletedAt: null, productId: null } },
       });
       expect(db.eventAttendeeGameList.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ select: OFFERED_GAME_SELECT, orderBy: OFFERED_GAME_ORDER }),
@@ -364,7 +364,7 @@ describe('OfferedGameService (#1185, #1187)', () => {
 
       expect(db.eventAttendeeGameList.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ collection: { is: { deletedAt: null } } }),
+          where: expect.objectContaining({ collection: { is: { deletedAt: null, productId: null } } }),
         }),
       );
     });
@@ -400,7 +400,7 @@ describe('OfferedGameService (#1185, #1187)', () => {
     it('listOfferedGames leaves out an offer whose collection entry was removed (#1221)', async () => {
       await service.listOfferedGames('event-1', query());
 
-      const where = expect.objectContaining({ collection: { is: { deletedAt: null } } });
+      const where = expect.objectContaining({ collection: { is: { deletedAt: null, productId: null } } });
       expect(db.eventAttendeeGameList.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
       expect(db.eventAttendeeGameList.count).toHaveBeenCalledWith({ where });
     });
@@ -414,7 +414,7 @@ describe('OfferedGameService (#1185, #1187)', () => {
 
       const scope = {
         removedAt: null,
-        collection: { is: { deletedAt: null } },
+        collection: { is: { deletedAt: null, productId: null } },
         attendee: { is: { eventId: 'event-1', removedAt: null } },
         AND: offeredGamesFilter(listed),
       };

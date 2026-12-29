@@ -2370,7 +2370,7 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Low,
     reason: 'Leave a household you belong to',
   }),
-  // A member's own say over how their games join the household's game pool:
+  // A member's own say over what the household gets of their collection:
   // their collection sharing and their excluded games (#170). One slug
   // covers both, since each is an update of the acting user's own membership
   // and CASL can't tell two grants of one action on one subject apart. Self-

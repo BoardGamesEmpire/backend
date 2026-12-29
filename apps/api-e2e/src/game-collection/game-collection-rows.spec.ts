@@ -24,6 +24,7 @@ import { tabletopPlatform } from '../support/seeded-platforms';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import type { HttpResponseLike, RequestDescription } from '../support/wire';
+import { platformGameOf } from './game-collection-fixtures';
 import type { CollectionRowPlatformGameWire, PlayerAndPlayTimeField } from './game-collection-wire';
 import {
   collectionRowPlatformGame,
@@ -270,12 +271,7 @@ describe('collection rows (#1070)', () => {
     const ownersWish = await arrangeRow(owner.user.id, { reach: Reach.Public });
     const unwanted = await arrangeRow(owner.user.id, { reach: Reach.Public });
 
-    const byPlatformGameId = (
-      await db.client.gameCollection.findUniqueOrThrow({
-        where: { id: byPlatformGame.entryId },
-        select: { platformGameId: true },
-      })
-    ).platformGameId;
+    const byPlatformGameId = (await platformGameOf(db.client, byPlatformGame.entryId)).platformGameId;
 
     const viewersWishlist = await findWishlist(db.client, viewer.user.id);
     const ownersWishlist = await findWishlist(db.client, owner.user.id);
@@ -749,10 +745,7 @@ describe('collection rows (#1070)', () => {
       const owner = await actors.user();
       const released = await arrangeRow(owner.user.id, { reach: Reach.Private });
       const untouched = await arrangeRow(owner.user.id, { reach: Reach.Private });
-      const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
-        where: { id: released.entryId },
-        select: { platformGameId: true },
-      });
+      const { platformGameId } = await platformGameOf(db.client, released.entryId);
       const release = await db.client.gameRelease.create({
         data: { platformGameId, editionKey: `e2e edition ${token()}`, editionName: 'First edition' },
         select: { id: true },

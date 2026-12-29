@@ -7,11 +7,12 @@ import {
   GameRemovalReason,
   Prisma,
   ResourceType,
+  SHOWABLE_PRODUCT,
 } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
 import type { CollectionSupplyChange } from '@bge/event';
 import { emitCollectionSupplyChanges, syncCollectionEntrySupply } from '@bge/event';
-import { AbilityService } from '@bge/permissions';
+import { AbilityService, ScopeComposer } from '@bge/permissions';
 import { QuotaService } from '@bge/quota';
 import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
@@ -39,7 +40,10 @@ const COND = { id: 'sentinel-condition' };
 const ME = 'user-1';
 
 /** The entry as `lockEntry` answers it (#1231). */
-const ENTRY = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: ME };
+const ENTRY = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', productId: null, userId: ME };
+
+/** An entry for a product (#1573). */
+const PRODUCT_ENTRY = { ...ENTRY, platformGameId: null, productId: 'prod-1' };
 
 /** The entry's row as the lock's query reads it: with its last stamp, none yet (#1592). */
 const LOCKED = { ...ENTRY, lastUpdated: null };
@@ -61,6 +65,7 @@ const copyRow = (overrides: Partial<CollectionCopy> & { release?: unknown; store
   removedOn: null,
   removedOnPrecision: null,
   removeReason: null,
+  productVersionId: null,
   release: null,
   releaseId: null,
   store: null,
@@ -76,6 +81,7 @@ const copyRow = (overrides: Partial<CollectionCopy> & { release?: unknown; store
  */
 const storedValues = (overrides: Partial<CopyRevisionValues> = {}): CopyRevisionValues => ({
   releaseId: null,
+  productVersionId: null,
   condition: null,
   acquiredOn: null,
   acquiredOnPrecision: null,
@@ -117,6 +123,8 @@ describe('CollectionCopyService (#1231)', () => {
         // The REAL write runner, over the mocked database, so each write
         // reconciles the entry's ownership as it does in the api (#1231).
         CollectionWriteService,
+        // The REAL composer, over the mocked ability service (#1573).
+        ScopeComposer,
         { provide: AbilityService, useValue: abilityService },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         // No quota is set, unless a spec says otherwise (#1933).
@@ -837,6 +845,131 @@ describe('CollectionCopyService (#1231)', () => {
    * user write of a copy first writes its previous values as a revision,
    * under the entry's lock, in the write's own transaction.
    */
+  // The version of a product a copy is, on the routes that take one (#1573).
+  describe("a product copy's version (#1573)", () => {
+    const VERSION = { id: 'ver-1', title: 'Second printing', format: 'PDF', publishYear: 2024 };
+
+    /** The one read of a version the write chose, by the rule it was held to. */
+    const chosenUnder = () => db.product.findFirst.mock.calls.map(([args]) => args?.where);
+
+    beforeEach(() => {
+      db.$queryRaw.mockResolvedValue([{ ...PRODUCT_ENTRY, lastUpdated: null }] as never);
+      db.product.findFirst.mockResolvedValue({ id: 'ver-1' } as never);
+      db.product.findMany.mockResolvedValue([VERSION] as never);
+    });
+
+    it('an add holds it to what the actor can read, and answers it', async () => {
+      db.collectionCopy.create.mockResolvedValue(copyRow({ productVersionId: 'ver-1' }) as never);
+
+      const added = await service.add('gc-1', { productVersionId: 'ver-1' });
+
+      expect(chosenUnder()).toEqual([
+        { AND: [{ id: 'ver-1', parentId: 'prod-1' }, SHOWABLE_PRODUCT, { AND: [COND] }] },
+      ]);
+      expect(abilityService.getCurrentResourceConditions).toHaveBeenCalledWith(ResourceType.Product, Action.read);
+      expect(added.productVersion).toEqual(VERSION);
+    });
+
+    it('an edit that sends the version the copy names asks only that it is the product’s', async () => {
+      db.collectionCopy.findUnique.mockResolvedValue(copyRow({ productVersionId: 'ver-1' }) as never);
+
+      await service.update('gc-1', 'copy-1', { productVersionId: 'ver-1' });
+
+      expect(chosenUnder()).toEqual([{ AND: [{ id: 'ver-1', parentId: 'prod-1' }] }]);
+    });
+
+    it('an edit whose version went before the write answers PRODUCT_VERSION_NOT_FOUND', async () => {
+      db.collectionCopy.update.mockRejectedValue(
+        foreignKeyViolation({ index: 'collection_copies_product_version_match' }),
+      );
+
+      await expect(service.update('gc-1', 'copy-1', { productVersionId: 'ver-1' })).rejects.toMatchObject({
+        status: 404,
+        code: 'PRODUCT_VERSION_NOT_FOUND',
+      });
+    });
+
+    it('the revisions list shows a live version, and none for one deleted since, in one read', async () => {
+      db.gameCollection.findUnique.mockResolvedValue({
+        copies: [
+          {
+            productVersionId: null,
+            revisions: [
+              { id: 'rev-2', createdAt: new Date(), values: storedValues({ productVersionId: 'ver-1' }) },
+              { id: 'rev-1', createdAt: new Date(), values: storedValues({ productVersionId: 'ver-gone' }) },
+            ],
+          },
+        ],
+      } as never);
+
+      const revisions = await service.listRevisions('gc-1', 'copy-1');
+
+      expect(revisions.map(({ values }) => values.productVersion)).toEqual([VERSION, null]);
+      expect(db.product.findMany).toHaveBeenCalledTimes(1);
+      expect(db.product.findMany.mock.calls[0]?.[0]?.where).toEqual({
+        id: { in: ['ver-1', 'ver-gone'] },
+        deletedAt: null,
+      });
+    });
+
+    it.each([
+      ['still there', [{ id: 'ver-1' }], 'ver-1'],
+      ['deleted since', [], null],
+    ])('a restore of a version %s writes %s, without asking a read rule', async (_, held, written) => {
+      db.collectionCopyRevision.findUnique.mockResolvedValue({
+        values: storedValues({ productVersionId: 'ver-1' }),
+      } as never);
+      db.$queryRaw
+        .mockResolvedValueOnce([{ ...PRODUCT_ENTRY, lastUpdated: null }] as never)
+        .mockResolvedValueOnce(held as never);
+
+      await service.restore('gc-1', 'copy-1', 'rev-1');
+
+      expect(db.collectionCopy.update.mock.calls[0]?.[0]?.data).toMatchObject({
+        productVersionId: written,
+        releaseId: null,
+      });
+      expect(db.product.findFirst).not.toHaveBeenCalled();
+    });
+
+    // A version the copy still names stays on it, so a deleted one isn't lost
+    // to a restore that changes something else (#1573).
+    it('the revisions list still shows a deleted version the copy names, as a restore keeps it', async () => {
+      db.gameCollection.findUnique.mockResolvedValue({
+        copies: [
+          {
+            productVersionId: 'ver-1',
+            revisions: [
+              { id: 'rev-2', createdAt: new Date(), values: storedValues({ productVersionId: 'ver-1' }) },
+              { id: 'rev-1', createdAt: new Date(), values: storedValues({ productVersionId: 'ver-gone' }) },
+            ],
+          },
+        ],
+      } as never);
+
+      const revisions = await service.listRevisions('gc-1', 'copy-1');
+
+      expect(revisions.map(({ values }) => values.productVersion)).toEqual([VERSION, null]);
+      expect(db.product.findMany.mock.calls.map(([args]) => args?.where)).toEqual([
+        { id: { in: ['ver-1', 'ver-gone'] }, OR: [{ deletedAt: null }, { id: 'ver-1' }] },
+      ]);
+    });
+
+    it('a restore leaves the version the copy names as it is, without asking whether it is deleted', async () => {
+      db.collectionCopy.findUnique.mockResolvedValue(copyRow({ productVersionId: 'ver-1' }) as never);
+      db.collectionCopyRevision.findUnique.mockResolvedValue({
+        values: storedValues({ productVersionId: 'ver-1' }),
+      } as never);
+      db.$queryRaw.mockResolvedValueOnce([{ ...PRODUCT_ENTRY, lastUpdated: null }] as never).mockResolvedValue([]);
+
+      await service.restore('gc-1', 'copy-1', 'rev-1');
+
+      const [written] = db.collectionCopy.update.mock.calls;
+      expect(written?.[0]?.data).toMatchObject({ releaseId: null });
+      expect(written?.[0]?.data).not.toHaveProperty('productVersionId');
+    });
+  });
+
   describe('revisions kept by each write', () => {
     /** The order the copy's revision and its write were made in. */
     function recordOrder(): string[] {
@@ -935,6 +1068,7 @@ describe('CollectionCopyService (#1231)', () => {
           copies: {
             where: { id: 'copy-1' },
             select: {
+              productVersionId: true,
               revisions: {
                 select: { id: true, createdAt: true, values: true },
                 orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -958,6 +1092,7 @@ describe('CollectionCopyService (#1231)', () => {
             currentValue: null,
             note: null,
             pricePaid: { amount: 1250, currency: 'EUR' },
+            productVersion: null,
             release: { id: 'rel-1', editionName: 'Deluxe', releaseYear: 2019 },
             removedAt: new Date('2024-07-01T10:00:00.000Z'),
             removedOn: '2024',
@@ -1573,7 +1708,7 @@ describe('CollectionCopyService (#1231)', () => {
     });
 
     // A copy that never existed can't remove the entry: the user adds the
-    // right copy first, or removes the game (#1231).
+    // right copy first, or removes the entry (#1231).
     it('taking back the last owned copy is refused with COLLECTION_LAST_COPY, and writes nothing', async () => {
       db.collectionCopy.count.mockResolvedValue(1);
 

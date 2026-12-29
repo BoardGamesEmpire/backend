@@ -2,7 +2,7 @@ import { GameMedium, Reach, SystemRole } from '@bge/database';
 import type { Actors, HouseholdRoleName, SessionActor } from '@bge/testing-e2e';
 import { befriend, createActors, createHouseholdWithMembers } from '@bge/testing-e2e';
 import request from 'supertest';
-import { arrangeCollectionEntry } from '../game-collection/game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from '../game-collection/game-collection-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import { tabletopPlatform } from '../support/seeded-platforms';
@@ -93,13 +93,7 @@ describe('household game pool list (#367)', () => {
     ).household.settings?.gamePoolReach;
 
   /** The game a collection entry holds. */
-  const gameOf = async (entryId: string) =>
-    (
-      await db.client.gameCollection.findUniqueOrThrow({
-        where: { id: entryId },
-        select: { platformGame: { select: { gameId: true } } },
-      })
-    ).platformGame.gameId;
+  const gameOf = async (entryId: string) => (await platformGameOf(db.client, entryId)).gameId;
 
   /** Another collection entry for `ownerId` on the same platform game as `entryId`. */
   const secondCopy = async (entryId: string, ownerId: string, medium: GameMedium = GameMedium.Physical) => {

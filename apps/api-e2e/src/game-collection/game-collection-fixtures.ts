@@ -37,3 +37,49 @@ export async function arrangeCollectionEntry(prisma: PrismaClient, ownerId: stri
 
   return entry.id;
 }
+
+/** What a spec chooses about an entry of a product: who can read it, and which version its copy is. */
+export interface ArrangeProductEntryOptions {
+  readonly productId: string;
+  readonly reach: Reach;
+  readonly versionId?: string;
+}
+
+/**
+ * One physical collection entry of `ownerId`'s for a product (#1573), arranged
+ * directly in the database, owning one copy, of `versionId` when one is given.
+ */
+export async function arrangeProductEntry(
+  prisma: PrismaClient,
+  ownerId: string,
+  { productId, reach, versionId }: ArrangeProductEntryOptions,
+): Promise<string> {
+  const entry = await prisma.gameCollection.create({
+    data: {
+      userId: ownerId,
+      productId,
+      medium: GameMedium.Physical,
+      reach,
+      copies: { create: { productVersionId: versionId } },
+    },
+    select: { id: true },
+  });
+
+  return entry.id;
+}
+
+/**
+ * The platform game a collection entry holds, and its game. Throws for an entry
+ * of a product, which holds neither (#1573).
+ */
+export async function platformGameOf(
+  prisma: PrismaClient,
+  entryId: string,
+): Promise<{ gameId: string; platformGameId: string }> {
+  const { gameId, id } = await prisma.platformGame.findFirstOrThrow({
+    where: { collections: { some: { id: entryId } } },
+    select: { gameId: true, id: true },
+  });
+
+  return { gameId, platformGameId: id };
+}

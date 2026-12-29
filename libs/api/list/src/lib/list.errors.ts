@@ -54,12 +54,12 @@ export function listEntryNotFound(id: string): CodedHttpException {
   return new CodedHttpException(Http.NotFound, 'LIST_ENTRY_NOT_FOUND', t('errors.list.entry_not_found', { id }));
 }
 
-/** An entry names a game on any platform or one platform game: exactly one of the two (#1241). */
+/** An entry names a game on any platform, one platform game or a product: exactly one of the three (#1241, #1573). */
 export function listEntryOneTarget(): CodedHttpException {
   return new CodedHttpException(Http.BadRequest, 'LIST_ENTRY_ONE_TARGET', t('errors.list.entry_one_target'));
 }
 
-/** A game, or a platform game, is on a list once (#1241). */
+/** A game, a platform game or a product is on a list once (#1241, #1573). */
 export function listEntryExists(): CodedHttpException {
   return new CodedHttpException(Http.Conflict, 'LIST_ENTRY_EXISTS', t('errors.list.entry_exists'));
 }
@@ -134,4 +134,38 @@ export function platformGameNotFound(id: string): CodedHttpException {
 /** The release an entry names doesn't exist (#1241). */
 export function gameReleaseNotFound(id: string): CodedHttpException {
   return new CodedHttpException(Http.NotFound, 'GAME_RELEASE_NOT_FOUND', t('errors.game_release.not_found', { id }));
+}
+
+/**
+ * The product an entry names is missing, deleted, or not the actor's to read,
+ * which the 404 never tells apart (#1573).
+ */
+export function productNotFound(id: string): CodedHttpException {
+  return new CodedHttpException(Http.NotFound, 'PRODUCT_NOT_FOUND', t('errors.product.not_found', { id }));
+}
+
+/**
+ * The version an entry names is missing, deleted, not the actor's to read, or
+ * a version of another product, which the 404 never tells apart (#1573).
+ */
+export function productVersionNotFound(id: string): CodedHttpException {
+  return new CodedHttpException(
+    Http.NotFound,
+    'PRODUCT_VERSION_NOT_FOUND',
+    t('errors.product.version_not_found', { id }),
+  );
+}
+
+/** An entry names a product itself; its version is named beside it, so one product is on a list once (#1573). */
+export function listEntryNamesVersion(): CodedHttpException {
+  return new CodedHttpException(Http.BadRequest, 'LIST_ENTRY_NAMES_VERSION', t('errors.list.entry_names_version'));
+}
+
+/** A version belongs to a product, so only an entry that names a product can name one (#1573). */
+export function listEntryVersionNeedsProduct(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'LIST_ENTRY_VERSION_NEEDS_PRODUCT',
+    t('errors.list.entry_version_needs_product'),
+  );
 }

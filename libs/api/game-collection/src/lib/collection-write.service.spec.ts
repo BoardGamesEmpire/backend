@@ -373,7 +373,13 @@ describe('CollectionWriteService', () => {
 
     it("locks the owner's row, then the entry's FOR UPDATE by id and owner, and answers its owner, platform game, medium and removal, with the write's moment", async () => {
       jest.useFakeTimers().setSystemTime(NOW);
-      const locked = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
+      const locked = {
+        deletedAt: null,
+        medium: GameMedium.Physical,
+        platformGameId: 'pg-1',
+        productId: null,
+        userId: 'user-1',
+      };
       const order: string[] = [];
       jest.mocked(lockUserKeyShare).mockImplementationOnce(async () => void order.push('user'));
       db.$queryRaw.mockImplementationOnce((async () => {
@@ -391,7 +397,7 @@ describe('CollectionWriteService', () => {
 
       const [query] = db.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
       expect(rawQueryText(query)).toBe(
-        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", user_id AS "userId" FROM game_collections WHERE id = ? AND user_id = ? FOR UPDATE',
+        'SELECT deleted_at AS "deletedAt", last_updated AS "lastUpdated", medium, platform_game_id AS "platformGameId", product_id AS "productId", user_id AS "userId" FROM game_collections WHERE id = ? AND user_id = ? FOR UPDATE',
       );
       expect(query.values).toEqual(['gc-1', 'user-1']);
     });
@@ -404,7 +410,14 @@ describe('CollectionWriteService', () => {
       db.$queryRaw.mockImplementation((async () => {
         jest.setSystemTime(LATER);
         return [
-          { deletedAt: null, lastUpdated: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+          {
+            deletedAt: null,
+            lastUpdated: null,
+            medium: GameMedium.Physical,
+            platformGameId: 'pg-1',
+            productId: null,
+            userId: 'u',
+          },
         ];
       }) as never);
 
@@ -419,7 +432,14 @@ describe('CollectionWriteService', () => {
       jest.useFakeTimers().setSystemTime(NOW);
       const ahead = new Date('2026-11-26T12:00:05.000Z');
       db.$queryRaw.mockResolvedValue([
-        { deletedAt: null, lastUpdated: ahead, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+        {
+          deletedAt: null,
+          lastUpdated: ahead,
+          medium: GameMedium.Physical,
+          platformGameId: 'pg-1',
+          productId: null,
+          userId: 'u',
+        },
       ] as never);
 
       const locked = await service.lockEntry(asTx(db), 'gc-1', 'user-1');
@@ -449,7 +469,13 @@ describe('CollectionWriteService', () => {
   describe('lockEntryUnder (#1231)', () => {
     const COND = { userId: 'user-1' };
     const abilityService = { getCurrentResourceConditions: jest.fn(() => [COND]) };
-    const ENTRY = { deletedAt: null, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'user-1' };
+    const ENTRY = {
+      deletedAt: null,
+      medium: GameMedium.Physical,
+      platformGameId: 'pg-1',
+      productId: null,
+      userId: 'user-1',
+    };
 
     afterEach(() => {
       jest.useRealTimers();
@@ -629,7 +655,14 @@ describe('CollectionWriteService', () => {
       db.$queryRaw.mockImplementation((async () => {
         jest.setSystemTime(GRANTED_AT);
         return [
-          { deletedAt: null, lastUpdated: STORED, medium: GameMedium.Physical, platformGameId: 'pg-1', userId: 'u' },
+          {
+            deletedAt: null,
+            lastUpdated: STORED,
+            medium: GameMedium.Physical,
+            platformGameId: 'pg-1',
+            productId: null,
+            userId: 'u',
+          },
         ];
       }) as never);
     });

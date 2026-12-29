@@ -1,9 +1,11 @@
+import type { ProductSummary } from '@bge/database';
 import { GameCondition, GameRemovalReason } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { OwnerCopyRow } from '../collection-row';
 import type { Money } from '../values/money';
 import { moneyFromColumns } from '../values/money';
 import { formatPartialDate, partialDateFromColumns } from '../values/partial-date';
+import { CollectionProductVersionDto, toCollectionProductVersionDto } from './collection-product.dto';
 import { MoneyDto } from './money.dto';
 
 /** A copy's edition: the release's name and year (#1231). */
@@ -28,8 +30,8 @@ export class CollectionStoreSummaryDto {
 }
 
 /**
- * One copy of a game, as the entry's owner reads it (#1231): its edition and
- * condition, the store a digital copy was bought from (#933), its acquisition,
+ * One copy of a game or a product, as the entry's owner reads it (#1231): its
+ * edition or product version (#1573), its condition, the store a digital copy was bought from (#933), its acquisition,
  * what it is worth, a note, its removal, whether it was taken back, and the
  * client request id its add carried (#1613). Dates are sent at their own
  * precision, prices as minor units and a currency.
@@ -40,6 +42,15 @@ export class CollectionCopyDto {
 
   @ApiProperty({ type: CollectionReleaseSummaryDto, nullable: true, description: "The copy's edition" })
   release!: CollectionReleaseSummaryDto | null;
+
+  @ApiProperty({
+    type: CollectionProductVersionDto,
+    nullable: true,
+    description:
+      'The version of the product this copy is, also once the product or version is deleted or made private. Null ' +
+      'for a copy of a game, and when the copy names no version.',
+  })
+  productVersion!: CollectionProductVersionDto | null;
 
   @ApiProperty({ enum: GameCondition, nullable: true, description: 'The condition of a physical copy' })
   condition!: GameCondition | null;
@@ -113,14 +124,20 @@ export class CollectionCopyDto {
   createdAt!: Date;
 }
 
-/** The entry owner's shape of a copy row: each date at its precision, each price as one value (#1231). */
-export function toCollectionCopyDto(row: OwnerCopyRow): CollectionCopyDto {
+/**
+ * The entry owner's shape of a copy row: each date at its precision, each price
+ * as one value (#1231). `version` is what the owner sees of the product version
+ * the copy names (`readOwnVersions`), required so that no caller forgets to
+ * read it (#1573).
+ */
+export function toCollectionCopyDto(row: OwnerCopyRow, version: ProductSummary | null): CollectionCopyDto {
   const acquired = partialDateFromColumns(row.acquiredOn, row.acquiredOnPrecision);
   const removed = partialDateFromColumns(row.removedOn, row.removedOnPrecision);
 
   return {
     id: row.id,
     release: row.release,
+    productVersion: toCollectionProductVersionDto(version),
     condition: row.condition,
     store: row.store,
     acquiredOn: acquired === null ? null : formatPartialDate(acquired),

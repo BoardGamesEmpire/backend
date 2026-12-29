@@ -125,7 +125,10 @@ export interface LockedSupplier {
   collectionRemovedAt: Date | null;
   entryRemovedAt: Date | null;
   eventId: string;
-  platformGameId: string;
+
+  /** Null when the collection entry names a product, which supplies no game (#1573). */
+  platformGameId: string | null;
+
   status: EventParticipationStatus;
 }
 

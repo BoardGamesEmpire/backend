@@ -11,7 +11,8 @@ export class UpdateCollectionSharingDto {
   @ApiProperty({
     type: Boolean,
     description:
-      'Whether your games join this household’s game pool. Excluded games stay out either way. ' +
+      'Whether this household gets your collection: your games in its game pool, and your entries for its members ' +
+      'to see. Excluded games stay out either way. ' +
       'A JSON boolean: the strings "true" and "false" are refused.',
   })
   // Read as sent: the global pipe's implicit conversion turns any non-empty

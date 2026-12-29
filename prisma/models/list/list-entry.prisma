@@ -1,8 +1,11 @@
-// What a list entry names. Exactly one of `game` and `platformGame` is set
-// (`list_entries_one_target`), so "Catan, on any platform" and "Catan on PC"
-// are both expressible. A release needs a platform game
-// (`list_entries_release_needs_platform_game`). Both CHECK constraints are
-// hand-written in the migration, because Prisma cannot model them (#1241).
+// What a list entry names. Exactly one of `game`, `platformGame` and `product`
+// is set (`list_entries_one_target`), so "Catan, on any platform", "Catan on
+// PC" and a rulebook are all expressible (#1241, #1573). A release needs a
+// platform game (`list_entries_release_needs_platform_game`), and a product
+// version must be one of the entry's product
+// (`list_entries_product_version_match`). `product` is the product itself, never
+// a version of it (`list_entries_product_not_version`). These rules are
+// hand-written in the migrations, because Prisma cannot model them.
 model ListEntry {
   id String @id @default(cuid(2))
 
@@ -16,6 +19,12 @@ model ListEntry {
   platformGameId String?       @map("platform_game_id")
   release        GameRelease?  @relation(fields: [releaseId], references: [id], onDelete: SetNull)
   releaseId      String?       @map("release_id")
+
+  // Restrict, as on a collection entry: a product is only ever soft-deleted.
+  product          Product? @relation("ProductListEntries", fields: [productId], references: [id], onDelete: Restrict)
+  productId        String?  @map("product_id")
+  productVersion   Product? @relation("ProductVersionListEntries", fields: [productVersionId], references: [id], onDelete: SetNull)
+  productVersionId String?  @map("product_version_id")
 
   // The order the user chose. Every list has it.
   position Int @default(0)
@@ -32,9 +41,13 @@ model ListEntry {
   // NULLs are distinct in Postgres, so each unique only bites its own kind of entry.
   @@unique([listId, gameId])
   @@unique([listId, platformGameId])
+  // One entry per product, whichever version it names, as a release works.
+  @@unique([listId, productId])
   @@index([listId, position])
   @@index([gameId])
   @@index([platformGameId])
   @@index([releaseId])
+  @@index([productId])
+  @@index([productVersionId])
   @@map("list_entries")
 }

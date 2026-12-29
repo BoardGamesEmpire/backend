@@ -36,9 +36,9 @@
     "copy_not_found": "Copy with ID {id} not found",
     "revision_not_found": "Revision with ID {id} not found",
     "rating_change_not_found": "Rating change with ID {id} not found",
-    "copy_limit_reached": "You already own {max} copies of this game, the most it can hold.",
+    "copy_limit_reached": "You already own {max} copies of this, the most an entry can hold.",
     "copy_not_removed": "This copy hasn't been removed, so it has no removal to change. Remove the copy first.",
-    "last_copy": "This is the last copy you own of this game, so it can't be taken back. Add the right copy first, or remove the game.",
+    "last_copy": "This is the last copy you own, so it can't be taken back. Add the right copy first, or remove the entry.",
     "condition_digital": "A digital copy has no condition. Leave the condition out.",
     "store_physical": "A physical copy has no store. Leave the store out.",
     "acquired_on_in_future": "The date the copy was acquired (acquiredOn) hasn't come yet.",
@@ -46,7 +46,12 @@
     "occurred_on_in_future": "The date of the rating change (occurredOn) hasn't come yet.",
     "date_order": "A copy can't be removed before it was acquired.",
     "currency_unknown": "{code} is not a currency code we know. Use a three-letter code such as EUR or USD.",
-    "release_platform_mismatch": "Release {releaseId} is an edition of another game or platform, not of platform game {platformGameId}."
+    "release_platform_mismatch": "Release {releaseId} is an edition of another game or platform, not of platform game {platformGameId}.",
+    "one_target": "An entry names either a platform game or a product. Give exactly one of them.",
+    "names_version": "This is one version of a product. Add the product itself, then name the version on your copy.",
+    "play_again_on_product": "Only a game can be marked to play again. Leave it out for a product.",
+    "release_needs_game": "Only a copy of a game has an edition. For a product, name its version instead.",
+    "version_needs_product": "Only a copy of a product has a product version. For a game, name its edition instead."
   },
   "list": {
     "not_found": "List with ID {id} not found",
@@ -56,11 +61,13 @@
     "order_forbidden": "Reordering your lists needs permission to change every one of them, and this request can change only some.",
     "limit_reached": "You can have at most {max} lists. Delete one to make room for another.",
     "entry_not_found": "List entry with ID {id} not found",
-    "entry_one_target": "A list entry names either a game or a platform game. Give exactly one of them.",
-    "entry_exists": "That game or platform game is already on this list.",
+    "entry_one_target": "A list entry names a game, a platform game or a product. Give exactly one of them.",
+    "entry_exists": "That game, platform game or product is already on this list.",
     "priority_wishlist_only": "Only a wishlist's entries can have a priority.",
     "entry_release_needs_platform_game": "A release can be set only on an entry that names a platform game.",
     "entry_release_mismatch": "Release {releaseId} is not a release of platform game {platformGameId}.",
+    "entry_names_version": "This is one version of a product. Add the product itself, then name the version on the entry.",
+    "entry_version_needs_product": "A product version can be set only on an entry that names a product.",
     "full": "A list can hold at most {max} entries. Remove one to make room for another.",
     "entry_order_stale": "This list's entries have changed since you last loaded them. Reload them and try the new order again."
   },
@@ -75,6 +82,7 @@
     "platform_required": "A product that plays a game needs a platform. Choose the platform it is played on, or change its link to the game.",
     "version_not_nestable": "This is already a version of another product, so it can't have versions of its own. Add the version to the main product.",
     "version_has_no_links": "A version belongs to the same games as its main product. Change the main product's games instead.",
+    "version_not_found": "This product has no version with ID {id}.",
     "version_follows_parent": "A version has the same kind, game type, platform and reach as its main product. Change them on the main product.",
     "game_not_found": "Game with ID {id} not found.",
     "platform_not_found": "Platform with ID {id} not found.",
@@ -215,7 +223,8 @@
     "game_removed_from_collection": "Cannot add a game that has been removed from the collection.",
     "not_an_expansion_of_base": "This game isn't an expansion of the game it was offered with.",
     "different_platform": "This expansion is on a different platform from the game it was offered with.",
-    "base_refused": "This expansion wasn't offered because the game it goes with couldn't be."
+    "base_refused": "This expansion wasn't offered because the game it goes with couldn't be.",
+    "product_not_offerable": "A product can't be offered at an event yet. Offer a game from the collection instead."
   },
   "nomination": {
     "not_found": "Nomination {nominationId} not found for event {eventId}",
@@ -439,8 +448,8 @@
     "already_banned": "This user is already banned from household {householdId}",
     "ban_not_found": "User {userId} is not banned from household {householdId}",
     "game_pool_reach_wider_than_household": "A household's game pool can't reach further than the household itself. Let friends see the household first.",
-    "collection_entry_not_found": "That game isn't in your collection.",
-    "excluded_game_not_found": "That game isn't excluded from this household's game pool."
+    "collection_entry_not_found": "That entry isn't in your collection.",
+    "excluded_game_not_found": "That entry isn't excluded from this household."
   },
   "invite": {
     "not_found": "Invite with ID {id} not found",
@@ -480,7 +489,7 @@
       "event_invite_count": "The limit on event invites has been reached.",
       "event_count": "The limit on new events has been reached.",
       "household_count": "The limit on households has been reached.",
-      "collection_entry_count": "The limit on games in this collection has been reached."
+      "collection_entry_count": "The limit on entries in this collection has been reached."
     },
     "check_amount_negative": "check amount must be non-negative",
     "consume_amount_negative": "consume amount must be non-negative",

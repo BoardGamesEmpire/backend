@@ -2,10 +2,21 @@ import { ListKind, Reach, WishlistPriority } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import request from 'supertest';
+import { arrangeProductEntry } from '../game-collection/game-collection-fixtures';
+import { listCollectionsEnvelope } from '../game-collection/game-collection-wire';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeGame, arrangeList, arrangePlatformGame, findWishlist } from './list-fixtures';
+import {
+  arrangeGame,
+  arrangeList,
+  arrangePlatformGame,
+  arrangeProduct,
+  arrangeProductVersion,
+  deleteProduct,
+  findWishlist,
+} from './list-fixtures';
+import type { ListEntryWire } from './list-wire';
 import {
   listEntriesEnvelope,
   listEntryEnvelope,
@@ -425,5 +436,313 @@ describe('list routes (#1241)', () => {
       expect(page.lists.map((list) => list.id)).not.toContain(strangersList.id);
       expect(page.total).toBe(1);
     }
+  });
+
+  describe('products on a list (#1573)', () => {
+    const patchEntry = (actor: AuthenticatedActor, listId: string, entryId: string, body: Record<string, unknown>) =>
+      request(baseUrl)
+        .patch(`${entriesPath(listId)}/${entryId}`)
+        .set(actor.headers)
+        .send(body);
+
+    const added = async (actor: AuthenticatedActor, listId: string, body: Record<string, unknown>) =>
+      listEntryEnvelope(await addEntry(actor, listId, body).expect(201), 'POST entry');
+
+    const patched = async (actor: AuthenticatedActor, listId: string, entryId: string, body: Record<string, unknown>) =>
+      listEntryEnvelope(await patchEntry(actor, listId, entryId, body).expect(200), 'PATCH entry');
+
+    /** What an entry says of its product and version: all null when the reader may not see them. */
+    const productOf = ({ entity, product, productId, productVersion, productVersionId }: ListEntryWire) => ({
+      entity,
+      product,
+      productId,
+      productVersion,
+      productVersionId,
+    });
+
+    const HIDDEN = { entity: 'product', product: null, productId: null, productVersion: null, productVersionId: null };
+
+    it('puts a product on a custom list and on the wishlist, once each, with a priority on the wishlist', async () => {
+      const user = await actors.user();
+      const wishlist = await findWishlist(db.client, user.user.id);
+      const custom = await arrangeList(db.client, user.user.id);
+      const { productId, title } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      const listed = await added(user, custom.id, { productId });
+      expect(listed).toMatchObject({
+        entity: 'product',
+        game: null,
+        gameId: null,
+        platformGame: null,
+        platformGameId: null,
+        product: { id: productId, title },
+        productId,
+        productVersion: null,
+        productVersionId: null,
+      });
+
+      const wanted = await added(user, wishlist.id, { priority: WishlistPriority.MustHave, productId });
+      expect(wanted.priority).toBe(WishlistPriority.MustHave);
+
+      for (const listId of [custom.id, wishlist.id]) {
+        expect((await addEntry(user, listId, { productId }).expect(409)).body.code).toBe('LIST_ENTRY_EXISTS');
+      }
+
+      expect(await db.client.listEntry.count({ where: { productId } })).toBe(2);
+    });
+
+    it('refuses none, or two, of a game, a platform game and a product with LIST_ENTRY_ONE_TARGET', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { gameId, platformGameId } = await arrangePlatformGame(db.client);
+      const { productId, versionId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      for (const body of [
+        {},
+        { productVersionId: versionId },
+        { gameId, productId },
+        { platformGameId, productId },
+        { gameId, platformGameId, productId },
+      ]) {
+        const refused = await addEntry(user, list.id, body).expect(400);
+        expect([body, refused.body.code]).toEqual([body, 'LIST_ENTRY_ONE_TARGET']);
+      }
+
+      expect(await db.client.listEntry.count({ where: { listId: list.id } })).toBe(0);
+    });
+
+    it('answers PRODUCT_NOT_FOUND for a product that is missing, deleted or not the actor’s to read', async () => {
+      const [user, stranger] = await Promise.all([actors.user(), actors.user()]);
+      const list = await arrangeList(db.client, user.user.id);
+      const hidden = await arrangeProduct(db.client, stranger.user.id, Reach.Private);
+      const deleted = await arrangeProduct(db.client, user.user.id, Reach.Private);
+      await deleteProduct(db.client, deleted.productId);
+
+      // A version of a product the actor can't read answers as a missing product
+      // does, so sending one tells them nothing.
+      for (const productId of ['no-such-product', hidden.productId, hidden.versionId, deleted.productId]) {
+        const refused = await addEntry(user, list.id, { productId }).expect(404);
+        expect(refused.body.code).toBe('PRODUCT_NOT_FOUND');
+      }
+
+      expect(await db.client.listEntry.count({ where: { listId: list.id } })).toBe(0);
+    });
+
+    it('refuses a version sent as the product with LIST_ENTRY_NAMES_VERSION', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { versionId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      const refused = await addEntry(user, list.id, { productId: versionId }).expect(400);
+
+      expect(refused.body.code).toBe('LIST_ENTRY_NAMES_VERSION');
+      expect(await db.client.listEntry.count({ where: { listId: list.id } })).toBe(0);
+    });
+
+    it('takes one of a product’s versions, which can be changed and cleared, and keeps one entry per product', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { productId, versionId, versionTitle } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+      const second = await arrangeProductVersion(db.client, productId);
+
+      const entry = await added(user, list.id, { productId, productVersionId: versionId });
+      expect(entry).toMatchObject({
+        productId,
+        productVersion: { id: versionId, title: versionTitle },
+        productVersionId: versionId,
+      });
+
+      const changed = await patched(user, list.id, entry.id, { productVersionId: second.id });
+      expect(changed).toMatchObject({ productVersion: { id: second.id }, productVersionId: second.id });
+
+      const cleared = await patched(user, list.id, entry.id, { productVersionId: null });
+      expect(cleared).toMatchObject({ productId, productVersion: null, productVersionId: null });
+
+      const again = await addEntry(user, list.id, { productId, productVersionId: second.id }).expect(409);
+      expect(again.body.code).toBe('LIST_ENTRY_EXISTS');
+    });
+
+    it('refuses a product version on an entry that names no product with LIST_ENTRY_VERSION_NEEDS_PRODUCT', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { gameId, platformGameId } = await arrangePlatformGame(db.client);
+      const { versionId: productVersionId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      for (const body of [{ gameId }, { platformGameId }]) {
+        const refused = await addEntry(user, list.id, { ...body, productVersionId }).expect(400);
+        expect(refused.body.code).toBe('LIST_ENTRY_VERSION_NEEDS_PRODUCT');
+      }
+
+      const entry = await added(user, list.id, { gameId });
+      const refused = await patchEntry(user, list.id, entry.id, { productVersionId }).expect(400);
+      expect(refused.body.code).toBe('LIST_ENTRY_VERSION_NEEDS_PRODUCT');
+      expect((await db.client.listEntry.findUniqueOrThrow({ where: { id: entry.id } })).productVersionId).toBeNull();
+    });
+
+    it('answers PRODUCT_VERSION_NOT_FOUND for a version that is missing, deleted or of another product', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const own = await arrangeProduct(db.client, user.user.id, Reach.Private);
+      const other = await arrangeProduct(db.client, user.user.id, Reach.Private);
+      const deleted = await arrangeProductVersion(db.client, own.productId);
+      await deleteProduct(db.client, deleted.id);
+
+      // A product is not a version of itself, so it answers as the rest do.
+      const versions = ['no-such-version', deleted.id, other.versionId, other.productId, own.productId];
+      for (const productVersionId of versions) {
+        const refused = await addEntry(user, list.id, { productId: own.productId, productVersionId }).expect(404);
+        expect(refused.body.code).toBe('PRODUCT_VERSION_NOT_FOUND');
+      }
+
+      const entry = await added(user, list.id, { productId: own.productId });
+
+      for (const productVersionId of versions) {
+        const refused = await patchEntry(user, list.id, entry.id, { productVersionId }).expect(404);
+        expect(refused.body.code).toBe('PRODUCT_VERSION_NOT_FOUND');
+      }
+    });
+
+    // Owning an entry for a product doesn't open versions added to it since,
+    // though what the entry already names stays the owner's.
+    it('takes no new version of a product that went Private since, and keeps the one the entry holds', async () => {
+      const [user, creator] = await Promise.all([actors.user(), actors.user()]);
+      const list = await arrangeList(db.client, user.user.id);
+      const { productId, versionId } = await arrangeProduct(db.client, creator.user.id, Reach.Public);
+      const entry = await added(user, list.id, { productId, productVersionId: versionId });
+      const since = await arrangeProductVersion(db.client, productId);
+      await db.client.product.updateMany({
+        where: { OR: [{ id: productId }, { parentId: productId }] },
+        data: { reach: Reach.Private },
+      });
+
+      const refused = await patchEntry(user, list.id, entry.id, { productVersionId: since.id }).expect(404);
+      expect(refused.body.code).toBe('PRODUCT_VERSION_NOT_FOUND');
+
+      // Sending the version the entry holds back with another change puts nothing new on it.
+      const kept = await patched(user, list.id, entry.id, { note: 'Signed copy', productVersionId: versionId });
+      expect(kept).toMatchObject({ note: 'Signed copy', productId, productVersionId: versionId });
+    });
+
+    it('patches the note of an entry whose version was deleted since', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { productId, versionId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+      const entry = await added(user, list.id, { productId, productVersionId: versionId });
+      await deleteProduct(db.client, versionId);
+
+      for (const body of [{ note: 'Still want it' }, { note: 'Really', productVersionId: versionId }]) {
+        const kept = await patched(user, list.id, entry.id, body);
+        expect(kept).toMatchObject({ note: body.note, productVersion: { id: versionId }, productVersionId: versionId });
+      }
+    });
+
+    it('marks a friend’s entry of a product as wishlisted when the wishlist names one of its versions', async () => {
+      const [viewer, owner] = await Promise.all([actors.user(), actors.user()]);
+      const { productId, versionId } = await arrangeProduct(db.client, owner.user.id, Reach.Public);
+      const entryId = await arrangeProductEntry(db.client, owner.user.id, { productId, reach: Reach.Public });
+      const wishlist = await findWishlist(db.client, viewer.user.id);
+      await added(viewer, wishlist.id, { productId, productVersionId: versionId });
+
+      const { collections } = listCollectionsEnvelope(
+        await request(baseUrl).get(`/api/users/${owner.user.id}/game-collections`).set(viewer.headers).expect(200),
+        'GET /api/users/:userId/game-collections',
+      );
+
+      expect(collections).toMatchObject([{ id: entryId, onWishlist: true }]);
+    });
+
+    it('refuses a release on an entry that names a product with LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { platformGameId } = await arrangePlatformGame(db.client);
+      const { id: releaseId } = await db.client.gameRelease.create({
+        data: { platformGameId, editionKey: 'e2e-edition' },
+        select: { id: true },
+      });
+      const { productId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      const onAdd = await addEntry(user, list.id, { productId, releaseId }).expect(400);
+      expect(onAdd.body.code).toBe('LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME');
+
+      const entry = await added(user, list.id, { productId });
+      const onPatch = await patchEntry(user, list.id, entry.id, { releaseId }).expect(400);
+      expect(onPatch.body.code).toBe('LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME');
+    });
+
+    it('keeps a row whose product the reader can’t see, naming nothing of it, while its owner sees it, also once deleted', async () => {
+      const [owner, reader, admin] = await Promise.all([actors.user(), actors.user(), actors.admin()]);
+      const list = await arrangeList(db.client, owner.user.id, { reach: Reach.Public });
+      const hidden = await arrangeProduct(db.client, owner.user.id, Reach.Private);
+      const shown = await arrangeProduct(db.client, owner.user.id, Reach.Public);
+      const game = await arrangeGame(db.client);
+      const first = await added(owner, list.id, { productId: hidden.productId, productVersionId: hidden.versionId });
+      const second = await added(owner, list.id, { gameId: game.id });
+      const third = await added(owner, list.id, { productId: shown.productId, productVersionId: shown.versionId });
+      const order = [first.id, second.id, third.id];
+      const pageFor = async (actor: AuthenticatedActor) => {
+        const page = listEntriesEnvelope(
+          await request(baseUrl).get(entriesPath(list.id)).set(actor.headers).expect(200),
+          'GET /api/lists/:listId/entries',
+        );
+        expect([page.entries.map((entry) => entry.id), page.total]).toEqual([order, 3]);
+
+        return page.entries;
+      };
+
+      const readerPage = await pageFor(reader);
+      expect(productOf(readerPage[0])).toEqual(HIDDEN);
+      expect(productOf(readerPage[1])).toEqual({ ...HIDDEN, entity: 'game' });
+      expect(productOf(readerPage[2])).toMatchObject({
+        product: { id: shown.productId, title: shown.title },
+        productId: shown.productId,
+        productVersion: { id: shown.versionId, title: shown.versionTitle },
+        productVersionId: shown.versionId,
+      });
+      for (const secret of [hidden.productId, hidden.title, hidden.versionId, hidden.versionTitle]) {
+        expect(JSON.stringify(readerPage[0])).not.toContain(secret);
+      }
+
+      await deleteProduct(db.client, hidden.productId);
+      await deleteProduct(db.client, shown.productId);
+
+      const ownerPage = await pageFor(owner);
+      expect(productOf(ownerPage[0])).toMatchObject({
+        product: { id: hidden.productId },
+        productVersion: { id: hidden.versionId },
+      });
+      expect(productOf(ownerPage[2])).toMatchObject({
+        product: { id: shown.productId },
+        productVersion: { id: shown.versionId },
+      });
+      // Deleted, so hidden from everyone else, staff too.
+      for (const actor of [reader, admin]) {
+        const page = await pageFor(actor);
+        expect([productOf(page[0]), productOf(page[2])]).toEqual([HIDDEN, HIDDEN]);
+      }
+    });
+
+    it('answers a product entry in one shape from add, patch, reorder and list', async () => {
+      const user = await actors.user();
+      const list = await arrangeList(db.client, user.user.id);
+      const { productId, versionId } = await arrangeProduct(db.client, user.user.id, Reach.Private);
+
+      const created = await added(user, list.id, { productId, productVersionId: versionId });
+      const updated = await patched(user, list.id, created.id, { note: 'Signed copy' });
+      const [reordered] = reorderedEntriesEnvelope(
+        await request(baseUrl)
+          .put(`${entriesPath(list.id)}/order`)
+          .set(user.headers)
+          .send({ entryIds: [created.id] })
+          .expect(200),
+        'PUT entries/order',
+      );
+      const [read] = await readEntries(user, list.id);
+
+      expect(created).toMatchObject({ product: { id: productId }, productVersion: { id: versionId } });
+      for (const answer of [updated, reordered, read]) {
+        expect(Object.keys(answer).sort()).toEqual(Object.keys(created).sort());
+        expect(productOf(answer)).toEqual(productOf(created));
+      }
+    });
   });
 });

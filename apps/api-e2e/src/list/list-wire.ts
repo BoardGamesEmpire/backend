@@ -12,8 +12,11 @@ import { envelopeFailure, isRecord } from '../support/wire';
 /** A list as the routes return it: its columns and the number of entries it holds. */
 export type ListWire = Wire<List> & { readonly entryCount: number };
 
-/** A list entry as the routes return it, with the game or platform game it names embedded. */
+/** A list entry as the routes return it, with the game, platform game or product it names embedded. */
 export type ListEntryWire = Wire<ListEntry> & {
+  /** What the entry is for, said even when its product is hidden from the reader (#1573). */
+  readonly entity: 'game' | 'product';
+
   readonly game: { readonly id: string; readonly title: string } | null;
 
   readonly platformGame: {
@@ -23,6 +26,9 @@ export type ListEntryWire = Wire<ListEntry> & {
     readonly game: { readonly id: string; readonly title: string };
     readonly id: string;
   } | null;
+
+  readonly product: { readonly id: string; readonly title: string } | null;
+  readonly productVersion: { readonly id: string; readonly title: string } | null;
 };
 
 export interface ListsEnvelope {

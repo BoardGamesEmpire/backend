@@ -1,7 +1,7 @@
 import type { Prisma } from '@bge/database';
 import { DatePrecision, GameCondition, GameRemovalReason } from '@bge/database';
 import type { MockDatabaseService } from '@bge/testing';
-import { createMockDatabaseService } from '@bge/testing';
+import { createMockDatabaseService, rawQueryText } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import type {
   CopyRevisionSource,
@@ -22,6 +22,7 @@ import {
   recordCopyRevisions,
   recordRatingRevision,
   restorableValues,
+  restorableVersion,
   restoredCopyOf,
   restoredRatingOf,
   takeBackData,
@@ -33,6 +34,7 @@ const asTx = (mock: MockDatabaseService): Prisma.TransactionClient => mock as un
 const source = (overrides: Partial<CopyRevisionSource> = {}): CopyRevisionSource => ({
   id: 'copy-1',
   releaseId: null,
+  productVersionId: null,
   condition: null,
   acquiredOn: null,
   acquiredOnPrecision: null,
@@ -73,6 +75,7 @@ describe('copy revisions (#1231)', () => {
     it('keeps every editable column, dates as ISO days and the removal as an ISO timestamp', () => {
       expect(copyRevisionValues(FULL)).toEqual({
         releaseId: 'rel-1',
+        productVersionId: null,
         condition: GameCondition.LikeNew,
         acquiredOn: '2019-03-01',
         acquiredOnPrecision: DatePrecision.Month,
@@ -93,6 +96,16 @@ describe('copy revisions (#1231)', () => {
     // A restore puts the store back, so the revision keeps it (#933).
     it('keeps the store a digital copy names, by id (#933)', () => {
       expect(copyRevisionValues(source({ storeId: 'store-steam' }))).toMatchObject({ storeId: 'store-steam' });
+    });
+
+    it('keeps the product version a copy names, by id (#1573)', () => {
+      const values = copyRevisionValues(source({ productVersionId: 'ver-1' }));
+
+      expect(values).toMatchObject({ productVersionId: 'ver-1' });
+      expect(copyRevisionValuesSchema.safeParse(JSON.parse(JSON.stringify(values)))).toEqual({
+        success: true,
+        data: values,
+      });
     });
 
     // The copy's own id is the revision's `copyId`, not one of its values.
@@ -137,6 +150,7 @@ describe('copy revisions (#1231)', () => {
       ['a removal reason without a removal', { removedAt: null, removedOn: null, removedOnPrecision: null }],
       ['a removal stamp that is not a timestamp', { removedAt: 'yesterday' }],
       ['a missing column', { note: undefined }],
+      ['an empty product version id', { productVersionId: '' }],
       ['an empty store id', { storeId: '' }],
       ['a store id that is not text', { storeId: 7 }],
     ])('refuses %s', (_, change) => {
@@ -152,6 +166,16 @@ describe('copy revisions (#1231)', () => {
       expect(copyRevisionValuesSchema.safeParse(beforeStores)).toEqual({
         success: true,
         data: { ...copyRevisionValues(FULL), storeId: null },
+      });
+    });
+
+    it('a revision kept before the product version column parses with productVersionId null (#1573)', () => {
+      const beforeVersions: Partial<CopyRevisionValues> = { ...copyRevisionValues(FULL) };
+      delete beforeVersions.productVersionId;
+
+      expect(copyRevisionValuesSchema.safeParse(beforeVersions)).toEqual({
+        success: true,
+        data: { ...copyRevisionValues(FULL), productVersionId: null },
       });
     });
 
@@ -209,6 +233,30 @@ describe('copy revisions (#1231)', () => {
       await recordCopyRevisions(asTx(tx), []);
 
       expect(tx.collectionCopyRevision.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  // A deleted product is only stamped, so its foreign key never says it went:
+  // the read asks. It asks for no read rule, as the history is the owner's.
+  describe('restorableVersion (#1573)', () => {
+    it("gives back a live version of the entry's product, held until the restore commits", async () => {
+      const tx = createMockDatabaseService();
+      tx.$queryRaw.mockResolvedValue([{ id: 'ver-1' }] as never);
+
+      await expect(restorableVersion(asTx(tx), 'ver-1', 'prod-1')).resolves.toBe('ver-1');
+
+      const [query] = tx.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
+      expect(rawQueryText(query)).toBe(
+        'SELECT id FROM products WHERE id = ? AND parent_id = ? AND deleted_at IS NULL FOR SHARE',
+      );
+      expect(query.values).toEqual(['ver-1', 'prod-1']);
+    });
+
+    it('gives back none once it is gone', async () => {
+      const tx = createMockDatabaseService();
+      tx.$queryRaw.mockResolvedValue([] as never);
+
+      await expect(restorableVersion(asTx(tx), 'ver-1', 'prod-1')).resolves.toBeNull();
     });
   });
 

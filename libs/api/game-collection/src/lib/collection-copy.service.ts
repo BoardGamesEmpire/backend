@@ -1,7 +1,7 @@
 import type { Prisma } from '@bge/database';
-import { Action, DatabaseService, normalizeClientRequestId, ResourceType } from '@bge/database';
+import { Action, DatabaseService, normalizeClientRequestId, PRODUCT_SUMMARY_SELECT, ResourceType } from '@bge/database';
 import { t } from '@bge/i18n';
-import { AbilityService, resolveActingUserIdOrNull } from '@bge/permissions';
+import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import { pickDefined } from '@bge/shared';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import {
@@ -12,7 +12,7 @@ import {
   copyRemovalData,
   copyUnderKey,
   removalOf,
-  writingRelease,
+  writingEdition,
 } from './collection-copy-data';
 import type { CopyRevisionValues } from './collection-revisions';
 import {
@@ -24,15 +24,18 @@ import {
   restorableRelease,
   restorableStore,
   restorableValues,
+  restorableVersion,
   restoredCopyOf,
   REVISION_LIST_READ,
   takeBackData,
 } from './collection-revisions';
+import type { OwnerCopyRow } from './collection-row';
 import {
   COPY_ORDER,
   OWNED_COPY,
   OWNER_COPY_SELECT,
   readOwnEntry,
+  readOwnVersions,
   removedWithEntry,
   STORE_SUMMARY_SELECT,
 } from './collection-row';
@@ -41,13 +44,14 @@ import { CollectionWriteService, retryKeyedAdd } from './collection-write.servic
 import type {
   CollectionCopyDto,
   CollectionCopyRevisionDto,
+  CollectionProductVersionDto,
   CollectionReleaseSummaryDto,
   CollectionStoreSummaryDto,
   CreateCollectionCopyDto,
   RemoveCollectionCopyQueryDto,
   UpdateCollectionCopyDto,
 } from './dto';
-import { toCollectionCopyDto, toCollectionCopyRevisionDto } from './dto';
+import { toCollectionCopyDto, toCollectionCopyRevisionDto, toCollectionProductVersionDto } from './dto';
 import { copyNotFound, copyNotRemoved, lastCopyTakeBack } from './game-collection.errors';
 import {
   assertNotInFuture,
@@ -95,6 +99,7 @@ export class CollectionCopyService {
   constructor(
     private readonly db: DatabaseService,
     private readonly abilityService: AbilityService,
+    private readonly scopeComposer: ScopeComposer,
     private readonly writes: CollectionWriteService,
   ) {}
 
@@ -110,7 +115,7 @@ export class CollectionCopyService {
       copies: { select: OWNER_COPY_SELECT, orderBy: COPY_ORDER },
     });
 
-    return entry.copies.map(toCollectionCopyDto);
+    return this.copyDtos(this.db, entry.copies);
   }
 
   /**
@@ -130,6 +135,11 @@ export class CollectionCopyService {
    * Two repeats wait for the entry's lock in turn, and the second finds the
    * first's copy. Should a repeat still trip the key's unique, the add runs
    * once more and finds the copy the other committed (`retryKeyedAdd`).
+   *
+   * A product version the copy names must be one the actor can read (#1573).
+   * The entry's own game or product is deliberately not checked, on a removed
+   * entry either: the entry is the actor's own, which they can read already,
+   * and a restore or an undone take-back brings it back the same way.
    */
   async add(entryId: string, dto: CreateCollectionCopyDto): Promise<CollectionCopyDto> {
     const { clientRequestId: sentKey, ...description } = dto;
@@ -142,9 +152,18 @@ export class CollectionCopyService {
           async (tx) => {
             const { entry, now, stamp } = await this.writes.lockOwnEntryForUpdate(tx, entryId);
             const replayed = clientRequestId === undefined ? null : await copyUnderKey(tx, entryId, clientRequestId);
-            const copy = replayed ?? (await addCopy(tx, { ...entry, id: entryId }, description, now, clientRequestId));
+            const copy =
+              replayed ??
+              (await addCopy(
+                tx,
+                { ...entry, id: entryId },
+                description,
+                now,
+                { readable: this.readableProducts() },
+                clientRequestId,
+              ));
 
-            return { entryId, now, stamp, result: toCollectionCopyDto(copy) };
+            return { entryId, now, stamp, result: await this.copyDto(tx, copy) };
           },
           resolveActingUserIdOrNull(this.abilityService),
           initiatedAt,
@@ -157,7 +176,9 @@ export class CollectionCopyService {
   /**
    * Corrects one copy of the entry (#1231): the fields `dto` names, under the
    * add's rules, and `null` clears a field. The store the copy names may stay
-   * though retired since; a retired store newly chosen is refused (#933).
+   * though retired since; a retired store newly chosen is refused (#933). So
+   * may its product version, though deleted or made private since, while one
+   * newly chosen must be one the actor can read (#1573).
    * `removedOn` and `removeReason` change a removal, so only a removed copy
    * takes them (`COLLECTION_COPY_NOT_REMOVED`).
    * The removal must not end before the acquisition, as the copy will hold
@@ -195,8 +216,13 @@ export class CollectionCopyService {
         }
 
         // The copy keeps a store retired since, so sending it back unchanged
-        // passes; only a retired store newly chosen is refused (#933).
-        const columns = await copyColumns(tx, described, entry, now, { acceptRetiredStoreId: copy.storeId });
+        // passes; only a retired store newly chosen is refused (#933). Its
+        // product version is kept the same way (#1573).
+        const columns = await copyColumns(tx, described, entry, now, {
+          acceptRetiredStoreId: copy.storeId,
+          keepVersionId: copy.productVersionId,
+          readable: this.readableProducts(),
+        });
         const removal = newRemoval ?? partialDateFromColumns(copy.removedOn, copy.removedOnPrecision);
         const acquisition =
           columns.acquiredOn === undefined
@@ -205,7 +231,7 @@ export class CollectionCopyService {
         assertRemovalAfterAcquisition(acquisition, removal);
 
         await recordCopyRevision(tx, copy);
-        const edited = await writingRelease(described.releaseId, () =>
+        const edited = await writingEdition(described, () =>
           tx.collectionCopy.update({
             where: { id: copyId },
             data: {
@@ -222,7 +248,7 @@ export class CollectionCopyService {
           entryId,
           now,
           stamp,
-          result: toCollectionCopyDto(edited),
+          result: await this.copyDto(tx, edited),
           ...(removeReason !== undefined && removedWithEntry(copy, entry) ? { removeReason } : {}),
         };
       },
@@ -281,7 +307,7 @@ export class CollectionCopyService {
           select: OWNER_COPY_SELECT,
         });
 
-        return { entryId, now, stamp, result: toCollectionCopyDto(removed) };
+        return { entryId, now, stamp, result: await this.copyDto(tx, removed) };
       },
       resolveActingUserIdOrNull(this.abilityService),
       initiatedAt,
@@ -300,13 +326,14 @@ export class CollectionCopyService {
    * Each revision names its edition by id; it is read as it is now, and one
    * deleted since reads as none, as restoring the revision would give the
    * copy. Its store is read the same way, by name as it is now, a store
-   * retired since included (#933). A stored revision that can't be read back
-   * is left out, as it can't be restored either, and the server's log says
-   * why.
+   * retired since included (#933). Its product version reads as its edition
+   * does, none once deleted, unless the copy still names it: a restore leaves
+   * that one on the copy (#1573). A stored revision that can't be read back is
+   * left out, as it can't be restored either, and the server's log says why.
    */
   async listRevisions(entryId: string, copyId: string): Promise<CollectionCopyRevisionDto[]> {
     const entry = await readOwnEntry(this.db, this.abilityService, entryId, {
-      copies: { where: { id: copyId }, select: { revisions: REVISION_LIST_READ } },
+      copies: { where: { id: copyId }, select: { productVersionId: true, revisions: REVISION_LIST_READ } },
     });
     const [copy] = entry.copies;
 
@@ -322,6 +349,10 @@ export class CollectionCopyService {
     );
     const releases = await this.releaseSummaries(readable.map(({ values }) => values.releaseId));
     const stores = await this.storeSummaries(readable.map(({ values }) => values.storeId));
+    const versions = await this.versionSummaries(
+      readable.map(({ values }) => values.productVersionId),
+      copy.productVersionId,
+    );
 
     return readable.map(({ revision, values }) =>
       toCollectionCopyRevisionDto(
@@ -329,6 +360,7 @@ export class CollectionCopyService {
         values,
         values.releaseId === null ? null : (releases.get(values.releaseId) ?? null),
         values.storeId === null ? null : (stores.get(values.storeId) ?? null),
+        values.productVersionId === null ? null : (versions.get(values.productVersionId) ?? null),
       ),
     );
   }
@@ -350,11 +382,12 @@ export class CollectionCopyService {
    * name one; the check stays, so a damaged revision is refused rather than
    * written. An edition deleted since, or no longer one of the entry's
    * platform game, is restored as none rather than failing the write
-   * (`restorableRelease`). The revision's store is put back even when retired
-   * since, as it is the user's own history, and one no longer there is
-   * restored as none, as the revisions list shows it (`restorableStore`). A
-   * store on a physical copy is refused, as a condition on a digital one is
-   * (#933).
+   * (`restorableRelease`), and so is a product version (`restorableVersion`),
+   * unless the copy still names it: a version a copy names stays on it once
+   * deleted (#1573). The revision's store is put back even when retired since,
+   * as it is the user's own history, and one no longer there is restored as
+   * none, as the revisions list shows it (`restorableStore`). A store on a
+   * physical copy is refused, as a condition on a digital one is (#933).
    *
    * A restore that makes a removed copy owned again needs room for it, as an
    * add does: on an entry whose user owns `COLLECTION_COPY_LIMIT` copies
@@ -397,6 +430,7 @@ export class CollectionCopyService {
         const storeId = values.storeId === null ? null : await restorableStore(tx, values.storeId);
         const columns = await copyColumns(tx, { ...description, storeId }, entry, now, {
           acceptRetiredStoreId: storeId,
+          readable: this.readableProducts(),
         });
 
         assertNotInFuture(removal.removedOn, now, 'removedOn');
@@ -406,7 +440,20 @@ export class CollectionCopyService {
         );
 
         const releaseId =
-          values.releaseId === null ? null : await restorableRelease(tx, values.releaseId, entry.platformGameId);
+          values.releaseId === null || entry.platformGameId === null
+            ? null
+            : await restorableRelease(tx, values.releaseId, entry.platformGameId);
+        // A version the copy names already stays, deleted or not, so it isn't
+        // written at all (#1573).
+        const versionChange =
+          values.productVersionId === copy.productVersionId
+            ? {}
+            : {
+                productVersionId:
+                  values.productVersionId === null || entry.productId === null
+                    ? null
+                    : await restorableVersion(tx, values.productVersionId, entry.productId),
+              };
         const removesEntry =
           copy.removedAt === null &&
           removal.removedAt !== null &&
@@ -421,6 +468,7 @@ export class CollectionCopyService {
           where: { id: copyId },
           data: {
             ...columns,
+            ...versionChange,
             releaseId,
             // A copy the restore removes records the removal as written now,
             // and one that stays removed keeps its own stamp: the copy that
@@ -439,7 +487,7 @@ export class CollectionCopyService {
           entryId,
           now,
           stamp,
-          result: toCollectionCopyDto(restored),
+          result: await this.copyDto(tx, restored),
           // The entry's removal is this restore's, so it takes the restored
           // reason, not one read back from another copy; and a copy removed
           // with the entry that stays removed hands the entry its restored
@@ -460,9 +508,9 @@ export class CollectionCopyService {
    * and its rows, and only the copies list shows it, with its `retractedAt`.
    * A copy missing answers `COLLECTION_COPY_NOT_FOUND`.
    *
-   * A copy that never existed can't remove the game, so taking back the
+   * A copy that never existed can't remove the entry, so taking back the
    * entry's last owned copy is refused with `COLLECTION_LAST_COPY`: the user
-   * adds the right copy first, or removes the game. The owned copies are
+   * adds the right copy first, or removes the entry. The owned copies are
    * counted under the entry's lock, which every copy write takes first, so two
    * take-backs can't each leave the other the last. A removed copy isn't
    * owned, so taking it back is always allowed, and changes no ownership; on
@@ -529,7 +577,7 @@ export class CollectionCopyService {
         }
 
         if (isAlreadyTakenBackAs(copy, takenBack)) {
-          return { entryId, now, stamp, result: toCollectionCopyDto(copy) };
+          return { entryId, now, stamp, result: await this.copyDto(tx, copy) };
         }
 
         // Neither taken back nor removed, the copy is owned.
@@ -547,11 +595,38 @@ export class CollectionCopyService {
           select: OWNER_COPY_SELECT,
         });
 
-        return { entryId, now, stamp, result: toCollectionCopyDto(written) };
+        return { entryId, now, stamp, result: await this.copyDto(tx, written) };
       },
       resolveActingUserIdOrNull(this.abilityService),
       initiatedAt,
     );
+  }
+
+  /** The products the actor may read, which a version newly put on a copy must be among (#1573). */
+  private readableProducts(): Prisma.ProductWhereInput {
+    return this.scopeComposer.compose(ResourceType.Product, Action.read, {});
+  }
+
+  /**
+   * `rows` as their entry's owner reads them, each with the product version it
+   * names (#1573). Every route here serves the entry's owner alone, so a
+   * version shows also once it is deleted or made private. A write reads them
+   * in its own transaction.
+   */
+  private async copyDtos(
+    db: Pick<Prisma.TransactionClient, 'product'>,
+    rows: readonly OwnerCopyRow[],
+  ): Promise<CollectionCopyDto[]> {
+    const versionOf = await readOwnVersions(db, rows);
+
+    return rows.map((row) => toCollectionCopyDto(row, versionOf(row)));
+  }
+
+  /** {@link copyDtos} for the one copy a write answers. */
+  private async copyDto(tx: Prisma.TransactionClient, row: OwnerCopyRow): Promise<CollectionCopyDto> {
+    const [copy] = await this.copyDtos(tx, [row]);
+
+    return copy;
   }
 
   /**
@@ -633,5 +708,33 @@ export class CollectionCopyService {
     const stores = await this.db.store.findMany({ where: { id: { in: ids } }, select: STORE_SUMMARY_SELECT });
 
     return new Map(stores.map((store) => [store.id, store]));
+  }
+
+  /**
+   * The product versions `versionIds` name, by id, as they are now; one
+   * deleted since is absent, as a restore gives the copy none (#1573).
+   * `namedId`, the version the copy names now, is there deleted or not, as a
+   * restore leaves it on the copy. They are the owner's own history, so no
+   * read rule applies, as to the version their copy names.
+   */
+  private async versionSummaries(
+    versionIds: readonly (string | null)[],
+    namedId: string | null,
+  ): Promise<Map<string, CollectionProductVersionDto | null>> {
+    const ids = [...new Set(versionIds.filter((id): id is string => id !== null))];
+
+    if (ids.length === 0) {
+      return new Map();
+    }
+
+    const versions = await this.db.product.findMany({
+      where: {
+        id: { in: ids },
+        ...(namedId === null ? { deletedAt: null } : { OR: [{ deletedAt: null }, { id: namedId }] }),
+      },
+      select: PRODUCT_SUMMARY_SELECT,
+    });
+
+    return new Map(versions.map((version) => [version.id, toCollectionProductVersionDto(version)]));
   }
 }

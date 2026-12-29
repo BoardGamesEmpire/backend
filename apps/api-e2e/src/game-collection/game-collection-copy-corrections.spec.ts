@@ -176,6 +176,7 @@ describe('copy corrections (#1231)', () => {
           currentValue: null,
           note: 'Unsleeved',
           pricePaid: { amount: 4000, currency: 'EUR' },
+          productVersion: null,
           release: null,
           removedAt: null,
           removedOn: null,

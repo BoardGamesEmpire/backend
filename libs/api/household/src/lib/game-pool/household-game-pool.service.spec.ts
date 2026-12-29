@@ -316,7 +316,10 @@ describe('HouseholdGamePoolService', () => {
 
       expect(tx.gameCollection.findMany).toHaveBeenCalledWith({
         where: {
-          AND: [composedFor(ResourceType.GameCollection), { platformGame: { gameId: { in: ['g-1', 'g-2'] } } }],
+          AND: [
+            composedFor(ResourceType.GameCollection),
+            { platformGame: { gameId: { in: ['g-1', 'g-2'] } }, platformGameId: { not: null } },
+          ],
         },
         select: {
           id: true,

@@ -9,7 +9,7 @@ import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeCollectionEntry } from './game-collection-fixtures';
+import { arrangeCollectionEntry, platformGameOf } from './game-collection-fixtures';
 import { readCollectionEnvelope } from './game-collection-wire';
 
 /**
@@ -53,13 +53,22 @@ describe('a key pinned to one collection entry (#1288)', () => {
     await db.close();
   });
 
-  /** `create` and `update` on collection entries, both pinned to `entryId`: what acquiring that entry again takes. */
+  /** The read of any public game: an add that makes a copy needs one its actor can read (#1573). */
+  const PUBLIC_GAMES = { slugs: ['read:game:public'], resourceType: ResourceType.Game };
+
+  /**
+   * `create` and `update` on collection entries, both pinned to `entryId`, and
+   * the read of public games: what acquiring that entry again takes.
+   */
   const keyPinnedTo = (owner: SessionActor, entryId: string) =>
-    mintApiKeyWithArrangedScopes(baseUrl, db.client, owner, {
-      slugs: ['create:game_collection', 'update:game_collection'],
-      resourceType: ResourceType.GameCollection,
-      resourceId: entryId,
-    });
+    mintApiKeyWithArrangedScopes(baseUrl, db.client, owner, [
+      {
+        slugs: ['create:game_collection', 'update:game_collection'],
+        resourceType: ResourceType.GameCollection,
+        resourceId: entryId,
+      },
+      PUBLIC_GAMES,
+    ]);
 
   const add = (caller: Caller, platformGameId: string, body: Record<string, unknown> = {}) =>
     request(baseUrl)
@@ -78,10 +87,7 @@ describe('a key pinned to one collection entry (#1288)', () => {
   /** An entry of `ownerId`'s with one copy, and the platform game it holds. */
   const arrangeEntry = async (ownerId: string) => {
     const id = await arrangeCollectionEntry(db.client, ownerId, Reach.Private);
-    const { platformGameId } = await db.client.gameCollection.findUniqueOrThrow({
-      where: { id },
-      select: { platformGameId: true },
-    });
+    const { platformGameId } = await platformGameOf(db.client, id);
 
     return { id, platformGameId };
   };
@@ -172,10 +178,10 @@ describe('a key pinned to one collection entry (#1288)', () => {
   it('an API key that may create but not update entries is refused the retry of its add under a client request id (#1613)', async () => {
     const owner = await actors.user();
     const { platformGameId } = await arrangePlatformGame(db.client);
-    const apiKey = await mintApiKey(baseUrl, db.client, owner, {
-      slugs: ['create:game_collection'],
-      resourceType: ResourceType.GameCollection,
-    });
+    const apiKey = await mintApiKey(baseUrl, db.client, owner, [
+      { slugs: ['create:game_collection'], resourceType: ResourceType.GameCollection },
+      PUBLIC_GAMES,
+    ]);
     const addUnderRequestId = (caller: Caller, fields: Record<string, unknown> = {}) =>
       add(caller, platformGameId, { ...fields, copy: { clientRequestId: 'e2e-retried-add' } });
 

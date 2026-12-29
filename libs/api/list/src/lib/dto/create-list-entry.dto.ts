@@ -16,7 +16,7 @@ export function WishlistPriorityProperty({ nullable = false } = {}): PropertyDec
       enumName: 'WishlistPriority',
       nullable,
       description:
-        'How much the user wants the game, in BoardGameGeek’s five steps from `MustHave` to `DontBuy`. Only a ' +
+        'How much the user wants the game or product, in BoardGameGeek’s five steps from `MustHave` to `DontBuy`. Only a ' +
         'wishlist’s entries take one; any other list answers code `LIST_PRIORITY_WISHLIST_ONLY`.' +
         (nullable ? ' Null clears it.' : ''),
     }),
@@ -26,14 +26,14 @@ export function WishlistPriorityProperty({ nullable = false } = {}): PropertyDec
 }
 
 /**
- * A new entry names a game on any platform (`gameId`) or one platform game
- * (`platformGameId`), never both and never neither: the service answers
- * `LIST_ENTRY_ONE_TARGET` otherwise (#1241). A release needs the platform game
- * it belongs to.
+ * A new entry names a game on any platform (`gameId`), one platform game
+ * (`platformGameId`) or a product (`productId`), exactly one of the three: the
+ * service answers `LIST_ENTRY_ONE_TARGET` otherwise (#1241, #1573). A release
+ * needs the platform game it belongs to, and a product version its product.
  */
 export class CreateListEntryDto {
   @ApiPropertyOptional({
-    description: 'A game, on any platform. Give this or `platformGameId`, not both.',
+    description: 'A game, on any platform. Give one of this, `platformGameId` and `productId`.',
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
@@ -41,12 +41,32 @@ export class CreateListEntryDto {
   gameId?: string;
 
   @ApiPropertyOptional({
-    description: 'One game on one platform. Give this or `gameId`, not both.',
+    description: 'One game on one platform. Give one of this, `gameId` and `productId`.',
   })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   platformGameId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'A product, such as a rulebook or a dice tower. Give one of this, `gameId` and `platformGameId`. A version ' +
+      'of a product answers code `LIST_ENTRY_NAMES_VERSION`: name it as `productVersionId`.',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'A version of the product. Only with `productId` (code `LIST_ENTRY_VERSION_NEEDS_PRODUCT`), and only one of ' +
+      'its own versions (code `PRODUCT_VERSION_NOT_FOUND`).',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productVersionId?: string;
 
   @ApiPropertyOptional({
     description:

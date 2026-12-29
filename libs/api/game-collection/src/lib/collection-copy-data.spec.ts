@@ -1,5 +1,5 @@
 import type { GameRelease, Prisma, Store } from '@bge/database';
-import { DatePrecision, GameCondition, GameMedium, GameRemovalReason } from '@bge/database';
+import { DatePrecision, GameCondition, GameMedium, GameRemovalReason, SHOWABLE_PRODUCT } from '@bge/database';
 import { foreignKeyViolation, uniqueViolation } from '@bge/database/testing';
 import { t } from '@bge/i18n';
 import type { MockDatabaseService } from '@bge/testing';
@@ -12,7 +12,7 @@ import {
   copyColumns,
   copyCreateData,
   copyRemovalData,
-  writingRelease,
+  writingEdition,
 } from './collection-copy-data';
 import { OWNER_COPY_SELECT } from './collection-row';
 import { parsePartialDate } from './values/partial-date';
@@ -26,8 +26,13 @@ const asTx = (mock: MockDatabaseService): Prisma.TransactionClient => mock as un
  */
 const NOW = new Date('2026-11-26T12:00:00Z');
 
-const PHYSICAL = { medium: GameMedium.Physical, platformGameId: 'pg-1' };
-const DIGITAL = { medium: GameMedium.Digital, platformGameId: 'pg-1' };
+const PHYSICAL = { medium: GameMedium.Physical, platformGameId: 'pg-1', productId: null };
+const DIGITAL = { medium: GameMedium.Digital, platformGameId: 'pg-1', productId: null };
+const PRODUCT = { medium: GameMedium.Physical, platformGameId: null, productId: 'prod-1' };
+
+/** The actor's composed Product read rule, as a caller passes it (#1573). */
+const READABLE = { AND: [{ id: 'sentinel-condition' }] };
+const OPTIONS = { readable: READABLE };
 
 /** Nothing known about the copy: what an add with no `copy` records (#1231). */
 const UNKNOWN = {
@@ -40,6 +45,7 @@ const UNKNOWN = {
   note: null,
   pricePaidAmount: null,
   pricePaidCurrency: null,
+  productVersionId: null,
   releaseId: null,
   storeId: null,
 };
@@ -67,6 +73,7 @@ describe('copyCreateData (#1231)', () => {
         },
         PHYSICAL,
         NOW,
+        OPTIONS,
       ),
     ).resolves.toEqual({
       acquiredFrom: 'A shop on the corner',
@@ -78,6 +85,7 @@ describe('copyCreateData (#1231)', () => {
       note: 'Signed by the **designer**',
       pricePaidAmount: 1250,
       pricePaidCurrency: 'EUR',
+      productVersionId: null,
       releaseId: 'rel-1',
       storeId: null,
     });
@@ -86,7 +94,7 @@ describe('copyCreateData (#1231)', () => {
   // A user who says nothing about the copy gets an unknown acquisition date,
   // never an invented one, and no release is looked up.
   it('records nothing known for an empty copy, and reads no release', async () => {
-    await expect(copyCreateData(asTx(tx), {}, PHYSICAL, NOW)).resolves.toEqual(UNKNOWN);
+    await expect(copyCreateData(asTx(tx), {}, PHYSICAL, NOW, OPTIONS)).resolves.toEqual(UNKNOWN);
     expect(tx.gameRelease.findUnique).not.toHaveBeenCalled();
   });
 
@@ -99,19 +107,22 @@ describe('copyCreateData (#1231)', () => {
         { releaseId: null, condition: null, acquiredOn: null, pricePaid: null } as never,
         PHYSICAL,
         NOW,
+        OPTIONS,
       ),
     ).resolves.toEqual(UNKNOWN);
   });
 
   it('refuses a condition on a digital copy with COLLECTION_CONDITION_DIGITAL', async () => {
-    await expect(copyCreateData(asTx(tx), { condition: GameCondition.New }, DIGITAL, NOW)).rejects.toMatchObject({
+    await expect(
+      copyCreateData(asTx(tx), { condition: GameCondition.New }, DIGITAL, NOW, OPTIONS),
+    ).rejects.toMatchObject({
       status: 400,
       code: 'COLLECTION_CONDITION_DIGITAL',
     });
   });
 
   it('takes a digital copy with no condition', async () => {
-    await expect(copyCreateData(asTx(tx), { acquiredOn: '2020' }, DIGITAL, NOW)).resolves.toMatchObject({
+    await expect(copyCreateData(asTx(tx), { acquiredOn: '2020' }, DIGITAL, NOW, OPTIONS)).resolves.toMatchObject({
       condition: null,
       acquiredOnPrecision: DatePrecision.Year,
     });
@@ -120,7 +131,7 @@ describe('copyCreateData (#1231)', () => {
   it.each(['2026-11-28', '2026-12', '2027'])(
     'refuses the acquisition %s, today nowhere yet, with COLLECTION_DATE_IN_FUTURE naming acquiredOn',
     async (acquiredOn) => {
-      await expect(copyCreateData(asTx(tx), { acquiredOn }, PHYSICAL, NOW)).rejects.toMatchObject({
+      await expect(copyCreateData(asTx(tx), { acquiredOn }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
         status: 400,
         code: 'COLLECTION_DATE_IN_FUTURE',
         response: expect.objectContaining({ field: 'acquiredOn' }),
@@ -133,7 +144,7 @@ describe('copyCreateData (#1231)', () => {
   it.each(['2026-11-27', '2026-11-26', '2026-11', '2026'])(
     'takes the acquisition %s, which has begun',
     async (acquiredOn) => {
-      await expect(copyCreateData(asTx(tx), { acquiredOn }, PHYSICAL, NOW)).resolves.toMatchObject({
+      await expect(copyCreateData(asTx(tx), { acquiredOn }, PHYSICAL, NOW, OPTIONS)).resolves.toMatchObject({
         acquiredOn: expect.any(Date),
       });
     },
@@ -143,7 +154,7 @@ describe('copyCreateData (#1231)', () => {
     ['price paid', { pricePaid: { amount: 100, currency: 'XYZ' } }],
     ['current value', { currentValue: { amount: 100, currency: 'XYZ' } }],
   ])('refuses an unknown currency in the %s with COLLECTION_CURRENCY_UNKNOWN', async (_, dto) => {
-    await expect(copyCreateData(asTx(tx), dto, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyCreateData(asTx(tx), dto, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       status: 400,
       code: 'COLLECTION_CURRENCY_UNKNOWN',
     });
@@ -153,7 +164,7 @@ describe('copyCreateData (#1231)', () => {
   it('refuses a release of another platform game with COLLECTION_RELEASE_PLATFORM_MISMATCH', async () => {
     tx.gameRelease.findUnique.mockResolvedValue({ platformGameId: 'pg-2' } as GameRelease);
 
-    await expect(copyCreateData(asTx(tx), { releaseId: 'rel-2' }, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyCreateData(asTx(tx), { releaseId: 'rel-2' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       status: 400,
       code: 'COLLECTION_RELEASE_PLATFORM_MISMATCH',
     });
@@ -166,7 +177,7 @@ describe('copyCreateData (#1231)', () => {
   it('refuses a release that does not exist with GAME_RELEASE_NOT_FOUND', async () => {
     tx.gameRelease.findUnique.mockResolvedValue(null);
 
-    await expect(copyCreateData(asTx(tx), { releaseId: 'rel-404' }, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyCreateData(asTx(tx), { releaseId: 'rel-404' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       status: 404,
       code: 'GAME_RELEASE_NOT_FOUND',
     });
@@ -184,7 +195,9 @@ describe('copyColumns (#1231)', () => {
   });
 
   it('writes only the fields given, so an edit leaves the rest as they are', async () => {
-    await expect(copyColumns(asTx(tx), { note: 'Sleeved', acquiredOn: '2019' }, PHYSICAL, NOW)).resolves.toEqual({
+    await expect(
+      copyColumns(asTx(tx), { note: 'Sleeved', acquiredOn: '2019' }, PHYSICAL, NOW, OPTIONS),
+    ).resolves.toEqual({
       acquiredOn: new Date('2019-01-01T00:00:00Z'),
       acquiredOnPrecision: DatePrecision.Year,
       note: 'Sleeved',
@@ -198,6 +211,7 @@ describe('copyColumns (#1231)', () => {
         { releaseId: null, condition: null, acquiredOn: null, pricePaid: null, acquiredFrom: null },
         PHYSICAL,
         NOW,
+        OPTIONS,
       ),
     ).resolves.toEqual({
       acquiredFrom: null,
@@ -212,29 +226,33 @@ describe('copyColumns (#1231)', () => {
   });
 
   it('writes nothing for an empty edit', async () => {
-    await expect(copyColumns(asTx(tx), {}, PHYSICAL, NOW)).resolves.toEqual({});
+    await expect(copyColumns(asTx(tx), {}, PHYSICAL, NOW, OPTIONS)).resolves.toEqual({});
   });
 
   it('refuses a condition on a digital copy, and takes clearing it', async () => {
-    await expect(copyColumns(asTx(tx), { condition: GameCondition.Good }, DIGITAL, NOW)).rejects.toMatchObject({
-      code: 'COLLECTION_CONDITION_DIGITAL',
+    await expect(copyColumns(asTx(tx), { condition: GameCondition.Good }, DIGITAL, NOW, OPTIONS)).rejects.toMatchObject(
+      {
+        code: 'COLLECTION_CONDITION_DIGITAL',
+      },
+    );
+    await expect(copyColumns(asTx(tx), { condition: null }, DIGITAL, NOW, OPTIONS)).resolves.toEqual({
+      condition: null,
     });
-    await expect(copyColumns(asTx(tx), { condition: null }, DIGITAL, NOW)).resolves.toEqual({ condition: null });
   });
 
   it('refuses an acquisition today nowhere yet, and an unknown currency', async () => {
-    await expect(copyColumns(asTx(tx), { acquiredOn: '2026-11-28' }, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyColumns(asTx(tx), { acquiredOn: '2026-11-28' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       code: 'COLLECTION_DATE_IN_FUTURE',
     });
     await expect(
-      copyColumns(asTx(tx), { currentValue: { amount: 1, currency: 'XYZ' } }, PHYSICAL, NOW),
+      copyColumns(asTx(tx), { currentValue: { amount: 1, currency: 'XYZ' } }, PHYSICAL, NOW, OPTIONS),
     ).rejects.toMatchObject({ code: 'COLLECTION_CURRENCY_UNKNOWN' });
   });
 
   it('refuses a release of another platform game', async () => {
     tx.gameRelease.findUnique.mockResolvedValue({ platformGameId: 'pg-2' } as GameRelease);
 
-    await expect(copyColumns(asTx(tx), { releaseId: 'rel-2' }, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyColumns(asTx(tx), { releaseId: 'rel-2' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       code: 'COLLECTION_RELEASE_PLATFORM_MISMATCH',
     });
   });
@@ -254,7 +272,7 @@ describe('the store of a copy (#933)', () => {
   });
 
   it("takes a store on a digital copy, read in the write's transaction (#933)", async () => {
-    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW)).resolves.toEqual({
+    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, OPTIONS)).resolves.toEqual({
       storeId: 'store-steam',
     });
     expect(tx.store.findUnique).toHaveBeenCalledWith({
@@ -265,7 +283,7 @@ describe('the store of a copy (#933)', () => {
 
   // The medium is checked first, so a physical copy's store is never read.
   it('refuses a store on a physical copy (#933)', async () => {
-    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, PHYSICAL, NOW)).rejects.toMatchObject({
+    await expect(copyColumns(asTx(tx), { storeId: 'store-steam' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
       status: 400,
       code: 'COLLECTION_STORE_PHYSICAL',
     });
@@ -273,8 +291,8 @@ describe('the store of a copy (#933)', () => {
   });
 
   it('clears the store when sent null, on any medium (#933)', async () => {
-    await expect(copyColumns(asTx(tx), { storeId: null }, DIGITAL, NOW)).resolves.toEqual({ storeId: null });
-    await expect(copyColumns(asTx(tx), { storeId: null }, PHYSICAL, NOW)).resolves.toEqual({ storeId: null });
+    await expect(copyColumns(asTx(tx), { storeId: null }, DIGITAL, NOW, OPTIONS)).resolves.toEqual({ storeId: null });
+    await expect(copyColumns(asTx(tx), { storeId: null }, PHYSICAL, NOW, OPTIONS)).resolves.toEqual({ storeId: null });
     expect(tx.store.findUnique).not.toHaveBeenCalled();
   });
 
@@ -285,7 +303,7 @@ describe('the store of a copy (#933)', () => {
   ])('refuses a retired store newly chosen, %s (#933)', async (_, options) => {
     tx.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: RETIRED_AT } as Store);
 
-    const refusal = copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, options);
+    const refusal = copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, { ...OPTIONS, ...options });
 
     await expect(refusal).rejects.toMatchObject({ status: 409, code: 'STORE_RETIRED' });
     // The message names the store by its name, not its id (#933).
@@ -296,14 +314,17 @@ describe('the store of a copy (#933)', () => {
     tx.store.findUnique.mockResolvedValue({ name: 'Steam', retiredAt: RETIRED_AT } as Store);
 
     await expect(
-      copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, { acceptRetiredStoreId: 'store-steam' }),
+      copyColumns(asTx(tx), { storeId: 'store-steam' }, DIGITAL, NOW, {
+        ...OPTIONS,
+        acceptRetiredStoreId: 'store-steam',
+      }),
     ).resolves.toEqual({ storeId: 'store-steam' });
   });
 
   it('refuses an unknown store (#933)', async () => {
     tx.store.findUnique.mockResolvedValue(null);
 
-    await expect(copyColumns(asTx(tx), { storeId: 'store-404' }, DIGITAL, NOW)).rejects.toMatchObject({
+    await expect(copyColumns(asTx(tx), { storeId: 'store-404' }, DIGITAL, NOW, OPTIONS)).rejects.toMatchObject({
       status: 404,
       code: 'STORE_NOT_FOUND',
     });
@@ -313,13 +334,85 @@ describe('the store of a copy (#933)', () => {
   // from are two facts: a copy may carry both (#933).
   it('takes a store beside where the copy came from (#933)', async () => {
     await expect(
-      copyCreateData(asTx(tx), { storeId: 'store-steam', acquiredFrom: 'A gift card' }, DIGITAL, NOW),
+      copyCreateData(asTx(tx), { storeId: 'store-steam', acquiredFrom: 'A gift card' }, DIGITAL, NOW, OPTIONS),
     ).resolves.toEqual({ ...UNKNOWN, acquiredFrom: 'A gift card', storeId: 'store-steam' });
   });
 
   it('records no store for a copy that names none, and reads none (#933)', async () => {
-    await expect(copyCreateData(asTx(tx), {}, DIGITAL, NOW)).resolves.toMatchObject({ storeId: null });
+    await expect(copyCreateData(asTx(tx), {}, DIGITAL, NOW, OPTIONS)).resolves.toMatchObject({ storeId: null });
     expect(tx.store.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+// A copy of a product says which version of it the copy is, as a copy of a
+// game says which edition (#1573).
+describe('the product version of a copy (#1573)', () => {
+  let tx: MockDatabaseService;
+
+  beforeEach(() => {
+    tx = createMockDatabaseService();
+    tx.product.findFirst.mockResolvedValue({ id: 'ver-1' } as never);
+  });
+
+  it("takes a live version of the entry's product that the actor can read, read in the write's transaction", async () => {
+    await expect(copyColumns(asTx(tx), { productVersionId: 'ver-1' }, PRODUCT, NOW, OPTIONS)).resolves.toEqual({
+      productVersionId: 'ver-1',
+    });
+    expect(tx.product.findFirst).toHaveBeenCalledWith({
+      where: { AND: [{ id: 'ver-1', parentId: 'prod-1' }, SHOWABLE_PRODUCT, READABLE] },
+      select: { id: true },
+    });
+  });
+
+  // The version the copy names stays the owner's record, though deleted or
+  // made private since, so sending it back unchanged passes.
+  it("holds the version the copy already names only to being the product's", async () => {
+    await copyColumns(asTx(tx), { productVersionId: 'ver-1' }, PRODUCT, NOW, { ...OPTIONS, keepVersionId: 'ver-1' });
+
+    expect(tx.product.findFirst).toHaveBeenCalledWith({
+      where: { AND: [{ id: 'ver-1', parentId: 'prod-1' }] },
+      select: { id: true },
+    });
+  });
+
+  it('holds a version newly chosen over another to the read rule', async () => {
+    await copyColumns(asTx(tx), { productVersionId: 'ver-1' }, PRODUCT, NOW, { ...OPTIONS, keepVersionId: 'ver-2' });
+
+    expect(tx.product.findFirst.mock.calls[0]?.[0]?.where).toEqual({
+      AND: [{ id: 'ver-1', parentId: 'prod-1' }, SHOWABLE_PRODUCT, READABLE],
+    });
+  });
+
+  it('refuses a version that is not found so with PRODUCT_VERSION_NOT_FOUND', async () => {
+    tx.product.findFirst.mockResolvedValue(null);
+
+    await expect(copyColumns(asTx(tx), { productVersionId: 'ver-9' }, PRODUCT, NOW, OPTIONS)).rejects.toMatchObject({
+      status: 404,
+      code: 'PRODUCT_VERSION_NOT_FOUND',
+    });
+  });
+
+  // Each kind of copy has one of the two, so the other is refused before
+  // anything is read.
+  it('refuses a version on a copy of a game, and a release on a copy of a product', async () => {
+    await expect(copyColumns(asTx(tx), { productVersionId: 'ver-1' }, PHYSICAL, NOW, OPTIONS)).rejects.toMatchObject({
+      status: 400,
+      code: 'COLLECTION_VERSION_NEEDS_PRODUCT',
+    });
+    await expect(copyColumns(asTx(tx), { releaseId: 'rel-1' }, PRODUCT, NOW, OPTIONS)).rejects.toMatchObject({
+      status: 400,
+      code: 'COLLECTION_RELEASE_NEEDS_GAME',
+    });
+    expect(tx.product.findFirst).not.toHaveBeenCalled();
+    expect(tx.gameRelease.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('clears either on any copy, and reads nothing', async () => {
+    const cleared = { productVersionId: null, releaseId: null };
+
+    await expect(copyColumns(asTx(tx), cleared, PHYSICAL, NOW, OPTIONS)).resolves.toEqual(cleared);
+    await expect(copyColumns(asTx(tx), cleared, PRODUCT, NOW, OPTIONS)).resolves.toEqual(cleared);
+    expect(tx.product.findFirst).not.toHaveBeenCalled();
   });
 });
 
@@ -370,7 +463,7 @@ describe('addCopy (#1231)', () => {
   });
 
   it("checks the room, then writes the described copy as the entry's owner reads it, keyed when a key is given", async () => {
-    await addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { note: 'Deluxe' }, NOW, 'key-1');
+    await addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { note: 'Deluxe' }, NOW, OPTIONS, 'key-1');
 
     expect(tx.collectionCopy.count).toHaveBeenCalledWith({
       where: { entryId: 'gc-1', removedAt: null, retractedAt: null },
@@ -382,7 +475,7 @@ describe('addCopy (#1231)', () => {
   });
 
   it('writes no key when none is given', async () => {
-    await addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, {}, NOW);
+    await addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, {}, NOW, OPTIONS);
 
     expect(tx.collectionCopy.create.mock.calls[0]?.[0]?.data).not.toHaveProperty('clientRequestId');
   });
@@ -392,7 +485,9 @@ describe('addCopy (#1231)', () => {
   it('refuses a full entry before reading the release, and writes nothing', async () => {
     tx.collectionCopy.count.mockResolvedValue(COLLECTION_COPY_LIMIT);
 
-    await expect(addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { releaseId: 'rel-1' }, NOW)).rejects.toMatchObject({
+    await expect(
+      addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { releaseId: 'rel-1' }, NOW, OPTIONS),
+    ).rejects.toMatchObject({
       code: 'COLLECTION_COPY_LIMIT_REACHED',
     });
     expect(tx.gameRelease.findUnique).not.toHaveBeenCalled();
@@ -405,14 +500,16 @@ describe('addCopy (#1231)', () => {
   it('answers GAME_RELEASE_NOT_FOUND for a release gone before the insert', async () => {
     tx.collectionCopy.create.mockRejectedValue(foreignKeyViolation({ index: 'collection_copies_release_match' }));
 
-    await expect(addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { releaseId: 'rel-1' }, NOW)).rejects.toMatchObject({
+    await expect(
+      addCopy(asTx(tx), { ...PHYSICAL, id: 'gc-1' }, { releaseId: 'rel-1' }, NOW, OPTIONS),
+    ).rejects.toMatchObject({
       status: 404,
       code: 'GAME_RELEASE_NOT_FOUND',
     });
   });
 });
 
-describe('writingRelease (#1231)', () => {
+describe('writingEdition (#1231)', () => {
   it.each([
     ['its trigger', foreignKeyViolation({ index: 'collection_copies_release_match' })],
     ['its foreign key', foreignKeyViolation({ index: 'collection_copies_release_id_fkey' })],
@@ -420,7 +517,7 @@ describe('writingRelease (#1231)', () => {
     // A copy written under its entry's lock has no other reference that can go.
     ['no constraint at all', foreignKeyViolation({ omitConstraint: true })],
   ])('maps a release failure named by %s to GAME_RELEASE_NOT_FOUND', async (_, failure) => {
-    await expect(writingRelease('rel-1', () => Promise.reject(failure))).rejects.toMatchObject({
+    await expect(writingEdition({ releaseId: 'rel-1' }, () => Promise.reject(failure))).rejects.toMatchObject({
       status: 404,
       code: 'GAME_RELEASE_NOT_FOUND',
     });
@@ -432,11 +529,25 @@ describe('writingRelease (#1231)', () => {
     ['another foreign key', 'rel-1', foreignKeyViolation({ index: 'collection_copies_entry_id_fkey' })],
     ['a unique violation', 'rel-1', uniqueViolation()],
   ])('rethrows the failure of %s as it is', async (_, releaseId, failure) => {
-    await expect(writingRelease(releaseId, () => Promise.reject(failure))).rejects.toBe(failure);
+    await expect(writingEdition({ releaseId }, () => Promise.reject(failure))).rejects.toBe(failure);
+  });
+
+  // A product version goes the way a release does: read first, held by the
+  // write's trigger and foreign key (#1573).
+  it.each([
+    ['its trigger', foreignKeyViolation({ index: 'collection_copies_product_version_match' })],
+    ['its foreign key', foreignKeyViolation({ index: 'collection_copies_product_version_id_fkey' })],
+    ['its column', foreignKeyViolation({ fields: ['product_version_id'] })],
+    ['no constraint at all', foreignKeyViolation({ omitConstraint: true })],
+  ])('maps a version failure named by %s to PRODUCT_VERSION_NOT_FOUND (#1573)', async (_, failure) => {
+    await expect(writingEdition({ productVersionId: 'ver-1' }, () => Promise.reject(failure))).rejects.toMatchObject({
+      status: 404,
+      code: 'PRODUCT_VERSION_NOT_FOUND',
+    });
   });
 
   it("answers the write's own answer when it succeeds", async () => {
-    await expect(writingRelease('rel-1', async () => 'written')).resolves.toBe('written');
+    await expect(writingEdition({ releaseId: 'rel-1' }, async () => 'written')).resolves.toBe('written');
   });
 });
 

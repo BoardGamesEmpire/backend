@@ -17,6 +17,7 @@ import { formatPartialDate, parsePartialDate } from './values/partial-date';
 export const COPY_REVISION_SELECT = {
   id: true,
   releaseId: true,
+  productVersionId: true,
   condition: true,
   acquiredOn: true,
   acquiredOnPrecision: true,
@@ -84,6 +85,13 @@ export const copyRevisionValuesSchema = z
 
     pricePaidCurrency: currency,
 
+    /**
+     * Which version of its product the copy is (#1573). It may have been
+     * deleted since. A revision kept before the column says nothing of it, and
+     * reads as naming none.
+     */
+    productVersionId: z.string().min(1).nullable().default(null),
+
     /** The copy's edition. The release may have been deleted since. */
     releaseId: z.string().min(1).nullable(),
 
@@ -137,6 +145,7 @@ function isoDay(date: Date | null): string | null {
 export function copyRevisionValues(copy: CopyRevisionSource): CopyRevisionValues {
   return {
     releaseId: copy.releaseId,
+    productVersionId: copy.productVersionId,
     condition: copy.condition,
     acquiredOn: isoDay(copy.acquiredOn),
     acquiredOnPrecision: copy.acquiredOnPrecision,
@@ -185,7 +194,10 @@ export function describeRevisionProblem(error: z.ZodError): string {
     .join('; ');
 }
 
-/** What a copy's description says, as a user would send it adding the copy, but its release (#1231). */
+/**
+ * What a copy's description says, as a user would send it adding the copy, but
+ * its release (#1231), its product version (#1573) and its store (#933).
+ */
 export interface RestoredDescription {
   acquiredFrom: string | null;
   acquiredOn: string | null;
@@ -215,9 +227,10 @@ function storedDate(on: string | null, datePrecision: DatePrecision | null): Par
  * Parsed revision values, as a restore writes them back and the revisions
  * list shows them (#1231): the description in the shape a user sends it,
  * dates at their precision and prices as one value, so a restore is checked
- * as an edit is; and the removal as the revision kept it. The release is left to
- * the caller, which must find it still there, and so is the store, which the
- * revisions list shows by name and a restore may put back retired (#933).
+ * as an edit is; and the removal as the revision kept it. The release and the
+ * product version are left to the caller, which must find them still there,
+ * and so is the store, which the revisions list shows by name and a restore may
+ * put back retired (#933).
  */
 export function restoredCopyOf(values: CopyRevisionValues): {
   description: RestoredDescription;
@@ -256,6 +269,28 @@ export async function restorableRelease(
 ): Promise<string | null> {
   const [held] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT id FROM game_releases WHERE id = ${releaseId} AND platform_game_id = ${platformGameId} FOR SHARE
+  `);
+
+  return held?.id ?? null;
+}
+
+/**
+ * The product version a restore may give the copy back (#1573): `versionId`
+ * while it is still a live version of the entry's product, else null, read
+ * `FOR SHARE` as {@link restorableRelease} reads a release. A product is
+ * deleted by stamping it, which its foreign key never sees, so the stamp is
+ * checked here.
+ *
+ * It asks for no read rule: the revision is the user's own history of a copy
+ * they own, so a version made private since comes back.
+ */
+export async function restorableVersion(
+  tx: Prisma.TransactionClient,
+  versionId: string,
+  productId: string,
+): Promise<string | null> {
+  const [held] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT id FROM products WHERE id = ${versionId} AND parent_id = ${productId} AND deleted_at IS NULL FOR SHARE
   `);
 
   return held?.id ?? null;

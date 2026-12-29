@@ -1,4 +1,4 @@
-import { GameMedium } from '@bge/database';
+import { GameMedium, ProductKind, Reach } from '@bge/database';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -41,11 +41,14 @@ describe('a first add racing another of the same game (#1231)', () => {
     await db.close();
   });
 
-  const add = (owner: AuthenticatedActor, platformGameId: string, body: Record<string, unknown> = {}) =>
+  /** What both adds name: a platform game, or a product (#1573). */
+  type Target = { readonly platformGameId: string } | { readonly productId: string };
+
+  const add = (owner: AuthenticatedActor, target: Target, body: Record<string, unknown> = {}) =>
     request(baseUrl)
       .post(COLLECTIONS_PATH)
       .set(owner.headers)
-      .send({ platformGameId, medium: GameMedium.Physical, ...body });
+      .send({ ...target, medium: GameMedium.Physical, ...body });
 
   /**
    * Fires a request that is expected to block, and keeps hold of it
@@ -71,19 +74,20 @@ describe('a first add racing another of the same game (#1231)', () => {
   };
 
   /**
-   * The add of `platformGameId` with `body`, run over its route against one
+   * The add of `target` with `body`, run over its route against one
    * the barrier holds uncommitted: an entry with the rating `inserted` names,
    * and its copy under the key it names. Answers once the barrier's commits.
    */
   const addBehindBarrier = async (
     owner: AuthenticatedActor,
-    platformGameId: string,
+    target: Target,
     inserted: { readonly clientRequestId?: string; readonly rating?: number } = {},
     body: Record<string, unknown> = {},
   ) => {
     // Warms the owner's session and the route, so the add under test reaches
     // its insert well inside the barrier's wait.
-    await add(owner, (await arrangePlatformGame(db.client)).platformGameId).expect(201);
+    const { platformGameId: warming } = await arrangePlatformGame(db.client);
+    await add(owner, { platformGameId: warming }).expect(201);
 
     const entryId = `e2e-race-${randomUUID()}`;
     const raced = await withBarrier(async (barrier) => {
@@ -91,9 +95,15 @@ describe('a first add racing another of the same game (#1231)', () => {
 
       await holder.begin();
       await holder.query(
-        `INSERT INTO game_collections (id, user_id, platform_game_id, medium, reach, rating, updated_at)
-         VALUES ($1, $2, $3, 'Physical', 'Private', $4, now())`,
-        [entryId, owner.user.id, platformGameId, inserted.rating ?? null],
+        `INSERT INTO game_collections (id, user_id, platform_game_id, product_id, medium, reach, rating, updated_at)
+         VALUES ($1, $2, $3, $4, 'Physical', 'Private', $5, now())`,
+        [
+          entryId,
+          owner.user.id,
+          'platformGameId' in target ? target.platformGameId : null,
+          'productId' in target ? target.productId : null,
+          inserted.rating ?? null,
+        ],
       );
       await holder.query(
         'INSERT INTO collection_copies (id, entry_id, client_request_id, updated_at) VALUES ($1, $2, $3, now())',
@@ -101,11 +111,11 @@ describe('a first add racing another of the same game (#1231)', () => {
       );
 
       // Deliberately not awaited: it is supposed to be stuck.
-      const adding = fire(() => add(owner, platformGameId, body));
+      const adding = fire(() => add(owner, target, body));
 
       const waiting = await expectLockWaiter(barrier, {
         heldBy: holder.pid,
-        description: 'the add of a game another add is inserting',
+        description: 'the add of what another add is inserting',
         timeoutMs: REQUEST_REACHES_LOCK_MS,
         exclude: [barrier.waiter.pid, barrier.observer.pid],
         settledEarly: adding.settledEarly,
@@ -126,7 +136,7 @@ describe('a first add racing another of the same game (#1231)', () => {
     const owner = await actors.user();
     const { platformGameId } = await arrangePlatformGame(db.client);
 
-    const { entryId, raced } = await addBehindBarrier(owner, platformGameId);
+    const { entryId, raced } = await addBehindBarrier(owner, { platformGameId });
 
     expect(raced.status).toBe(201);
     expect(readCollectionEnvelope(raced, `POST ${COLLECTIONS_PATH} behind the barrier`).collection).toMatchObject({
@@ -137,6 +147,26 @@ describe('a first add racing another of the same game (#1231)', () => {
     expect(await db.client.collectionCopy.count({ where: { entryId } })).toBe(1);
   });
 
+  // A product has an identity of its own, so its race is told by another
+  // unique (#1573).
+  it('ends with one entry and one copy of a product too', async () => {
+    const owner = await actors.user();
+    const { id: productId } = await db.client.product.create({
+      data: { createdById: owner.user.id, kind: ProductKind.Book, reach: Reach.Private, title: 'e2e raced product' },
+      select: { id: true },
+    });
+
+    const { entryId, raced } = await addBehindBarrier(owner, { productId });
+
+    expect(raced.status).toBe(201);
+    expect(readCollectionEnvelope(raced, `POST ${COLLECTIONS_PATH} behind the barrier`).collection).toMatchObject({
+      id: entryId,
+      quantity: 1,
+    });
+    expect(await db.client.gameCollection.count({ where: { userId: owner.user.id, productId } })).toBe(1);
+    expect(await db.client.collectionCopy.count({ where: { entryId } })).toBe(1);
+  });
+
   it('two keyed first adds in flight leave one entry and one copy, and the second answers it (#1613)', async () => {
     const owner = await actors.user();
     const { platformGameId } = await arrangePlatformGame(db.client);
@@ -144,7 +174,7 @@ describe('a first add racing another of the same game (#1231)', () => {
 
     const { entryId, raced } = await addBehindBarrier(
       owner,
-      platformGameId,
+      { platformGameId },
       { clientRequestId, rating: 8 },
       { copy: { clientRequestId }, rating: 5 },
     );

@@ -25,6 +25,8 @@ export const OfferRefusal = {
   DifferentPlatform: 'differentPlatform',
   /** Named as an expansion of a game that was refused. */
   BaseRefused: 'baseRefused',
+  /** The entry is a product, which can't be offered until #1578 (#1573). */
+  ProductNotOfferable: 'productNotOfferable',
 } as const;
 
 export type OfferRefusal = (typeof OfferRefusal)[keyof typeof OfferRefusal];
@@ -62,5 +64,7 @@ export function offerRefusalMessage(reason: OfferRefusal, collectionId: string):
       return t('errors.attendee.different_platform');
     case OfferRefusal.BaseRefused:
       return t('errors.attendee.base_refused');
+    case OfferRefusal.ProductNotOfferable:
+      return t('errors.attendee.product_not_offerable');
   }
 }

@@ -1,6 +1,7 @@
-import { ContentType, GameType, PlatformType, WishlistPriority } from '@bge/database';
+import { ContentType, GameType, PlatformType, ProductKind, WishlistPriority } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { ListEntryRow } from '../list-entry-row';
+import type { ListEntryProduct, ListEntryProductVersion, ListEntryRow, ListEntryView } from '../list-entry-row';
+import { ListEntryEntity } from '../list-entry-row';
 
 type EntryGame = NonNullable<ListEntryRow['game']>;
 type EntryPlatformGame = NonNullable<ListEntryRow['platformGame']>;
@@ -99,25 +100,118 @@ export class ListEntryReleaseDto implements EntryRelease {
   releaseYear!: number | null;
 }
 
+/** The product an entry shows (#1573). */
+export class ListEntryProductDto implements ListEntryProduct {
+  @ApiProperty({ description: 'Unique product identifier' })
+  id!: string;
+
+  @ApiProperty({ description: 'Title of the product' })
+  title!: string;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Subtitle of the product. Null when it has none.' })
+  subtitle!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Full image URL. Null when it has none.' })
+  image!: string | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Thumbnail image URL. Null when it has none.' })
+  thumbnail!: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Year the product was published. Null when unknown.' })
+  publishYear!: number | null;
+
+  @ApiProperty({
+    enum: ProductKind,
+    enumName: 'ProductKind',
+    description: 'What shape the product is, such as a book or an accessory',
+  })
+  kind!: ProductKind;
+
+  @ApiProperty({
+    enum: GameType,
+    enumName: 'GameType',
+    nullable: true,
+    description: 'What kind of game the product is for, such as a board game. Null when it isn’t classified.',
+  })
+  gameType!: GameType | null;
+
+  @ApiProperty({
+    type: ListEntryPlatformDto,
+    nullable: true,
+    description: 'The platform the product is played on. Null when it is on none.',
+  })
+  platform!: ListEntryPlatformDto | null;
+}
+
+/** The version of a product an entry names: one printing or format of it (#1573). */
+export class ListEntryProductVersionDto implements ListEntryProductVersion {
+  @ApiProperty({ description: 'Unique product version identifier' })
+  id!: string;
+
+  @ApiProperty({ description: 'Title of the version' })
+  title!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The version’s format, such as PDF or hardcover. Null when unknown.',
+  })
+  format!: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Year the version was published. Null when unknown.' })
+  publishYear!: number | null;
+}
+
 /**
- * A list entry as the routes send it. It names a game on any platform or one
- * platform game, so exactly one of `game` and `platformGame` is set (#1241).
+ * A list entry as the routes send it. It names a game on any platform, one
+ * platform game or a product, so at most one of `game`, `platformGame` and
+ * `product` is set, and none when its product is hidden from the reader
+ * (#1241, #1573).
  */
-export class ListEntryDto implements ListEntryRow {
+export class ListEntryDto implements ListEntryView {
   @ApiProperty({ description: 'Unique list entry identifier' })
   id!: string;
 
   @ApiProperty({ description: 'ID of the list the entry is on' })
   listId!: string;
 
-  @ApiProperty({ type: String, nullable: true, description: 'The game, on any platform; null when a platform game' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The game, on any platform; null when a platform game or a product',
+  })
   gameId!: string | null;
 
-  @ApiProperty({ type: String, nullable: true, description: 'The platform game; null when a game on any platform' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The platform game; null when a game on any platform or a product',
+  })
   platformGameId!: string | null;
 
   @ApiProperty({ type: String, nullable: true, description: 'A release of the platform game' })
   releaseId!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The product; null when a game or a platform game, and when the reader may not see the product',
+  })
+  productId!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The version of the product; null when the entry names none, and when the reader may not see it',
+  })
+  productVersionId!: string | null;
+
+  @ApiProperty({
+    enum: Object.values(ListEntryEntity),
+    enumName: 'ListEntryEntity',
+    description: 'What the entry is for. Said even when the reader may not see the product it names.',
+  })
+  entity!: ListEntryEntity;
 
   @ApiProperty({
     description:
@@ -130,7 +224,7 @@ export class ListEntryDto implements ListEntryRow {
     enum: WishlistPriority,
     enumName: 'WishlistPriority',
     nullable: true,
-    description: 'How much the user wants the game. Only ever set on a wishlist’s entries.',
+    description: 'How much the user wants the game or product. Only ever set on a wishlist’s entries.',
   })
   priority!: WishlistPriority | null;
 
@@ -155,6 +249,20 @@ export class ListEntryDto implements ListEntryRow {
 
   @ApiProperty({ type: ListEntryReleaseDto, nullable: true })
   release!: ListEntryReleaseDto | null;
+
+  @ApiProperty({
+    type: ListEntryProductDto,
+    nullable: true,
+    description: 'Set when the entry names a product the reader may see',
+  })
+  product!: ListEntryProductDto | null;
+
+  @ApiProperty({
+    type: ListEntryProductVersionDto,
+    nullable: true,
+    description: 'Set when the entry names a version the reader may see',
+  })
+  productVersion!: ListEntryProductVersionDto | null;
 }
 
 export class ListEntryMessageResponseDto {

@@ -35,6 +35,11 @@ describe('countCollection (#1910)', () => {
       [entry('a', Expansion, BaseGame), entry('a', Expansion)],
       { games: 1, expansions: 0 },
     ],
+    [
+      'a product, which is no game (#1573)',
+      [{ platformGame: null }, entry('a', BaseGame)],
+      { games: 1, expansions: 0 },
+    ],
     ['a base game whose only platform has it as a DLC', [entry('a', BaseGame, DLC)], { games: 0, expansions: 1 }],
   ])('counts %s', (_what, entries, expected) => {
     expect(countCollection(entries)).toStrictEqual(expected);

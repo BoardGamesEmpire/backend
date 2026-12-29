@@ -23,9 +23,10 @@ import {
  * What a copy cost, what it is worth, where and when it was acquired, and its
  * note are its owner's alone, whatever the entry's reach. Anyone who can read
  * the entry sees each owned copy's id, edition, condition and store (#933),
- * until #1560 lets the user choose who sees the store. Rows for every
- * other reader select a public copy shape that has no private field, so these
- * tests read the keys each copy carries on the wire, not only their values.
+ * until #1560 lets the user choose who sees the store, and its product version
+ * when they may see that version (#1573). Rows for every other reader select a
+ * public copy shape that has no private field, so these tests read the keys
+ * each copy carries on the wire, not only their values.
  *
  * Each reader's grant to the entry is real (a friendship, a household, the
  * Public reach), and each test reads the entry first, so a reader refused the
@@ -35,8 +36,8 @@ describe('copy privacy on collection rows (#1231)', () => {
   const baseUrl = requireBaseUrl(process.env);
   const COLLECTIONS_PATH = '/api/game-collections';
 
-  /** The only keys a copy carries for a reader who isn't its owner (#1231, #933). */
-  const PUBLIC_COPY_KEYS = ['condition', 'id', 'release', 'store'];
+  /** The only keys a copy carries for a reader who isn't its owner (#1231, #933, #1573). */
+  const PUBLIC_COPY_KEYS = ['condition', 'id', 'productVersion', 'release', 'store'];
 
   let db: TestDatabase;
   let actors: Actors;
@@ -164,6 +165,7 @@ describe('copy privacy on collection rows (#1231)', () => {
     return {
       condition,
       id,
+      productVersion: null,
       release: { editionName: 'Deluxe', id: releaseId, releaseYear: 2019 },
       store,
     };
@@ -464,6 +466,7 @@ describe('copy privacy on collection rows (#1231)', () => {
       clientRequestId: null,
       createdAt: expect.any(String),
       id: (await publicCopyOf(added)).id,
+      productVersion: null,
       release: { editionName: 'Deluxe', id: releaseId, releaseYear: 2019 },
       removedAt: null,
       removedOn: null,

@@ -1,5 +1,6 @@
 import type { List, PrismaClient } from '@bge/database';
-import { ListKind, PlatformType, Reach } from '@bge/database';
+import { ListKind, PlatformType, ProductKind, Reach } from '@bge/database';
+import { addProductVersion, createProduct } from '@bge/product';
 import { randomUUID } from 'node:crypto';
 
 /** What a spec may choose about a list it arranges; the rest takes the schema's defaults. */
@@ -86,6 +87,44 @@ export async function arrangePlatformGame(
   });
 
   return { gameId, platformGameId: platformGame.id };
+}
+
+/** A product with one version, both titled so a leak of either is found by its text. */
+export interface ArrangedProduct {
+  readonly productId: string;
+  readonly title: string;
+  readonly versionId: string;
+  readonly versionTitle: string;
+}
+
+/** A product of `createdById`'s with one version, written as `@bge/product` writes them (#1573). */
+export function arrangeProduct(prisma: PrismaClient, createdById: string, reach: Reach): Promise<ArrangedProduct> {
+  const title = uniqueName('e2e product');
+  const versionTitle = uniqueName('e2e version');
+
+  return prisma.$transaction(async (tx) => {
+    const { id: productId } = await createProduct(tx, { createdById, kind: ProductKind.Book, reach, title });
+    const { id: versionId } = await addProductVersion(tx, productId, {
+      format: 'PDF',
+      publishYear: 2024,
+      title: versionTitle,
+    });
+
+    return { productId, title, versionId, versionTitle };
+  });
+}
+
+/** A further version of `productId`. */
+export function arrangeProductVersion(prisma: PrismaClient, productId: string): Promise<{ id: string }> {
+  return prisma.$transaction((tx) => addProductVersion(tx, productId, { title: uniqueName('e2e version') }));
+}
+
+/** Deletes a product or one version as the product routes will, by its tombstone, versions included. */
+export async function deleteProduct(prisma: PrismaClient, productId: string): Promise<void> {
+  await prisma.product.updateMany({
+    where: { OR: [{ id: productId }, { parentId: productId }] },
+    data: { deletedAt: new Date() },
+  });
 }
 
 function uniqueName(prefix: string): string {

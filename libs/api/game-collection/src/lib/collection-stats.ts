@@ -7,7 +7,7 @@ export interface CollectionStats {
   games: number;
 }
 
-/** What counting reads of a collection entry: its game, and the two content types that say what it is. */
+/** What counting reads of an entry of a game: its game, and the two content types that say what it is. */
 export const COUNTED_ENTRY_SELECT = {
   platformGame: { select: { contentType: true, game: { select: { contentType: true } }, gameId: true } },
 } as const satisfies Prisma.GameCollectionSelect;
@@ -33,6 +33,11 @@ export function countCollection(entries: Iterable<CountedEntry>): CollectionStat
   const isExpansion = new Map<string, boolean>();
 
   for (const { platformGame } of entries) {
+    // A product is no game (#1573). The read leaves its entry out already.
+    if (platformGame === null) {
+      continue;
+    }
+
     const contentType = effectiveContentType(platformGame.contentType, platformGame.game.contentType);
     const soFar = isExpansion.get(platformGame.gameId) ?? true;
 

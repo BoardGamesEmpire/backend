@@ -14,23 +14,38 @@ export const COPY_ACQUIRED_FROM_MAX_LENGTH = 200;
 export const COPY_NOTE_MAX_LENGTH = 10000;
 
 /**
- * One copy of a game, as a user describes it when they add it (#1231): its
- * edition, its condition, the store a digital copy was bought from (#933), its
+ * One copy of a game or a product, as a user describes it when they add it
+ * (#1231): its edition or product version (#1573), its condition, the store a digital copy was bought from (#933), its
  * acquisition, what it is worth, and a note. Every field is optional, and one
  * left out is unknown. Whether the acquisition date has come yet, whether a
  * currency is a real one, whether the edition is a release of the entry's
- * platform game, and whether the store may be chosen are the service's to
+ * platform game or the version one of its product, and whether the store may
+ * be chosen are the service's to
  * judge, where a refusal can carry its own code.
  *
  * Both adds that make a copy take it with the key that makes them safe to
  * repeat: {@link CreateCollectionCopyDto} and {@link CollectionEntryCopyDto}.
  */
 export class CollectionCopyDescriptionDto {
-  @ApiPropertyOptional({ description: "The copy's edition: a release of the entry's platform game" })
+  @ApiPropertyOptional({
+    description:
+      "The copy's edition: a release of the entry's platform game. A copy of a product has none " +
+      '(code COLLECTION_RELEASE_NEEDS_GAME).',
+  })
   @IsOptional()
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   releaseId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Which version of the product this copy is, such as one printing or format. Only for a copy of a product (code ' +
+      'COLLECTION_VERSION_NEEDS_PRODUCT), and only one of its own versions that you can read (code PRODUCT_VERSION_NOT_FOUND).',
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productVersionId?: string;
 
   @ApiPropertyOptional({
     enum: GameCondition,
@@ -124,7 +139,7 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
     'copy',
     'The same key sent to another entry adds a ' +
       "copy there. A repeat answers the copy as it stands now, even one you've removed " +
-      'since, and adds no copy, so it never meets the most copies an entry holds. Adding the game ' +
+      'since, and adds no copy, so it never meets the most copies an entry holds. Adding the game or product ' +
       '(`POST /game-collections`) shares the entry’s keys, so a key used there may answer the copy that add made.',
     { permission: KEYED_ENTRY_UPDATE, scope: KEY_SCOPE },
   )
@@ -143,10 +158,10 @@ export class CreateCollectionCopyDto extends CollectionCopyDescriptionDto {
 export class CollectionEntryCopyDto extends CollectionCopyDescriptionDto {
   @ClientRequestIdProperty(
     'collection entry',
-    'The key is kept on the copy the add makes, and the same key sent for another game or medium adds that one. ' +
+    'The key is kept on the copy the add makes, and the same key sent for another game, product or medium adds that one. ' +
       'Adding a copy to the entry (`POST /game-collections/:id/copies`) ' +
       'shares the entry’s keys, so a key used there is found here too. An add that makes no copy, because you ' +
-      'still owned the game, keeps no key, so its repeat is an ordinary add: while you still own the game it writes ' +
+      'still owned the entry, keeps no key, so its repeat is an ordinary add: while you still own the entry it writes ' +
       'the fields it sends again, rating included, and after the entry is removed it acquires the entry again.',
     {
       payload:
