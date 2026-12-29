@@ -2,7 +2,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { formatBggId } from '../bgg-id';
 import { BGG_RPG_LINE_TYPE, BggLinkType, BggNameType } from '../constants';
 import { decodeText } from '../mappers/decode-text';
-import { toFamilyData } from '../mappers/game.mapper';
+import { isInbound, toFamilyData } from '../mappers/game.mapper';
 import type {
   BggFamily,
   BggId,
@@ -10,6 +10,7 @@ import type {
   BggLink,
   BggName,
   BggRatings,
+  BggRpgLine,
   BggSearchItem,
   BggSearchResult,
   BggThing,
@@ -246,6 +247,34 @@ export function parseFamilies(xml: string): BggFamily[] {
 
     return [{ id, name, memberIds: listable ? memberIdsOf(item) : [] }];
   });
+}
+
+/** An RPG line, or undefined for an item of another type or with no valid id (#1575). */
+const toRpgLine = (item: XmlElement): BggRpgLine | undefined => {
+  const id = idOf(item, 'family');
+
+  if (id === undefined || attribute(item, 'type') !== BGG_RPG_LINE_TYPE) {
+    return undefined;
+  }
+
+  // Filtered before they're read as links: a large line links over a thousand items.
+  const mechanics = elements(item['link']).filter(
+    (link) => attribute(link, 'type') === BggLinkType.RpgMechanic && !isInbound(attribute(link, 'inbound')),
+  );
+
+  return {
+    id,
+    thumbnail: textOf(item, 'thumbnail'),
+    image: textOf(item, 'image'),
+    description: textOf(item, 'description'),
+    names: namesOf(item),
+    mechanics: mechanics.map(toLink),
+  };
+};
+
+/** The RPG lines in a `/family` answer to `type=rpg` (#1575). */
+export function parseRpgLines(xml: string): BggRpgLine[] {
+  return elements(itemsOf(xml)['item']).flatMap((item) => toRpgLine(item) ?? []);
 }
 
 /** A `/search` answer. `items` is absent when BGG matched nothing, as it was with `bgg-ts-client` (#967). */

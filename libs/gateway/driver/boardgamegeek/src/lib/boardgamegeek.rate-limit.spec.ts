@@ -106,6 +106,36 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       expect(fetch.requests).toHaveLength(2);
     });
 
+    // Things and RPG lines are two calls, so one throttled call says nothing of the other's ids (#1575).
+    it("answers a throttled call's own ids RATE_LIMITED, and the other call's with their games", async () => {
+      const fetch = createFakeFetch(({ url }) =>
+        url.pathname.endsWith('/family')
+          ? { body: '<items termsofuse=""><item type="rpg" id="7"><name type="primary" value="Dread"/></item></items>' }
+          : { status: 429, statusText: 'Too Many Requests' },
+      );
+
+      const answers = await firstValueFrom(
+        driverOver(fetch)
+          .fetchGames({ correlationId: 'c', externalIds: ['thing:7', 'family:7'] })
+          .pipe(toArray()),
+      );
+
+      expect(answers).toHaveLength(2);
+      expect(answers).toContainEqual({
+        correlationId: 'c',
+        externalId: 'thing:7',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 1,
+      });
+      expect(answers).toContainEqual(
+        expect.objectContaining({
+          externalId: 'family:7',
+          status: proto.ResultStatus.RESULT_STATUS_RESULT,
+          game: expect.objectContaining({ title: 'Dread' }),
+        }),
+      );
+    });
+
     it('answers an expansion list RATE_LIMITED with the wait it used, alone', async () => {
       await expect(fetchExpansions(driverOver(alwaysThrottled()))).resolves.toEqual([
         { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
@@ -144,6 +174,31 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       expect(answers.filter(({ status }) => status === proto.ResultStatus.RESULT_STATUS_RATE_LIMITED)).toEqual([
         expect.objectContaining({ externalId: 'thing:13', retryAfterMs: 120_000 }),
         expect.objectContaining({ externalId: 'thing:14', retryAfterMs: 120_000 }),
+      ]);
+    });
+
+    // The import waits as long as the throttled ids asked before it asks for the failed call's again (#1575).
+    it('still answers the throttled call with its wait when the other call fails and errors the stream', async () => {
+      const fetch = createFakeFetch(({ url }) =>
+        url.pathname.endsWith('/family')
+          ? { status: 503, statusText: 'Service Unavailable' }
+          : { status: 429, statusText: 'Too Many Requests', headers: { 'retry-after': '60' } },
+      );
+      const answers: proto.FetchGamesResponse[] = [];
+
+      await expect(
+        driverOver(fetch)
+          .fetchGames({ correlationId: 'c', externalIds: ['thing:5', 'family:118267'] })
+          .forEach((answer) => answers.push(answer)),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(answers).toEqual([
+        {
+          correlationId: 'c',
+          externalId: 'thing:5',
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs: 60_000,
+        },
       ]);
     });
 

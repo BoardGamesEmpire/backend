@@ -1,7 +1,17 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { bggNumberOf, formatBggId } from '../bgg-id';
 import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../constants';
-import type { BggLink, BggName, BggText, BggThing, BggThingId, BggThingSearchItem, BggVersion } from '../types';
+import type {
+  BggLink,
+  BggName,
+  BggRpgLine,
+  BggRpgLineSearchItem,
+  BggText,
+  BggThing,
+  BggThingId,
+  BggThingSearchItem,
+  BggVersion,
+} from '../types';
 import { decodeDescription, decodeText } from './decode-text';
 import { toLanguageDataList } from './language.mapper';
 
@@ -538,6 +548,72 @@ export function thingToGameData(thing: BggThing): proto.GameData {
     metadataKeys: [],
     metadataValues: [],
 
+    dlc: [],
+  } satisfies proto.GameData;
+}
+
+/** What every form of an RPG line says of itself: a base game on Tabletop with a page of its own (#1575). */
+function rpgLineIdentity(id: BggRpgLine['id']) {
+  return {
+    externalId: id,
+    contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+    gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+    sourceUrl: `https://boardgamegeek.com/rpg/${bggNumberOf(id)}`,
+    // BGG names no game's id at another upstream (#925).
+    crossReferences: [],
+    // BGG lists its items, which are products, and no game it belongs to.
+    baseGameExternalIds: [],
+  } satisfies Partial<proto.GameSearchData>;
+}
+
+/**
+ * Maps an RPG line a search found to proto GameSearchData, filled in from the
+ * line when BGG answered for it (#1575). The title stays the one search
+ * matched, as a thing's does; a blank one takes the line's. It has no
+ * release either way: a line's rules edition is a game of its own, and its
+ * printings are product versions.
+ */
+export function rpgLineItemToGameSearchData(item: BggRpgLineSearchItem, line?: BggRpgLine): proto.GameSearchData {
+  return {
+    ...rpgLineIdentity(item.id),
+    title: normalizeTitle(item.name) ?? (line ? selectThingTitle(line) : ''),
+    yearPublished: toPublishYear(item.yearpublished),
+    thumbnailUrl: decodeUrl(line?.thumbnail),
+    summary: decodeDescription(line?.description),
+    availablePlatforms: [TABLETOP_PLATFORM],
+    availableReleases: [],
+  } satisfies proto.GameSearchData;
+}
+
+/**
+ * Maps an RPG line to the proto GameData the import worker reads (#1575). Its
+ * data is the line's own, and none of its items'. It has no release (see
+ * `rpgLineItemToGameSearchData`), and the import makes its Tabletop platform
+ * game from `platforms`.
+ */
+export function rpgLineToGameData(line: BggRpgLine): proto.GameData {
+  return {
+    ...rpgLineIdentity(line.id),
+    title: selectThingTitle(line),
+    description: decodeDescription(line.description),
+    thumbnailUrl: decodeUrl(line.thumbnail),
+    imageUrl: decodeUrl(line.image),
+    mechanics: namedLinksOfType({ links: line.mechanics }, BggLinkType.RpgMechanic),
+    platforms: [TABLETOP_PLATFORM],
+    releases: [],
+
+    designers: [],
+    artists: [],
+    publishers: [],
+    categories: [],
+    families: [],
+    worksWithExternalIds: [],
+    contentExternalIds: [],
+    bundleExternalIds: [],
+    themes: [],
+    ageRatings: [],
+    metadataKeys: [],
+    metadataValues: [],
     dlc: [],
   } satisfies proto.GameData;
 }

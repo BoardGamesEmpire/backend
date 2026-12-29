@@ -46,12 +46,34 @@ export function parseBggId<Scheme extends BggIdScheme>(scheme: Scheme, externalI
   const id = /^[1-9]\d*$/.test(digits) ? formatBggId(scheme, Number(digits)) : undefined;
 
   if (id === undefined) {
-    throw new InvalidExternalIdError(
-      `Invalid BGG externalId: '${externalId}' — expected '${scheme}:' and a positive integer`,
-    );
+    throw invalidBggId(externalId, `'${scheme}:'`);
   }
 
   return id;
+}
+
+function invalidBggId(externalId: string, expected: string): InvalidExternalIdError {
+  return new InvalidExternalIdError(
+    `Invalid BGG externalId: '${externalId}' — expected ${expected} and a positive integer`,
+  );
+}
+
+/**
+ * The one place a game's external id is read: a thing's, or an RPG line's,
+ * which BGG numbers as a family (#1575). It throws as `parseBggId` does. A
+ * family id may still name a family that is no RPG line, which only BGG can
+ * tell.
+ */
+export function parseBggGameId(externalId: string): BggFamilyId | BggThingId {
+  if (externalId.startsWith('family:')) {
+    return parseBggId('family', externalId);
+  }
+
+  if (externalId.startsWith('thing:')) {
+    return parseBggId('thing', externalId);
+  }
+
+  throw invalidBggId(externalId, "'thing:' or 'family:'");
 }
 
 /** The number behind an id's scheme: what BGG's API and its page URLs take. */

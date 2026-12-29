@@ -86,6 +86,19 @@ describe('createBggClient', () => {
     expect(fetch.requests[0].headers).toEqual({ Authorization: 'Bearer key-1' });
   });
 
+  it('asks /family for several RPG lines at once, by their ids (#1575)', async () => {
+    const fetch = createFakeFetch(() => ({
+      body: '<items termsofuse=""><item type="rpg" id="7"><name type="primary" value="Dread"/></item></items>',
+    }));
+    const client = createBggClient({ fetch, apiKey: () => 'key-1' });
+
+    await expect(client.rpgLine.query({ id: [7, 8] })).resolves.toEqual([
+      expect.objectContaining({ id: 'family:7', mechanics: [] }),
+    ]);
+
+    expect(fetch.requests[0].url.href).toBe('https://boardgamegeek.com/xmlapi2/family?id=7,8&type=rpg');
+  });
+
   it('asks /user for a name, encoded, and reads the answer', async () => {
     const fetch = createFakeFetch(() => ({ body: '<user id="1" name="Mary Ann" termsofuse=""></user>' }));
     const client = createBggClient({ fetch, apiKey: () => 'key-1' });

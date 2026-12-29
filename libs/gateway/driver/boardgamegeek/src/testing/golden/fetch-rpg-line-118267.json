@@ -1,0 +1,52 @@
+{
+  "correlationId": "golden",
+  "status": "RESULT_STATUS_RESULT",
+  "game": {
+    "externalId": "family:118267",
+    "contentType": "CONTENT_TYPE_BASE_GAME",
+    "gameType": "GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME",
+    "sourceUrl": "https://boardgamegeek.com/rpg/118267",
+    "crossReferences": [],
+    "baseGameExternalIds": [],
+    "title": "Dungeon Crawler Carl Role Playing Game",
+    "description": "Compete for fame (or just try to survive) as a dungeon crawler in a rpg-themed gameshow designed by an alien AI who is not your friend.\n\nFrom the Renegade Game Studios website:\nENTER YOUR VERY OWN WORLD DUNGEON IN THIS FULL SKILL-BASED TTRPG!\nBuild your character from the ground up with nearly infinite combinations of backgrounds, skills, races, and classes. Roll dice, rack up achievements, entertain your viewers, crack open loot boxes, and try not to get killed.\n\nFight mobs and dangerous bosses across an ever-deepening dungeon that gets harder the further you descend. Craft cool and unique items, make up your own skills, and choose from dozens of races and classes. The System AI, gods, factions, talk show hosts, and thousands of other NPCs are all waiting to make your life interesting for quadrillions of viewers. Other crawlers might want to join you. Or kill you. Sometimes both.",
+    "thumbnailUrl": "https://cf.geekdo-images.com/EMY4dRP1amM1K1071qGt9w__small/img/L6XQ4omaiLMYdzsBMhBxe0o6yjM=/fit-in/200x150/filters:strip_icc()/pic9634448.jpg",
+    "imageUrl": "https://cf.geekdo-images.com/EMY4dRP1amM1K1071qGt9w__original/img/K8u97kBN2-2gmZ8a7-0qdV_cT60=/0x0/filters:format(jpeg)/pic9634448.jpg",
+    "mechanics": [
+      {
+        "externalId": "2122",
+        "name": "Dice (Various)"
+      },
+      {
+        "externalId": "2096",
+        "name": "Level Based (Earn XP and level up)"
+      },
+      {
+        "externalId": "2094",
+        "name": "Skill Based (buy or gain skills)"
+      }
+    ],
+    "platforms": [
+      {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      }
+    ],
+    "releases": [],
+    "designers": [],
+    "artists": [],
+    "publishers": [],
+    "categories": [],
+    "families": [],
+    "worksWithExternalIds": [],
+    "contentExternalIds": [],
+    "bundleExternalIds": [],
+    "themes": [],
+    "ageRatings": [],
+    "metadataKeys": [],
+    "metadataValues": [],
+    "dlc": []
+  }
+}

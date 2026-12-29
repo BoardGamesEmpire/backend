@@ -5,15 +5,17 @@ import { createBggClient } from '../client/bgg-client';
 import type {
   BggClientLike,
   BggFamilyQueryParams,
+  BggRpgLineQueryParams,
   BggSearchQueryParams,
   BggThingQueryParams,
 } from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES } from '../constants';
-import type { BggFamily, BggSearchItem, BggSearchResult, BggThing, BggThingId } from '../types';
+import type { BggFamily, BggRpgLine, BggSearchItem, BggSearchResult, BggThing, BggThingId } from '../types';
 import {
   chunk,
   collapseSearchItems,
   fetchFamilyRequest,
+  fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
   searchGamesRequest,
@@ -458,25 +460,41 @@ describe('chunk', () => {
   });
 });
 
+describe('fetchRpgLinesRequest (#1575)', () => {
+  it('asks for every line in one call, by number, and answers what BGG has', async () => {
+    const line: BggRpgLine = { id: 'family:7', mechanics: [] };
+    const { client, rpgLine } = buildMockClient({ rpgLineResults: [line] });
+
+    await expect(firstValueFrom(fetchRpgLinesRequest(['family:7', 'family:8'])(client))).resolves.toEqual([line]);
+
+    expect(rpgLine).toHaveBeenCalledTimes(1);
+    expect(rpgLine).toHaveBeenCalledWith({ id: [7, 8] }, expect.any(AbortSignal));
+  });
+});
+
 interface MockClientFixture {
   client: BggClientLike;
   family: jest.Mock<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>;
+  rpgLine: jest.Mock<Promise<BggRpgLine[]>, [BggRpgLineQueryParams, AbortSignal?]>;
   search: jest.Mock<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>;
   thing: jest.Mock<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>;
 }
 
 function buildMockClient(options?: {
   familyResults?: BggFamily[];
+  rpgLineResults?: BggRpgLine[];
   searchResults?: BggSearchResult[];
   thingResults?: BggThing[];
 }): MockClientFixture {
   const family = jest.fn<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>();
+  const rpgLine = jest.fn<Promise<BggRpgLine[]>, [BggRpgLineQueryParams, AbortSignal?]>();
   const thing = jest.fn<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>();
   const search = jest.fn<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>();
 
   thing.mockResolvedValue(options?.thingResults ?? []);
   search.mockResolvedValue(options?.searchResults ?? []);
   family.mockResolvedValue(options?.familyResults ?? []);
+  rpgLine.mockResolvedValue(options?.rpgLineResults ?? []);
 
   return {
     client: {
@@ -484,9 +502,11 @@ function buildMockClient(options?: {
       search: { query: search },
       user: { query: jest.fn() },
       family: { query: family },
+      rpgLine: { query: rpgLine },
     },
     thing,
     search,
     family,
+    rpgLine,
   };
 }

@@ -121,6 +121,14 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
     );
   });
 
+  // New with #1575, so its golden is the driver's own, recorded from BGG's answer.
+  it('fetchGame for the Dungeon Crawler Carl RPG line', async () => {
+    expectGolden(
+      golden('fetch-rpg-line-118267.json'),
+      await firstValueFrom(driver.fetchGame({ correlationId, externalId: 'family:118267' })),
+    );
+  });
+
   it("fetchExpansions for Tzolk'in", async () => {
     const frames = await lastValueFrom(
       driver.fetchExpansions({ correlationId, baseExternalId: 'thing:126163' }).pipe(toArray()),

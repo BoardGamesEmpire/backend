@@ -41,6 +41,7 @@ export enum BggLinkType {
   BoardGamePublisher = 'boardgamepublisher',
   BoardGameVersion = 'boardgameversion',
   Language = 'language',
+  RpgMechanic = 'rpgmechanic',
 }
 
 /**
@@ -78,6 +79,7 @@ export const DEFAULT_SEARCH_LIMIT = 20;
 
 /**
  * Maximum thing IDs per batched thing.query call. BGG accepts large ID
- * lists but throttles aggressively; 20 is a safe per-call ceiling.
+ * lists but throttles aggressively; 20 is a safe per-call ceiling. A call
+ * for RPG lines keeps to it too (#1575).
  */
 export const MAX_THINGS_PER_BATCH = 20;

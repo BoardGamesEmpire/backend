@@ -1,11 +1,21 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { BggLinkType, BggNameType, BggThingType, DEFAULT_EDITION_KEY } from '../constants';
-import type { BggLink, BggName, BggThing, BggThingSearchItem, BggVersion } from '../types';
+import type {
+  BggLink,
+  BggName,
+  BggRpgLine,
+  BggRpgLineSearchItem,
+  BggThing,
+  BggThingSearchItem,
+  BggVersion,
+} from '../types';
 
 import {
   BGG_FAMILY_KINDS,
   getOutboundExpansionIds,
   isInbound,
+  rpgLineItemToGameSearchData,
+  rpgLineToGameData,
   searchItemToGameSearchData,
   selectPrimaryName,
   thingToGameData,
@@ -905,5 +915,87 @@ describe('thingToGameData — families (#1395)', () => {
       { externalId: 'family:1', name: 'Catan', kind: proto.FamilyKind.FAMILY_KIND_UNIVERSE },
       { externalId: 'family:4', name: 'Catan Histories', kind: proto.FamilyKind.FAMILY_KIND_SERIES },
     ]);
+  });
+});
+
+const DND_LINE: BggRpgLine = {
+  id: 'family:17181',
+  names: [{ type: BggNameType.Primary, value: 'Dungeons &amp; Dragons (5th Edition)' }],
+  description: 'Heroes&amp;mdash;and dragons.',
+  image: 'https://cf.geekdo.com/dnd.jpg?a=1&amp;b=2',
+  thumbnail: 'https://cf.geekdo.com/dnd-thumb.jpg',
+  mechanics: [
+    { type: BggLinkType.RpgMechanic, id: 2088, value: 'Dice (Primarily d20)' },
+    { type: BggLinkType.RpgMechanic, id: 2089, value: ' ' },
+  ],
+};
+
+describe('rpgLineToGameData (#1575)', () => {
+  it('sends an RPG line as a base game on Tabletop, typed a tabletop RPG, with its text decoded', () => {
+    expect(rpgLineToGameData(DND_LINE)).toMatchObject({
+      externalId: 'family:17181',
+      title: 'Dungeons & Dragons (5th Edition)',
+      contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+      gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+      description: 'Heroes—and dragons.',
+      imageUrl: 'https://cf.geekdo.com/dnd.jpg?a=1&b=2',
+      thumbnailUrl: 'https://cf.geekdo.com/dnd-thumb.jpg',
+      sourceUrl: 'https://boardgamegeek.com/rpg/17181',
+      platforms: [expect.objectContaining({ platformType: proto.PlatformType.PLATFORM_TYPE_TABLETOP })],
+    });
+  });
+
+  it('sends its mechanics, leaving out a nameless one (#716)', () => {
+    expect(rpgLineToGameData(DND_LINE).mechanics).toEqual([{ externalId: '2088', name: 'Dice (Primarily d20)' }]);
+  });
+
+  // Its rules edition is a game of its own, and its printings are product versions.
+  it('sends no release', () => {
+    expect(rpgLineToGameData(DND_LINE).releases).toEqual([]);
+  });
+
+  it('leaves unknown what BGG knows of no line: its year, player counts, play time and rating', () => {
+    const game = rpgLineToGameData(DND_LINE);
+
+    expect([game.yearPublished, game.minPlayers, game.maxPlaytime, game.averageRating]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
+describe('rpgLineItemToGameSearchData (#1575)', () => {
+  const item: BggRpgLineSearchItem = { id: 'family:17181', type: 'rpg', name: 'D&amp;D 5E' };
+
+  it('sends what search found when there is no line to fill it in from', () => {
+    const game = rpgLineItemToGameSearchData(item);
+
+    expect(game).toMatchObject({
+      externalId: 'family:17181',
+      title: 'D&D 5E',
+      contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+      gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+      sourceUrl: 'https://boardgamegeek.com/rpg/17181',
+      availablePlatforms: [expect.objectContaining({ name: 'Tabletop' })],
+      availableReleases: [],
+    });
+    expect(game.thumbnailUrl).toBeUndefined();
+  });
+
+  it("fills in the line's picture and description, and keeps the name search matched and no release", () => {
+    expect(rpgLineItemToGameSearchData(item, DND_LINE)).toMatchObject({
+      title: 'D&D 5E',
+      thumbnailUrl: 'https://cf.geekdo.com/dnd-thumb.jpg',
+      summary: 'Heroes—and dragons.',
+      availableReleases: [],
+    });
+  });
+
+  it("takes the line's title when search matched a blank name", () => {
+    expect(rpgLineItemToGameSearchData({ ...item, name: ' ' }, DND_LINE).title).toBe(
+      'Dungeons & Dragons (5th Edition)',
+    );
   });
 });

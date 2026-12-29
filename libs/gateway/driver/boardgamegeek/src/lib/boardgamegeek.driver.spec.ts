@@ -9,7 +9,7 @@ import { BoardGameGeekDriver } from './boardgamegeek.driver';
 import type { BggRequest } from './client/bgg-client.interface';
 import { BggLinkType, BggNameType, BggThingType, MAX_THINGS_PER_BATCH } from './constants';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
-import type { BggFamily, BggThing, BggThingId, BggThingSearchItem } from './types';
+import type { BggFamily, BggRpgLine, BggThing, BggThingId, BggThingSearchItem } from './types';
 
 // ---------------------------------------------------------------------------
 // The driver's BggCaller is mocked, to isolate the driver from BGG. Only its
@@ -239,7 +239,7 @@ describe('BoardGameGeekDriver', () => {
     it('answers a malformed id NOT_FOUND without asking BGG for it, and fetches the rest', async () => {
       bggCaller.call.mockReturnValue(of([thing(5)]));
 
-      const answers = await fetchGames(['thing:5', 'not-a-number', 'thing:0x10', '5', 'family:5']);
+      const answers = await fetchGames(['thing:5', 'not-a-number', 'thing:0x10', '5', 'family:0', 'version:5']);
 
       expect(bggCaller.call).toHaveBeenCalledTimes(1);
       const byId = new Map(answers.map((answer) => [answer.externalId, answer]));
@@ -248,8 +248,10 @@ describe('BoardGameGeekDriver', () => {
       expect(byId.get('not-a-number')?.message).toContain('not-a-number');
       expect(byId.get('thing:0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(byId.get('5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
-      expect(byId.get('family:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
-      expect(byId.get('family:5')?.message).toContain("expected 'thing:'");
+      expect(byId.get('family:0')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('family:0')?.message).toContain("expected 'family:'");
+      expect(byId.get('version:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('version:5')?.message).toContain("expected 'thing:'");
     });
 
     it('asks BGG for the well-formed ids alone', async () => {
@@ -323,6 +325,112 @@ describe('BoardGameGeekDriver', () => {
         proto.ResultStatus.RESULT_STATUS_ERROR,
       ]);
       expect(answers[1].game).toBeUndefined();
+    });
+
+    // BGG numbers RPG lines as families, which /thing can't answer for (#1575).
+    describe('naming RPG lines (#1575)', () => {
+      /** Answers a call by what it asks BGG for, so either order of the two passes. */
+      const answerBy = ({ lines, things }: { lines: Observable<BggRpgLine[]>; things: Observable<BggThing[]> }) =>
+        bggCaller.call.mockImplementation((bggRequest) => {
+          const asked: string[] = [];
+          const query = (what: string) => ({
+            query: async () => {
+              asked.push(what);
+              return [];
+            },
+          });
+
+          (bggRequest as BggRequest<unknown>)({ thing: query('thing'), rpgLine: query('rpgLine') } as never)
+            .subscribe()
+            .unsubscribe();
+
+          return asked[0] === 'rpgLine' ? lines : things;
+        });
+
+      /** Every answer sent before the stream ended, and the error it ended with, if any. */
+      const fetchAll = async (externalIds: string[]) => {
+        const answers: proto.FetchGamesResponse[] = [];
+        const error = await new Promise<unknown>((resolve) => {
+          driver.fetchGames({ correlationId: 'c', externalIds }).subscribe({
+            next: (answer) => answers.push(answer),
+            error: resolve,
+            complete: () => resolve(undefined),
+          });
+        });
+
+        return { answers, error };
+      };
+
+      const statuses = (answers: proto.FetchGamesResponse[]) =>
+        Object.fromEntries(answers.map(({ externalId, status }) => [externalId, status]));
+
+      it('answers a thing and an RPG line with the same number, each its own game', async () => {
+        answerBy({ things: of([thing(118267)]), lines: of([DCC_LINE]) });
+
+        const answers = await fetchGames(['thing:118267', 'family:118267']);
+
+        expect(bggCaller.call).toHaveBeenCalledTimes(2);
+        expect(new Map(answers.map(({ externalId, game }) => [externalId, game?.gameType]))).toEqual(
+          new Map([
+            ['thing:118267', proto.GameType.GAME_TYPE_BOARD_GAME],
+            ['family:118267', proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME],
+          ]),
+        );
+      });
+
+      it('makes one call when every id is an RPG line, and answers NOT_FOUND for a family that is none', async () => {
+        answerBy({ things: of([]), lines: of([DCC_LINE]) });
+
+        const answers = await fetchGames(['family:118267', 'family:60542']);
+
+        expect(bggCaller.call).toHaveBeenCalledTimes(1);
+        expect(statuses(answers)).toEqual({
+          'family:118267': proto.ResultStatus.RESULT_STATUS_RESULT,
+          'family:60542': proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        });
+      });
+
+      it('counts things and RPG lines together against its limit', async () => {
+        const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => `thing:${index + 1}`);
+
+        await expect(fetchGames([...ids, 'family:1'])).rejects.toMatchObject({ code: 3 });
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      });
+
+      // The answers already sent stand, and only the failed call's ids are asked for again (#925).
+      it.each([
+        ['things', 'family:118267', () => ({ things: throwError(() => new Error('API down')), lines: of([DCC_LINE]) })],
+        ['RPG lines', 'thing:5', () => ({ things: of([thing(5)]), lines: throwError(() => new Error('API down')) })],
+      ])("sends the other call's answers before it errors when the call for %s fails", async (_label, kept, calls) => {
+        answerBy(calls());
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(error).toMatchObject({ message: 'API down' });
+        expect(answers.map(({ externalId }) => externalId)).toEqual([kept]);
+      });
+
+      it('waits for a slower call before it errors, whichever call fails first', async () => {
+        answerBy({
+          things: throwError(() => new Error('API down')),
+          lines: timer(5).pipe(map(() => [DCC_LINE])),
+        });
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(error).toMatchObject({ message: 'API down' });
+        expect(statuses(answers)).toEqual({ 'family:118267': proto.ResultStatus.RESULT_STATUS_RESULT });
+      });
+
+      it('errors once, and logs both, when both calls fail', async () => {
+        answerBy({ things: throwError(() => new Error('one')), lines: throwError(() => new Error('two')) });
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(answers).toEqual([]);
+        expect(error).toMatchObject({ message: 'one' });
+        expect(logger.error).toHaveBeenCalledTimes(2);
+      });
     });
   });
 
@@ -911,7 +1019,36 @@ describe('BoardGameGeekDriver', () => {
       expect(response.message).toContain('API down');
     });
 
-    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+    it('answers an RPG line for a family id, asking BGG for that line (#1575)', async () => {
+      bggCaller.call.mockReturnValue(of([DCC_LINE]));
+
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'family:118267' }));
+
+      expect(response).toMatchObject({
+        status: proto.ResultStatus.RESULT_STATUS_RESULT,
+        game: {
+          externalId: 'family:118267',
+          title: 'Dungeon Crawler Carl Role Playing Game',
+          gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+        },
+      });
+
+      const query = jest.fn().mockResolvedValue([]);
+      await firstValueFrom((bggCaller.call.mock.calls[0][0] as BggRequest<unknown>)({ rpgLine: { query } } as never));
+      expect(query).toHaveBeenCalledWith({ id: [118267] }, expect.anything());
+    });
+
+    // BGG answers a board game family with nothing when it's asked for as an RPG line (checked live 2026-12-29).
+    it('answers NOT_FOUND for a family that is no RPG line (#1575)', async () => {
+      bggCaller.call.mockReturnValue(of([]));
+
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'family:60542' }));
+
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(response.message).toContain('family:60542');
+    });
+
+    it.each(['not-a-number', '13', 'version:13'])(
       'returns NOT_FOUND with a parse-error message when externalId is %p (#970, #1567)',
       async (externalId) => {
         // No game can have the ID, so it isn't a failed call and must not count toward auto-disable.
@@ -1060,7 +1197,28 @@ describe('BoardGameGeekDriver', () => {
       expect(frames[0].message).toContain('BGG unreachable');
     });
 
-    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+    // BGG lists no expansions of an RPG line: its books are products (#1575).
+    it('answers an empty list for an RPG line, without asking BGG (#1575)', async () => {
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'family:118267' }).pipe(toArray()),
+      );
+
+      expect(frames).toEqual([{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE }]);
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it.each(['family:abc', 'family:0'])('emits ERROR for %p, which is no family id (#1575)', async (baseExternalId) => {
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId }).pipe(toArray()),
+      );
+
+      expect(frames).toHaveLength(1);
+      expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(frames[0].message).toContain("expected 'family:'");
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it.each(['not-a-number', '13', 'version:13'])(
       'emits ERROR when baseExternalId is %p and never calls BggCaller (#1567)',
       async (baseExternalId) => {
         const frames = await firstValueFrom(
@@ -1469,4 +1627,13 @@ const BASE_WITH_TWO_EXPANSIONS: BggThing = {
 const BASE_WITH_NO_EXPANSIONS: BggThing = {
   ...CATAN_THING,
   links: (CATAN_THING.links ?? []).filter((l) => l.type !== BggLinkType.BoardGameExpansion),
+};
+
+/** The Dungeon Crawler Carl RPG. Thing 118267 is an unrelated video game (#1567). */
+const DCC_LINE: BggRpgLine = {
+  id: 'family:118267',
+  names: [{ type: BggNameType.Primary, value: 'Dungeon Crawler Carl Role Playing Game' }],
+  description: 'Compete for fame.',
+  thumbnail: 'https://cf.geekdo.com/dcc-thumb.jpg',
+  mechanics: [{ type: BggLinkType.RpgMechanic, id: 2094, value: 'Skill Based (buy or gain skills)' }],
 };

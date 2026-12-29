@@ -10,15 +10,17 @@ import {
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
-import { concat, defer, EMPTY, from, of, throwError } from 'rxjs';
+import { concat, defer, EMPTY, from, merge, of, throwError } from 'rxjs';
 import { catchError, concatMap, endWith, map, mergeMap, tap, timeout, toArray } from 'rxjs/operators';
 import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-caller';
-import { bggNumberOf, parseBggId } from './bgg-id';
+import { bggNumberOf, isBggId, parseBggGameId, parseBggId } from './bgg-id';
 import { createBggClient } from './client/bgg-client';
+import type { BggRequest } from './client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, MAX_THINGS_PER_BATCH } from './constants';
 import { decodeText } from './mappers/decode-text';
 import {
   getOutboundExpansionIds,
+  rpgLineToGameData,
   searchItemToGameSearchData,
   TABLETOP_PLATFORM,
   thingToGameData,
@@ -33,6 +35,7 @@ import type { ThingFetchOptions } from './requests/game.requests';
 import {
   chunk,
   fetchFamilyRequest,
+  fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
   searchGamesRequest,
@@ -43,8 +46,8 @@ import type { BggFamily, BggFamilyId, BggThing, BggThingId, BggThingSearchItem, 
 const FETCH_GAME_TYPES = [BggThingType.BoardGame, BggThingType.BoardGameExpansion] as const;
 const EXPANSION_BATCH_TYPES = [BggThingType.BoardGameExpansion] as const;
 
-/** One FetchGames answer without the ids that name it. */
-type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId' | 'externalId'>;
+/** One FetchGames answer, before the request's correlationId is put on it. */
+type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId'>;
 
 /** What search asks `/thing` for to fill a page's results in: ratings, and no versions (#880). */
 const SEARCH_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: FETCH_GAME_TYPES };
@@ -410,16 +413,16 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /**
-   * Several games in one `/thing` call, up to MAX_THINGS_PER_BATCH distinct
-   * ids (#928). More are refused with INVALID_ARGUMENT, counted before any is
-   * parsed, so a refusal never depends on which ids are well formed. An id
-   * that isn't a well-formed thing id answers NOT_FOUND on its own, as
-   * `fetchGame` does, and stays out of the call (#970, #1567). A thing id BGG's
-   * answer leaves out is NOT_FOUND too. A thing that can't be read answers
-   * ERROR for its id alone.
-   * A throttled call answers every id in it RATE_LIMITED, with the wait BGG
-   * asked for. Any other failed call isn't about one game, so it errors the
-   * stream, as the contract on `rpc FetchGames` says.
+   * Several games at once, up to MAX_THINGS_PER_BATCH distinct ids (#928).
+   * More are refused with INVALID_ARGUMENT, counted before any is parsed, so a
+   * refusal never depends on which ids are well formed. An id that isn't a
+   * well-formed game id answers NOT_FOUND on its own, as `fetchGame` does, and
+   * is never asked for (#970, #1567).
+   *
+   * Things are asked for in one call and RPG lines in another, since BGG
+   * answers for them at different endpoints (#1575). A call that fails can't
+   * take the other's answers with it: they're sent first, and then the stream
+   * errors, as the contract on `rpc FetchGames` says a failed call does.
    */
   fetchGames(request: proto.FetchGamesRequest): Observable<proto.FetchGamesResponse> {
     return defer(() => {
@@ -434,92 +437,121 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         );
       }
 
-      const answer = (externalId: string, rest: FetchGamesAnswer): proto.FetchGamesResponse => ({
-        correlationId: request.correlationId,
-        externalId,
-        ...rest,
-      });
-
-      const notFound: proto.FetchGamesResponse[] = [];
-      const asked = new Set<BggThingId>();
+      const notFound: FetchGamesAnswer[] = [];
+      const lineIds: BggFamilyId[] = [];
+      const thingIds: BggThingId[] = [];
 
       for (const externalId of externalIds) {
         try {
-          asked.add(parseBggId('thing', externalId));
+          const id = parseBggGameId(externalId);
+
+          if (isBggId('family', id)) {
+            lineIds.push(id);
+          } else {
+            thingIds.push(id);
+          }
         } catch (err) {
           if (!(err instanceof InvalidExternalIdError)) {
             throw err;
           }
 
-          notFound.push(
-            answer(externalId, { status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: err.message }),
-          );
+          notFound.push({ externalId, status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: err.message });
         }
       }
 
-      if (asked.size === 0) {
-        return from(notFound);
+      if (notFound.length > 0) {
+        this.logger.info(`fetchGames left out ${notFound.length} malformed externalIds`);
       }
 
-      const things$ = this.caller
-        .call(fetchThingsRequest([...asked], { stats: 1, versions: 1, types: FETCH_GAME_TYPES }))
-        .pipe(
-          mergeMap((things) => {
-            const thingsById = new Map(things.map((thing) => [thing.id, thing]));
-
-            this.logger.info(
-              `fetchGames resolved ${thingsById.size} of ${asked.size} externalIds, and left out ${notFound.length} malformed`,
-            );
-
-            return from(
-              [...asked].map((externalId) =>
-                answer(externalId, this.toFetchGamesAnswer(externalId, thingsById.get(externalId))),
-              ),
-            );
-          }),
-
-          catchError((err) => {
-            if (isRateLimit(err)) {
-              this.logger.warn(`fetchGames was throttled by BGG for ${asked.size} externalIds`);
-
-              return from(
-                [...asked].map((externalId) =>
-                  answer(externalId, {
-                    status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-                    retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
-                  }),
-                ),
-              );
-            }
-
-            const message = err instanceof Error ? err.message : String(err);
-            this.logger.error(`fetchGames failed for ${asked.size} externalIds: ${message}`);
-
-            return throwError(() => err);
+      const failures: unknown[] = [];
+      const holdFailure = (answers$: Observable<FetchGamesAnswer>): Observable<FetchGamesAnswer> =>
+        answers$.pipe(
+          catchError((err: unknown) => {
+            failures.push(err);
+            return EMPTY;
           }),
         );
 
-      // The malformed ids' answers go first, so they stand if the call fails.
-      return concat(from(notFound), things$);
+      const things$ = this.fetchGamesInOneCall(
+        thingIds,
+        fetchThingsRequest(thingIds, { stats: 1, versions: 1, types: FETCH_GAME_TYPES }),
+        thingToGameData,
+      );
+      const lines$ = this.fetchGamesInOneCall(lineIds, fetchRpgLinesRequest(lineIds), rpgLineToGameData);
+
+      // The malformed ids' answers go first, so they stand if a call fails.
+      return concat(
+        from(notFound),
+        merge(holdFailure(things$), holdFailure(lines$)),
+        defer(() => (failures.length > 0 ? throwError(() => failures[0]) : EMPTY)),
+      ).pipe(map((answer) => ({ correlationId: request.correlationId, ...answer })));
     });
   }
 
+  /**
+   * An answer for each of `ids` from one call to BGG, or none, without a call,
+   * for no ids. An id BGG's answer leaves out is NOT_FOUND, and one whose game
+   * can't be read is an ERROR for that id alone. A throttled call answers every
+   * id in it RATE_LIMITED, with the wait BGG asked for. Any other failed call
+   * isn't about one game, so it errors.
+   */
+  private fetchGamesInOneCall<Item extends { id: string }>(
+    ids: readonly Item['id'][],
+    request: BggRequest<Item[]>,
+    toGameData: (item: Item) => proto.GameData,
+  ): Observable<FetchGamesAnswer> {
+    if (ids.length === 0) {
+      return EMPTY;
+    }
+
+    return this.caller.call(request).pipe(
+      mergeMap((items) => {
+        const itemsById = new Map(items.map((item) => [item.id, item]));
+        this.logger.info(`fetchGames resolved ${itemsById.size} of ${ids.length} externalIds`);
+
+        return ids.map((externalId) => this.toFetchGamesAnswer(externalId, itemsById.get(externalId), toGameData));
+      }),
+
+      catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchGames was throttled by BGG for ${ids.length} externalIds`);
+
+          return ids.map((externalId) => ({
+            externalId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+          }));
+        }
+
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`fetchGames failed for ${ids.length} externalIds: ${message}`);
+
+        return throwError(() => err);
+      }),
+    );
+  }
+
   /** One id's answer to FetchGames: its game, NOT_FOUND when BGG's answer lacks it, or ERROR when it can't be read. */
-  private toFetchGamesAnswer(externalId: string, thing: BggThing | undefined): FetchGamesAnswer {
-    if (!thing) {
+  private toFetchGamesAnswer<Item>(
+    externalId: string,
+    item: Item | undefined,
+    toGameData: (item: Item) => proto.GameData,
+  ): FetchGamesAnswer {
+    if (!item) {
       return {
+        externalId,
         status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
         message: `No game found for externalId '${externalId}'`,
       };
     }
 
     try {
-      return { status: proto.ResultStatus.RESULT_STATUS_RESULT, game: thingToGameData(thing) };
+      return { externalId, status: proto.ResultStatus.RESULT_STATUS_RESULT, game: toGameData(item) };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`fetchGames couldn't read externalId '${externalId}': ${message}`);
 
-      return { status: proto.ResultStatus.RESULT_STATUS_ERROR, message };
+      return { externalId, status: proto.ResultStatus.RESULT_STATUS_ERROR, message };
     }
   }
 
@@ -591,25 +623,17 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     );
   }
 
+  /** One game, from `/thing`, or from `/family` when its id is an RPG line's (#1575). */
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
-    return defer(() => {
-      const externalId = parseBggId('thing', request.externalId);
-      return this.caller.call(
-        fetchThingRequest(externalId, {
-          stats: 1,
-          versions: 1,
-          types: FETCH_GAME_TYPES,
-        }),
-      );
-    }).pipe(
-      tap((thing) =>
+    return defer(() => this.gameData(parseBggGameId(request.externalId))).pipe(
+      tap((gameData) =>
         this.logger.info(
-          `fetchGame ${thing ? 'resolved' : 'returned no result for'} externalId '${request.externalId}'`,
+          `fetchGame ${gameData ? 'resolved' : 'returned no result for'} externalId '${request.externalId}'`,
         ),
       ),
 
-      map<BggThing | undefined, proto.FetchGameResponse>((thing) => {
-        if (!thing) {
+      map((gameData): proto.FetchGameResponse => {
+        if (!gameData) {
           return {
             correlationId: request.correlationId,
             status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
@@ -617,9 +641,8 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
           };
         }
 
-        const gameData = thingToGameData(thing);
         this.logger.debug(
-          `fetchGame mapped BGG thing to GameData: ${gameData.title} (externalId: ${gameData.externalId}, releases: ${gameData.releases.length})`,
+          `fetchGame mapped BGG's answer to GameData: ${gameData.title} (externalId: ${gameData.externalId}, releases: ${gameData.releases.length})`,
         );
 
         return {
@@ -661,6 +684,17 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     );
   }
 
+  /** The game an id names, or undefined when BGG has none by it. */
+  private gameData(id: BggFamilyId | BggThingId): Observable<proto.GameData | undefined> {
+    if (isBggId('family', id)) {
+      return this.caller.call(fetchRpgLinesRequest([id])).pipe(map(([line]) => line && rpgLineToGameData(line)));
+    }
+
+    return this.caller
+      .call(fetchThingRequest(id, { stats: 1, versions: 1, types: FETCH_GAME_TYPES }))
+      .pipe(map((thing) => thing && thingToGameData(thing)));
+  }
+
   /**
    * Streams the expansions of a base game as RESULT frames followed by
    * SOURCE_DONE.
@@ -678,10 +712,17 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
    * after its retry is exhausted, the whole stream fails with an ERROR
    * frame, or a RATE_LIMITED one for a 429 (#1770) — partial-success is
    * not modeled at this layer.
+   *
+   * BGG lists no expansions of an RPG line, so one answers SOURCE_DONE alone,
+   * without asking BGG (#1575).
    */
   fetchExpansions(request: proto.FetchExpansionsRequest): Observable<proto.GatewaySearchResult> {
     return defer(() => {
-      const baseId = parseBggId('thing', request.baseExternalId);
+      const baseId = parseBggGameId(request.baseExternalId);
+
+      if (isBggId('family', baseId)) {
+        return EMPTY;
+      }
 
       return this.caller
         .call(

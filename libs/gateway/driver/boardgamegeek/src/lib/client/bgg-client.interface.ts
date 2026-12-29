@@ -1,5 +1,5 @@
 import type { Observable } from 'rxjs';
-import type { BggFamily, BggSearchResult, BggThing, BggUser } from '../types';
+import type { BggFamily, BggRpgLine, BggSearchResult, BggThing, BggUser } from '../types';
 
 /**
  * Parameters for the BGG `/thing` endpoint.
@@ -39,6 +39,11 @@ export interface BggFamilyQueryParams {
   type: 'boardgamefamily';
 }
 
+/** Parameters for the RPG lines `/family` is asked for: their ids, all in one call (#1575). */
+export interface BggRpgLineQueryParams {
+  id: number[];
+}
+
 /**
  * Parameters for the BGG `/user` endpoint: `name` is the username, which BGG
  * matches without regard to capitalisation (#1226).
@@ -60,6 +65,14 @@ export interface BggClientLike {
      * universe (#1450).
      */
     query(params: BggFamilyQueryParams, signal?: AbortSignal): Promise<BggFamily[]>;
+  };
+
+  rpgLine: {
+    /**
+     * The RPG lines `/family` answers for the ids, leaving out an id that
+     * names none, a family of another type included (#1575).
+     */
+    query(params: BggRpgLineQueryParams, signal?: AbortSignal): Promise<BggRpgLine[]>;
   };
 
   search: {

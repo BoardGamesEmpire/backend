@@ -5,7 +5,15 @@ import { bggNumberOf, isBggId } from '../bgg-id';
 import type { BggRequest } from '../client/bgg-client.interface';
 import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
-import type { BggFamily, BggFamilyId, BggSearchItem, BggThing, BggThingId, BggThingSearchItem } from '../types';
+import type {
+  BggFamily,
+  BggFamilyId,
+  BggRpgLine,
+  BggSearchItem,
+  BggThing,
+  BggThingId,
+  BggThingSearchItem,
+} from '../types';
 
 /**
  * Common options for `/thing` endpoint requests.
@@ -151,6 +159,15 @@ export function fetchFamilyRequest(familyId: BggFamilyId): BggRequest<BggFamily 
     fromAbortable((signal) => client.family.query({ id: bggNumberOf(familyId), type: 'boardgamefamily' }, signal)).pipe(
       map((families) => families[0]),
     );
+}
+
+/**
+ * Fetch RPG lines by their ids in a single request, leaving out an id that
+ * names none (#1575). The caller keeps to `MAX_THINGS_PER_BATCH`, as it does
+ * for things.
+ */
+export function fetchRpgLinesRequest(ids: readonly BggFamilyId[]): BggRequest<BggRpgLine[]> {
+  return (client) => fromAbortable((signal) => client.rpgLine.query({ id: ids.map(bggNumberOf) }, signal));
 }
 
 /**
