@@ -32,6 +32,14 @@ describe('SearchQueryDto', () => {
       expect(errors.some((e) => e.property === 'query')).toBe(true);
     });
 
+    // An empty query is dropped on its way over gRPC, and reaches a DataGateway
+    // as none at all.
+    it('refuses an empty query with validation.isNotEmpty', async () => {
+      const errors = await validate(toDto({ query: '' }));
+
+      expect(validationCatalogKeys(errors)).toEqual({ 'query.isNotEmpty': 'validation.isNotEmpty' });
+    });
+
     it('rejects when query is not a string', async () => {
       const dto = toDto({ query: 123 });
       const errors = await validate(dto);

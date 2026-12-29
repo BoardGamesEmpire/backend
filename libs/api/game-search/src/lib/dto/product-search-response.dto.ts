@@ -1,5 +1,8 @@
 import type { GameType, ProductGameRole, ProductKind } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
+import { ApiExtraModels, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import type { WsPlatformData } from './search-outbound.dto';
+import { ResolvedGameTypeFilterDto } from './search-response.dto';
 
 /**
  * A game a found product belongs to (#1574). A product on this server
@@ -48,4 +51,77 @@ export interface ProductSearchResult {
 
   title: string;
   yearPublished?: number;
+}
+
+/** What one list of an answer says of itself: whether it has more, and, when known, how many it holds. */
+export class ProductSearchSourceDto {
+  @ApiProperty({ description: 'Whether the list has products past this page. Only false says the list has ended.' })
+  hasMore!: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'How many products the list holds, before the server filtered any. Left out for the products on this server, and for a ' +
+      'DataGateway asked through more than one of its links.',
+  })
+  total?: number;
+}
+
+/**
+ * The answer of `GET /products/search` and `GET /products/search/for-game`
+ * (#1574). `sources` names only the lists that answered: a DataGateway that
+ * was rate limited, failed, unavailable or out of time is listed in `errors`,
+ * `rateLimitedSources` or `unavailableSources` instead, though the rows it sent
+ * are kept. A search that names no DataGateway lists none that sent nothing at
+ * all, since only the coordinator knows which it asked. `errors` also names
+ * `local`, when this server's products couldn't be read, and `coordinator`,
+ * when the search of the DataGateways failed as a whole.
+ */
+@ApiExtraModels(ProductSearchSourceDto)
+export class ProductSearchResponseDto {
+  @ApiProperty({ description: 'Correlation ID of this request' })
+  correlationId!: string;
+
+  @ApiProperty({
+    description: 'Products grouped by source (gateway ID, or "local" for this server)',
+    type: 'object',
+    additionalProperties: { type: 'array' },
+  })
+  resultsBySource!: Record<string, ProductSearchResult[]>;
+
+  @ApiProperty({
+    description: 'Each list that answered, by source, with `hasMore` and, when known, `total`',
+    type: 'object',
+    additionalProperties: { $ref: getSchemaPath(ProductSearchSourceDto) },
+  })
+  sources!: Record<string, ProductSearchSourceDto>;
+
+  @ApiPropertyOptional({
+    description:
+      'What failed, by source, each with a `message` in your language: a gateway ID; "local" when the products on ' +
+      'this server could not be read; or "coordinator" when the search of the DataGateways failed as a whole, so ' +
+      'some of them may be missing from the answer.',
+    type: 'object',
+    additionalProperties: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
+  })
+  errors?: Record<string, { message: I18nMessage }>;
+
+  @ApiPropertyOptional({
+    description: 'Sources that reported rate limiting',
+    type: 'array',
+    items: { type: 'string' },
+  })
+  rateLimitedSources?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Sources that were unavailable, or did not finish in time. A search that names no DataGateway does not list ' +
+      'one that sent nothing at all.',
+    type: 'array',
+    items: { type: 'string' },
+  })
+  unavailableSources?: string[];
+
+  /** The game type lists a search ran with, the default included; only `GET /products/search` has one. */
+  @ApiPropertyOptional({ type: ResolvedGameTypeFilterDto })
+  filter?: ResolvedGameTypeFilterDto;
 }

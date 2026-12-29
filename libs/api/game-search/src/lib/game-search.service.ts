@@ -5,6 +5,7 @@ import { Action, DatabaseService, ResourceType } from '@bge/database';
 import type { DataGatewayLink } from '@bge/game';
 import { gameListScope, GameService } from '@bge/game';
 import { toStoredFamilyType, toStoredGameType } from '@bge/gateway-registry';
+import type { I18nPath } from '@bge/i18n';
 import { LocaleResolutionService, searchLanguageTag, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, everyAbilityCan, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
@@ -37,7 +38,7 @@ declare const composedForLocalSearch: unique symbol;
 export type LocalSearchScope = Prisma.GameWhereInput & { readonly [composedForLocalSearch]: true };
 
 /** How long a REST answer that asks the DataGateways waits for them, as search does. */
-const DATA_GATEWAY_DEADLINE_MS = 15_000;
+export const DATA_GATEWAY_DEADLINE_MS = 15_000;
 
 /**
  * How many of a game's families are asked for at once (#1450). A plugin
@@ -233,10 +234,13 @@ export class GameSearchService {
    *
    * Every primed ability must allow it, so an API key and its owner are
    * checked together, as `PoliciesGuard` checks them (`everyAbilityCan`).
+   *
+   * `refusal` names what the message says is unavailable, for a caller that
+   * isn't searching games (#1574).
    */
-  assertMayAskDataGateways(): void {
+  assertMayAskDataGateways(refusal: I18nPath = 'errors.game_search.data_gateways_forbidden'): void {
     if (!everyAbilityCan(this.ability.getCurrentAbilities(), Action.read, ResourceType.DataGatewaySearch)) {
-      throw new ForbiddenException(t('errors.game_search.data_gateways_forbidden'));
+      throw new ForbiddenException(t(refusal));
     }
   }
 
