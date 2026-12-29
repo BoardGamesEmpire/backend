@@ -88,6 +88,16 @@ export class GatewayCoordinatorClientService implements OnModuleInit, OnModuleDe
     return this.coordinatorService.fetchFamilyGames(request);
   }
 
+  /** Searches the DataGateways for products, through the coordinator (#1574). */
+  searchProducts(request: proto.CoordinatorSearchProductsRequest): Observable<proto.SearchProductResult> {
+    return this.coordinatorService.searchProducts(request);
+  }
+
+  /** Asks one DataGateway, through the coordinator, for a page of a game's products (#1574). */
+  fetchProductsForGame(request: proto.CoordinatorFetchProductsForGameRequest): Observable<proto.SearchProductResult> {
+    return this.coordinatorService.fetchProductsForGame(request);
+  }
+
   /** Asks one DataGateway, through the coordinator, for a user's upstream account (#1226). */
   findUpstreamAccount(
     request: proto.CoordinatorFindUpstreamAccountRequest,

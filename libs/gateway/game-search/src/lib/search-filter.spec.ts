@@ -1,6 +1,13 @@
 import { SearchFilterAxis } from '@bge/database';
 import * as proto from '@boardgamesempire/proto-gateway';
-import { filterFor, matchesFilter, toResultFilter, unfilterableAxes } from './search-filter';
+import {
+  filterFor,
+  matchesFilter,
+  matchesProductFilter,
+  productFilterOf,
+  toResultFilter,
+  unfilterableAxes,
+} from './search-filter';
 
 const game = (yearPublished?: number): proto.GameSearchData => ({
   externalId: 'g',
@@ -332,5 +339,109 @@ describe('the game type filter (#1570)', () => {
     ['a type both named and left out', boardGame, { gameTypes: [boardGame], excludedGameTypes: [boardGame] }, false],
   ])('judges %s', (_label, gameType, lists, expected) => {
     expect(matches(gameType, lists)).toBe(expected);
+  });
+});
+
+describe('the product filter (#1574)', () => {
+  const { PRODUCT_KIND_BOOK: BOOK, PRODUCT_KIND_DECK: DECK, PRODUCT_KIND_OTHER: OTHER } = proto.ProductKind;
+  const { PLATFORM_TYPE_TABLETOP: TABLETOP, PLATFORM_TYPE_PC: PC } = proto.PlatformType;
+  const { GAME_TYPE_BOARD_GAME: BOARD_GAME, GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME: TTRPG } = proto.GameType;
+
+  const product = (overrides: Partial<proto.ProductSearchData> = {}): proto.ProductSearchData => ({
+    externalId: 'p',
+    title: 'P',
+    kind: BOOK,
+    gameType: BOARD_GAME,
+    gameLinks: [],
+    versions: [],
+    ...overrides,
+  });
+
+  const on = (platformType: proto.PlatformType) => product({ platform: { externalId: 'x', name: 'X', platformType } });
+
+  const filtered = (overrides: Partial<proto.SearchFilter>) =>
+    toResultFilter({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], ...overrides });
+
+  const matches = (
+    value: proto.ProductSearchData,
+    overrides: Partial<proto.SearchFilter> = {},
+    kinds: proto.ProductKind[] = [],
+  ) => matchesProductFilter(value, filtered(overrides), kinds);
+
+  it('keeps every product when the search names no filter and no kind', () => {
+    expect(matches(product({ kind: DECK }))).toBe(true);
+  });
+
+  it('matches a game type list and an exclusion as a game does, an unclassified product passing only the exclusion', () => {
+    const unclassified = product({ gameType: proto.GameType.GAME_TYPE_UNSPECIFIED });
+
+    expect(matches(product(), { gameTypes: [BOARD_GAME] })).toBe(true);
+    expect(matches(product(), { gameTypes: [TTRPG] })).toBe(false);
+    expect(matches(product(), { excludedGameTypes: [BOARD_GAME] })).toBe(false);
+    expect(matches(unclassified, { gameTypes: [BOARD_GAME] })).toBe(false);
+    expect(matches(unclassified, { excludedGameTypes: [BOARD_GAME] })).toBe(true);
+  });
+
+  it('matches platform types by its one platform, and a product with none matches no list of them', () => {
+    expect(matches(on(TABLETOP), { platformTypes: [TABLETOP] })).toBe(true);
+    expect(matches(on(PC), { platformTypes: [TABLETOP] })).toBe(false);
+    expect(matches(product(), { platformTypes: [TABLETOP] })).toBe(false);
+  });
+
+  it('matches a publish year as a game does', () => {
+    const nineties = { min: 1990, max: 1999 };
+
+    expect(matches(product({ yearPublished: 1995 }), { publishYear: nineties })).toBe(true);
+    expect(matches(product({ yearPublished: 2001 }), { publishYear: nineties })).toBe(false);
+    expect(matches(product(), { publishYear: nineties })).toBe(false);
+    expect(matches(product(), { publishYear: { ...nineties, includeUnknown: true } })).toBe(true);
+  });
+
+  it('keeps only the kinds asked for', () => {
+    expect(matches(product({ kind: BOOK }), {}, [BOOK, DECK])).toBe(true);
+    expect(matches(product({ kind: OTHER }), {}, [BOOK, DECK])).toBe(false);
+  });
+
+  // A DataGateway sends OTHER, never UNSPECIFIED, so one that sends no kind
+  // this server knows is read as that.
+  it.each([
+    ['unspecified', proto.ProductKind.PRODUCT_KIND_UNSPECIFIED],
+    ['unknown to this server', 42 as unknown as proto.ProductKind],
+    ['absent', unset as unknown as proto.ProductKind],
+  ])('counts a product whose kind is %s as Other', (_label, kind) => {
+    expect(matches(product({ kind }), {}, [OTHER])).toBe(true);
+    expect(matches(product({ kind }), {}, [BOOK])).toBe(false);
+  });
+
+  // Products have no content type, player count or play time (#1572).
+  it('ignores the filters that don’t apply to products', () => {
+    expect(
+      matches(product(), {
+        contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+        playerCount: { min: 4 },
+        playTime: { max: 60 },
+      }),
+    ).toBe(true);
+  });
+
+  it('cuts a search’s filter to the axes that apply to products, before it routes or is sent', () => {
+    expect(
+      productFilterOf({
+        platformTypes: [TABLETOP],
+        contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+        gameTypes: [TTRPG],
+        excludedGameTypes: [BOARD_GAME],
+        publishYear: { min: 1990 },
+        playerCount: { min: 4 },
+        playTime: { max: 60 },
+      }),
+    ).toEqual({
+      platformTypes: [TABLETOP],
+      contentTypes: [],
+      gameTypes: [TTRPG],
+      excludedGameTypes: [BOARD_GAME],
+      publishYear: { min: 1990 },
+    });
+    expect(productFilterOf(undefined)).toBeUndefined();
   });
 });

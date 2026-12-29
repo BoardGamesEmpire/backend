@@ -102,6 +102,15 @@ export interface CoordinatorSearchFrame {
   readonly status: string;
 }
 
+/** One frame of the coordinator's SearchProducts stream. An unset optional field is left at its default. */
+export interface CoordinatorProductFrame {
+  readonly correlationId: string;
+  readonly gatewayId: string;
+  readonly hasMore?: boolean;
+  readonly product?: { readonly externalId: string; readonly kind: string; readonly title: string } | null;
+  readonly status: string;
+}
+
 /** The coordinator's FetchGame reply. */
 export interface CoordinatorFetchReply {
   readonly correlationId: string;
@@ -183,6 +192,9 @@ export interface CoordinatorClient {
    * language the DataGateway is sent.
    */
   searchGames(gatewayId: string, query: string, searchLanguage?: string): Promise<CoordinatorSearchFrame[]>;
+
+  /** Every frame of a search of `gatewayId` for the first page of its products (#1574). */
+  searchProducts(gatewayId: string, query: string): Promise<CoordinatorProductFrame[]>;
 
   startGameImport(call: StartGameImportCall): Promise<StartGameImportReply>;
 }
@@ -388,6 +400,13 @@ function coordinatorClient(client: ServiceClient): CoordinatorClient {
         client,
         'SearchGames',
         { correlationId: randomUUID(), query, gatewayIds: [gatewayId], searchLanguage },
+        callMetadata(E2E_ACTOR),
+      ),
+    searchProducts: (gatewayId, query) =>
+      serverStream(
+        client,
+        'SearchProducts',
+        { correlationId: randomUUID(), query, gatewayIds: [gatewayId], limit: 20, offset: 0 },
         callMetadata(E2E_ACTOR),
       ),
     fetchGame: (gatewayId, externalId, actor = E2E_ACTOR) =>

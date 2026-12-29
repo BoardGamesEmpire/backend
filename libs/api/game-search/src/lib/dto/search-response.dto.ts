@@ -1,7 +1,8 @@
 import { GameType } from '@bge/database';
+import type { I18nMessage } from '@bge/i18n';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { ResolvedGameTypeFilter } from '../search-filter';
-import type { WsGameSearchResult, WsSearchErrorPayload } from './search-outbound.dto';
+import type { WsGameSearchResult } from './search-outbound.dto';
 
 /**
  * Unified REST response that collapses the multi-frame WS protocol
@@ -15,16 +16,19 @@ export class SearchResponseDto {
   @ApiProperty({
     description: 'Search results grouped by source (gateway ID or "local")',
     type: 'object',
-    additionalProperties: { type: 'array' },
+    additionalProperties: { type: 'array', items: { type: 'object' } },
   })
   resultsBySource!: Record<string, WsGameSearchResult[]>;
 
   @ApiPropertyOptional({
-    description: 'Errors keyed by source, if any gateways failed',
+    description:
+      'What failed, by source, each with a `message`: a gateway ID; or, for a search, "local" when the game catalog ' +
+      'could not be read, and "coordinator" when the search of the DataGateways failed or did not finish within 15 ' +
+      'seconds, so some of them may be missing from the answer.',
     type: 'object',
-    additionalProperties: { type: 'object' },
+    additionalProperties: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
   })
-  errors?: Record<string, Pick<WsSearchErrorPayload, 'message'>>;
+  errors?: Record<string, { message: I18nMessage | string }>;
 
   @ApiPropertyOptional({
     description: 'Sources that reported rate limiting',

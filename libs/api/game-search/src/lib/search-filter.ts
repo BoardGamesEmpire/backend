@@ -68,7 +68,7 @@ export function resolveGameTypeFilter({ gameTypes, excludedGameTypes }: GameSear
 }
 
 /** A range's bounds as a proto range, or undefined when it gives neither. */
-function rangeOf(
+export function rangeOf(
   minimum: number | null | undefined,
   maximum: number | null | undefined,
   includeUnknown: boolean | null | undefined,

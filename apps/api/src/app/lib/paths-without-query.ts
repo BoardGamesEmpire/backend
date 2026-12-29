@@ -1,6 +1,12 @@
 import { APP_SIGN_IN_START_PATH } from '@bge/auth';
 import { CHAT_REACTION_PATH, OFFERED_GAMES_PATH } from '@bge/event';
-import { GAME_SEARCH_PATH } from '@bge/game-search';
+import {
+  GAME_EXPANSIONS_PATH,
+  GAME_FAMILIES_PATH,
+  GAME_SEARCH_PATH,
+  PRODUCT_SEARCH_PATH,
+  PRODUCTS_FOR_GAME_PATH,
+} from '@bge/game-search';
 import { ADMIN_HOUSEHOLDS_PATH } from '@bge/household';
 import { buildRequestSerializer } from '@bge/logger';
 import { MEDIA_STREAM_ROUTE_PATH } from '@bge/media';
@@ -20,16 +26,21 @@ import { USER_SEARCH_PATH } from '@bge/user';
  * - The media stream's signed URL carries its signature in its query, and
  *   whoever reads the logs or traces could fetch the file with it until the
  *   URL expires (#1973).
- * - A search of games, of users, of an event's offered games or of the
- *   households carries what someone searches for in its query, a person's name
- *   among it, and an Admin can follow the request log while the server runs
- *   (#876).
+ * - A search of games, of products, of users, of an event's offered games or of
+ *   the households carries what someone searches for in its query, a person's
+ *   name among it, and an Admin can follow the request log while the server
+ *   runs (#876). A game's products, expansions and families name the game
+ *   someone is looking at, so they are withheld with the searches (#1574).
  */
 export const PATHS_WITHOUT_QUERY: readonly string[] = [
   STEAM_RETURN_PATH,
   APP_SIGN_IN_START_PATH,
   MEDIA_STREAM_ROUTE_PATH,
   GAME_SEARCH_PATH,
+  GAME_EXPANSIONS_PATH,
+  GAME_FAMILIES_PATH,
+  PRODUCT_SEARCH_PATH,
+  PRODUCTS_FOR_GAME_PATH,
   USER_SEARCH_PATH,
   OFFERED_GAMES_PATH,
   ADMIN_HOUSEHOLDS_PATH,

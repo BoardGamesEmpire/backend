@@ -1,4 +1,4 @@
-import { GatewayGameSearchService } from '@bge/gateway-game-search';
+import { GatewayGameSearchService, GatewayProductSearchService } from '@bge/gateway-game-search';
 import { createTestingModuleWithDb } from '@bge/testing';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { lastValueFrom, of } from 'rxjs';
@@ -10,6 +10,7 @@ describe('CoordinatorController', () => {
   let controller: CoordinatorController;
   let coordinatorService: jest.Mocked<Pick<CoordinatorService, 'reinterviewGateway'>>;
   let gameSearchService: jest.Mocked<Pick<GatewayGameSearchService, 'findUpstreamAccount' | 'fetchFamilyGames'>>;
+  let productSearchService: jest.Mocked<Pick<GatewayProductSearchService, 'searchProducts' | 'fetchProductsForGame'>>;
 
   beforeEach(async () => {
     const { module } = await createTestingModuleWithDb({
@@ -36,6 +37,13 @@ describe('CoordinatorController', () => {
           } satisfies Partial<jest.Mocked<GatewayGameSearchService>>,
         },
         {
+          provide: GatewayProductSearchService,
+          useValue: {
+            searchProducts: jest.fn(),
+            fetchProductsForGame: jest.fn(),
+          } satisfies Partial<jest.Mocked<GatewayProductSearchService>>,
+        },
+        {
           provide: GameImportEnqueuerService,
           useValue: {
             enqueue: jest.fn(),
@@ -47,6 +55,7 @@ describe('CoordinatorController', () => {
     controller = module.get<CoordinatorController>(CoordinatorController);
     coordinatorService = module.get(CoordinatorService);
     gameSearchService = module.get(GatewayGameSearchService);
+    productSearchService = module.get(GatewayProductSearchService);
   });
 
   it('should be defined', () => {
@@ -96,4 +105,24 @@ describe('CoordinatorController', () => {
     await expect(lastValueFrom(controller.fetchFamilyGames(request))).resolves.toEqual(done);
     expect(gameSearchService.fetchFamilyGames).toHaveBeenCalledWith(request);
   });
+
+  it.each([
+    ['searchProducts', { correlationId: 'c', query: 'handbook', gatewayIds: [], limit: 20, offset: 0 }],
+    ['fetchProductsForGame', { correlationId: 'c', gatewayId: 'bgg', gameExternalId: '13', limit: 20, offset: 0 }],
+  ] as const)(
+    'hands %s to the DataGateway product search service, and relays its frames (#1574)',
+    async (method, ask) => {
+      const request = { ...ask, productKinds: [] };
+      const done: proto.SearchProductResult = {
+        correlationId: 'c',
+        gatewayId: 'bgg',
+        status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+        hasMore: true,
+      };
+      productSearchService[method].mockReturnValue(of(done));
+
+      await expect(lastValueFrom(controller[method](request as never))).resolves.toEqual(done);
+      expect(productSearchService[method]).toHaveBeenCalledWith(request);
+    },
+  );
 });

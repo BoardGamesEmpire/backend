@@ -32,6 +32,14 @@ describe('SearchQueryDto', () => {
       expect(errors.some((e) => e.property === 'query')).toBe(true);
     });
 
+    // An empty query is dropped on its way over gRPC, and reaches a DataGateway
+    // as none at all.
+    it('refuses an empty query with validation.isNotEmpty', async () => {
+      const errors = await validate(toDto({ query: '' }));
+
+      expect(validationCatalogKeys(errors)).toEqual({ 'query.isNotEmpty': 'validation.isNotEmpty' });
+    });
+
     it('rejects when query is not a string', async () => {
       const dto = toDto({ query: 123 });
       const errors = await validate(dto);
@@ -79,6 +87,16 @@ describe('SearchQueryDto', () => {
       expect(validationCatalogKeys((await validate(dto)).filter((e) => e.property === 'gatewayIds'))).toEqual({
         'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize',
       });
+    });
+
+    // Cut before the blank ones are dropped, the list would lose the id it
+    // names, and an empty list asks every DataGateway.
+    it('keeps an id sent after more blank ones than a search may name (#1574)', async () => {
+      const blanks = Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => '');
+      const dto = toDtoWithPipe({ query: 'test', gatewayIds: [...blanks, 'bgg-gw-1'] });
+
+      expect(dto.gatewayIds).toEqual(['bgg-gw-1']);
+      await expect(validate(dto)).resolves.toEqual([]);
     });
 
     it('refuses an overlong id with validation.each.isLength (#1946)', async () => {

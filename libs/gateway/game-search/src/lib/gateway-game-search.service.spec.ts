@@ -209,9 +209,9 @@ class FakeRegistry implements Pick<
   }
 
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
-    const { driver, contentFormat, languageFormats } = this.routed(gatewayId, capability);
+    const { driver, filterableAxes, contentFormat, languageFormats } = this.routed(gatewayId, capability);
 
-    return { driver, contentFormat, languageFormats };
+    return { driver, filterableAxes, contentFormat, languageFormats };
   }
 
   async resolveSearch(gatewayId: string, filter: CoverageFilter): Promise<SearchResolution | null> {
@@ -618,6 +618,123 @@ describe('GatewayGameSearchService', () => {
         ]),
       );
       expect(lines().join('\n')).not.toContain('sekret-search');
+    });
+  });
+
+  // A DataGateway's words can quote what it was asked, so a log line names
+  // only the status or the kind of failure, and the frame keeps the message
+  // (#876).
+  describe('what a DataGateway says of its failures', () => {
+    const quoting = 'upstream refused q=sekret-search';
+
+    const asks = {
+      'a search': () => collect(service.searchGames(searchRequest({ gatewayIds: ['bgg'], query: 'sekret-search' }))),
+      'an expansion list': () =>
+        collect(service.fetchExpansions({ correlationId: 'corr-1', gatewayId: 'bgg', baseExternalId: '13' })),
+      'a family’s page': () =>
+        collect(
+          service.fetchFamilyGames({
+            correlationId: 'corr-1',
+            gatewayId: 'bgg',
+            familyExternalId: '3',
+            limit: 20,
+            offset: 0,
+          }),
+        ),
+      'a game fetch': () => collect(service.fetchGame({ correlationId: 'corr-1', gatewayId: 'bgg', externalId: '13' })),
+    };
+    const lists = ['a search', 'an expansion list', 'a family’s page'] as const;
+    const everyAsk = [...lists, 'a game fetch'] as const;
+
+    let spies: Record<'debug' | 'log' | 'warn' | 'error', jest.SpyInstance>;
+
+    const written = (...levels: (keyof typeof spies)[]) =>
+      JSON.stringify(levels.flatMap((level) => spies[level].mock.calls));
+
+    const expectNoneLogged = () => {
+      expect(written('warn', 'error')).toContain('bgg');
+      expect(written('debug', 'log', 'warn', 'error')).not.toContain('sekret-search');
+    };
+
+    beforeEach(() => {
+      const silence = (level: 'debug' | 'log' | 'warn' | 'error') =>
+        jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+      spies = { debug: silence('debug'), log: silence('log'), warn: silence('warn'), error: silence('error') };
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    describe.each(lists)('to %s', (list) => {
+      it.each([
+        ['an ERROR frame', ERROR],
+        ['a rate limit', RATE_LIMITED],
+        ['an unavailable upstream', UNAVAILABLE],
+      ])('relays the message of %s and logs none of it', async (_label, status) => {
+        const frames = [{ correlationId: 'corr-1', status, message: quoting }];
+        registry.register(
+          'bgg',
+          scriptedDriver({ searchGames: frames, fetchExpansions: frames, fetchFamilyGames: frames }),
+        );
+
+        const [frame] = await asks[list]();
+
+        expect(frame).toMatchObject({ status, message: quoting });
+        expectNoneLogged();
+      });
+    });
+
+    // Every list ends in a final frame, so one that just stops isn't whole. A
+    // search naming no DataGateway would otherwise leave it out unsaid (#1574).
+    it.each(lists)('answers UNAVAILABLE when the answer to %s just stops', async (list) => {
+      registry.register('bgg', scriptedDriver({}));
+
+      await expect(asks[list]()).resolves.toEqual([
+        {
+          correlationId: 'corr-1',
+          gatewayId: 'bgg',
+          status: UNAVAILABLE,
+          message: 'DataGateway bgg ended its answer without finishing it',
+        },
+      ]);
+      expect(spies.warn).toHaveBeenCalledWith('DataGateway bgg ended its answer with no final frame');
+    });
+
+    it.each(everyAsk)('logs none of a stream error’s message, for %s', async (ask) => {
+      const failing = () => throwError(() => new Error(quoting));
+      registry.register(
+        'bgg',
+        Object.assign(new InMemoryGatewayDriver(), {
+          searchGames: failing,
+          fetchExpansions: failing,
+          fetchFamilyGames: failing,
+          fetchGame: failing,
+        }),
+      );
+
+      const [frame] = await asks[ask]();
+
+      expect(frame).toMatchObject({ status: ERROR, message: quoting });
+      expectNoneLogged();
+    });
+
+    it.each(everyAsk)('logs none of the message of a DataGateway that can’t be connected, for %s', async (ask) => {
+      jest.spyOn(registry, 'resolveSearch').mockRejectedValue(new Error(quoting));
+      jest.spyOn(registry, 'resolveWithFormats').mockRejectedValue(new Error(quoting));
+
+      const [frame] = await asks[ask]();
+
+      expect(frame).toMatchObject({ status: UNAVAILABLE, message: 'DataGateway bgg is not connected' });
+      expectNoneLogged();
+    });
+
+    it('logs none of the message of a search that fails before it’s sent', async () => {
+      registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan] }));
+      translate.mockRejectedValue(new Error(quoting));
+
+      const [frame] = await asks['a search']();
+
+      expect(frame).toMatchObject({ status: ERROR, message: quoting });
+      expectNoneLogged();
     });
   });
 

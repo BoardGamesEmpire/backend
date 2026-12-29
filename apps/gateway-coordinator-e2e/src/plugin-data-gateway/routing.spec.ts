@@ -107,6 +107,24 @@ describeOnSupportedNode('a plugin DataGateway the coordinator runs', () => {
       DataGatewayCapability.Fetch,
       DataGatewayCapability.FetchGames,
       DataGatewayCapability.FindUpstreamAccount,
+      DataGatewayCapability.SearchProducts,
+    ]);
+  });
+
+  it('routes SearchProducts through CoordinatorService, saying whether the DataGateway has more (#1574)', async () => {
+    const frames = await coordinator().service.searchProducts(plugin.gatewayId, freshQuery());
+
+    expect(frames).toEqual([
+      expect.objectContaining({
+        status: 'RESULT_STATUS_RESULT',
+        gatewayId: plugin.gatewayId,
+        product: expect.objectContaining({ ...FIRST_BUILD.product, kind: 'PRODUCT_KIND_BOOK' }),
+      }),
+      expect.objectContaining({
+        status: 'RESULT_STATUS_SOURCE_DONE',
+        gatewayId: plugin.gatewayId,
+        hasMore: false,
+      }),
     ]);
   });
 

@@ -1,4 +1,5 @@
 export * from './lib/dto';
+export * from './lib/product-list-scope';
 export * from './lib/product-writes';
 export * from './lib/product.controller';
 export * from './lib/product.errors';

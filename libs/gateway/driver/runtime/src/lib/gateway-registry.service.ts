@@ -140,19 +140,19 @@ export type SearchRoute =
 
 /**
  * A DataGateway resolved for one operation, with the content format its free
- * text arrives in, null when it declared none, and how it reads the search
- * language, which its caller translates for it (#39).
+ * text arrives in, null when it declared none, how it reads the search
+ * language, which its caller translates for it (#39), and the search filters
+ * it narrows by.
  */
 export interface GatewayResolution {
   readonly contentFormat: ContentFormat | null;
   readonly driver: DataGatewayDriver;
+  readonly filterableAxes: readonly SearchFilterAxis[];
   readonly languageFormats: SearchLanguageFormats;
 }
 
-/** A DataGateway a search will ask, and the search filters its search narrows by. */
-export interface SearchResolution extends GatewayResolution {
-  readonly filterableAxes: readonly SearchFilterAxis[];
-}
+/** A DataGateway a search will ask. */
+export type SearchResolution = GatewayResolution;
 
 function languageFormatsOf({
   acceptedLanguageCodeFormats,
@@ -614,15 +614,17 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
 
   /**
    * {@link resolve}, with the content format the DataGateway's free text
-   * arrives in and how it reads the search language, from the same read of
-   * its row: for a caller that converts that text, as a search's results'
-   * summaries are, or that sends a language, which it translates first (#39).
+   * arrives in, how it reads the search language and the search filters it
+   * narrows by, from the same read of its row: for a caller that converts
+   * that text, as a search's results' summaries are, or that sends a
+   * language, which it translates first (#39), or a filter (#1574).
    */
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
     const row = await this.routedRow(gatewayId, capability);
 
     return {
       driver: await this.driverFor(gatewayId),
+      filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
       languageFormats: languageFormatsOf(row),
     };
@@ -634,10 +636,15 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
    * overlap the filter, so it needn't be asked. Refuses as resolve does, and
    * first, so a DataGateway that may not search says why whatever its
    * coverage. One never interviewed is interviewed before its coverage is
-   * read, since its coverage isn't known until then.
+   * read, since its coverage isn't known until then. `capability` names the
+   * search: games unless given, or products (#1574).
    */
-  async resolveSearch(gatewayId: string, filter: CoverageFilter): Promise<SearchResolution | null> {
-    const row = await this.routedRow(gatewayId, DataGatewayCapability.Search);
+  async resolveSearch(
+    gatewayId: string,
+    filter: CoverageFilter,
+    capability: DataGatewayCapability = DataGatewayCapability.Search,
+  ): Promise<SearchResolution | null> {
+    const row = await this.routedRow(gatewayId, capability);
 
     if (!coverageOverlaps(row, filter)) {
       return null;
@@ -675,12 +682,17 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
    * DataGateway's coverage can't match. One that must ask it after all takes
    * the route's driver. It connects nothing, though it drops the driver held
    * for a plugin DataGateway whose row is disabled or whose plugin is no
-   * longer loaded (#1083).
+   * longer loaded (#1083). `capability` names the search, as resolveSearch's
+   * does (#1574).
    */
-  async searchRoute(gatewayId: string, filter: CoverageFilter): Promise<SearchRoute> {
+  async searchRoute(
+    gatewayId: string,
+    filter: CoverageFilter,
+    capability: DataGatewayCapability = DataGatewayCapability.Search,
+  ): Promise<SearchRoute> {
     const row = await this.routingRow(gatewayId);
 
-    if (!row || (await this.refusalFor(gatewayId, row, DataGatewayCapability.Search))) {
+    if (!row || (await this.refusalFor(gatewayId, row, capability))) {
       return { routable: false };
     }
 

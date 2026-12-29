@@ -10,7 +10,12 @@ import { ExpansionsQueryDto } from './dto/expansions-query.dto';
 import { FamiliesQueryDto } from './dto/families-query.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
 import type { GameSearchResponseDto } from './dto/search-response.dto';
-import { GAME_SEARCH_PATH, GameSearchController } from './game-search.controller';
+import {
+  GAME_EXPANSIONS_PATH,
+  GAME_FAMILIES_PATH,
+  GAME_SEARCH_PATH,
+  GameSearchController,
+} from './game-search.controller';
 import { GameSearchService } from './game-search.service';
 
 describe('GameSearchController', () => {
@@ -57,13 +62,39 @@ describe('GameSearchController', () => {
     expect(controller).toBeDefined();
   });
 
-  // The api withholds this path's query, the search text among it, from logs and
-  // traces, so it must be the address the search is served at.
-  it('serves the search at the path whose query the api withholds (#876)', () => {
+  // The api withholds these paths' queries, what someone searches for or looks
+  // at among them, from logs and traces, so they must be the addresses the
+  // routes are served at.
+  it.each([
+    ['search', GAME_SEARCH_PATH],
+    ['expansions', GAME_EXPANSIONS_PATH],
+    ['families', GAME_FAMILIES_PATH],
+  ] as const)('serves %s at the path whose query the api withholds (#876)', (handler, path) => {
     const base = Reflect.getMetadata(PATH_METADATA, GameSearchController);
-    const route = Reflect.getMetadata(PATH_METADATA, GameSearchController.prototype.search);
+    const route = Reflect.getMetadata(PATH_METADATA, GameSearchController.prototype[handler]);
 
-    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(GAME_SEARCH_PATH);
+    expect(`/api/${base}${route === '/' ? '' : `/${route}`}`).toBe(path);
+  });
+
+  // Their queries are withheld for naming what someone looks at, so a log line
+  // names the DataGateway alone (#876).
+  it('logs only the DataGateway of a request for a game’s expansions or families', async () => {
+    const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    const named = { gatewayId: 'bgg', externalId: 'sekret-id' };
+
+    try {
+      controller.expansions(plainToInstance(ExpansionsQueryDto, named));
+      controller.expansions(plainToInstance(ExpansionsQueryDto, { gameId: 'sekret-game' }));
+      controller.families(plainToInstance(FamiliesQueryDto, named));
+      controller.families(plainToInstance(FamiliesQueryDto, { gatewayId: 'bgg', familyExternalId: 'sekret-family' }));
+
+      const logged = JSON.stringify(debug.mock.calls);
+      expect(debug).toHaveBeenCalledTimes(4);
+      expect(logged).toContain('bgg');
+      expect(logged).not.toContain('sekret');
+    } finally {
+      debug.mockRestore();
+    }
   });
 
   it('delegates to GameSearchService.search with the query DTO', async () => {
@@ -98,6 +129,7 @@ describe('GameSearchController', () => {
       resultsBySource: {
         'igdb-gw-1': [
           {
+            entity: 'game',
             externalId: '174430',
             title: 'Gloomhaven',
             contentType: 'CONTENT_TYPE_BASE_GAME',

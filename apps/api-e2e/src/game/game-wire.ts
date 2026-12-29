@@ -286,7 +286,9 @@ export function gameLinks(response: HttpResponseLike, request: RequestDescriptio
 /**
  * `GET /api/games/search`: the ids of the local-database hits. The service
  * leaves `resultsBySource.local` out when there are none, so an absent key is
- * an empty result, but an absent `resultsBySource` is a changed envelope.
+ * an empty result, but an absent `resultsBySource` is a changed envelope. A
+ * search that couldn't be read says so in `errors.local`, and is no empty
+ * result either: a denial read from it would pass for the wrong reason.
  */
 export function localSearchGameIds(response: HttpResponseLike, request: RequestDescription): readonly string[] {
   if (!isRecord(response.body)) {
@@ -296,6 +298,11 @@ export function localSearchGameIds(response: HttpResponseLike, request: RequestD
   const bySource = response.body['resultsBySource'];
   if (!isRecord(bySource)) {
     return fail("it carried no 'resultsBySource' object", request, response);
+  }
+
+  const errors = response.body['errors'];
+  if (isRecord(errors) && errors['local'] !== undefined) {
+    return fail('its local search failed', request, response);
   }
 
   const local = bySource['local'];

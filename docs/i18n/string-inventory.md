@@ -244,7 +244,15 @@ Ordered roughly by value/size. Each is an independent unit of work (good for par
       #503 row below. `ExpansionsQueryDto` (8), for `GET /games/search/expansions` (#1067), whose service
       refuses with `errors.game_search.{data_gateways_forbidden,expansions_target_exactly_one}`.
       `FamiliesQueryDto` (11), for `GET /games/search/families` (#1450), whose service refuses with
-      `errors.game_search.{data_gateways_forbidden,families_target_exactly_one}`.
+      `errors.game_search.{data_gateways_forbidden,families_target_exactly_one}`. In a `GET /games/search`
+      answer, `errors.local` and `errors.coordinator` render from
+      `errors.game_search.{local_failed,external_failed}`; a DataGateway's entry still carries its own `message`,
+      or "Unknown error" (#536). `ProductSearchQueryDto` and
+      `ProductsForGameQueryDto`, for `GET /products/search` and `GET /products/search/for-game` (#1574), whose
+      service refuses with `errors.game_search.{products_data_gateways_forbidden,products_for_game_target_exactly_one}`.
+      Its answer's `errors` render from `errors.game_search.{local_failed,external_failed,source_error}`: a
+      DataGateway's own `message` is never sent to a client.
+      What product and game search both take is declared once, in `SharedSearchFieldsDto` and its decorators.
 - [x] `libs/api/notifications` — **DONE** (DTO-only). `MarkReadDto` (3).
 - [x] `libs/api/user` — **DONE** (DTO-only). `UserSearchQueryDto` (2).
 - [x] `libs/common/shared` pagination/search DTOs and the WS `SearchStartDto` / `SearchCancelDto` — **DONE**

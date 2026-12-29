@@ -55,6 +55,12 @@ export interface FixtureBuild {
    */
   readonly processProbeExternalId: string;
 
+  /** The one product its SearchProducts finds (#1574). */
+  readonly product: {
+    readonly externalId: string;
+    readonly title: string;
+  };
+
   /**
    * FetchGame of this external ID answers whether the plugin's server secret
    * named `token` is set, as `{ "tokenSet": boolean }` in the answer's
@@ -79,6 +85,7 @@ export const FIRST_BUILD: FixtureBuild = {
   version: '1.0.0',
   game: { externalId: 'fixture-game', title: 'Fixture Game, first build' },
   fetchGamesMaxIds: 50,
+  product: { externalId: 'fixture-product', title: 'Fixture Product, first build' },
   actorProbeExternalId: 'who-is-acting',
   secretProbeExternalId: 'is-the-token-set',
   processProbeExternalId: 'where-does-it-run',

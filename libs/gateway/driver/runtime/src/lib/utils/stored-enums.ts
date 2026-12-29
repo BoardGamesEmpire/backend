@@ -6,6 +6,8 @@ import {
   GameType,
   LanguageCodeFormat,
   PlatformType,
+  ProductGameRole,
+  ProductKind,
   SearchFilterAxis,
   Upstream,
 } from '@bge/database';
@@ -71,6 +73,22 @@ const CONTENT_TYPES: ByProtoName<ContentType> = {
   [proto.ContentType.CONTENT_TYPE_MOD]: ContentType.Mod,
 };
 
+const PRODUCT_KINDS: ByProtoName<ProductKind> = {
+  [proto.ProductKind.PRODUCT_KIND_BOOK]: ProductKind.Book,
+  [proto.ProductKind.PRODUCT_KIND_ACCESSORY]: ProductKind.Accessory,
+  [proto.ProductKind.PRODUCT_KIND_SEALED]: ProductKind.Sealed,
+  [proto.ProductKind.PRODUCT_KIND_CARD_PRINTING]: ProductKind.CardPrinting,
+  [proto.ProductKind.PRODUCT_KIND_DECK]: ProductKind.Deck,
+  [proto.ProductKind.PRODUCT_KIND_OTHER]: ProductKind.Other,
+};
+
+const PRODUCT_GAME_ROLES: ByProtoName<ProductGameRole> = {
+  [proto.ProductGameRole.PRODUCT_GAME_ROLE_PLAYS]: ProductGameRole.Plays,
+  [proto.ProductGameRole.PRODUCT_GAME_ROLE_ADDS]: ProductGameRole.Adds,
+  [proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS]: ProductGameRole.Supports,
+  [proto.ProductGameRole.PRODUCT_GAME_ROLE_COMPONENT]: ProductGameRole.Component,
+};
+
 const SEARCH_FILTER_AXES: ByProtoName<SearchFilterAxis> = {
   [proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PLATFORM_TYPE]: SearchFilterAxis.PlatformType,
   [proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE]: SearchFilterAxis.ContentType,
@@ -120,6 +138,11 @@ export const toStoredGameType = (value: unknown): GameType | undefined => lookup
 
 export const toStoredContentType = (value: unknown): ContentType | undefined => lookup(CONTENT_TYPES, value);
 
+export const toStoredProductKind = (value: unknown): ProductKind | undefined => lookup(PRODUCT_KINDS, value);
+
+export const toStoredProductGameRole = (value: unknown): ProductGameRole | undefined =>
+  lookup(PRODUCT_GAME_ROLES, value);
+
 export const toStoredSearchFilterAxis = (value: unknown): SearchFilterAxis | undefined =>
   lookup(SEARCH_FILTER_AXES, value);
 
@@ -150,12 +173,16 @@ const PROTO_GAME_TYPES = byStoredValue<GameType, proto.GameType>(GAME_TYPES);
 
 const PROTO_FAMILY_KINDS = byStoredValue<FamilyType, proto.FamilyKind>(FAMILY_TYPES);
 
+const PROTO_PRODUCT_KINDS = byStoredValue<ProductKind, proto.ProductKind>(PRODUCT_KINDS);
+
 export const toProtoPlatformType = (value: PlatformType): proto.PlatformType | undefined =>
   PROTO_PLATFORM_TYPES.get(value);
 
 export const toProtoContentType = (value: ContentType): proto.ContentType | undefined => PROTO_CONTENT_TYPES.get(value);
 
 export const toProtoGameType = (value: GameType): proto.GameType | undefined => PROTO_GAME_TYPES.get(value);
+
+export const toProtoProductKind = (value: ProductKind): proto.ProductKind | undefined => PROTO_PRODUCT_KINDS.get(value);
 
 // Every stored family type has a kind, so this one is never undefined.
 export const toProtoFamilyKind = (value: FamilyType): proto.FamilyKind =>

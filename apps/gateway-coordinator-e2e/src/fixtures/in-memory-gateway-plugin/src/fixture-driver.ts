@@ -8,10 +8,10 @@ import type { FixtureBuild } from '../../../support/fixture-build.js';
 
 /**
  * The driver every entry of the e2e suite's data-gateway plugin builds on
- * (#1083): the contract's in-memory driver over one game and one upstream
- * account, declaring Search, Fetch, FetchGames and FindUpstreamAccount, with
- * the probes a spec reads the plugin's context through. Each entry bundles
- * this module into its own file.
+ * (#1083): the contract's in-memory driver over one game, one product and one
+ * upstream account, declaring Search, Fetch, FetchGames, FindUpstreamAccount
+ * and SearchProducts, with the probes a spec reads the plugin's context
+ * through. Each entry bundles this module into its own file.
  *
  * `__FIXTURE_BUILD__` is defined at bundle time (`placeFixturePlugin`), so
  * two bundles of an entry can be two versions of the plugin.
@@ -70,6 +70,15 @@ const searchResult: proto.GameSearchData = {
   crossReferences: [],
 };
 
+const productSearchResult: proto.ProductSearchData = {
+  externalId: build.product.externalId,
+  title: build.product.title,
+  kind: proto.ProductKind.PRODUCT_KIND_BOOK,
+  gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+  gameLinks: [],
+  versions: [],
+};
+
 /** The process this code runs in, and whether Node's permission model keeps it off the network (#197). */
 function whereItRuns(): WhereItRuns {
   const { permission } = process as { readonly permission?: PermissionModel };
@@ -86,9 +95,11 @@ export class FixtureDriver extends InMemoryGatewayDriver {
         proto.Capability.CAPABILITY_FETCH,
         proto.Capability.CAPABILITY_FETCH_GAMES,
         proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+        proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
       ],
       fetchGamesMaxIds: build.fetchGamesMaxIds,
       searchResults: [searchResult],
+      productSearchResults: [productSearchResult],
       games: [game],
       upstreamAccountsByUsername: {
         [build.upstreamAccount.username]: {

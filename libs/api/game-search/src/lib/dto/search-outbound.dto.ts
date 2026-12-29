@@ -51,6 +51,10 @@ export interface WsGameSearchResult {
   baseGameExternalIds: string[];
 
   contentType: string;
+
+  /** Marks the row as a game, so a client can tell it from a product row (#1574). */
+  entity: 'game';
+
   externalId: string;
 
   /**
