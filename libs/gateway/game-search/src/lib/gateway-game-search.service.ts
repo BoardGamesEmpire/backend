@@ -211,7 +211,8 @@ export class GatewayGameSearchService {
           map((response: proto.FetchGameResponse) => ({ ...response, gatewayId })),
           catchError((err) => {
             const message = err instanceof Error ? err.message : String(err);
-            this.logger.error(`FetchGame failed for DataGateway ${gatewayId}: ${message}`);
+            // The log names the failure's kind, never its message, which can quote what was asked (#876).
+            this.logger.error(`FetchGame failed for DataGateway ${gatewayId}: ${failureKind(err)}`);
 
             return of<proto.CoordinatorFetchGameResponse>({
               correlationId,
@@ -224,8 +225,7 @@ export class GatewayGameSearchService {
       ),
       // Resolve/lazy-connect failure, or a refusal to route → DataGateway unavailable.
       catchError((err) => {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`DataGateway ${gatewayId} unavailable for FetchGame: ${message}`);
+        this.logger.warn(`DataGateway ${gatewayId} unavailable for FetchGame: ${failureKind(err)}`);
 
         return of<proto.CoordinatorFetchGameResponse>({
           correlationId,
@@ -425,7 +425,7 @@ export class GatewayGameSearchService {
       }),
       catchError((err) => {
         const message = err instanceof Error ? err.message : String(err);
-        this.logger.error(`Search failed for gateway ${gatewayId}: ${message}`);
+        this.logger.error(`Search failed for gateway ${gatewayId}: ${failureKind(err)}`);
 
         return this.errorGameSearchResult(gatewayId, request.correlationId, message);
       }),
@@ -474,8 +474,7 @@ export class GatewayGameSearchService {
       // DataGateway is unavailable, distinct from a mid-stream gRPC error
       // (handled above as ERROR).
       catchError((err) => {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Gateway ${gatewayId} unavailable: ${message}`);
+        this.logger.warn(`Gateway ${gatewayId} unavailable: ${failureKind(err)}`);
 
         return this.errorGameSearchResult(
           gatewayId,
@@ -511,7 +510,7 @@ export class GatewayGameSearchService {
       ),
       catchError((err) => {
         const message = err instanceof Error ? err.message : String(err);
-        this.logger.error(`gRPC stream error from gateway ${gatewayId}: ${message}`);
+        this.logger.error(`gRPC stream error from gateway ${gatewayId}: ${failureKind(err)}`);
 
         return this.errorGameSearchResult(gatewayId, gatewayRequest.correlationId, message);
       }),
@@ -585,11 +584,7 @@ export class GatewayGameSearchService {
       }
 
       case proto.ResultStatus.RESULT_STATUS_RATE_LIMITED: {
-        this.logger.warn(
-          `Gateway ${gatewayId} is rate limited: ${result.message ?? 'No additional info'}, retry after ${
-            result.retryAfterMs ?? 'unknown'
-          } ms`,
-        );
+        this.logger.warn(`Gateway ${gatewayId} is rate limited, retry after ${result.retryAfterMs ?? 'unknown'} ms`);
 
         return of<proto.SearchGameResult>({
           ...base,
@@ -600,7 +595,7 @@ export class GatewayGameSearchService {
       }
 
       case proto.ResultStatus.RESULT_STATUS_UNAVAILABLE: {
-        this.logger.warn(`Gateway ${gatewayId} is unavailable: ${result.message ?? 'No additional info'}`);
+        this.logger.warn(`Gateway ${gatewayId} is unavailable`);
 
         return of<proto.SearchGameResult>({
           ...base,
@@ -610,7 +605,7 @@ export class GatewayGameSearchService {
       }
 
       case proto.ResultStatus.RESULT_STATUS_ERROR: {
-        this.logger.error(`Received error status from gateway ${gatewayId}: ${result.message ?? 'Unknown error'}`);
+        this.logger.error(`Received error status from gateway ${gatewayId}`);
         return this.errorGameSearchResult(gatewayId, result.correlationId, result.message ?? 'Unknown error');
       }
 
@@ -756,7 +751,7 @@ export class GatewayGameSearchService {
           ),
           catchError((err) => {
             const message = err instanceof Error ? err.message : String(err);
-            this.logger.error(`${what} stream failed for DataGateway ${gatewayId}: ${message}`);
+            this.logger.error(`${what} stream failed for DataGateway ${gatewayId}: ${failureKind(err)}`);
 
             return this.errorGameSearchResult(gatewayId, correlationId, message);
           }),
@@ -764,8 +759,7 @@ export class GatewayGameSearchService {
       ),
       // Resolve/lazy-connect failure, or a refusal to route → DataGateway unavailable.
       catchError((err) => {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`DataGateway ${gatewayId} unavailable: ${message}`);
+        this.logger.warn(`DataGateway ${gatewayId} unavailable: ${failureKind(err)}`);
 
         return this.errorGameSearchResult(
           gatewayId,

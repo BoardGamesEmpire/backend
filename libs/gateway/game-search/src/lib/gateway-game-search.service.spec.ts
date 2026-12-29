@@ -621,6 +621,107 @@ describe('GatewayGameSearchService', () => {
     });
   });
 
+  // A DataGateway's words can quote what it was asked, so a log line names
+  // only the status or the kind of failure, and the frame keeps the message
+  // (#876).
+  describe('what a DataGateway says of its failures', () => {
+    const quoting = 'upstream refused q=sekret-search';
+
+    const asks = {
+      'a search': () => collect(service.searchGames(searchRequest({ gatewayIds: ['bgg'], query: 'sekret-search' }))),
+      'an expansion list': () =>
+        collect(service.fetchExpansions({ correlationId: 'corr-1', gatewayId: 'bgg', baseExternalId: '13' })),
+      'a family’s page': () =>
+        collect(
+          service.fetchFamilyGames({
+            correlationId: 'corr-1',
+            gatewayId: 'bgg',
+            familyExternalId: '3',
+            limit: 20,
+            offset: 0,
+          }),
+        ),
+      'a game fetch': () => collect(service.fetchGame({ correlationId: 'corr-1', gatewayId: 'bgg', externalId: '13' })),
+    };
+    const lists = ['a search', 'an expansion list', 'a family’s page'] as const;
+    const everyAsk = [...lists, 'a game fetch'] as const;
+
+    let spies: Record<'debug' | 'log' | 'warn' | 'error', jest.SpyInstance>;
+
+    const written = (...levels: (keyof typeof spies)[]) =>
+      JSON.stringify(levels.flatMap((level) => spies[level].mock.calls));
+
+    const expectNoneLogged = () => {
+      expect(written('warn', 'error')).toContain('bgg');
+      expect(written('debug', 'log', 'warn', 'error')).not.toContain('sekret-search');
+    };
+
+    beforeEach(() => {
+      const silence = (level: 'debug' | 'log' | 'warn' | 'error') =>
+        jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+      spies = { debug: silence('debug'), log: silence('log'), warn: silence('warn'), error: silence('error') };
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    describe.each(lists)('to %s', (list) => {
+      it.each([
+        ['an ERROR frame', ERROR],
+        ['a rate limit', RATE_LIMITED],
+        ['an unavailable upstream', UNAVAILABLE],
+      ])('relays the message of %s and logs none of it', async (_label, status) => {
+        const frames = [{ correlationId: 'corr-1', status, message: quoting }];
+        registry.register(
+          'bgg',
+          scriptedDriver({ searchGames: frames, fetchExpansions: frames, fetchFamilyGames: frames }),
+        );
+
+        const [frame] = await asks[list]();
+
+        expect(frame).toMatchObject({ status, message: quoting });
+        expectNoneLogged();
+      });
+    });
+
+    it.each(everyAsk)('logs none of a stream error’s message, for %s', async (ask) => {
+      const failing = () => throwError(() => new Error(quoting));
+      registry.register(
+        'bgg',
+        Object.assign(new InMemoryGatewayDriver(), {
+          searchGames: failing,
+          fetchExpansions: failing,
+          fetchFamilyGames: failing,
+          fetchGame: failing,
+        }),
+      );
+
+      const [frame] = await asks[ask]();
+
+      expect(frame).toMatchObject({ status: ERROR, message: quoting });
+      expectNoneLogged();
+    });
+
+    it.each(everyAsk)('logs none of the message of a DataGateway that can’t be connected, for %s', async (ask) => {
+      jest.spyOn(registry, 'resolveSearch').mockRejectedValue(new Error(quoting));
+      jest.spyOn(registry, 'resolveWithFormats').mockRejectedValue(new Error(quoting));
+
+      const [frame] = await asks[ask]();
+
+      expect(frame).toMatchObject({ status: UNAVAILABLE, message: 'DataGateway bgg is not connected' });
+      expectNoneLogged();
+    });
+
+    it('logs none of the message of a search that fails before it’s sent', async () => {
+      registry.register('bgg', new InMemoryGatewayDriver({ searchResults: [catan] }));
+      translate.mockRejectedValue(new Error(quoting));
+
+      const [frame] = await asks['a search']();
+
+      expect(frame).toMatchObject({ status: ERROR, message: quoting });
+      expectNoneLogged();
+    });
+  });
+
   describe('searchGames filter', () => {
     const tabletopOnly: proto.SearchFilter = {
       platformTypes: [TABLETOP],
