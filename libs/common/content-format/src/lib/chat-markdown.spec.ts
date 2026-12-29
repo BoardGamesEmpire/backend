@@ -530,7 +530,7 @@ describe('prepareChatMarkdown (#1545)', () => {
      * time grows in proportion to length, about 16 when it grows with its
      * square. Measured as convert.spec.ts measures converting: each side is
      * the fastest of five rounds, taken in turn with the other side's, and
-     * each round averages as many runs as fill 10 ms.
+     * each round averages as many runs as fill 50 ms.
      */
     function growth(run: (length: number) => unknown, length: number): number {
       const timeEach = (n: number) => {
@@ -541,7 +541,7 @@ describe('prepareChatMarkdown (#1545)', () => {
           run(n);
           runs++;
           elapsed = performance.now() - started;
-        } while (elapsed < 10);
+        } while (elapsed < 50);
 
         return elapsed / runs;
       };

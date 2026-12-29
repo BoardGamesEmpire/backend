@@ -1,6 +1,11 @@
 import { PluginReleaseChannel } from '@bge/database';
 import type { PluginGrantAuthorityService } from '@bge/plugin';
-import { PluginInstallAuthorityError, PluginLifecycleNotFoundError, PluginLifecycleTombstonedError } from '@bge/plugin';
+import {
+  CLEARED_UPDATE_CHECK_RESULT,
+  PluginInstallAuthorityError,
+  PluginLifecycleNotFoundError,
+  PluginLifecycleTombstonedError,
+} from '@bge/plugin';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
@@ -96,7 +101,9 @@ describe('PluginUpdateSettingsService (#1099)', () => {
 
     expect(db.plugin.updateMany).toHaveBeenCalledWith({
       where: { id: 'plugin-1', uninstalledAt: null },
-      data: { extraReleaseChannels: [Beta, Dev] },
+      // What the last check found may not be on a channel accepted now, and a
+      // cleared plugin is due again (#1099).
+      data: { extraReleaseChannels: [Beta, Dev], ...CLEARED_UPDATE_CHECK_RESULT },
     });
     expect(order).toEqual(['commit', 'emit']);
     expect(emitter.emit).toHaveBeenCalledTimes(1);
@@ -123,7 +130,9 @@ describe('PluginUpdateSettingsService (#1099)', () => {
 
     await set([]);
 
-    expect(db.plugin.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { extraReleaseChannels: [] } }));
+    expect(db.plugin.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { extraReleaseChannels: [], ...CLEARED_UPDATE_CHECK_RESULT } }),
+    );
     expect(emitter.emit).toHaveBeenCalledTimes(1);
   });
 
@@ -163,5 +172,56 @@ describe('PluginUpdateSettingsService (#1099)', () => {
     expect(db.$queryRaw.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ strings: expect.arrayContaining([expect.stringContaining('FOR NO KEY UPDATE')]) }),
     );
+  });
+
+  describe('setUpdateCheckEnabled', () => {
+    const switchTo = (enabled: boolean, slug = 'digest') =>
+      service.setUpdateCheckEnabled({ actorId: ADMIN, slug, enabled });
+
+    it('refuses a caller who is not a server admin before reading anything (#1099)', async () => {
+      authority.isServerAdmin.mockResolvedValue(false);
+
+      await expect(switchTo(true)).rejects.toBeInstanceOf(PluginInstallAuthorityError);
+      expect(db.plugin.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses a plugin that is not installed, and an uninstalled one (#1099)', async () => {
+      db.plugin.findUnique.mockResolvedValue(null);
+
+      await expect(switchTo(true)).rejects.toBeInstanceOf(PluginLifecycleNotFoundError);
+
+      stored(row({ uninstalledAt: new Date('2026-12-01T00:00:00.000Z') }));
+
+      await expect(switchTo(true)).rejects.toBeInstanceOf(PluginLifecycleTombstonedError);
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('switches the check on, keeping what it found, and announces it once, after commit (#1099)', async () => {
+      const written = row({ updateCheckEnabled: true });
+      stored(row(), written);
+
+      await expect(switchTo(true)).resolves.toEqual(written);
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'plugin-1', uninstalledAt: null },
+        data: { updateCheckEnabled: true },
+      });
+      expect(order).toEqual(['commit', 'emit']);
+      const [name, event] = emitter.emit.mock.calls[0];
+      expect(name).toBe(PluginUpdateSettingsChangedEvent.eventName);
+      expect(event.before).toEqual(expect.objectContaining({ updateCheckEnabled: false }));
+      expect(event.after).toEqual(expect.objectContaining({ updateCheckEnabled: true }));
+    });
+
+    it.each([true, false])('writes and announces nothing when the check is already %s (#1099)', async (enabled) => {
+      const unchanged = row({ updateCheckEnabled: enabled });
+      stored(unchanged);
+
+      await expect(switchTo(enabled)).resolves.toEqual(unchanged);
+
+      expect(db.plugin.updateMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
   });
 });

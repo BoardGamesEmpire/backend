@@ -23,6 +23,7 @@ import type { ClaimedPluginRow } from '../manifest/manifest-move';
 import type { PluginModuleOptions } from '../plugin-module.options';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
+import { CLEARED_UPDATE_CHECK_RESULT } from '../update-check/update-check-reading';
 import {
   PluginExecutionModeUnsupportedError,
   PluginLifecycleAuthorityError,
@@ -63,6 +64,13 @@ describe('PluginLifecycleService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    latestKnownUrl: null,
+    latestKnownSha256: null,
+    latestKnownRegistrySlug: null,
+    latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
+    knownAdvisories: [],
+    updateCheckProblems: [],
     extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'sha-1',
@@ -1121,6 +1129,8 @@ describe('PluginLifecycleService', () => {
           pendingFromUrl: null,
           pendingRegistrySlug: null,
           extraReleaseChannels: [],
+          updateCheckEnabled: false,
+          ...CLEARED_UPDATE_CHECK_RESULT,
         },
       });
     });
@@ -1133,6 +1143,20 @@ describe('PluginLifecycleService', () => {
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ extraReleaseChannels: [] }) }),
+      );
+    });
+
+    // ?includeUninstalled=true shows nothing stale (#1099).
+    it.each([
+      ['without purge', undefined],
+      ['with purge', true],
+    ])('every uninstall turns the update check off and clears what it found, %s (#1099)', async (_label, purgeData) => {
+      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+
+      expect(db.plugin.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ updateCheckEnabled: false, ...CLEARED_UPDATE_CHECK_RESULT }),
+        }),
       );
     });
 

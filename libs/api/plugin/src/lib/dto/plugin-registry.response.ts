@@ -2,14 +2,13 @@ import type { PluginRegistrySource } from '@bge/database';
 import { PluginReleaseChannel } from '@bge/database';
 import type { I18nMessage } from '@bge/i18n';
 import { toErrorCode } from '@bge/i18n';
-import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA } from '@bge/plugin';
+import { MANIFEST_RELEASE_CHANNEL_TO_PRISMA, recordedLink } from '@bge/plugin';
 import type {
   PluginRegistryReadError,
   RegistryBrowse,
   RegistryBrowseEntry,
   RegistryBrowseOutcome,
 } from '@bge/plugin-artifacts';
-import { recordedLink } from '@bge/plugin-artifacts';
 import type { LocalizedString } from '@boardgamesempire/plugin-manifest';
 import { PLUGIN_CATEGORIES } from '@boardgamesempire/plugin-manifest';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';

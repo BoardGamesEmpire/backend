@@ -30,6 +30,7 @@ import { PluginRegistryClient } from './registry/plugin-registry.client';
 import { PluginArtifactStager } from './stage/plugin-artifact.stager';
 import { PluginArtifactStore } from './store/plugin-artifact.store';
 import { PluginArtifactSweepService } from './sweep/plugin-artifact-sweep.service';
+import { PluginUpdateCheckScheduler } from './update-check/plugin-update-check.scheduler';
 import { PluginUpdateSettingsService } from './update-check/plugin-update-settings.service';
 
 /**
@@ -71,6 +72,7 @@ class ArtifactsConsumer {
     readonly registryClient: PluginRegistryClient,
     readonly registrySources: PluginRegistrySourceService,
     readonly updateSettings: PluginUpdateSettingsService,
+    readonly updateChecks: PluginUpdateCheckScheduler,
   ) {}
 }
 
@@ -134,6 +136,13 @@ describe('PluginArtifactsModule (#1094)', () => {
     const moduleRef = await compile(ConsumerModule);
 
     expect(moduleRef.get(ArtifactsConsumer).registrySources).toBeInstanceOf(PluginRegistrySourceService);
+    await moduleRef.close();
+  });
+
+  it('builds and exports the update check scheduler, which the plugins controller reaches (#1099)', async () => {
+    const moduleRef = await compile(ConsumerModule);
+
+    expect(moduleRef.get(ArtifactsConsumer).updateChecks).toBeInstanceOf(PluginUpdateCheckScheduler);
     await moduleRef.close();
   });
 

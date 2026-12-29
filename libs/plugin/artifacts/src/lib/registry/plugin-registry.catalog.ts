@@ -1,7 +1,7 @@
 import type { PluginRegistrySource, PluginReleaseChannel, Prisma } from '@bge/database';
 import { DatabaseService } from '@bge/database';
 import { logFailure } from '@bge/logger';
-import { PluginGrantAuthorityService, PluginInstallAuthorityError } from '@bge/plugin';
+import { channelsFor, PluginGrantAuthorityService, PluginInstallAuthorityError, readServerChannels } from '@bge/plugin';
 import type {
   ListedRelease,
   PluginReleaseChannelValue,
@@ -11,7 +11,7 @@ import type {
 } from '@boardgamesempire/plugin-manifest';
 import { listedReleases, offeredRelease, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
-import { channelsFor, toManifestChannels } from '../update-check/accepted-channels';
+import { mapWithLimit } from '../util/map-with-limit';
 import { PluginRegistryClient } from './plugin-registry.client';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
@@ -124,33 +124,6 @@ const enabledOnly = (entries: RegistryBrowseEntry[]): RegistryBrowseEntry[] =>
     .filter((listed) => listed.releases.length > 0);
 
 /**
- * `Promise.all` over `items`, with no more than `limit` of them running at
- * once. Once one has thrown, no more are started (#1101).
- */
-const mapWithLimit = async <T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> => {
-  const results: R[] = [];
-  // One iterator for every worker, so each item is taken once.
-  const queue = items.entries();
-  let failed = false;
-  const worker = async (): Promise<void> => {
-    for (const [position, item] of queue) {
-      results[position] = await run(item).catch((err: unknown) => {
-        failed = true;
-        throw err;
-      });
-
-      if (failed) {
-        return;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-
-  return results;
-};
-
-/**
  * Looks up plugin registries and their entries (#1097): the registry sources
  * a server has, one registry's entries or every registry's (#1101), and the
  * one release an install from an entry names. It is the only reader of the
@@ -197,7 +170,7 @@ export class PluginRegistryCatalog {
     // channels come from that row too, which a server admin may have changed
     // while the index was read (#1101).
     const { index, source: fetched } = await this.client.fetchIndex(source);
-    const enabledChannels = channelsFor(fetched, await this.serverChannels());
+    const enabledChannels = channelsFor(fetched, await readServerChannels(this.db));
     const extraChannels = await this.extraChannels([fetched.slug]);
 
     return { source: fetched, enabledChannels, entries: toEntries(index, fetched, enabledChannels, extraChannels) };
@@ -216,7 +189,7 @@ export class PluginRegistryCatalog {
       where: { enabled: true },
       orderBy: SOURCE_ORDER,
     });
-    const serverChannels = await this.serverChannels();
+    const serverChannels = await readServerChannels(this.db);
     const extraChannels = await this.extraChannels(sources.map((source) => source.slug));
 
     const read = async (source: PluginRegistrySource): Promise<RegistryBrowseOutcome | null> => {
@@ -344,7 +317,7 @@ export class PluginRegistryCatalog {
     });
     const followed = plugin !== null && plugin.uninstalledAt === null && plugin.registrySlug === registrySlug;
     const enabled = new Set(
-      channelsFor(fetched, await this.serverChannels(), followed ? plugin.extraReleaseChannels : []),
+      channelsFor(fetched, await readServerChannels(this.db), followed ? plugin.extraReleaseChannels : []),
     );
 
     const listed = listedReleases(entry, enabled).find(
@@ -404,15 +377,5 @@ export class PluginRegistryCatalog {
     }
 
     return byRegistry;
-  }
-
-  /** The release channels the server accepts, as manifest values in `PLUGIN_RELEASE_CHANNELS` order. */
-  private async serverChannels(): Promise<PluginReleaseChannelValue[]> {
-    const { pluginReleaseChannels } = await this.db.systemSetting.findUniqueOrThrow({
-      where: { singleton: true },
-      select: { pluginReleaseChannels: true },
-    });
-
-    return toManifestChannels(pluginReleaseChannels);
   }
 }

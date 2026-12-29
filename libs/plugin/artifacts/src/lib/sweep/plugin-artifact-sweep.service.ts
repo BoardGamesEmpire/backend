@@ -14,6 +14,7 @@ import type { Stats } from 'node:fs';
 import { lstat, mkdir, readdir, rename, rm, utimes } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { PluginArtifactStore } from '../store/plugin-artifact.store';
+import { RunTracker } from '../util/run-tracker';
 import { INCOMING_DIRNAME } from '../workspace/incoming';
 
 /** The artifact sweep runs once at api boot, then every hour (#1094). */
@@ -167,11 +168,8 @@ const summarize = (result: PluginArtifactSweepResult): string =>
 export class PluginArtifactSweepService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger(PluginArtifactSweepService.name);
 
-  /** Set once shutdown begins: no run starts, and a run in flight walks no further entry. */
-  private stopping = false;
-
-  /** The runs in flight, which shutdown waits for. */
-  private readonly running = new Set<Promise<unknown>>();
+  /** Once stopping, no run starts, and a run in flight walks no further entry. */
+  private readonly runs = new RunTracker();
 
   constructor(
     private readonly db: DatabaseService,
@@ -199,29 +197,11 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
    * itself.
    */
   async beforeApplicationShutdown(): Promise<void> {
-    this.stopping = true;
-
-    if (this.running.size === 0) {
-      return;
-    }
-
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<'abandoned'>((resolve) => {
-      timer = setTimeout(() => resolve('abandoned'), PLUGIN_ARTIFACT_SWEEP_SHUTDOWN_WAIT_MS);
-      timer.unref();
-    });
-
-    try {
-      const outcome = await Promise.race([Promise.allSettled(this.running).then(() => 'finished' as const), deadline]);
-
-      if (outcome === 'abandoned') {
-        this.logger.warn(
-          `Shutdown stopped waiting for the plugin artifact sweep after ${PLUGIN_ARTIFACT_SWEEP_SHUTDOWN_WAIT_MS / 1000} ` +
-            'seconds and left its run unfinished. Its removals are atomic, and the next run clears what it left behind.',
-        );
-      }
-    } finally {
-      clearTimeout(timer);
+    if ((await this.runs.stop(PLUGIN_ARTIFACT_SWEEP_SHUTDOWN_WAIT_MS)) === 'abandoned') {
+      this.logger.warn(
+        `Shutdown stopped waiting for the plugin artifact sweep after ${PLUGIN_ARTIFACT_SWEEP_SHUTDOWN_WAIT_MS / 1000} ` +
+          'seconds and left its run unfinished. Its removals are atomic, and the next run clears what it left behind.',
+      );
     }
   }
 
@@ -232,19 +212,12 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
    * which system task it is.
    */
   async runSweep(now: Date): Promise<PluginArtifactSweepResult> {
-    const run = this.sweep(now);
-    this.running.add(run);
-
-    try {
-      return await run;
-    } finally {
-      this.running.delete(run);
-    }
+    return this.runs.track(this.sweep(now));
   }
 
   private async sweep(now: Date): Promise<PluginArtifactSweepResult> {
     // Once shutdown has begun, a new run touches nothing: the pool is about to end.
-    if (this.stopping) {
+    if (this.runs.stopping) {
       return {
         removedDirectories: 0,
         removedIncoming: 0,
@@ -318,7 +291,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
     let removed = 0;
 
     for (const { sha256, slug, expiresAt } of live) {
-      if (this.stopping) {
+      if (this.runs.stopping) {
         break;
       }
 
@@ -422,7 +395,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
     let totals = NOTHING_WALKED;
 
     for (const name of await this.entries(root)) {
-      if (this.stopping) {
+      if (this.runs.stopping) {
         break;
       }
 
@@ -464,7 +437,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
     let sparedDirectories = 0;
 
     for (const name of await this.entries(slugDir)) {
-      if (this.stopping) {
+      if (this.runs.stopping) {
         return { removedDirectories, sparedDirectories };
       }
 
@@ -623,7 +596,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
 
       // A recursive removal can take a while, and shutdown should not wait on
       // one: once shutdown has begun, the copy is left for the next run.
-      if (this.stopping) {
+      if (this.runs.stopping) {
         this.logger.debug(`Left ${INCOMING_DIRNAME}/${basename(copy)} for the next run to clear: shutting down`);
         return;
       }
@@ -703,7 +676,7 @@ export class PluginArtifactSweepService implements OnApplicationBootstrap, Befor
     let removed = 0;
 
     for (const name of await this.entries(incomingDir)) {
-      if (this.stopping) {
+      if (this.runs.stopping) {
         break;
       }
 

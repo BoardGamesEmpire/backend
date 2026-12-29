@@ -49,6 +49,7 @@ export const pluginTopicDeclarationSchema = z.strictObject({
 });
 
 export const pluginUpdateCheckSchema = z.strictObject({
+  /** Must answer from its own host and port: the server follows no redirect to another (#1099). */
   url: z.string().min(1),
   /** Clamped minimum 1h, default 24h — clamping is consumer behavior (#84), the floor is structural. */
   pollIntervalHours: z.number().int().min(1).optional(),

@@ -12,6 +12,7 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
 import { quoteUntrustedText } from '@boardgamesempire/plugin-analysis';
 import { Logger } from '@nestjs/common';
+import { WARN_EACH_LIMIT } from '../util/warn-each';
 import { PLUGIN_REGISTRY_FETCH_TIMEOUT_MS, PluginRegistryClient } from './plugin-registry.client';
 import {
   PluginRegistryIdentityMismatchError,
@@ -388,6 +389,16 @@ describe('PluginRegistryClient (#1097)', () => {
     expect(lines.join('\n')).toMatch(/unknown-channel/);
     expect(lines.join('\n')).toMatch(/broken/);
     expect(lines.join('\n')).toMatch(/duplicate/);
+  });
+
+  // The registry decides how many entries it lists, and an update check reads it on a schedule (#1099).
+  it('logs a bounded number of lines however many entries it skipped (#1099)', async () => {
+    http.request.mockResolvedValue(answer(index(Array.from({ length: 500 }, () => ({ slug: 'broken' })))));
+
+    await client.fetchIndex(SOURCE);
+
+    expect(warn).toHaveBeenCalledTimes(WARN_EACH_LIMIT + 1);
+    expect(String(warn.mock.lastCall?.[0])).toContain(`skipped ${500 - WARN_EACH_LIMIT} more`);
   });
 
   it('logs the issues with an index it cannot read quoted', async () => {

@@ -8,6 +8,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { describeCause } from '../receive/describe-thrown';
 import { outboundFailure } from '../receive/outbound-failure';
 import { requestWithDeadline } from '../receive/request-with-deadline';
+import { warnEach } from '../util/warn-each';
 import type { PluginRegistryReadError } from './registry.errors';
 import {
   isPluginRegistryReadError,
@@ -107,9 +108,10 @@ const describeReadFailure = (err: PluginRegistryReadError): string =>
 
 /**
  * Reads a plugin registry's index (#1097). One request per call, through the
- * outbound HTTP policy; nothing fetches at boot or on a schedule, and the
- * index is never stored: each browse and each install from an entry reads it
- * anew.
+ * outbound HTTP policy, and the index is never stored: each browse and each
+ * install from an entry reads it anew. So does an update check, which a server
+ * admin asks for or, for a plugin whose check is on, the server runs at boot
+ * and hourly (#1099).
  *
  * Every read of a registry source leaves its outcome on the registry source's row, so a server
  * admin can see why a registry stopped answering: `lastFetchedAt` and a null
@@ -161,9 +163,12 @@ export class PluginRegistryClient {
       return recorded === null ? { kind: 'removed' } : { kind: 'failed', source: recorded, error: err };
     }
 
-    for (const skip of fetched.skipped) {
-      this.logger.warn(`Plugin registry ${source.slug} ${describeSkip(skip)}`);
-    }
+    warnEach(
+      this.logger,
+      fetched.skipped,
+      (skip) => `Plugin registry ${source.slug} ${describeSkip(skip)}`,
+      (count) => `Plugin registry ${source.slug} skipped ${count} more entries or releases`,
+    );
 
     const recorded = await this.record(source, {
       lastFetchedAt: new Date(),

@@ -207,6 +207,7 @@ describe('plugin lifecycle events', () => {
           latestKnownVersion: null,
           latestKnownChannel: null,
           securityAdvisory: null,
+          knownAdvisories: [],
         },
         {
           id: 'plg_1',
@@ -215,6 +216,7 @@ describe('plugin lifecycle events', () => {
           latestKnownVersion: '1.3.0',
           latestKnownChannel: PluginReleaseChannel.Stable,
           securityAdvisory: null,
+          knownAdvisories: [],
         },
         true,
         initiatedAt,

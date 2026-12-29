@@ -1,7 +1,7 @@
 import { MutationEvent } from '@bge/actor-context';
 import type { PluginRegistrySource } from '@bge/database';
 import { ResourceType } from '@bge/database';
-import { recordedLink } from '../receive/plugin-artifact.receiver';
+import { recordedLink } from '@bge/plugin';
 
 /**
  * Domain mutation events for registry sources (#1101), one for each server

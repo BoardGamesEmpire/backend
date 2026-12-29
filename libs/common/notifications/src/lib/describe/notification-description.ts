@@ -18,6 +18,7 @@ export type NotificationTarget =
   | { eventId?: string; householdId?: string; inviteId: string; kind: 'receivedInvite' }
   | { batchId: string; kind: 'importBatch' }
   | { gatewayId: string; kind: 'dataGateway' }
+  | { kind: 'plugin'; pluginSlug: string }
   | { consentScope: 'household'; householdId: string; kind: 'pluginConsent'; pluginSlug: string }
   | { consentScope: 'user'; kind: 'pluginConsent'; pluginSlug: string }
   | { friendshipId: string; kind: 'friendRequest' }

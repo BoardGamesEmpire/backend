@@ -38,6 +38,7 @@ import type { PluginGrantAuthorityService } from '../grants/plugin-grant-authori
 import { PluginDirectoryLayoutError } from '../loader/loader.errors';
 import type { PluginDirectoryResolverService } from '../loader/plugin-directory-resolver.service';
 import { buildPluginModuleOptions } from '../testing/plugin-module-options.fixture';
+import { CLEARED_UPDATE_CHECK_RESULT } from '../update-check/update-check-reading';
 import {
   PluginInstallAuthorityError,
   PluginInstallConflictError,
@@ -83,6 +84,13 @@ describe('PluginInstallerService', () => {
     latestKnownVersion: null,
     latestKnownChannel: null,
     securityAdvisory: null,
+    latestKnownUrl: null,
+    latestKnownSha256: null,
+    latestKnownRegistrySlug: null,
+    latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
+    knownAdvisories: [],
+    updateCheckProblems: [],
     extraReleaseChannels: [],
     installedFromUrl: null,
     installedSha256: 'a'.repeat(64),
@@ -1171,6 +1179,16 @@ describe('PluginInstallerService', () => {
 
         const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
         expect(data['extraReleaseChannels']).toEqual([]);
+      });
+
+      // A reinstall starts with the check off and nothing found (#1099).
+      it('turns the update check off and clears what it found on reinstall over a tombstone (#1099)', async () => {
+        db.plugin.findUnique.mockResolvedValue(tombstoned({ updateCheckEnabled: true, latestKnownVersion: '9.9.9' }));
+
+        await service.install(input());
+
+        const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
+        expect(data).toEqual(expect.objectContaining({ updateCheckEnabled: false, ...CLEARED_UPDATE_CHECK_RESULT }));
       });
 
       it('refuses when a concurrent reinstall cleared the tombstone first', async () => {

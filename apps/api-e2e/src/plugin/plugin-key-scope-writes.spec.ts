@@ -83,6 +83,10 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
         .patch(`/api/plugins/${slug}/release-channels`)
         .set(actor.headers)
         .send({ extraReleaseChannels: [PluginReleaseChannel.Beta] }),
+    'PATCH /plugins/:slug/update-check': (actor, slug) =>
+      request(baseUrl).patch(`/api/plugins/${slug}/update-check`).set(actor.headers).send({ enabled: true }),
+    'POST /plugins/:slug/update-check': (actor, slug) =>
+      request(baseUrl).post(`/api/plugins/${slug}/update-check`).set(actor.headers).send({}),
     'POST /plugins/:slug/uninstall': (actor, slug) =>
       request(baseUrl).post(`/api/plugins/${slug}/uninstall`).set(actor.headers).send({}),
     'POST /plugins/:slug/update/approve': (actor, slug) =>
@@ -147,7 +151,7 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
     grants: await db.client.pluginGrant.count({ where: { pluginId: plugin.id } }),
   });
 
-  it('answers 404 on all ten for any other plugin, whatever its state, and leaves it unchanged', async () => {
+  it('answers 404 on all twelve for any other plugin, whatever its state, and leaves it unchanged', async () => {
     const admin = await actors.admin();
     const [scoped, live, gone, staged] = await Promise.all([
       arrangeInventoryPlugin(db.client),
@@ -174,6 +178,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       'PATCH /plugins/:slug/settings': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'PATCH /plugins/:slug/execution-mode': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'PATCH /plugins/:slug/release-channels': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
+      'PATCH /plugins/:slug/update-check': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
+      'POST /plugins/:slug/update-check': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'POST /plugins/:slug/uninstall': [404, 'PLUGIN_LIFECYCLE_NOT_FOUND'],
       'POST /plugins/:slug/update/approve': [404, 'PLUGIN_UPDATE_PLUGIN_NOT_FOUND'],
       'POST /plugins/:slug/update/reject': [404, 'PLUGIN_UPDATE_PLUGIN_NOT_FOUND'],
@@ -191,7 +197,7 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
 
     // The controls, once nothing else needs the plugins as they were: the key
     // writes its own plugin, and an unpinned key from the same owner reaches
-    // the others on all ten writes, so the 404s above are the pin's. Staging
+    // the others on all twelve writes, so the 404s above are the pin's. Staging
     // the checksum the plugin already runs answers it as it is (#1096).
     expect(
       await statusesOf(key, [
@@ -200,6 +206,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
         ['PATCH /plugins/:slug/settings', scoped.slug],
         ['PATCH /plugins/:slug/execution-mode', scoped.slug],
         ['PATCH /plugins/:slug/release-channels', scoped.slug],
+        ['PATCH /plugins/:slug/update-check', scoped.slug],
+        ['POST /plugins/:slug/update-check', scoped.slug],
         ['POST /plugins/:slug/update/stage', scoped.slug],
       ]),
     ).toEqual([
@@ -208,6 +216,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       ['PATCH /plugins/:slug/settings', 200],
       ['PATCH /plugins/:slug/execution-mode', 200],
       ['PATCH /plugins/:slug/release-channels', 200],
+      ['PATCH /plugins/:slug/update-check', 200],
+      ['POST /plugins/:slug/update-check', 200],
       ['POST /plugins/:slug/update/stage', 200],
     ]);
 
@@ -223,6 +233,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
         ['PATCH /plugins/:slug/settings', live.slug],
         ['PATCH /plugins/:slug/execution-mode', live.slug],
         ['PATCH /plugins/:slug/release-channels', live.slug],
+        ['PATCH /plugins/:slug/update-check', live.slug],
+        ['POST /plugins/:slug/update-check', live.slug],
         ['POST /plugins/:slug/update/approve', approvable.slug],
         ['POST /plugins/:slug/update/reject', staged.slug],
         ['POST /plugins/:slug/update/stage', live.slug],
@@ -236,6 +248,8 @@ describe('server plugin writes through a key scoped to one plugin (#978)', () =>
       ['PATCH /plugins/:slug/settings', 200],
       ['PATCH /plugins/:slug/execution-mode', 200],
       ['PATCH /plugins/:slug/release-channels', 200],
+      ['PATCH /plugins/:slug/update-check', 200],
+      ['POST /plugins/:slug/update-check', 200],
       ['POST /plugins/:slug/update/approve', 200],
       ['POST /plugins/:slug/update/reject', 200],
       ['POST /plugins/:slug/update/stage', 200],

@@ -86,6 +86,11 @@ export const PLUGIN_DESCRIBERS = {
     REVIEW_PENDING_TITLES,
     'notifications.plugin_review_pending.body',
   ),
+  [NotificationType.PluginSecurityAdvisory]: ({ pluginName, pluginSlug, securityAdvisory, version }) =>
+    describeAs(t('notifications.plugin_security_advisory.title', { pluginName }), {
+      body: t('notifications.plugin_security_advisory.body', { version, securityAdvisory }),
+      target: { kind: 'plugin', pluginSlug },
+    }),
   [NotificationType.PluginUpdateActivated]: consentDescriber(
     ACTIVATED_TITLES,
     'notifications.plugin_update_activated.body',

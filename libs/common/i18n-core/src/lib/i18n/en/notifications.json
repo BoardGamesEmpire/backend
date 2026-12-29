@@ -175,6 +175,10 @@
     "body_changeable": "You can change your username",
     "body_ask_admin": "A server admin can change it"
   },
+  "plugin_security_advisory": {
+    "title": "A security fix is available for {pluginName}",
+    "body": "Version {version} is out. The release says: {securityAdvisory}"
+  },
   "plugin_update_staged": {
     "title_household": "An update to {pluginName} asks {householdName} for permissions",
     "title_user": "An update to {pluginName} asks you for permissions",

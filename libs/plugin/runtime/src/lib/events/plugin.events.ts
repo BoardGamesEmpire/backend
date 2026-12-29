@@ -297,10 +297,19 @@ export type HouseholdPluginSwitchSnapshot = Readonly<
 export type UserPluginSwitchSnapshot = Readonly<Pick<UserPlugin, 'id' | 'userId' | 'pluginId' | 'enabled'>>;
 
 type PluginUpdateCheckSnapshot = Readonly<
-  Pick<Plugin, 'id' | 'slug' | 'lastUpdateCheckAt' | 'latestKnownVersion' | 'latestKnownChannel' | 'securityAdvisory'>
+  Pick<
+    Plugin,
+    | 'id'
+    | 'slug'
+    | 'lastUpdateCheckAt'
+    | 'latestKnownVersion'
+    | 'latestKnownChannel'
+    | 'securityAdvisory'
+    | 'knownAdvisories'
+  >
 >;
 
-/** An update-check poll completed and its result columns were persisted (#84 polling). */
+/** An update check saved a release or security advisory other than the one saved before, or none any more (#1099). */
 export class PluginUpdateCheckCompletedEvent extends MutationEvent<Plugin> {
   static readonly eventName = PluginEvent.UpdateCheckCompleted;
   declare readonly before: PluginUpdateCheckSnapshot;
@@ -312,10 +321,9 @@ export class PluginUpdateCheckCompletedEvent extends MutationEvent<Plugin> {
     before: PluginUpdateCheckSnapshot,
     after: PluginUpdateCheckSnapshot,
     /**
-     * True when the surfaced version is newer than the installed one, on the
-     * enabled release channels. Nothing raises this event yet: the update
-     * check (#1099) is to decide it with isNewerVersion, never a string
-     * comparison (#318).
+     * True when the check found a release newer than the plugin's version, on a
+     * release channel the plugin accepts (#1099), decided with isNewerVersion,
+     * never a string comparison (#318).
      */
     public readonly updateAvailable: boolean,
     initiatedAt: Date,
@@ -535,8 +543,7 @@ export interface ActivatedRelease {
  * enablement changed and nothing was suspended: the household's consent
  * standing is worked out when read, so this event is the durable, notifiable
  * record that a household admin has a review pending, not a state transition.
- * Hence `before` and `after` are the same snapshot, as in
- * {@link PluginUpdateCheckCompletedEvent}.
+ * Hence `before` and `after` are the same snapshot.
  *
  * Shares the `plugin.re_consent_requested` routing key with
  * {@link UserPluginReconsentRequestedEvent}; listeners discriminate on

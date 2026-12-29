@@ -16,6 +16,7 @@ import {
   ROLE_PERMISSION_CATALOG,
 } from '@bge/database';
 import type { SupportedLocalesService } from '@bge/i18n';
+import { t } from '@bge/i18n';
 import type { AppAbility } from '@bge/permissions';
 import { CHECK_POLICIES_KEY, ScopeComposer } from '@bge/permissions';
 import type {
@@ -28,6 +29,7 @@ import type {
   PluginInventoryService,
   PluginLifecycleService,
   PluginServerConsentActService,
+  PluginUpdateCheckReading,
   PluginUpdateService,
   UpdateEscalationComparison,
 } from '@bge/plugin';
@@ -43,7 +45,12 @@ import {
   PluginUpdatePluginNotFoundError,
   PluginUpdateTombstonedError,
 } from '@bge/plugin';
-import type { PluginArtifactStager, PluginRegistryCatalog, PluginUpdateSettingsService } from '@bge/plugin-artifacts';
+import type {
+  PluginArtifactStager,
+  PluginRegistryCatalog,
+  PluginUpdateCheckScheduler,
+  PluginUpdateSettingsService,
+} from '@bge/plugin-artifacts';
 import { ListScopeNotComposedError } from '@bge/shared';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_ACTING_USER_ID, shippedReadReaches } from '@bge/testing';
@@ -191,6 +198,29 @@ const ACTIVITY_REPORT: PluginActivityReport = {
   ],
 };
 
+/** A reading as "check now" answers it, with a release on offer and a problem where asked. */
+const checkReading = ({ available = false, problem = false } = {}): PluginUpdateCheckReading => ({
+  enabled: false,
+  extraReleaseChannels: [],
+  authorHost: null,
+  lastCheckedAt: new Date('2026-12-27T10:00:00.000Z'),
+  problems: problem
+    ? [{ code: 'PLUGIN_REGISTRY_UNREACHABLE', message: t('errors.plugin.update_check_problem_registry_unreachable') }]
+    : [],
+  available: available
+    ? {
+        version: '1.3.0',
+        channel: PluginReleaseChannel.Stable,
+        registrySlug: 'community',
+        url: null,
+        sha256: 'b'.repeat(64),
+        releaseNotes: null,
+        securityAdvisory: null,
+      }
+    : null,
+  advisories: [],
+});
+
 describe('PluginsController (delegation)', () => {
   let controller: PluginsController;
   let lifecycle: jest.Mocked<
@@ -208,7 +238,10 @@ describe('PluginsController (delegation)', () => {
   let updates: jest.Mocked<Pick<PluginUpdateService, 'approve' | 'reject' | 'describePending'>>;
   let stager: jest.Mocked<Pick<PluginArtifactStager, 'stage'>>;
   let catalog: jest.Mocked<Pick<PluginRegistryCatalog, 'outOfUse' | 'outOfUseAfterCommit'>>;
-  let updateSettings: jest.Mocked<Pick<PluginUpdateSettingsService, 'setExtraReleaseChannels'>>;
+  let updateSettings: jest.Mocked<
+    Pick<PluginUpdateSettingsService, 'setExtraReleaseChannels' | 'setUpdateCheckEnabled'>
+  >;
+  let updateChecks: jest.Mocked<Pick<PluginUpdateCheckScheduler, 'checkNow'>>;
   let presentation: jest.Mocked<
     Pick<PluginConsentPresentationService, 'presentPendingFromRow' | 'presentForUnitBySlug'>
   >;
@@ -324,6 +357,20 @@ describe('PluginsController (delegation)', () => {
       slugField: 'slug',
     },
     {
+      route: 'setUpdateCheck',
+      call: (): Observable<unknown> => controller.setUpdateCheck('demo-sink', { enabled: true }),
+      service: () => updateSettings.setUpdateCheckEnabled,
+      notFound: PluginLifecycleNotFoundError,
+      slugField: 'slug',
+    },
+    {
+      route: 'checkForUpdate',
+      call: (): Observable<unknown> => controller.checkForUpdate('demo-sink'),
+      service: () => updateChecks.checkNow,
+      notFound: PluginLifecycleNotFoundError,
+      slugField: 'slug',
+    },
+    {
       route: 'uninstall',
       call: (): Observable<unknown> => controller.uninstall('demo-sink', {}),
       service: () => lifecycle.uninstall,
@@ -389,7 +436,11 @@ describe('PluginsController (delegation)', () => {
         .fn()
         .mockResolvedValue({ plugin: STAGED_ROW, activated: false, dataGatewayNameConflict: null, warnings: [] }),
     };
-    updateSettings = { setExtraReleaseChannels: jest.fn().mockResolvedValue(PLUGIN) };
+    updateSettings = {
+      setExtraReleaseChannels: jest.fn().mockResolvedValue(PLUGIN),
+      setUpdateCheckEnabled: jest.fn().mockResolvedValue(PLUGIN),
+    };
+    updateChecks = { checkNow: jest.fn().mockResolvedValue({ outcome: 'saved', updateCheck: checkReading() }) };
     catalog = {
       outOfUse: jest.fn().mockResolvedValue(null),
       outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
@@ -431,6 +482,7 @@ describe('PluginsController (delegation)', () => {
       activity as never,
       catalog as never,
       updateSettings as never,
+      updateChecks as never,
     );
   });
 
@@ -569,6 +621,55 @@ describe('PluginsController (delegation)', () => {
       message: expect.objectContaining({ key: 'success.plugin.release_channels_updated', args: { slug: 'demo-sink' } }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
+  });
+
+  it('PATCH :slug/update-check switches the scheduled check and returns the row (#1099)', async () => {
+    const result = await firstValueFrom(controller.setUpdateCheck('demo-sink', { enabled: false }));
+
+    expect(updateSettings.setUpdateCheckEnabled).toHaveBeenCalledWith({
+      slug: 'demo-sink',
+      actorId: MOCK_ACTING_USER_ID,
+      enabled: false,
+    });
+    expect(result).toEqual({
+      message: expect.objectContaining({
+        key: 'success.plugin.update_check_setting_updated',
+        args: { slug: 'demo-sink' },
+      }),
+      plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
+    });
+  });
+
+  // A problem means the server may not know of a newer version, so it never
+  // says there is none (#1099).
+  it.each([
+    ['a release is available', 'saved', checkReading({ available: true }), 'update_check_available'],
+    ['nothing newer was found', 'saved', checkReading(), 'update_check_none'],
+    ['a source could not be asked', 'saved', checkReading({ problem: true }), 'update_check_incomplete'],
+    [
+      'a release is available although a source could not be asked',
+      'saved',
+      checkReading({ available: true, problem: true }),
+      'update_check_available',
+    ],
+    ['the check was superseded', 'superseded', checkReading({ available: true }), 'update_check_superseded'],
+  ] as const)('POST :slug/update-check says when %s (#1099)', async (_label, outcome, updateCheck, key) => {
+    updateChecks.checkNow.mockResolvedValue({ outcome, updateCheck });
+
+    const result = await firstValueFrom(controller.checkForUpdate('demo-sink'));
+
+    expect(updateChecks.checkNow).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
+    expect(result).toEqual({
+      message: expect.objectContaining({
+        key: `success.plugin.${key}`,
+        args: key === 'update_check_available' ? { slug: 'demo-sink', version: '1.3.0' } : { slug: 'demo-sink' },
+      }),
+      updateCheck,
+    });
+  });
+
+  it('POST :slug/update-check answers 200, since the check creates nothing (#1099)', () => {
+    expect(Reflect.getMetadata('__httpCode__', PluginsController.prototype.checkForUpdate)).toBe(200);
   });
 
   it('uninstall forwards purgeData and surfaces the affected units beside the tombstoned row', async () => {
@@ -1389,6 +1490,8 @@ describe('PluginsController (delegation)', () => {
       ['readSettings', Action.manage],
       ['setExecutionMode', Action.manage],
       ['setReleaseChannels', Action.manage],
+      ['setUpdateCheck', Action.manage],
+      ['checkForUpdate', Action.manage],
       ['uninstall', Action.manage],
       ['stageUpdate', Action.manage],
       ['approveUpdate', Action.manage],
@@ -1437,6 +1540,8 @@ describe('PluginsController (delegation)', () => {
       ['readSettings', ':slug/settings', RequestMethod.GET],
       ['setExecutionMode', ':slug/execution-mode', RequestMethod.PATCH],
       ['setReleaseChannels', ':slug/release-channels', RequestMethod.PATCH],
+      ['setUpdateCheck', ':slug/update-check', RequestMethod.PATCH],
+      ['checkForUpdate', ':slug/update-check', RequestMethod.POST],
       ['uninstall', ':slug/uninstall', RequestMethod.POST],
       ['stageUpdate', ':slug/update/stage', RequestMethod.POST],
       ['approveUpdate', ':slug/update/approve', RequestMethod.POST],
@@ -1468,6 +1573,8 @@ describe('PluginsController (delegation)', () => {
         'readSettings',
         'setExecutionMode',
         'setReleaseChannels',
+        'setUpdateCheck',
+        'checkForUpdate',
         'uninstall',
         'stageUpdate',
         'approveUpdate',
@@ -1495,7 +1602,7 @@ describe('PluginsController (delegation)', () => {
         .sort();
 
       expect(slugRoutes).toEqual([...reads, ...writes].map(({ route }) => route).sort());
-      expect(slugRoutes).toHaveLength(17);
+      expect(slugRoutes).toHaveLength(19);
     });
   });
 });

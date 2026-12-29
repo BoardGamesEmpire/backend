@@ -5,6 +5,7 @@ import {
   PluginGrantScope,
   PluginGrantStatus,
   PluginNotRunningReason,
+  PluginReleaseChannel,
   PluginScope,
   Prisma,
   RiskLevel,
@@ -104,6 +105,19 @@ describe('PluginInventoryService', () => {
     pendingSince: null,
     pendingSha256: null,
     pendingStagingId: null,
+    updateCheckEnabled: false,
+    extraReleaseChannels: [],
+    lastUpdateCheckAt: null,
+    latestKnownVersion: null,
+    latestKnownChannel: null,
+    latestKnownUrl: null,
+    latestKnownSha256: null,
+    latestKnownRegistrySlug: null,
+    latestKnownReleaseNotes: null,
+    latestKnownBgeCompat: null,
+    securityAdvisory: null,
+    knownAdvisories: [],
+    updateCheckProblems: [],
     manifestJson: manifest,
     // The server's document conforms to the server part's schema, so no unit
     // is dormant over it unless a test arranges that (#697, #581).
@@ -132,6 +146,13 @@ describe('PluginInventoryService', () => {
     // The server-consented checks of the baseline manifest are granted, so a
     // unit enablement reads `on` unless a test makes it owe something (#1149).
     db.pluginGrant.findMany.mockResolvedValue(serverGrants as never);
+    // What a stored release is judged against (#1099).
+    db.systemSetting.findUniqueOrThrow.mockResolvedValue({
+      pluginReleaseChannels: [PluginReleaseChannel.Stable],
+    } as never);
+    db.pluginRegistrySource.findMany.mockResolvedValue([
+      { slug: 'community', enabled: true, releaseChannels: [] },
+    ] as never);
     // No consent act recorded unless a test says otherwise (#1153).
     mockConsentActGroups(db);
     db.permission.findMany.mockResolvedValue([{ slug: 'feedback:read', riskLevel: RiskLevel.Low }] as never);
@@ -1566,6 +1587,74 @@ describe('PluginInventoryService', () => {
   // NOT on read:plugin. Anything an admin manages the install BY must stay off
   // them: where the tarball came from, its checksum, when it landed, whether a
   // restart is owed, and what update is staged.
+  describe('the update check, on the server reads (#1099)', () => {
+    const found = {
+      updateCheckEnabled: true,
+      latestKnownVersion: '1.3.0',
+      latestKnownChannel: PluginReleaseChannel.Stable,
+      latestKnownUrl: 'https://registry.test/demo-sink-1.3.0.tgz',
+      latestKnownSha256: 'b'.repeat(64),
+      latestKnownRegistrySlug: 'community',
+      registrySlug: 'community',
+      lastUpdateCheckAt: new Date('2026-12-27T10:00:00.000Z'),
+    };
+
+    const expected = expect.objectContaining({
+      enabled: true,
+      lastCheckedAt: found.lastUpdateCheckAt,
+      available: expect.objectContaining({ version: '1.3.0', channel: PluginReleaseChannel.Stable }),
+    });
+
+    it('the list and the single read both report it', async () => {
+      db.plugin.findMany.mockResolvedValue([row(found)] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+      db.plugin.findUnique.mockResolvedValue(row(found) as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(rows[0]?.updateCheck).toEqual(expected);
+      expect(detail.updateCheck).toEqual(expected);
+    });
+
+    // Everyone who may read the inventory gets this answer, and a token can sit in the query.
+    it("shows an author's link without its query, on both reads", async () => {
+      const authored = {
+        ...found,
+        latestKnownRegistrySlug: null,
+        latestKnownUrl: 'https://cdn.example.test/p.tgz?token=SECRET',
+      };
+      db.plugin.findMany.mockResolvedValue([row(authored)] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+      db.plugin.findUnique.mockResolvedValue(row(authored) as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+      const detail = await service.getBySlug('demo-sink');
+
+      expect(rows[0]?.updateCheck.available?.url).toBe('https://cdn.example.test/p.tgz');
+      expect(JSON.stringify([rows, detail])).not.toContain('SECRET');
+    });
+
+    it('offers nothing once the release channel it was found on is switched off', async () => {
+      const beta = { ...found, latestKnownChannel: PluginReleaseChannel.Beta };
+      db.plugin.findUnique.mockResolvedValue(row(beta) as never);
+
+      await expect(service.getBySlug('demo-sink')).resolves.toMatchObject({
+        updateCheck: { available: null, lastCheckedAt: null },
+      });
+    });
+
+    it('still reports the stored release for a row whose manifest cannot be read, with no author host', async () => {
+      db.plugin.findMany.mockResolvedValue([row({ ...found, manifestJson: { nonsense: true } })] as never);
+      db.plugin.count.mockResolvedValue(1 as never);
+
+      const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
+
+      expect(rows[0]?.updateCheck).toEqual(expected);
+      expect(rows[0]?.updateCheck.authorHost).toBeNull();
+    });
+  });
+
   describe('privilege boundary between the server and unit reads', () => {
     // `version` is on this list because an exact version for every installed
     // plugin is the one field on an ungated read that materially helps someone
@@ -1582,6 +1671,7 @@ describe('PluginInventoryService', () => {
       'uninstalledAt',
       'executionMode',
       'notRunning',
+      'updateCheck',
     ] as const;
 
     it('the household read serves none of the operational columns and selects only the ones it needs (#1153)', async () => {
@@ -1610,6 +1700,11 @@ describe('PluginInventoryService', () => {
         'pendingSha256',
         'restartRequired',
         'uninstalledAt',
+        'updateCheckEnabled',
+        'latestKnownVersion',
+        'securityAdvisory',
+        'knownAdvisories',
+        'updateCheckProblems',
       ]) {
         expect(select).not.toHaveProperty(column);
       }

@@ -5,6 +5,7 @@ import {
   PluginCategory,
   PluginExecutionMode,
   PluginNotRunningReason,
+  PluginReleaseChannel,
   PluginScope,
   RiskLevel,
 } from '@bge/database';
@@ -25,8 +26,9 @@ import type {
   PluginProvenance,
   PluginUnitInventoryEntry,
   PluginUnitStateCode,
+  PluginUpdateCheckReading,
 } from '@bge/plugin';
-import { PLUGIN_UNIT_STATE_CODES } from '@bge/plugin';
+import { PLUGIN_UNIT_STATE_CODES, UPDATE_CHECK_PROBLEM_CODES } from '@bge/plugin';
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
@@ -316,6 +318,136 @@ class PluginNotRunningDto implements PluginNotRunning {
   message!: PluginNotRunning['message'];
 }
 
+type UpdateCheckAdvisory = PluginUpdateCheckReading['advisories'][number];
+type UpdateCheckAvailable = NonNullable<PluginUpdateCheckReading['available']>;
+type UpdateCheckProblem = PluginUpdateCheckReading['problems'][number];
+
+class UpdateCheckProblemDto implements UpdateCheckProblem {
+  @ApiProperty({ enum: UPDATE_CHECK_PROBLEM_CODES, description: 'Stable code, for a client to announce or rephrase' })
+  code!: UpdateCheckProblem['code'];
+
+  // Typed off the interface, as the not-running message is: the response carries
+  // it as text in the request's locale.
+  @ApiProperty({ type: String, description: 'What happened and what a server admin can do, in plain language' })
+  message!: UpdateCheckProblem['message'];
+}
+
+class AvailableReleaseDto implements UpdateCheckAvailable {
+  @ApiProperty({ description: 'The release’s version, newer than the plugin’s' })
+  version!: string;
+
+  @ApiProperty({ enum: PluginReleaseChannel, enumName: 'PluginReleaseChannel' })
+  channel!: PluginReleaseChannel;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The registry source that lists it; null when the plugin’s author gave it',
+  })
+  registrySlug!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The plugin artifact link a plugin’s author gave. The plugin reads show it without its query and fragment, ' +
+      'where a token can sit; "check now" answers it whole, to post. Null when registrySlug is set: post that ' +
+      'release as the registry’s entry, since posting a link detaches the plugin from its registry',
+  })
+  url!: string | null;
+
+  @ApiProperty({ description: 'The SHA-256 the release’s plugin artifact must have' })
+  sha256!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'What the release says changed, as its author or registry wrote it',
+  })
+  releaseNotes!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The release’s security advisory, when it fixes a security problem',
+  })
+  securityAdvisory!: string | null;
+}
+
+class AdvisedReleaseDto implements UpdateCheckAdvisory {
+  @ApiProperty({ description: 'The version of the release that says it, newer than the plugin’s' })
+  version!: string;
+
+  @ApiProperty({ enum: PluginReleaseChannel, enumName: 'PluginReleaseChannel' })
+  channel!: PluginReleaseChannel;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The registry source that lists it; null when the plugin’s author gave it',
+  })
+  registrySlug!: string | null;
+
+  @ApiProperty({ description: 'What the release says about the security problem it fixes' })
+  securityAdvisory!: string;
+}
+
+/** A plugin's update check, as the server reads and "check now" report it (#1099). */
+export class PluginUpdateCheckReadingDto implements PluginUpdateCheckReading {
+  @ApiProperty({ description: 'Whether the server asks for newer releases on a schedule. Off by default' })
+  enabled!: boolean;
+
+  @ApiProperty({
+    enum: PluginReleaseChannel,
+    enumName: 'PluginReleaseChannel',
+    isArray: true,
+    description: 'Release channels the plugin accepts on top of the set that applies to it',
+  })
+  extraReleaseChannels!: PluginReleaseChannel[];
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'The host the manifest names for its author’s update address; null when it names none',
+  })
+  authorHost!: string | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When the last check ran. Null when none has, when the last one failed before it could save an answer, or ' +
+      'when the server would no longer install the release it found, because a release channel, the registry or the server’s version changed: check again',
+  })
+  lastCheckedAt!: Date | null;
+
+  @ApiProperty({
+    type: [UpdateCheckProblemDto],
+    description:
+      'What kept the last check from asking a source. Empty when every source answered; while any remain, a missing ' +
+      'available release does not mean the plugin is up to date',
+  })
+  problems!: UpdateCheckProblemDto[];
+
+  @ApiProperty({
+    type: AvailableReleaseDto,
+    nullable: true,
+    description:
+      'The newest release the last check found, while it is still newer than the plugin’s version and the server ' +
+      'would install it',
+  })
+  available!: AvailableReleaseDto | null;
+
+  @ApiProperty({
+    type: [AdvisedReleaseDto],
+    description:
+      'Every release the last check found that says it fixes a security problem and that the server would ' +
+      'install, newest first. It can list one the available release is newer than, which that release may not fix',
+  })
+  advisories!: AdvisedReleaseDto[];
+}
+
 /** The server viewpoint (`read:plugin`): identity plus the operational picture. */
 export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implements PluginInventoryEntry {
   @ApiProperty({ description: 'Currently ACTIVE manifest version' })
@@ -366,6 +498,12 @@ export class PluginInventoryEntryDto extends PluginInventoryIdentityDto implemen
 
   @ApiProperty({ type: PendingUpdateDto, nullable: true, description: 'Null when no update is staged' })
   pendingUpdate!: PendingUpdateDto | null;
+
+  @ApiProperty({
+    type: PluginUpdateCheckReadingDto,
+    description: 'The update check’s settings and what the last check found (#1099)',
+  })
+  updateCheck!: PluginUpdateCheckReadingDto;
 
   @ApiProperty({
     type: ServerUnitStateDto,

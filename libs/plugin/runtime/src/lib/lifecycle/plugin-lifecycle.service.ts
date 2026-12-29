@@ -31,6 +31,7 @@ import type { PluginSecretStatus } from '../secrets/plugin-secret.service';
 import { PluginSecretService } from '../secrets/plugin-secret.service';
 import { secretStatusAfterCommit } from '../secrets/secret-status-after-commit';
 import { sentSecretChanges } from '../secrets/sent-secrets';
+import { CLEARED_UPDATE_CHECK_RESULT } from '../update-check/update-check-reading';
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
   PluginExecutionModeUnsupportedError,
@@ -495,6 +496,10 @@ export class PluginLifecycleService {
           restartRequired: true,
           ...CLEARED_STAGED_UPDATE,
           extraReleaseChannels: [],
+          // An uninstalled plugin isn't checked, and what a check found
+          // would read as current beside it (#1099).
+          updateCheckEnabled: false,
+          ...CLEARED_UPDATE_CHECK_RESULT,
           // The server's own settings are the plugin row's, so a purge
           // resets them with the unit rows it deletes (#581). A plain
           // uninstall keeps the document for a reinstall (#697).
