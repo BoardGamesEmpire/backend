@@ -294,7 +294,10 @@ export class ProductSearchService {
     const { rows, sources, failed, rateLimited, unavailable } = this.mergeLinks(links);
     const onServer = await this.productsOnServer(rows);
 
-    const errors = { ...failures };
+    const errors: Record<string, { message: I18nMessage }> = {
+      ...failures,
+      ...(onServer === null && { local: { message: t('errors.game_search.local_failed') } }),
+    };
     for (const gatewayId of failed) {
       errors[gatewayId] = { message: t('errors.game_search.source_error') };
     }
@@ -307,7 +310,7 @@ export class ProductSearchService {
     for (const [gatewayId, products] of rows) {
       if (products.size > 0) {
         resultsBySource[gatewayId] = [...products.values()].map((product) =>
-          toResult(product, onServer.get(gatewayId)?.get(product.externalId)),
+          toResult(product, onServer?.get(gatewayId)?.get(product.externalId)),
         );
       }
     }
@@ -414,8 +417,10 @@ export class ProductSearchService {
    * may see, by DataGateway, then external ID (#1574). The products are one
    * top-level read, never a relation of the sources: a deny-all in a relation
    * filter is dropped, and would mark every product (`docs/agents/gotchas.md`).
+   * Null when a read fails, so the rows are still sent, unmarked. A scope that
+   * can't be built isn't a failed read, and still refuses the request.
    */
-  private async productsOnServer(rows: DataGatewayAnswers['rows']): Promise<Map<string, Map<string, string>>> {
+  private async productsOnServer(rows: DataGatewayAnswers['rows']): Promise<Map<string, Map<string, string>> | null> {
     const onServer = new Map<string, Map<string, string>>();
     const pairs = [...rows]
       .filter(([, products]) => products.size > 0)
@@ -424,21 +429,33 @@ export class ProductSearchService {
       return onServer;
     }
 
-    const sources = await this.db.productSource.findMany({
-      where: { OR: pairs },
-      select: { gatewayId: true, externalId: true, productId: true },
-    });
+    const sources = await this.readToMark(
+      this.db.productSource.findMany({
+        where: { OR: pairs },
+        select: { gatewayId: true, externalId: true, productId: true },
+      }),
+    );
+    if (sources === null) {
+      return null;
+    }
+
     if (sources.length === 0) {
       return onServer;
     }
 
-    const readable = await this.db.product.findMany({
-      where: this.scopeComposer.compose(ResourceType.Product, Action.read, {
-        id: { in: [...new Set(sources.map(({ productId }) => productId))] },
-        ...SHOWABLE_PRODUCT,
+    const readable = await this.readToMark(
+      this.db.product.findMany({
+        where: this.scopeComposer.compose(ResourceType.Product, Action.read, {
+          id: { in: [...new Set(sources.map(({ productId }) => productId))] },
+          ...SHOWABLE_PRODUCT,
+        }),
+        select: { id: true },
       }),
-      select: { id: true },
-    });
+    );
+    if (readable === null) {
+      return null;
+    }
+
     const shown = new Set(readable.map(({ id }) => id));
 
     for (const { gatewayId, externalId, productId } of sources) {
@@ -449,6 +466,16 @@ export class ProductSearchService {
     }
 
     return onServer;
+  }
+
+  /** What a read for {@link productsOnServer} answers, or null when it fails. */
+  private async readToMark<T>(read: PromiseLike<T>): Promise<T | null> {
+    try {
+      return await read;
+    } catch (err) {
+      this.logger.error(`Marking the products on this server failed: ${errorKind(err)}`);
+      return null;
+    }
   }
 }
 

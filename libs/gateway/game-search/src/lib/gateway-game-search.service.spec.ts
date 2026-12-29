@@ -683,6 +683,22 @@ describe('GatewayGameSearchService', () => {
       });
     });
 
+    // Every list ends in a final frame, so one that just stops isn't whole. A
+    // search naming no DataGateway would otherwise leave it out unsaid (#1574).
+    it.each(lists)('answers UNAVAILABLE when the answer to %s just stops', async (list) => {
+      registry.register('bgg', scriptedDriver({}));
+
+      await expect(asks[list]()).resolves.toEqual([
+        {
+          correlationId: 'corr-1',
+          gatewayId: 'bgg',
+          status: UNAVAILABLE,
+          message: 'DataGateway bgg ended its answer without finishing it',
+        },
+      ]);
+      expect(spies.warn).toHaveBeenCalledWith('DataGateway bgg ended its answer with no final frame');
+    });
+
     it.each(everyAsk)('logs none of a stream error’s message, for %s', async (ask) => {
       const failing = () => throwError(() => new Error(quoting));
       registry.register(

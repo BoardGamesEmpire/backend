@@ -1,4 +1,5 @@
 import { GameType, PlatformType, ProductKind } from '@bge/database';
+import { GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
 import { validationCatalogKeys } from '@bge/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -32,6 +33,24 @@ describe('ProductSearchQueryDto (#1574)', () => {
     expect(dto.gameTypes).toEqual([GameType.BoardGame]);
     expect(dto.excludedGameTypes).toEqual([]);
     expect(dto.productKinds).toEqual([ProductKind.Book, ProductKind.Deck]);
+  });
+
+  // Cut before the blank ones are dropped, the list would lose the id it
+  // names, and an empty list asks every DataGateway.
+  it('keeps a DataGateway sent after more blank ids than a search may name', async () => {
+    const blanks = Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => '');
+    const { dto, failing } = await search({ gatewayIds: [...blanks, 'bgg-1'] });
+
+    expect(failing).toEqual([]);
+    expect(dto.gatewayIds).toEqual(['bgg-1']);
+  });
+
+  it('refuses more DataGateways than a search may name with validation.arrayMaxSize alone', async () => {
+    const ids = [...Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => 'bgg-1'), 'x'.repeat(200)];
+    const { dto, errors } = await search({ gatewayIds: ids.join(',') });
+
+    expect(dto.gatewayIds).toHaveLength(GAME_SEARCH_MAX_GATEWAY_IDS + 1);
+    expect(validationCatalogKeys(errors)).toEqual({ 'gatewayIds.arrayMaxSize': 'validation.arrayMaxSize' });
   });
 
   it('defaults to both halves and a first page of 20', async () => {

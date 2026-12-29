@@ -11,10 +11,11 @@ export interface CoordinatorFrames<T> {
 /**
  * A coordinator search's frames up to its deadline, kept even when the call
  * then fails. The search `failed` when the call did, when the coordinator
- * refused it, which it says in a frame naming no DataGateway, or when nothing
- * at all came in time. Only the coordinator knows which DataGateways a search
- * that names none asked, so the answer must say so itself: with no
- * DataGateway to list, it would read as one that found nothing (#1574).
+ * refused it, which it says in a frame naming no DataGateway, or when the
+ * deadline cut it short, whatever came first. Only the coordinator knows which
+ * DataGateways a search that names none asked, so one that sent nothing can't
+ * be listed, and the rows alone would read as every DataGateway's answer
+ * (#1574).
  */
 export function framesByDeadline<T extends { gatewayId: string }>(
   call$: Observable<T>,
@@ -36,7 +37,7 @@ export function framesByDeadline<T extends { gatewayId: string }>(
       toArray(),
       map((frames) => ({
         frames,
-        failed: errored || frames.some(({ gatewayId }) => !gatewayId) || (!ended && frames.length === 0),
+        failed: errored || !ended || frames.some(({ gatewayId }) => !gatewayId),
       })),
     );
   });

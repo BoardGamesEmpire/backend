@@ -31,7 +31,10 @@ export interface ProductSearchResult {
   /** What the product is for, or null when it isn't classified. */
   gameType: GameType | null;
 
-  /** Whether the product is on this server, as one the reader may see. */
+  /**
+   * Whether the product is on this server, as one the reader may see. False too
+   * when that couldn't be read, which the answer's `errors.local` says.
+   */
   inSystem: boolean;
 
   kind: ProductKind;
@@ -73,8 +76,9 @@ export class ProductSearchSourceDto {
  * `rateLimitedSources` or `unavailableSources` instead, though the rows it sent
  * are kept. A search that names no DataGateway lists none that sent nothing at
  * all, since only the coordinator knows which it asked. `errors` also names
- * `local`, when this server's products couldn't be read, and `coordinator`,
- * when the search of the DataGateways failed as a whole.
+ * `local`, when this server's products couldn't be read, whether to list them
+ * or to mark a DataGateway's rows, and `coordinator`, when the search of the
+ * DataGateways failed or was cut short.
  */
 @ApiExtraModels(ProductSearchSourceDto)
 export class ProductSearchResponseDto {
@@ -84,7 +88,7 @@ export class ProductSearchResponseDto {
   @ApiProperty({
     description: 'Products grouped by source (gateway ID, or "local" for this server)',
     type: 'object',
-    additionalProperties: { type: 'array' },
+    additionalProperties: { type: 'array', items: { type: 'object' } },
   })
   resultsBySource!: Record<string, ProductSearchResult[]>;
 
@@ -98,7 +102,8 @@ export class ProductSearchResponseDto {
   @ApiPropertyOptional({
     description:
       'What failed, by source, each with a `message` in your language: a gateway ID; "local" when the products on ' +
-      'this server could not be read; or "coordinator" when the search of the DataGateways failed as a whole, so ' +
+      'this server could not be read, so they may be missing and `inSystem` may be false for a product that is ' +
+      'here; or "coordinator" when the search of the DataGateways failed or did not finish within 15 seconds, so ' +
       'some of them may be missing from the answer.',
     type: 'object',
     additionalProperties: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
@@ -115,7 +120,7 @@ export class ProductSearchResponseDto {
   @ApiPropertyOptional({
     description:
       'Sources that were unavailable, or did not finish in time. A search that names no DataGateway does not list ' +
-      'one that sent nothing at all.',
+      'one that sent nothing at all; `errors.coordinator` then says some may be missing.',
     type: 'array',
     items: { type: 'string' },
   })

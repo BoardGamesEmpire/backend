@@ -7,8 +7,8 @@ import { ProductKindsParam, SharedSearchFieldsDto } from './shared-search-fields
  * `GET /products/search` (#1574). What only games have, content type, player
  * count and play time, isn't declared, so it's refused. The lists are
  * redeclared only to split a comma-separated query string: their validators
- * stay on the base (#565). `gatewayIds` is cut again below the split, which
- * builds the list (#1946).
+ * stay on the base (#565). `gatewayIds` is cut below the split, which builds
+ * the list and drops its blank entries (#1946).
  */
 export class ProductSearchQueryDto extends SharedSearchFieldsDto {
   @ApiPropertyOptional({

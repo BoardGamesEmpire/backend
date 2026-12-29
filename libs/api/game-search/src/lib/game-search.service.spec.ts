@@ -362,6 +362,24 @@ describe('GameSearchService', () => {
       expect(response.resultsBySource).toHaveProperty('bgg');
     });
 
+    // The rows alone would read as every DataGateway's answer.
+    it('lists the coordinator as failed when the search is cut short after some answered', async () => {
+      jest.useFakeTimers();
+
+      try {
+        coordinator.searchGames.mockReturnValue(concat(of(rowFrom('bgg')), NEVER));
+
+        const response$ = search();
+        await jest.advanceTimersByTimeAsync(15_000);
+        const response = await response$;
+
+        expect(response.errors).toEqual(EXTERNAL_FAILED);
+        expect(response.resultsBySource).toHaveProperty('bgg');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('lists the coordinator as failed for a search it refused', async () => {
       coordinator.searchGames.mockReturnValue(
         of({

@@ -13,7 +13,15 @@ import type { Cache } from 'cache-manager';
 import { defer, from, Observable, of } from 'rxjs';
 import { catchError, concatMap, mergeMap } from 'rxjs/operators';
 import { hashedKeyPart } from './cache-key';
-import { failureKind, gatewayIdsError, namedGatewayIds, pagingError, unavailableMessage } from './gateway-answers';
+import {
+  failureKind,
+  gatewayIdsError,
+  namedGatewayIds,
+  pagingError,
+  unavailableMessage,
+  unfinishedMessage,
+  withFinalFrame,
+} from './gateway-answers';
 import type { ResultFilter } from './search-filter';
 import { filterFor, matchesProductFilter, productFilterOf, toResultFilter } from './search-filter';
 
@@ -356,7 +364,8 @@ export class GatewayProductSearchService {
    * Sends the DataGateway its request and maps its stream: each product it
    * sends is kept for the cache and relayed if the search matches it, a status
    * frame is relayed and marks the list partial, and SOURCE_DONE caches a list
-   * that had none. A stream that errors partway ends with an ERROR frame.
+   * that had none. A stream that errors partway ends with an ERROR frame, and
+   * one that just stops with an UNAVAILABLE one.
    */
   private relay(
     page: ProductPage,
@@ -425,6 +434,16 @@ export class GatewayProductSearchService {
               ];
             }
           }
+        }),
+        withFinalFrame(() => {
+          this.logger.warn(`DataGateway ${gatewayId} ended its answer with no final frame`);
+
+          return statusFrame(
+            gatewayId,
+            correlationId,
+            proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
+            unfinishedMessage(gatewayId),
+          );
         }),
       );
     }).pipe(catchError((err) => this.failed(page, err)));

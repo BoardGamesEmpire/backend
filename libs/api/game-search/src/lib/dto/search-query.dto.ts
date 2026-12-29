@@ -8,7 +8,8 @@ import { SearchFieldsDto } from './search-fields.dto';
 /**
  * A REST game search. The list fields are redeclared only to split a
  * comma-separated query string: their validators stay on the base (#565).
- * `gatewayIds` is cut again below the split, which builds the list (#1946).
+ * `gatewayIds` is cut below the split, which builds the list and drops its
+ * blank entries (#1946).
  */
 export class SearchQueryDto extends SearchFieldsDto {
   @ApiPropertyOptional({

@@ -89,6 +89,16 @@ describe('SearchQueryDto', () => {
       });
     });
 
+    // Cut before the blank ones are dropped, the list would lose the id it
+    // names, and an empty list asks every DataGateway.
+    it('keeps an id sent after more blank ones than a search may name (#1574)', async () => {
+      const blanks = Array.from({ length: GAME_SEARCH_MAX_GATEWAY_IDS + 1 }, () => '');
+      const dto = toDtoWithPipe({ query: 'test', gatewayIds: [...blanks, 'bgg-gw-1'] });
+
+      expect(dto.gatewayIds).toEqual(['bgg-gw-1']);
+      await expect(validate(dto)).resolves.toEqual([]);
+    });
+
     it('refuses an overlong id with validation.each.isLength (#1946)', async () => {
       const dto = toDto({ query: 'test', gatewayIds: `bgg-gw-1,${'x'.repeat(129)}` });
 

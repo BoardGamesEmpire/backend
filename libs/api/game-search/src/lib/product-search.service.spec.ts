@@ -10,8 +10,10 @@ import { createMockAbilityService, createTestingModuleWithDb, MOCK_ACTING_USER_I
 import * as proto from '@boardgamesempire/proto-gateway';
 import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
+import type { Observable } from 'rxjs';
 import { concat, firstValueFrom, from, NEVER, of, throwError } from 'rxjs';
 import { ProductSearchQueryDto } from './dto/product-search-query.dto';
+import type { ProductSearchResponseDto } from './dto/product-search-response.dto';
 import { ProductsForGameQueryDto } from './dto/products-for-game-query.dto';
 import { GameSearchService } from './game-search.service';
 import { LocalProductSearchService } from './local-product-search.service';
@@ -604,6 +606,20 @@ describe('ProductSearchService (#1574)', () => {
         });
       });
 
+      // Only the coordinator knows which it asked, so one that sent nothing
+      // can't be named. The answer must still say something is missing (#1574).
+      it('lists the coordinator as failed when a search naming no DataGateway is cut short after some answered', async () => {
+        coordinator.searchProducts.mockReturnValue(concat(of(row('igdb', '1'), done('igdb', false)), NEVER));
+
+        const response$ = firstValueFrom(service.search(externalOnly()));
+        await jest.advanceTimersByTimeAsync(15_000);
+        const response = await response$;
+
+        expect(response.errors).toEqual({ coordinator: { message: t('errors.game_search.external_failed') } });
+        expect(response.sources).toEqual({ igdb: { hasMore: false } });
+        expect(response.resultsBySource['igdb']).toHaveLength(1);
+      });
+
       // Without an entry, a DataGateway that never answered would read as one
       // that found nothing.
       it('lists each DataGateway a search names that sent nothing by then as unavailable', async () => {
@@ -735,6 +751,59 @@ describe('ProductSearchService (#1574)', () => {
       db.productSource.findMany.mockResolvedValue([]);
       await firstValueFrom(service.search(externalOnly()));
       expect(db.product.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  // The rows arrived, so a failed look at this server's products costs only
+  // their marks, and the answer says those are missing.
+  describe('when what is on this server can’t be read', () => {
+    const LOCAL_FAILED = { local: { message: t('errors.game_search.local_failed') } };
+    let error: jest.SpyInstance;
+
+    beforeEach(() => {
+      error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.productSource.findMany.mockResolvedValue([{ gatewayId: 'bgg', externalId: '1', productId: 'p1' }] as never);
+    });
+    afterEach(() => error.mockRestore());
+
+    const routes: [string, () => Observable<ProductSearchResponseDto>][] = [
+      ['a search', () => service.search(externalOnly({ query: 'sekret-text' }))],
+      ['a game’s products', () => service.forGame(byExternalId())],
+    ];
+    const reads: [string, () => unknown][] = [
+      ['links', () => db.productSource.findMany.mockRejectedValue(new Error('bad args: sekret-text'))],
+      ['products', () => db.product.findMany.mockRejectedValue(new Error('bad args: sekret-text'))],
+    ];
+
+    it.each(routes.flatMap(([route, ask]) => reads.map(([read, fail]) => [route, read, ask, fail] as const)))(
+      'keeps the rows of %s unmarked and lists local as failed when the %s can’t be read',
+      async (_route, _read, ask, fail) => {
+        const frames = [row('bgg', '1'), done('bgg', false)];
+        answer(frames);
+        coordinator.fetchProductsForGame.mockReturnValue(from(frames));
+        fail();
+
+        const response = await firstValueFrom(ask());
+
+        expect(response.resultsBySource['bgg']).toEqual([
+          expect.objectContaining({ externalId: '1', inSystem: false }),
+        ]);
+        expect(response.sources).toEqual({ bgg: { hasMore: false } });
+        expect(response.errors).toEqual(LOCAL_FAILED);
+        expect(error).toHaveBeenCalledWith('Marking the products on this server failed: Error');
+        expect(JSON.stringify(error.mock.calls)).not.toContain('sekret-text');
+      },
+    );
+
+    // A refusal is not a failed read, and must not come back as unmarked rows.
+    it('surfaces a failure to build the scope', async () => {
+      const unprimed = new Error('ability context not primed');
+      abilityService.getCurrentResourceConditions.mockImplementation(() => {
+        throw unprimed;
+      });
+      answer([row('bgg', '1'), done('bgg', false)]);
+
+      await expect(firstValueFrom(service.search(externalOnly()))).rejects.toThrow(unprimed);
     });
   });
 

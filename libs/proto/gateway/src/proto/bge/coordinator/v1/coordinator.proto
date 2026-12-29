@@ -26,7 +26,8 @@ service CoordinatorService {
 
   // Fan-out across selected gateways (see SearchGamesRequest). Streams lean
   // GameSearchData frames as they arrive. Terminates when all selected
-  // gateways have emitted SOURCE_DONE or ERROR.
+  // gateways have emitted SOURCE_DONE or ERROR. One whose stream just stops
+  // answers UNAVAILABLE after its rows (#1574).
   rpc SearchGames(SearchGamesRequest) returns (stream SearchGameResult);
 
   // Fetch full GameData for a single game from a specific gateway, for a

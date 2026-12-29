@@ -1,5 +1,9 @@
 import { GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { DEFAULT_MAX_OFFSET, GAME_SEARCH_MAX_GATEWAY_IDS } from '@bge/shared';
+import { ResultStatus } from '@boardgamesempire/proto-gateway';
+import type { MonoTypeOperatorFunction } from 'rxjs';
+import { concat, defer, EMPTY, of } from 'rxjs';
+import { tap } from 'rxjs/operators';
 
 /*
  * What the game and product fan-outs check and say alike, so the two can't
@@ -36,6 +40,34 @@ export function failureKind(err: unknown): string {
  */
 export function unavailableMessage(gatewayId: string, err: unknown): string {
   return err instanceof GatewayRoutingRefusedError ? err.message : `DataGateway ${gatewayId} is not connected`;
+}
+
+/** An UNAVAILABLE frame's message for a DataGateway whose stream just stopped. */
+export function unfinishedMessage(gatewayId: string): string {
+  return `DataGateway ${gatewayId} ended its answer without finishing it`;
+}
+
+/**
+ * Ends a DataGateway's list with `unfinished()` when its stream completes with
+ * no final frame, which is any but a RESULT (#1574). The contract has every
+ * list end in one, but a plugin DataGateway can break it, and a client can't
+ * tell a list that just stops from a whole one, or, in a search naming no
+ * DataGateway, know that one was asked.
+ */
+export function withFinalFrame<T extends { status: ResultStatus }>(unfinished: () => T): MonoTypeOperatorFunction<T> {
+  return (frames$) =>
+    defer(() => {
+      let final = false;
+
+      return concat(
+        frames$.pipe(
+          tap(({ status }) => {
+            final ||= status !== ResultStatus.RESULT_STATUS_RESULT;
+          }),
+        ),
+        defer(() => (final ? EMPTY : of(unfinished()))),
+      );
+    });
 }
 
 /**

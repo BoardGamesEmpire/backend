@@ -6,7 +6,6 @@ import {
   GAME_SEARCH_MAX_GATEWAY_IDS,
   NotLessThanProperty,
   TransformBoolean,
-  TransformCutPast,
   TransformList,
 } from '@bge/shared';
 import { applyDecorators } from '@nestjs/common';
@@ -131,7 +130,9 @@ export const ProductKindsParam = () =>
  *
  * Only what every transport reads the same way lives here. REST splits its
  * list fields from comma-separated query strings, which a WebSocket frame
- * mustn't accept, so each REST DTO redeclares those to add the split.
+ * mustn't accept, so each REST DTO redeclares those to add the split. Each
+ * DTO also cuts `gatewayIds` itself: a transform here would run before a
+ * subclass's own, and so cut REST's list before it is split (#1574).
  */
 export abstract class SharedSearchFieldsDto extends CappedOffsetPaginationQueryDto(100, 20) {
   /** Never empty: gRPC drops an empty string, so a DataGateway would be asked for no query at all (#1574). */
@@ -143,11 +144,11 @@ export abstract class SharedSearchFieldsDto extends CappedOffsetPaginationQueryD
 
   /**
    * Gateway IDs to include in the search. Each one is searched, so the list is
-   * capped, and cut one past the cap before its entries are checked (#1946).
+   * capped, and each transport's DTO cuts it one past the cap before its
+   * entries are checked (#1946).
    * A repeated id is searched once: the coordinator drops the repeats.
    */
   @IsOptional()
-  @TransformCutPast(GAME_SEARCH_MAX_GATEWAY_IDS)
   @IsArray({ message: i18nValidationMessage('validation.isArray') })
   @ArrayMaxSize(GAME_SEARCH_MAX_GATEWAY_IDS, { message: i18nValidationMessage('validation.arrayMaxSize') })
   @IsString({ each: true, message: i18nValidationMessage('validation.each.isString') })

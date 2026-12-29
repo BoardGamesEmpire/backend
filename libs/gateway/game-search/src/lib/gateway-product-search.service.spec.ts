@@ -728,6 +728,28 @@ describe('GatewayProductSearchService (#1574)', () => {
       expect(first).toEqual(expect.objectContaining({ gatewayId: 'bgg', status: RATE_LIMITED, retryAfterMs: 2000 }));
     });
 
+    // Every list ends in a final frame, so one that just stops isn't whole. A
+    // search naming no DataGateway would otherwise leave it out unsaid (#1574).
+    it.each([
+      ['nothing', [], []],
+      ['only products', [row(handbook)], [sent(handbook)]],
+    ])('answers UNAVAILABLE for a stream that ends having sent %s', async (_label, frames, relayed) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      registry.register('bgg', scriptedDriver(frames));
+
+      await expect(ask()).resolves.toEqual([
+        ...relayed,
+        {
+          correlationId: 'corr-1',
+          gatewayId: 'bgg',
+          status: UNAVAILABLE,
+          message: 'DataGateway bgg ended its answer without finishing it',
+        },
+      ]);
+      expect(warn).toHaveBeenCalledWith('DataGateway bgg ended its answer with no final frame');
+      expect(cache.set).not.toHaveBeenCalled();
+    });
+
     it('answers ERROR when the stream fails partway', async () => {
       const failing = () =>
         concat(

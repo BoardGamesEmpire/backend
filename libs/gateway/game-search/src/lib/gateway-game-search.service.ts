@@ -11,10 +11,19 @@ import * as proto from '@boardgamesempire/proto-gateway';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Cache } from 'cache-manager';
+import type { MonoTypeOperatorFunction } from 'rxjs';
 import { defer, EMPTY, forkJoin, from, Observable, of } from 'rxjs';
 import { bufferCount, catchError, concatMap, endWith, map, mergeMap, tap } from 'rxjs/operators';
 import { hashedKeyPart } from './cache-key';
-import { failureKind, gatewayIdsError, namedGatewayIds, pagingError, unavailableMessage } from './gateway-answers';
+import {
+  failureKind,
+  gatewayIdsError,
+  namedGatewayIds,
+  pagingError,
+  unavailableMessage,
+  unfinishedMessage,
+  withFinalFrame,
+} from './gateway-answers';
 import type { ResultFilter } from './search-filter';
 import { filterFor, matchesFilter, toResultFilter, unfilterableAxes } from './search-filter';
 
@@ -334,13 +343,12 @@ export class GatewayGameSearchService {
           live: () => {
             const accumulator: SearchAccumulator = { games: [], partial: false, offset: gatewayRequest.offset };
 
-            return driver
-              .fetchFamilyGames(gatewayRequest)
-              .pipe(
-                concatMap((result: proto.GatewaySearchResult) =>
-                  this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
-                ),
-              );
+            return driver.fetchFamilyGames(gatewayRequest).pipe(
+              concatMap((result: proto.GatewaySearchResult) =>
+                this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
+              ),
+              this.finished(gatewayId, correlationId),
+            );
           },
         };
       },
@@ -488,7 +496,8 @@ export class GatewayGameSearchService {
 
   /**
    * Sends the DataGateway the search and maps its stream. A stream that
-   * errors partway ends with an ERROR frame.
+   * errors partway ends with an ERROR frame, and one that just stops with an
+   * UNAVAILABLE one.
    */
   private searchLive(
     gatewayId: string,
@@ -508,6 +517,7 @@ export class GatewayGameSearchService {
       concatMap((result: proto.GatewaySearchResult) =>
         this.mapGatewayResult('Search', gatewayId, result, accumulator, cacheKey, resultFilter, contentFormat),
       ),
+      this.finished(gatewayId, gatewayRequest.correlationId),
       catchError((err) => {
         const message = err instanceof Error ? err.message : String(err);
         this.logger.error(`gRPC stream error from gateway ${gatewayId}: ${failureKind(err)}`);
@@ -698,6 +708,7 @@ export class GatewayGameSearchService {
               concatMap((result: proto.GatewaySearchResult) =>
                 this.mapGatewayResult('Expansions', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
               ),
+              this.finished(gatewayId, correlationId),
             );
           },
         };
@@ -807,6 +818,20 @@ export class GatewayGameSearchService {
           `${what} cache write failed for DataGateway ${gatewayId}: ${err instanceof Error ? err.message : err}`,
         ),
       );
+  }
+
+  /** Ends a live list the DataGateway didn't finish with an UNAVAILABLE frame (#1574). */
+  private finished(gatewayId: string, correlationId: string): MonoTypeOperatorFunction<proto.SearchGameResult> {
+    return withFinalFrame<proto.SearchGameResult>(() => {
+      this.logger.warn(`DataGateway ${gatewayId} ended its answer with no final frame`);
+
+      return {
+        correlationId,
+        gatewayId,
+        status: proto.ResultStatus.RESULT_STATUS_UNAVAILABLE,
+        message: unfinishedMessage(gatewayId),
+      };
+    });
   }
 
   /**
