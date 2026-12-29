@@ -79,6 +79,7 @@
   },
   "product": {
     "not_found": "Product with ID {id} not found.",
+    "description_too_long": "A product's description must be at most {max} characters",
     "platform_required": "A product that plays a game needs a platform. Choose the platform it is played on, or change its link to the game.",
     "version_not_nestable": "This is already a version of another product, so it can't have versions of its own. Add the version to the main product.",
     "version_has_no_links": "A version belongs to the same games as its main product. Change the main product's games instead.",

@@ -31,8 +31,15 @@ describe('ProductController', () => {
     expect(service.getProduct).toHaveBeenCalledWith('product-1');
   });
 
-  it('lets only a holder of read on Product through, behind PoliciesGuard (#1571)', () => {
-    const handler = ProductController.prototype.getProduct;
+  it.each([
+    ['getProduct', Action.read],
+    ['createProduct', Action.create],
+    ['updateProduct', Action.update],
+    ['deleteProduct', Action.delete],
+    ['setGameLink', Action.update],
+    ['removeGameLink', Action.update],
+  ] as const)('lets only a holder of the permission through %s, behind PoliciesGuard (#1571)', (route, action) => {
+    const handler = ProductController.prototype[route];
     const policies = Reflect.getMetadata(CHECK_POLICIES_KEY, handler) as Array<(ability: AppAbility) => boolean>;
     const can = jest.fn();
     const ability = { can } as unknown as AppAbility;
@@ -45,6 +52,6 @@ describe('ProductController', () => {
     expect(policies[0](ability)).toBe(true);
     can.mockReturnValue(false);
     expect(policies[0](ability)).toBe(false);
-    expect(can).toHaveBeenNthCalledWith(1, Action.read, ResourceType.Product);
+    expect(can).toHaveBeenNthCalledWith(1, action, ResourceType.Product);
   });
 });

@@ -3,15 +3,15 @@
  * own: which platform a product is on, its links to games, the one level of
  * versions, and what a version copies from its parent.
  *
- * No route writes a product yet. The import (#1576) and the write routes
- * (#1577) call these, so the two can't disagree. Every function runs in the
- * caller's open transaction, under the default READ COMMITTED isolation, and
- * checks no permission: whoever calls one has already decided the actor may.
+ * The product routes (#1577) call these, and the import (#1576) will, so the
+ * two can't disagree. Every function runs in the caller's open transaction,
+ * under the default READ COMMITTED isolation, and checks no permission:
+ * whoever calls one has already decided the actor may.
  *
- * Rows are locked in one order, which any other write to a product follows too,
- * #1577's delete included: the users the write refers to (`FOR KEY SHARE`),
- * then the product (`FOR UPDATE`), then the games it links (`FOR KEY SHARE`),
- * then its links or versions. Users come first because deleting an account
+ * Rows are locked in one order, which any other write to a product follows
+ * too: the users the write refers to (`FOR KEY SHARE`), then the product (`FOR
+ * UPDATE`), then the games it links (`FOR KEY SHARE`), then its links or
+ * versions. Users come first because deleting an account
  * locks the user and only then sets the products naming them to null (#228): a
  * write that held a product and then referred to the user would leave each
  * waiting on the other. A caller that makes several writes in one transaction
@@ -40,6 +40,9 @@ export interface ProductLinkInput {
 
 /** A product to make (#1571). */
 export interface CreateProductInput {
+  /** The key a retry of this create carries, unique per creator (#1577). */
+  clientRequestId?: string | null;
+
   createdById: string;
   description?: string | null;
   gameType?: GameType | null;
@@ -82,7 +85,9 @@ export interface CreateProductVersionInput {
  * version facts are not among them: a version is never moved, and only a
  * re-import changes its facts (#1576).
  */
-export interface UpdateProductInput extends Partial<Omit<CreateProductInput, 'createdById' | 'links'>> {
+export interface UpdateProductInput extends Partial<
+  Omit<CreateProductInput, 'clientRequestId' | 'createdById' | 'links'>
+> {
   updatedById: string;
 }
 
@@ -99,7 +104,7 @@ export interface LockedProduct {
 /**
  * The live product `id`, with its row locked until the transaction ends, or
  * `PRODUCT_NOT_FOUND` when no live product has the id (#1571). Every write to
- * a product, and #1577's delete, takes this lock before it writes, so two
+ * a product, its delete included, takes this lock before it writes, so two
  * writes take turns: a link added while a platform is cleared, or a version
  * added while the reach changes, is judged against what the other write left.
  *
@@ -160,6 +165,7 @@ export async function createProduct(tx: Prisma.TransactionClient, input: CreateP
 
   return tx.product.create({
     data: {
+      clientRequestId: input.clientRequestId,
       createdById: input.createdById,
       description: input.description,
       gameType: input.gameType,
@@ -222,13 +228,29 @@ export async function addProductVersion(
 /**
  * Links a product to a game, or changes the role of the link it has (#1571).
  * A version has no links of its own, and a Plays link needs a platform.
+ *
+ * `checkNewLink` is a caller's own check, such as whether the actor may read
+ * the game, and throws to refuse (#1577). It runs only when the product has no
+ * link to the game yet, and under the product's lock: looked up before the
+ * lock, a link could be removed and then made anew without the check.
  */
 export async function setProductGameLink(
   tx: Prisma.TransactionClient,
   productId: string,
   { gameId, role }: ProductLinkInput,
+  checkNewLink?: () => Promise<void>,
 ): Promise<ProductGame> {
   const product = await lockLinkableProduct(tx, productId);
+  if (checkNewLink !== undefined) {
+    const linked = await tx.productGame.findUnique({
+      where: { productId_gameId: { productId, gameId } },
+      select: { gameId: true },
+    });
+    if (linked === null) {
+      await checkNewLink();
+    }
+  }
+
   await assertLiveGames(tx, [gameId]);
   if (role === 'Plays' && product.platformId === null) {
     throw productPlatformRequired();
@@ -325,6 +347,21 @@ export async function updateProduct(
   }
 
   return updated;
+}
+
+/**
+ * Deletes a product and its live versions, by their tombstones (#1577). The
+ * rows stay, so an entry or copy that names one still says what it is to its
+ * owner. Deleting a version leaves its product and the other versions.
+ */
+export async function softDeleteProduct(tx: Prisma.TransactionClient, id: string, deletedById: string): Promise<void> {
+  // Before the product, which may not name this user yet.
+  await lockUserKeyShare(tx, deletedById);
+  await lockLiveProduct(tx, id);
+  await tx.product.updateMany({
+    where: { OR: [{ id }, { parentId: id }], deletedAt: null },
+    data: { deletedAt: new Date(), updatedById: deletedById },
+  });
 }
 
 /**

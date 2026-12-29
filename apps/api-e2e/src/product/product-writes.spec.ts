@@ -6,6 +6,7 @@ import {
   createProduct,
   removeProductGameLink,
   setProductGameLink,
+  softDeleteProduct,
   updateProduct,
 } from '@bge/product';
 import { randomUUID } from 'node:crypto';
@@ -18,9 +19,9 @@ import { createTestDatabase } from '../support/test-db';
 /**
  * The rules `@bge/product` holds that need more than one row (#1571): a
  * product's platform, its links, the depth of its versions and what a version
- * copies from its parent. No route writes a product yet, so the functions are
- * called directly, each in a transaction of its own, as a route or a job will
- * call them.
+ * copies from its parent. The functions are called directly, each in a
+ * transaction of its own, as a route or a job calls them, so a rule is judged
+ * apart from what a route checks first.
  */
 describe('writing products (#1571)', () => {
   let db: TestDatabase;
@@ -357,6 +358,28 @@ describe('writing products (#1571)', () => {
       await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Plays }]);
     });
 
+    // A caller's own check of a game, such as whether the actor may read it,
+    // belongs to a new link only, and is run once the product is locked.
+    it('runs the caller’s check for a new link only, and writes nothing when it refuses', async () => {
+      const gameId = await arrangeGame();
+      const { id: parentId } = await create();
+      const { id: versionId } = await addVersion(parentId);
+      const check = jest.fn().mockRejectedValue(new Error('refused'));
+      const put = (productId: string) =>
+        inTransaction((tx) => setProductGameLink(tx, productId, { gameId, role: ProductGameRole.Adds }, check));
+
+      await expect(put(parentId)).rejects.toThrow('refused');
+      await expect(linksOf(parentId)).resolves.toEqual([]);
+      await expect(put(versionId)).rejects.toMatchObject({ code: 'PRODUCT_VERSION_HAS_NO_LINKS' });
+      expect(check).toHaveBeenCalledTimes(1);
+
+      await link(parentId, gameId, ProductGameRole.Supports);
+      await put(parentId);
+
+      expect(check).toHaveBeenCalledTimes(1);
+      await expect(linksOf(parentId)).resolves.toEqual([{ gameId, role: ProductGameRole.Adds }]);
+    });
+
     it('removes a link, and says whether there was one', async () => {
       const gameId = await arrangeGame();
       const { id } = await create({ links: [{ gameId, role: ProductGameRole.Adds }] });
@@ -565,6 +588,46 @@ describe('writing products (#1571)', () => {
       );
 
       await expect(read(versionId)).resolves.toMatchObject({ reach: Reach.Public });
+    });
+
+    it('refuses a link to a product that is being deleted', async () => {
+      const gameId = await arrangeGame();
+      const { id } = await create();
+
+      await expect(
+        behind(
+          (tx) => softDeleteProduct(tx, id, createdById),
+          (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
+        ),
+      ).rejects.toMatchObject({ code: 'PRODUCT_NOT_FOUND' });
+      await expect(linksOf(id)).resolves.toEqual([]);
+    });
+
+    it('deletes a product only once a link being added to it is committed', async () => {
+      const gameId = await arrangeGame();
+      const { id } = await create();
+
+      await behind(
+        (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
+        (tx) => softDeleteProduct(tx, id, createdById),
+      );
+
+      await expect(read(id)).resolves.toMatchObject({ deletedAt: expect.any(Date), updatedById: createdById });
+      await expect(linksOf(id)).resolves.toEqual([{ gameId, role: ProductGameRole.Adds }]);
+    });
+
+    it('deletes a version added while the delete waited for the product', async () => {
+      const { id: parentId } = await create();
+      let versionId = '';
+
+      await behind(
+        async (tx) => {
+          ({ id: versionId } = await addProductVersion(tx, parentId, { title: 'e2e version' }));
+        },
+        (tx) => softDeleteProduct(tx, parentId, createdById),
+      );
+
+      await expect(read(versionId)).resolves.toMatchObject({ deletedAt: expect.any(Date) });
     });
 
     // Games are hard-deleted, so the link's write locks the game it names.

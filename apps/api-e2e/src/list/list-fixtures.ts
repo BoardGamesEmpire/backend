@@ -119,7 +119,7 @@ export function arrangeProductVersion(prisma: PrismaClient, productId: string): 
   return prisma.$transaction((tx) => addProductVersion(tx, productId, { title: uniqueName('e2e version') }));
 }
 
-/** Deletes a product or one version as the product routes will, by its tombstone, versions included. */
+/** Deletes a product or one version as `DELETE /products/:id` does, by its tombstone, versions included. */
 export async function deleteProduct(prisma: PrismaClient, productId: string): Promise<void> {
   await prisma.product.updateMany({
     where: { OR: [{ id: productId }, { parentId: productId }] },

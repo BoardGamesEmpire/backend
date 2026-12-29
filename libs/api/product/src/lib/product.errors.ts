@@ -6,6 +6,15 @@ export function productNotFound(id: string): CodedHttpException {
   return new CodedHttpException(Http.NotFound, 'PRODUCT_NOT_FOUND', t('errors.product.not_found', { id }));
 }
 
+/** A new or changed description longer than the server takes (#1577). */
+export function productDescriptionTooLong(max: number): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'PRODUCT_DESCRIPTION_TOO_LONG',
+    t('errors.product.description_too_long', { max }),
+  );
+}
+
 /**
  * A Plays link needs a platform: owning the product is what lets someone play
  * the game, and that happens on one (#1571). Refused both for the link and for

@@ -137,4 +137,29 @@ describe('ClientRequestIdProperty (#252)', () => {
     );
     expect(published['description']).not.toMatch(/per user|kind of create|first writer wins/);
   });
+
+  // A route that can't be retried safely without a key asks for one (#1577).
+  it('requires the key where the create says it does, and publishes it as required (#1577)', async () => {
+    class RequiredKeyDto {
+      @ClientRequestIdProperty('product', undefined, { required: true })
+      clientRequestId!: string;
+    }
+
+    const errorsOf = async (payload: Record<string, unknown>) =>
+      catalogKeys(
+        await validate(plainToInstance(RequiredKeyDto, payload, { enableImplicitConversion: true }), {
+          whitelist: true,
+          forbidNonWhitelisted: true,
+        }),
+      );
+
+    await expect(errorsOf({ clientRequestId: 'k' })).resolves.toEqual({});
+    for (const payload of [{}, { clientRequestId: null }]) {
+      await expect(errorsOf(payload)).resolves.toMatchObject({ 'clientRequestId.isString': 'validation.isString' });
+    }
+
+    expect(
+      Reflect.getMetadata(DECORATORS.API_MODEL_PROPERTIES, RequiredKeyDto.prototype, 'clientRequestId'),
+    ).toMatchObject({ required: true });
+  });
 });

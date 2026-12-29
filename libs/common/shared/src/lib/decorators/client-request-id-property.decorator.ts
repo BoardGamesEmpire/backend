@@ -1,6 +1,6 @@
 import { i18nValidationMessage } from '@bge/i18n-core';
 import { applyDecorators } from '@nestjs/common';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, MaxLength, MinLength, NotContains } from 'class-validator';
 
@@ -22,13 +22,17 @@ export interface ClientRequestIdWording {
   /** What a repeat still needs, as whole sentences: the right to make this kind of create, unless given. */
   permission?: string;
 
+  /** Whether the create is refused without a key (#1577). Not required unless given. */
+  required?: boolean;
+
   /** What a key is unique within: 'user', unless given. */
   scope?: string;
 }
 
 /**
- * The optional `clientRequestId` of a create a client may retry (#252). Every
- * keyed create validates its key the same way, so a client learns one rule.
+ * The `clientRequestId` of a create a client may retry (#252). Every keyed
+ * create validates its key the same way, so a client learns one rule. It is
+ * optional unless `wording.required` says otherwise (#1577).
  * One whose key is scoped, permitted or replayed differently says so in
  * `wording`, in place of the usual sentence.
  *
@@ -47,11 +51,13 @@ export function ClientRequestIdProperty(
     payload = "The repeat's payload is ignored: the first writer wins.",
     permission = 'The repeat still needs the right to make this kind of create at all: a user refused it since, ' +
       'by a ban for instance, is refused the repeat too.',
+    required = false,
     scope = 'user',
   } = wording;
 
   return applyDecorators(
-    ApiPropertyOptional({
+    ApiProperty({
+      required,
       description:
         `A key the client chooses for this create, scoped per ${scope}. A repeat POST with the same key returns ` +
         `the ORIGINAL ${subject} (same id, answered 201 again) instead of creating a duplicate, even if ` +
@@ -63,7 +69,7 @@ export function ClientRequestIdProperty(
       minLength: 1,
       maxLength: MAX_CLIENT_REQUEST_ID_LENGTH,
     }),
-    IsOptional(),
+    ...(required ? [] : [IsOptional()]),
     IsString({ message: i18nValidationMessage('validation.isString') }),
     MinLength(1, { message: i18nValidationMessage('validation.minLength') }),
     MaxLength(MAX_CLIENT_REQUEST_ID_LENGTH, { message: i18nValidationMessage('validation.maxLength') }),

@@ -20,6 +20,11 @@
     "rating_change_taken_back": "Rating change taken back",
     "rating_change_take_back_undone": "Rating change no longer taken back"
   },
+  "product": {
+    "created": "Product created successfully",
+    "updated": "Product updated successfully",
+    "deleted": "Product deleted successfully"
+  },
   "list": {
     "created": "List created successfully",
     "updated": "List updated successfully",
