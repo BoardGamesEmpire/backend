@@ -685,6 +685,16 @@ describe('GameSearchGateway', () => {
         expect(payload.games[0].title).toBe('Gloomhaven');
       });
 
+      it('says each search:result row is a game, from a DataGateway (#1574)', async () => {
+        const client = makeSocket(gateway);
+        coordinator.searchGames.mockReturnValue(of(makeResultFrame(), makeSourceDone()));
+
+        await gateway.handleSearchStart(client, makeStartDto());
+
+        const payload = assertEmitted<WsSearchResultPayload>(room('corr-1'), SearchEvents.SearchResult);
+        expect(payload.games[0].entity).toBe('game');
+      });
+
       it('carries the DataGateway result’s Markdown summary in search:result (#862)', async () => {
         const client = makeSocket(gateway);
         coordinator.searchGames.mockReturnValue(

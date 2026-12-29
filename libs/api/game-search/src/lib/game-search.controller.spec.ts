@@ -98,6 +98,7 @@ describe('GameSearchController', () => {
       resultsBySource: {
         'igdb-gw-1': [
           {
+            entity: 'game',
             externalId: '174430',
             title: 'Gloomhaven',
             contentType: 'CONTENT_TYPE_BASE_GAME',

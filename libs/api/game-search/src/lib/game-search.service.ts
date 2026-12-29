@@ -376,6 +376,7 @@ export class GameSearchService {
     });
 
     return games.map((game): WsGameSearchResult => ({
+      entity: 'game',
       externalId: game.id,
       title: game.title,
       contentType: game.contentType,
@@ -798,6 +799,7 @@ export class GameSearchService {
     const game = result.game!;
 
     return {
+      entity: 'game',
       externalId: game.externalId,
       title: game.title,
       contentType: game.contentType.toString(),

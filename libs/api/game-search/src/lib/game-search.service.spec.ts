@@ -207,6 +207,35 @@ describe('GameSearchService', () => {
       expect(results.map(({ gameType }) => gameType)).toEqual([GameType.TradingCardGame, null]);
     });
 
+    // A client tells a game row from a product row by this alone (#1574).
+    it('says every row from the game catalog is a game (#1574)', async () => {
+      db.game.findMany.mockResolvedValue([makeGame(), makeGame({ id: 'g2' })]);
+
+      const results = await service.queryLocalGames('brass', service.localSearchScope(), 10, 0, {});
+
+      expect(results.map(({ entity }) => entity)).toEqual(['game', 'game']);
+    });
+
+    it('says every row from a DataGateway is a game (#1574)', () => {
+      const row = service.mapProtoGame({
+        correlationId: 'corr-1',
+        gatewayId: 'bgg',
+        status: proto.ResultStatus.RESULT_STATUS_RESULT,
+        game: {
+          externalId: '13',
+          title: 'Catan',
+          contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+          gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+          availablePlatforms: [],
+          availableReleases: [],
+          baseGameExternalIds: [],
+          crossReferences: [],
+        },
+      });
+
+      expect(row.entity).toBe('game');
+    });
+
     it('takes only a scope that localSearchScope built', async () => {
       // A type test: `game-search:typecheck` enforces the directive (an unused
       // one is itself a compile error), and jest only confirms it runs. A
