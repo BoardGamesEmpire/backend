@@ -453,23 +453,6 @@ describe('BatchedFetchService (#928)', () => {
       expect(job.moveToDelayed).not.toHaveBeenCalled();
     });
 
-    it('keeps throttled games with the unanswered ones, and fails for a retry rather than waiting', async () => {
-      const outage = new Error('14 UNAVAILABLE');
-      fetchGames.mockReturnValue(
-        concat(
-          of(throttled('ext-1', 30 * SECOND)),
-          throwError(() => outage),
-        ),
-      );
-      const job = makeJob();
-
-      await expect(service.run(job, 'token-1')).rejects.toBe(outage);
-
-      expect(games(job)).toEqual(['ext-1', 'ext-2', 'ext-3']);
-      expect(job.moveToDelayed).not.toHaveBeenCalled();
-      expect(gatewayRegistry.reportFailure).toHaveBeenCalledTimes(1);
-    });
-
     // A stream that ends without answering every id broke the FetchGames
     // contract: the DataGateway failed the call, it wasn't throttled.
     // The call failed, so it counts toward auto-disable, but every game was
@@ -609,6 +592,75 @@ describe('BatchedFetchService (#928)', () => {
 
       expect(job.data.throttle).toEqual({ attempt: 0, throttledSince: NOW, throttleCount: 1 });
       expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 5 * SECOND, 'token-1');
+    });
+
+    // One call can be throttled for some games and fail for others: the
+    // BoardGameGeek driver asks for things and RPG lines apart (#1575). A retry
+    // comes within seconds, so without the wait a game that was only throttled
+    // would run out of attempts inside the time it was asked to wait.
+    describe('in a call that also failed (#1575)', () => {
+      const outage = new Error('14 UNAVAILABLE');
+      const throttledThenOutage = (retryAfterMs: number) =>
+        concat(
+          of(throttled('ext-1', retryAfterMs)),
+          throwError(() => outage),
+        );
+
+      it('waits rather than spend an attempt when the stream errors, keeps every game left, and reports the failure', async () => {
+        fetchGames.mockReturnValue(throttledThenOutage(60 * SECOND));
+        const job = makeJob();
+
+        await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+
+        expect(games(job)).toEqual(['ext-1', 'ext-2', 'ext-3']);
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 60 * SECOND, 'token-1');
+        expect(failure.fail).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).toHaveBeenCalledTimes(1);
+        expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', outage);
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+      });
+
+      it('waits when another game was answered ERROR, and reports the failure', async () => {
+        fetchGames.mockReturnValue(from([throttled('ext-1', 60 * SECOND), errored('ext-2'), found('ext-3')]));
+        const job = makeJob();
+
+        await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+
+        expect(games(job)).toEqual(['ext-1', 'ext-2']);
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 60 * SECOND, 'token-1');
+        expect(gatewayRegistry.reportFailure).toHaveBeenCalledTimes(1);
+        expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', expect.any(GatewayFetchFailedError));
+      });
+
+      it('spends an attempt once no game left is throttled', async () => {
+        fetchGames.mockReturnValueOnce(throttledThenOutage(60 * SECOND)).mockReturnValueOnce(
+          concat(
+            of(found('ext-1')),
+            throwError(() => outage),
+          ),
+        );
+        const job = makeJob();
+
+        await expect(service.run(job, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+        await expect(service.run(job, 'token-1')).rejects.toBe(outage);
+
+        expect(games(job)).toEqual(['ext-2', 'ext-3']);
+        expect(job.moveToDelayed).toHaveBeenCalledTimes(1);
+      });
+
+      // Giving up is final, and would fail the games that were never throttled
+      // without the retries they are due.
+      it('fails for a retry, not finally, when the wait would pass the longest throttled wait', async () => {
+        db.systemSetting.findUnique.mockResolvedValue({ gatewayThrottleMaxWaitHours: 1 });
+        fetchGames.mockReturnValue(throttledThenOutage(2 * HOUR));
+        const job = makeJob();
+
+        await expect(service.run(job, 'token-1')).rejects.toBe(outage);
+
+        expect(games(job)).toEqual(['ext-1', 'ext-2', 'ext-3']);
+        expect(job.moveToDelayed).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).toHaveBeenCalledTimes(1);
+      });
     });
 
     // The job fails with no retry, and its `failed` handler fails the games it
