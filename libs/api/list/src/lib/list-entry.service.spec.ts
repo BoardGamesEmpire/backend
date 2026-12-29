@@ -3,13 +3,7 @@ import { uniqueViolation, uniqueViolationWithoutMeta } from '@bge/database/testi
 import { t } from '@bge/i18n';
 import { AbilityService, ScopeComposer } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
-import {
-  batchTransactionCall,
-  createTestingModuleWithDb,
-  paginationQuery,
-  rawQueryText,
-  unwrapTransaction,
-} from '@bge/testing';
+import { createTestingModuleWithDb, paginationQuery, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { LIST_ENTRY_SELECT } from './list-entry-row';
 import { ListEntryService } from './list-entry.service';
@@ -37,6 +31,8 @@ const entryRow = (overrides: Record<string, unknown> = {}) => ({
   gameId: 'game-1',
   platformGameId: null,
   releaseId: null,
+  productId: null,
+  productVersionId: null,
   position: 0,
   priority: null,
   note: null,
@@ -46,6 +42,41 @@ const entryRow = (overrides: Record<string, unknown> = {}) => ({
   platformGame: null,
   release: null,
   ...overrides,
+});
+
+/** A game entry as the routes send it: its row, saying it names no product (#1573). */
+const entryView = (overrides: Record<string, unknown> = {}) => ({
+  ...entryRow(overrides),
+  entity: 'game',
+  product: null,
+  productVersion: null,
+});
+
+/** A product as the shared summary read returns it (#1573). */
+const productSummary = (id: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  title: `Title of ${id}`,
+  subtitle: null,
+  image: null,
+  thumbnail: null,
+  publishYear: null,
+  kind: 'Book',
+  gameType: null,
+  format: null,
+  parentId: null,
+  platform: null,
+  ...overrides,
+});
+
+const productNotFound = (id: string) => ({
+  status: 404,
+  code: 'PRODUCT_NOT_FOUND',
+  response: { message: t('errors.product.not_found', { id }) },
+});
+const productVersionNotFound = (id: string) => ({
+  status: 404,
+  code: 'PRODUCT_VERSION_NOT_FOUND',
+  response: { message: t('errors.product.version_not_found', { id }) },
 });
 
 const LIST_NOT_FOUND = { status: 404, code: 'LIST_NOT_FOUND' };
@@ -77,11 +108,12 @@ const gameReleaseNotFound = (id: string) => ({
 describe('ListEntryService', () => {
   let service: ListEntryService;
   let db: MockDatabaseService;
-  let abilityService: jest.Mocked<Pick<AbilityService, 'getCurrentResourceConditions'>>;
+  let abilityService: jest.Mocked<Pick<AbilityService, 'getActingUserId' | 'getCurrentResourceConditions'>>;
   let compose: jest.SpyInstance;
 
   beforeEach(async () => {
     abilityService = {
+      getActingUserId: jest.fn().mockReturnValue('user-1'),
       getCurrentResourceConditions: jest.fn((type: ResourceType, action: Action) => [ceiling(action, type)]) as never,
     };
 
@@ -102,7 +134,8 @@ describe('ListEntryService', () => {
 
     // By default: a custom list the actor may write, a game they may read,
     // and no entries yet.
-    db.list.update.mockResolvedValue({ kind: ListKind.Custom } as never);
+    db.list.update.mockResolvedValue({ kind: ListKind.Custom, userId: 'user-1' } as never);
+    db.product.findMany.mockResolvedValue([]);
     db.game.findFirst.mockResolvedValue({ id: 'game-1' } as never);
     db.listEntry.aggregate.mockResolvedValue({ _count: { _all: 0 }, _max: { position: null } } as never);
     db.listEntry.create.mockResolvedValue(entryRow() as never);
@@ -113,7 +146,7 @@ describe('ListEntryService', () => {
 
   describe('list', () => {
     it("reads a list's entries with the list read under its ceiling, and 404s a list the actor cannot see (#1241)", async () => {
-      db.list.findFirst.mockResolvedValue({ id: LIST } as never);
+      db.list.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.listEntry.findMany.mockResolvedValue([entryRow()] as never);
       db.listEntry.count.mockResolvedValue(1);
 
@@ -122,7 +155,7 @@ describe('ListEntryService', () => {
       expect(compose).toHaveBeenCalledWith(ResourceType.List, Action.read, { id: LIST });
       expect(db.list.findFirst).toHaveBeenCalledWith({
         where: { id: LIST, AND: [ceiling(Action.read, ResourceType.List)] },
-        select: { id: true },
+        select: { userId: true },
       });
       // A top-level read of the entries, not a relation filter under the list:
       // Prisma drops a deny-all ceiling inside one (docs/agents/gotchas.md).
@@ -130,7 +163,7 @@ describe('ListEntryService', () => {
         expect.objectContaining({ where: { listId: LIST }, select: LIST_ENTRY_SELECT, orderBy: ENTRY_ORDER }),
       );
       expect(db.listEntry.count).toHaveBeenCalledWith({ where: { listId: LIST } });
-      expect(page).toEqual({ rows: [entryRow()], total: 1 });
+      expect(page).toEqual({ rows: [entryView()], total: 1 });
 
       db.list.findFirst.mockResolvedValue(null);
 
@@ -141,16 +174,16 @@ describe('ListEntryService', () => {
     // read would otherwise be answered with entries the reader may no longer
     // see, or with an empty 200 for a list that is gone.
     it('reads the list, its rows and their count in one REPEATABLE READ snapshot (#1241)', async () => {
-      db.list.findFirst.mockResolvedValue({ id: LIST } as never);
+      db.list.findFirst.mockResolvedValue({ userId: 'user-1' } as never);
       db.listEntry.findMany.mockResolvedValue([]);
       db.listEntry.count.mockResolvedValue(0);
 
       await service.list(LIST, paginationQuery({ limit: 20 }));
 
-      const { operations, options } = batchTransactionCall(db);
       expect(db.$transaction).toHaveBeenCalledTimes(1);
-      expect(operations).toHaveLength(3);
-      expect(options).toEqual({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
     });
 
     // A platform game's own content type is one of its overrides, so an entry
@@ -264,7 +297,7 @@ describe('ListEntryService', () => {
       await expect(service.update(LIST, 'entry-1', { releaseId: 'rel-1' })).rejects.toMatchObject(needsPlatformGame);
       expect(db.listEntry.findUnique).toHaveBeenCalledWith({
         where: { id: 'entry-1', listId: LIST },
-        select: { platformGameId: true },
+        select: { platformGameId: true, productId: true, productVersionId: true },
       });
 
       db.listEntry.findUnique.mockResolvedValueOnce({ platformGameId: 'pg-1' } as never);
@@ -331,7 +364,7 @@ describe('ListEntryService', () => {
         _max: { position: LIST_MAX_ENTRIES - 2 },
       } as never);
 
-      await expect(service.add(LIST, { gameId: 'game-1' })).resolves.toEqual(entryRow());
+      await expect(service.add(LIST, { gameId: 'game-1' })).resolves.toEqual(entryView());
     });
 
     it('locks the list row before reading positions, so concurrent adds and reorders serialize (#1241)', async () => {
@@ -365,7 +398,7 @@ describe('ListEntryService', () => {
       expect(db.list.update).toHaveBeenCalledWith({
         where: { id: LIST, AND: [ceiling(Action.update, ResourceType.List)] },
         data: { updatedAt: expect.any(Date) },
-        select: { kind: true },
+        select: { kind: true, userId: true },
       });
 
       order.length = 0;
@@ -599,7 +632,7 @@ describe('ListEntryService', () => {
         select: LIST_ENTRY_SELECT,
         orderBy: ENTRY_ORDER,
       });
-      expect(entries).toEqual(reordered);
+      expect(entries).toEqual([entryView({ id: 'c' }), entryView({ id: 'a' }), entryView({ id: 'b' })]);
     });
 
     it('answers LIST_ORDER_STALE when an entry goes between the check and the renumbering (#1241)', async () => {
@@ -622,6 +655,159 @@ describe('ListEntryService', () => {
 
       await expect(service.reorder(LIST, { entryIds: [] })).rejects.toMatchObject(LIST_NOT_FOUND);
       expect(db.listEntry.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('products (#1573)', () => {
+    const productEntry = (overrides: Record<string, unknown> = {}) =>
+      entryRow({ gameId: null, game: null, productId: 'prod-1', productVersionId: 'ver-1', ...overrides });
+
+    const readRule = ceiling(Action.read, ResourceType.Product);
+
+    beforeEach(() => {
+      db.product.findFirst.mockResolvedValue({ id: 'prod-1', parentId: null } as never);
+      db.listEntry.create.mockResolvedValue(productEntry() as never);
+      db.listEntry.update.mockResolvedValue(productEntry() as never);
+      db.product.findMany.mockResolvedValue([
+        productSummary('prod-1'),
+        productSummary('ver-1', { parentId: 'prod-1', format: 'PDF', publishYear: 2024 }),
+      ] as never);
+    });
+
+    it('reads a product to add under the read rule, live, and refuses a miss or a version', async () => {
+      await service.add(LIST, { productId: 'prod-1' });
+
+      expect(db.product.findFirst).toHaveBeenCalledWith({
+        where: { id: 'prod-1', deletedAt: null, OR: expect.any(Array), AND: [readRule] },
+        select: { parentId: true },
+      });
+
+      db.product.findFirst.mockResolvedValueOnce(null);
+      await expect(service.add(LIST, { productId: 'prod-9' })).rejects.toMatchObject(productNotFound('prod-9'));
+
+      db.product.findFirst.mockResolvedValueOnce({ parentId: 'prod-1' } as never);
+      await expect(service.add(LIST, { productId: 'ver-1' })).rejects.toMatchObject({
+        status: 400,
+        code: 'LIST_ENTRY_NAMES_VERSION',
+      });
+
+      expect(db.listEntry.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a version only of the product named, under the read rule', async () => {
+      db.product.findFirst
+        .mockResolvedValueOnce({ parentId: null } as never)
+        .mockResolvedValueOnce({ id: 'ver-1' } as never);
+
+      await service.add(LIST, { productId: 'prod-1', productVersionId: 'ver-1' });
+
+      expect(db.product.findFirst).toHaveBeenLastCalledWith({
+        where: { id: 'ver-1', parentId: 'prod-1', deletedAt: null, OR: expect.any(Array), AND: [readRule] },
+        select: { id: true },
+      });
+      expect(db.listEntry.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ productId: 'prod-1', productVersionId: 'ver-1' }) }),
+      );
+
+      db.product.findFirst.mockResolvedValueOnce({ parentId: null } as never).mockResolvedValueOnce(null);
+      await expect(service.add(LIST, { productId: 'prod-1', productVersionId: 'ver-9' })).rejects.toMatchObject(
+        productVersionNotFound('ver-9'),
+      );
+    });
+
+    it('refuses a version on an entry that names no product, on add and on update', async () => {
+      const needsProduct = { status: 400, code: 'LIST_ENTRY_VERSION_NEEDS_PRODUCT' };
+      db.listEntry.findUnique.mockResolvedValue({
+        platformGameId: null,
+        productId: null,
+        productVersionId: null,
+      } as never);
+
+      await expect(service.add(LIST, { gameId: 'game-1', productVersionId: 'ver-1' })).rejects.toMatchObject(
+        needsProduct,
+      );
+      await expect(service.update(LIST, 'entry-1', { productVersionId: 'ver-1' })).rejects.toMatchObject(needsProduct);
+
+      expect(db.listEntry.create).not.toHaveBeenCalled();
+      expect(db.listEntry.update).not.toHaveBeenCalled();
+    });
+
+    // A version deleted or hidden since it was named stays on the entry, so a
+    // client that sends the whole entry back is not refused.
+    it('checks a version on update only when the entry does not name it yet', async () => {
+      db.listEntry.findUnique.mockResolvedValue({
+        platformGameId: null,
+        productId: 'prod-1',
+        productVersionId: 'ver-1',
+      } as never);
+      db.product.findFirst.mockResolvedValue(null);
+
+      await service.update(LIST, 'entry-1', { productVersionId: 'ver-1' });
+      expect(db.product.findFirst).not.toHaveBeenCalled();
+
+      await expect(service.update(LIST, 'entry-1', { productVersionId: 'ver-2' })).rejects.toMatchObject(
+        productVersionNotFound('ver-2'),
+      );
+      expect(db.listEntry.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers LIST_ENTRY_EXISTS for a product already on the list, and not found for one gone before the insert', async () => {
+      for (const duplicate of [
+        uniqueViolation({ index: 'list_entries_list_id_product_id_key' }),
+        uniqueViolation({ fields: ['list_id', 'product_id'] }),
+        uniqueViolation({ target: ['listId', 'productId'] }),
+      ]) {
+        db.listEntry.create.mockRejectedValueOnce(duplicate);
+        await expect(service.add(LIST, { productId: 'prod-1' })).rejects.toMatchObject({ code: 'LIST_ENTRY_EXISTS' });
+      }
+
+      db.listEntry.create.mockRejectedValueOnce(foreignKeyViolation());
+      await expect(service.add(LIST, { productId: 'prod-1' })).rejects.toMatchObject(productNotFound('prod-1'));
+    });
+
+    it("reads the list owner's products whatever has happened to them", async () => {
+      const entry = await service.add(LIST, { productId: 'prod-1' });
+
+      expect(db.product.findMany).toHaveBeenCalledTimes(1);
+      expect(db.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: ['prod-1', 'ver-1'] } } }),
+      );
+      expect(entry).toMatchObject({
+        entity: 'product',
+        product: { id: 'prod-1', title: 'Title of prod-1' },
+        productId: 'prod-1',
+        productVersion: { id: 'ver-1', format: 'PDF', publishYear: 2024, title: 'Title of ver-1' },
+        productVersionId: 'ver-1',
+      });
+      // Only what a list shows: neither the version's facts on the product nor the parent's id.
+      expect(entry.product).not.toHaveProperty('format');
+      expect(entry.product).not.toHaveProperty('parentId');
+      expect(entry.productVersion).not.toHaveProperty('parentId');
+    });
+
+    it("reads anyone else's products under the read rule, and names nothing of a hidden one", async () => {
+      db.list.findFirst.mockResolvedValue({ userId: 'owner-1' } as never);
+      db.listEntry.findMany.mockResolvedValue([productEntry()] as never);
+      db.listEntry.count.mockResolvedValue(1);
+      // The read rule hides the product, though the version is readable.
+      db.product.findMany.mockResolvedValue([productSummary('ver-1', { parentId: 'prod-1' })] as never);
+
+      const { rows } = await service.list(LIST, paginationQuery({ limit: 20 }));
+
+      expect(db.product.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { AND: [{ id: { in: ['prod-1', 'ver-1'] } }, expect.anything(), { AND: [readRule] }] },
+        }),
+      );
+      expect(rows).toEqual([
+        expect.objectContaining({
+          entity: 'product',
+          product: null,
+          productId: null,
+          productVersion: null,
+          productVersionId: null,
+        }),
+      ]);
     });
   });
 });

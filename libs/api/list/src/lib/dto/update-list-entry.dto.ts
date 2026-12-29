@@ -9,9 +9,9 @@ import { WishlistPriorityProperty } from './create-list-entry.dto';
  * Standard REST PATCH semantics: omitted fields are preserved, an explicit
  * `null` clears one.
  *
- * What an entry names (`gameId`, `platformGameId`) is deliberately absent, so
- * the global whitelist pipe refuses it: an entry for another game is a new
- * entry. Its place moves through the reorder route, which renumbers all of a
+ * What an entry names (`gameId`, `platformGameId`, `productId`) is
+ * deliberately absent, so the global whitelist pipe refuses it: an entry for
+ * another game or product is a new entry. Its place moves through the reorder route, which renumbers all of a
  * list's entries together (#1241).
  */
 export class UpdateListEntryDto {
@@ -39,4 +39,16 @@ export class UpdateListEntryDto {
   @IsString({ message: i18nValidationMessage('validation.isString') })
   @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
   releaseId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'A version of the entry’s product; null clears it. An entry that names no product answers code ' +
+      '`LIST_ENTRY_VERSION_NEEDS_PRODUCT`, and a version that isn’t one of the product’s, or that you can’t read, ' +
+      'code `PRODUCT_VERSION_NOT_FOUND`. Sending the version the entry already names keeps it.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString({ message: i18nValidationMessage('validation.isString') })
+  @IsNotEmpty({ message: i18nValidationMessage('validation.isNotEmpty') })
+  productVersionId?: string | null;
 }

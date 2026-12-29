@@ -1,12 +1,12 @@
 import type { Prisma } from '@bge/database';
-import { ListKind } from '@bge/database';
+import { ListKind, Reach } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { inspect } from 'node:util';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeGame, arrangeList, arrangePlatformGame, findWishlist } from './list-fixtures';
+import { arrangeGame, arrangeList, arrangePlatformGame, arrangeProduct, findWishlist } from './list-fixtures';
 
 /**
  * The database half of #1241: what a list and its entries may hold, asserted
@@ -140,6 +140,26 @@ describe('list constraints (#1241)', () => {
     ).resolves.toContain('list_entries_list_id_platform_game_id_key');
 
     await expect(db.client.listEntry.create(entryData(other.id, { gameId }))).resolves.toMatchObject({ gameId });
+  });
+
+  it('refuses a game beside a product, and the same product twice in one list, under the names the service reads (#1573)', async () => {
+    const ownerId = await arrangeOwner();
+    const list = await arrangeList(db.client, ownerId);
+    const { gameId } = await arrangePlatformGame(db.client);
+    const { productId } = await arrangeProduct(db.client, ownerId, Reach.Private);
+
+    await expect(
+      rejection(
+        () => db.client.listEntry.create(entryData(list.id, { gameId, productId })),
+        'an entry naming a game and a product',
+      ),
+    ).resolves.toContain('list_entries_one_target');
+
+    await db.client.listEntry.create(entryData(list.id, { productId }));
+
+    await expect(
+      rejection(() => db.client.listEntry.create(entryData(list.id, { productId })), 'a product twice'),
+    ).resolves.toContain('list_entries_list_id_product_id_key');
   });
 
   it('takes a list entry with it when its game or its platform game is deleted (#1241)', async () => {

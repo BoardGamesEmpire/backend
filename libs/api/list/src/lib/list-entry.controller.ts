@@ -79,27 +79,30 @@ export class ListEntryController {
   }
 
   @ApiOperation({
-    summary: 'Add a game or a platform game to a list',
+    summary: 'Add a game, a platform game or a product to a list',
     description:
-      'Name exactly one of `gameId` (the game on any platform) and `platformGameId`. The entry goes after the ' +
-      'list’s last one. A priority is for a wishlist’s entries only.',
+      'Name exactly one of `gameId` (the game on any platform), `platformGameId` and `productId`. A product may ' +
+      'name one of its versions too. The entry goes after the list’s last one. A priority is for a wishlist’s ' +
+      'entries only.',
   })
   @ApiParam({ name: 'listId', type: String })
   @ApiResponse({ status: Http.Created, type: ListEntryMessageResponseDto })
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Not exactly one of a game and a platform game (code LIST_ENTRY_ONE_TARGET), a priority off a wishlist ' +
-      '(code LIST_PRIORITY_WISHLIST_ONLY), or a release without its platform game (codes ' +
-      'LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME, LIST_ENTRY_RELEASE_MISMATCH)',
+      'Not exactly one of a game, a platform game and a product (code LIST_ENTRY_ONE_TARGET), a priority off a ' +
+      'wishlist (code LIST_PRIORITY_WISHLIST_ONLY), a release without its platform game (codes ' +
+      'LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME, LIST_ENTRY_RELEASE_MISMATCH), a version sent as the product (code ' +
+      'LIST_ENTRY_NAMES_VERSION), or a product version without its product (code LIST_ENTRY_VERSION_NEEDS_PRODUCT)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
     status: Http.NotFound,
     description:
-      'List not found (code LIST_NOT_FOUND), or a game, platform game or release you can’t read (code ' +
-      'GAME_NOT_FOUND, PLATFORM_GAME_NOT_FOUND or GAME_RELEASE_NOT_FOUND)',
+      'List not found (code LIST_NOT_FOUND), or a game, platform game, release, product or product version you ' +
+      'can’t read (code GAME_NOT_FOUND, PLATFORM_GAME_NOT_FOUND, GAME_RELEASE_NOT_FOUND, PRODUCT_NOT_FOUND or ' +
+      'PRODUCT_VERSION_NOT_FOUND)',
   })
   @ApiResponse({
     status: Http.Conflict,
@@ -114,8 +117,8 @@ export class ListEntryController {
   }
 
   @ApiOperation({
-    summary: "Update a list entry's note, priority or release (omitted fields preserved, null clears)",
-    description: 'What the entry names is fixed: an entry for another game is a new entry.',
+    summary: "Update a list entry's note, priority, release or product version (omitted fields preserved, null clears)",
+    description: 'What the entry names is fixed: an entry for another game or product is a new entry.',
   })
   @ApiParam({ name: 'listId', type: String })
   @ApiParam({ name: 'entryId', type: String })
@@ -123,15 +126,17 @@ export class ListEntryController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'A priority off a wishlist (code LIST_PRIORITY_WISHLIST_ONLY), or a release that isn’t of the entry’s ' +
-      'platform game (codes LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME, LIST_ENTRY_RELEASE_MISMATCH)',
+      'A priority off a wishlist (code LIST_PRIORITY_WISHLIST_ONLY), a release that isn’t of the entry’s ' +
+      'platform game (codes LIST_ENTRY_RELEASE_NEEDS_PLATFORM_GAME, LIST_ENTRY_RELEASE_MISMATCH), or a product ' +
+      'version on an entry that names no product (code LIST_ENTRY_VERSION_NEEDS_PRODUCT)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
     status: Http.NotFound,
     description:
-      'List not found (code LIST_NOT_FOUND), no such entry on it (code LIST_ENTRY_NOT_FOUND), or release not found (code GAME_RELEASE_NOT_FOUND)',
+      'List not found (code LIST_NOT_FOUND), no such entry on it (code LIST_ENTRY_NOT_FOUND), release not found ' +
+      '(code GAME_RELEASE_NOT_FOUND), or product version not found (code PRODUCT_VERSION_NOT_FOUND)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.List))
   @Patch(':entryId')
