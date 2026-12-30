@@ -128,7 +128,9 @@ function alternate<A, B>(first: readonly A[], second: readonly B[]): (A | B)[] {
  * includes unknown ones. A range with no bound matches every item, as the
  * server reads it (#719).
  */
-function publishYearMatcher(range: proto.IntRange | undefined): (item: BggSearchItem) => boolean {
+export function publishYearMatcher(
+  range: proto.IntRange | undefined,
+): (item: Pick<BggSearchItem, 'yearpublished'>) => boolean {
   const min = range?.min ?? undefined;
   const max = range?.max ?? undefined;
 

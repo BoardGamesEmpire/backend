@@ -443,22 +443,6 @@ describe('BoardGameGeekDriver', () => {
     });
   });
 
-  // Until the list of a game's products lands (#1576).
-  describe('a game’s products (#1572)', () => {
-    it('answers FetchProductsForGame UNIMPLEMENTED without asking BGG', async () => {
-      const call = driver.fetchProductsForGame({
-        correlationId: 'c',
-        gameExternalId: 'family:13',
-        limit: 20,
-        offset: 0,
-        productKinds: [],
-      });
-
-      await expect(firstValueFrom(call)).rejects.toMatchObject({ code: 12 });
-      expect(bggCaller.call).not.toHaveBeenCalled();
-    });
-  });
-
   describe('products (#1576)', () => {
     const { PRODUCT_KIND_ACCESSORY: ACCESSORY, PRODUCT_KIND_BOOK: BOOK, PRODUCT_KIND_OTHER: OTHER } = proto.ProductKind;
     const {

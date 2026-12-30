@@ -168,6 +168,20 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       ]);
     });
 
+    it('answers a game’s products with a lone RATE_LIMITED frame', async () => {
+      const driver = driverOver(alwaysThrottled());
+      const request = { correlationId: 'c', gameExternalId: 'family:17181', limit: 20, offset: 0, productKinds: [] };
+
+      await expect(firstValueFrom(driver.fetchProductsForGame(request).pipe(toArray()))).resolves.toEqual([
+        {
+          correlationId: 'c',
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs: 1,
+          filteredAfterPaging: false,
+        },
+      ]);
+    });
+
     it('answers a product fetch RATE_LIMITED with the wait BGG asked for', async () => {
       await expect(fetchProduct(driverOver(throttledPastTheCap()))).resolves.toEqual({
         correlationId: 'c',

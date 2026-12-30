@@ -4,7 +4,6 @@ import {
   grpcStatusError,
   InvalidExternalIdError,
   invalidUpstreamAccountKey,
-  unsupportedOperation,
   upstreamAccountKeyOf,
 } from '@boardgamesempire/gateway-driver-contract';
 import * as proto from '@boardgamesempire/proto-gateway';
@@ -16,10 +15,17 @@ import { BggCaller, DEFAULT_RATE_LIMIT_RETRY_MS, isRateLimit } from './bgg-calle
 import { bggNumberOf, isBggId, parseBggGameId, parseBggId } from './bgg-id';
 import { createBggClient } from './client/bgg-client';
 import type { BggRequest } from './client/bgg-client.interface';
-import { BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT, MAX_THINGS_PER_BATCH } from './constants';
+import {
+  BggLinkType,
+  BggThingType,
+  DEFAULT_BGG_SEARCH_TYPES,
+  DEFAULT_SEARCH_LIMIT,
+  MAX_THINGS_PER_BATCH,
+} from './constants';
 import { decodeText } from './mappers/decode-text';
 import {
   getOutboundExpansionIds,
+  isInbound,
   rpgLineItemToGameSearchData,
   rpgLineToGameData,
   searchItemToGameSearchData,
@@ -36,16 +42,20 @@ import {
   PRODUCT_THING_TYPES,
   searchItemToProductSearchData,
   thingToProductData,
+  thingToProductSearchData,
 } from './mappers/product.mapper';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
+import { ProductIdsCache } from './product-ids.cache';
 import type { BggGameSearchItem, ThingFetchOptions } from './requests/game.requests';
 import {
   chunk,
   fetchFamilyRequest,
+  fetchRpgLineItemIdsRequest,
   fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
   isRpgLineItem,
+  publishYearMatcher,
   searchGamesRequest,
   searchProductsRequest,
 } from './requests/game.requests';
@@ -61,8 +71,8 @@ type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId'>;
 /** What search asks `/thing` for to fill a page's results in: ratings, and no versions (#880). */
 const SEARCH_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: FETCH_GAME_TYPES };
 
-/** What a product search asks `/thing` for to fill a page's results in: ratings, and no versions (#1576). */
-const PRODUCT_SEARCH_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: PRODUCT_THING_TYPES };
+/** What a product list asks `/thing` for to fill a page's results in: ratings, and no versions (#1576). */
+const PRODUCT_LIST_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: PRODUCT_THING_TYPES };
 
 /** A search result as a product, and whether its kind is known: BGG names an issue's in search, but no item's (#1576). */
 const toProductResult = (item: BggThingSearchItem, thing?: BggThing) => ({
@@ -92,6 +102,16 @@ const productsDone = (
   total,
   filteredAfterPaging,
 });
+
+/**
+ * Whether a thing names the line as one it belongs to. BGG lists a line's
+ * settings and other lines among its items, under ids that are other things, so
+ * a thing a line's page answers with must link back to that line (#1576).
+ */
+const linksToLine = (thing: BggThing, lineId: BggFamilyId): boolean =>
+  (thing.links ?? []).some(
+    (link) => link.type === BggLinkType.Rpg && !isInbound(link.inbound) && link.id === bggNumberOf(lineId),
+  );
 
 /** Whether a product is of a kind asked for, none meaning every kind. */
 const isAskedKind = (kinds: readonly proto.ProductKind[], product: proto.ProductSearchData): boolean =>
@@ -178,6 +198,7 @@ export interface BoardGameGeekDriverOptions {
  */
 export class BoardGameGeekDriver implements DataGatewayDriver {
   private readonly caller: BggCaller;
+  private readonly productIds = new ProductIdsCache();
   private readonly rateLimitRetryMs: number;
   private readonly searchThingsDeadlineMs: number;
 
@@ -714,7 +735,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   ): Observable<proto.ProductSearchData[]> {
     return this.detailsById<BggThing>(
       items.map((item) => item.id),
-      (batch) => fetchThingsRequest(batch, PRODUCT_SEARCH_THING_OPTIONS),
+      (batch) => fetchThingsRequest(batch, PRODUCT_LIST_THING_OPTIONS),
       correlationId,
       deadline,
       'searchProducts',
@@ -735,8 +756,111 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     );
   }
 
-  fetchProductsForGame(_request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
-    return unsupportedOperation('FetchProductsForGame');
+  /**
+   * One page of an RPG line's books, accessories and issues, then SOURCE_DONE
+   * with the number of things the line lists as `total` (#1576). The line's
+   * list is read once and cached, and BGG is asked for the page's things only,
+   * in the line's own order. Neither the list nor the ids say a thing's kind or
+   * year, so both narrow the page already cut; so does anything BGG left out,
+   * such as a board game, and the list goes on until `offset + limit >= total`.
+   * A game that is a thing has no products listed here. The page is sent whole
+   * or not at all, and a throttled one is a lone RATE_LIMITED frame.
+   */
+  fetchProductsForGame(request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
+    const { correlationId, gameExternalId } = request;
+
+    return defer(() => {
+      const gameId = parseBggGameId(gameExternalId);
+
+      if (!isBggId('family', gameId) || !keepsProducts(request.filter ?? undefined)) {
+        return of([productsDone(correlationId, 0, false)]);
+      }
+
+      return this.productIds
+        .get(gameId, () => this.caller.call(fetchRpgLineItemIdsRequest(gameId)))
+        .pipe(mergeMap((ids) => this.linePageFrames(request, gameId, ids)));
+    }).pipe(
+      mergeMap((frames) => from(frames)),
+
+      catchError((err) => {
+        if (isRateLimit(err)) {
+          this.logger.warn(`fetchProductsForGame was throttled by BGG for gameExternalId '${gameExternalId}'`);
+
+          return of({
+            correlationId,
+            status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+            retryAfterMs: err.retryAfterMs ?? this.rateLimitRetryMs,
+            filteredAfterPaging: false,
+          } satisfies proto.GatewayProductResult);
+        }
+
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error(`fetchProductsForGame failed for gameExternalId '${gameExternalId}': ${message}`);
+
+        return of({
+          correlationId,
+          status: proto.ResultStatus.RESULT_STATUS_ERROR,
+          message,
+          filteredAfterPaging: false,
+        } satisfies proto.GatewayProductResult);
+      }),
+    );
+  }
+
+  /** The frames of one page of a line's products, given the ids the line lists (#1576). */
+  private linePageFrames(
+    request: proto.FetchProductsForGameRequest,
+    lineId: BggFamilyId,
+    ids: readonly BggThingId[] | undefined,
+  ): Observable<proto.GatewayProductResult[]> {
+    const { correlationId } = request;
+    const kinds = request.productKinds ?? [];
+
+    if (!ids) {
+      this.logger.info(`fetchProductsForGame found no line for gameExternalId '${request.gameExternalId}'`);
+      return of([productsDone(correlationId, 0, kinds.length > 0)]);
+    }
+
+    const offset = Math.max(0, request.offset);
+    const pageIds = ids.slice(offset, offset + Math.max(0, request.limit));
+    const done = productsDone(correlationId, ids.length, kinds.length > 0);
+
+    this.logger.info(
+      `fetchProductsForGame found ${ids.length} things for gameExternalId '${request.gameExternalId}', asking for ${pageIds.length}`,
+    );
+
+    if (pageIds.length === 0) {
+      return of([done]);
+    }
+
+    const position = new Map(pageIds.map((id, index) => [id, index]));
+    const inYearRange = publishYearMatcher(request.filter?.publishYear);
+
+    return from(chunk(pageIds, MAX_THINGS_PER_BATCH)).pipe(
+      concatMap((batch) => this.caller.call(fetchThingsRequest(batch, PRODUCT_LIST_THING_OPTIONS))),
+      toArray(),
+      map((batches) => {
+        const things = batches
+          .flat()
+          // By the line's order, whatever order BGG answers a batch in, and
+          // nothing the page didn't ask for.
+          .filter((thing) => position.has(thing.id) && linksToLine(thing, lineId))
+          .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+
+        this.logger.debug(
+          `fetchProductsForGame left ${pageIds.length - things.length} things out of a page for gameExternalId '${request.gameExternalId}'`,
+        );
+
+        return [
+          ...things
+            .map((thing) => thingToProductSearchData(thing))
+            .filter((product) => inYearRange({ yearpublished: product.yearPublished }))
+            .filter((product) => isAskedKind(kinds, product))
+            .map((product) => productFrame(correlationId, product)),
+          done,
+        ];
+      }),
+    );
   }
 
   /**
