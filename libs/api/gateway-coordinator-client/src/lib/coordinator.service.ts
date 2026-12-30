@@ -108,4 +108,9 @@ export class GatewayCoordinatorClientService implements OnModuleInit, OnModuleDe
   startGameImport(request: proto.StartGameImportRequest): Observable<proto.StartGameImportResponse> {
     return this.coordinatorService.startGameImport(request);
   }
+
+  /** Starts an import batch of products, through the coordinator (#1576). */
+  startProductImport(request: proto.StartProductImportRequest): Observable<proto.StartProductImportResponse> {
+    return this.coordinatorService.startProductImport(request);
+  }
 }

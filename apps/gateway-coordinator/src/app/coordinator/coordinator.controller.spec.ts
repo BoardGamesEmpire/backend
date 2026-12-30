@@ -5,6 +5,7 @@ import { lastValueFrom, of } from 'rxjs';
 import { CoordinatorController } from './coordinator.controller';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
+import { ProductImportEnqueuerService } from './services/product-import-enqueuer.service';
 
 describe('CoordinatorController', () => {
   let controller: CoordinatorController;
@@ -48,6 +49,12 @@ describe('CoordinatorController', () => {
           useValue: {
             enqueue: jest.fn(),
           } satisfies Partial<jest.Mocked<GameImportEnqueuerService>>,
+        },
+        {
+          provide: ProductImportEnqueuerService,
+          useValue: {
+            enqueue: jest.fn(),
+          } satisfies Partial<jest.Mocked<ProductImportEnqueuerService>>,
         },
       ],
     });

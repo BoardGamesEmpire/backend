@@ -7,6 +7,7 @@ import { Logger } from '@nestjs/common';
 import type { FlowJob, FlowProducer, Queue } from 'bullmq';
 import type { EnqueueResult, StartGameImportInput } from './game-import-enqueuer.service';
 import { GameImportEnqueuerService } from './game-import-enqueuer.service';
+import { ImportBatchStarterService } from './import-batch-starter.service';
 
 describe('GameImportEnqueuerService', () => {
   let service: GameImportEnqueuerService;
@@ -95,9 +96,10 @@ describe('GameImportEnqueuerService', () => {
       { addBulk: addFetches } as unknown as Queue,
       { addBulk } as unknown as FlowProducer,
     );
-    service = new GameImportEnqueuerService(db as unknown as DatabaseService, dispatcher, {
-      getActor,
-    } as unknown as AuditContextService);
+    service = new GameImportEnqueuerService(
+      dispatcher,
+      new ImportBatchStarterService(db as unknown as DatabaseService, { getActor } as unknown as AuditContextService),
+    );
   });
 
   afterEach(() => {

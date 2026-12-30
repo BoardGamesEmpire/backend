@@ -35,6 +35,10 @@ export enum JobNames {
    * import job (#928).
    */
   GamesFetch = 'games.fetch',
+
+  /** A product's import and fetch, on the two queues the games use (#1576). */
+  ProductImport = 'product.import',
+  ProductFetch = 'product.fetch',
 }
 
 /**

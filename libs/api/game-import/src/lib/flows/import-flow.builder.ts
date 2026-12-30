@@ -2,7 +2,7 @@ import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import type { FlowJob, JobsOptions } from 'bullmq';
 import { BACKGROUND_JOB_PRIORITY, JobNames, QueueNames } from '../constants/queue.constants';
-import type { GameImportJobPayload } from '../interfaces/import-job.interface';
+import type { GameImportJobPayload, ProductImportJobPayload } from '../interfaces/import-job.interface';
 
 const KEEP_HISTORY = {
   removeOnComplete: { count: 100 },
@@ -58,14 +58,14 @@ export function priorityOpts(payload: { background?: boolean }): Pick<JobsOption
 
 /**
  * Builds one import flow — an import (persist) parent with its single fetch
- * child. Shared by the base flow (coordinator) and each expansion flow
- * (spawner); they differ only in the job names and the payload shape. Both
- * nodes' BullMQ jobId is pinned to the Job row id, so it is stable across
- * retries (idempotent re-add) and `bullmqJobId` equals the row id.
+ * child. Shared by the base flow (coordinator), each expansion flow (spawner)
+ * and a product's flow; they differ only in the job names and the payload
+ * shape. Both nodes' BullMQ jobId is pinned to the Job row id, so it is stable
+ * across retries (idempotent re-add) and `bullmqJobId` equals the row id.
  */
 function buildImportFlow(
   names: { readonly fetch: JobNames; readonly import: JobNames },
-  payload: GameImportJobPayload,
+  payload: GameImportJobPayload | ProductImportJobPayload,
   meta: JobActorMeta,
 ): FlowJob {
   return {
@@ -100,4 +100,9 @@ export function buildBaseFlow(payload: GameImportJobPayload, meta: JobActorMeta)
  */
 export function buildExpansionFlow(payload: GameImportJobPayload, meta: JobActorMeta): FlowJob {
   return buildImportFlow({ import: JobNames.ExpansionImport, fetch: JobNames.ExpansionFetch }, payload, meta);
+}
+
+/** Import flow of a requested product: `ProductImport` parent + its `ProductFetch` child (#1576). */
+export function buildProductFlow(payload: ProductImportJobPayload, meta: JobActorMeta): FlowJob {
+  return buildImportFlow({ import: JobNames.ProductImport, fetch: JobNames.ProductFetch }, payload, meta);
 }

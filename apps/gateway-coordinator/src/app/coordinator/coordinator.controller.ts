@@ -9,6 +9,7 @@ import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
+import { ProductImportEnqueuerService } from './services/product-import-enqueuer.service';
 
 @CoordinatorServiceControllerMethods()
 @Controller()
@@ -20,6 +21,7 @@ export class CoordinatorController implements CoordinatorServiceController {
     private readonly gameSearchService: GatewayGameSearchService,
     private readonly productSearchService: GatewayProductSearchService,
     private readonly gameImportEnqueuer: GameImportEnqueuerService,
+    private readonly productImportEnqueuer: ProductImportEnqueuerService,
   ) {}
 
   ping(request: proto.PingRequest): proto.PingResponse {
@@ -96,6 +98,30 @@ export class CoordinatorController implements CoordinatorServiceController {
       }),
     ).pipe(
       map((result): proto.StartGameImportResponse =>
+        result.kind === 'queued'
+          ? { correlationId: request.correlationId, batchId: result.batchId, jobs: result.jobs }
+          : {
+              correlationId: request.correlationId,
+              batchId: '',
+              jobs: [],
+              refusalReason: CORRELATION_ID_REUSED,
+            },
+      ),
+    );
+  }
+
+  /** As {@link startGameImport}, for products (#1576). */
+  startProductImport(request: proto.StartProductImportRequest): Observable<proto.StartProductImportResponse> {
+    return from(
+      this.productImportEnqueuer.enqueue({
+        correlationId: request.correlationId,
+        // gRPC leaves an empty list out of a message.
+        products: (request.products ?? []).map(({ gatewayId, externalId }) => ({ gatewayId, externalId })),
+        searchLanguage: request.searchLanguage ?? undefined,
+        userId: request.userId ?? null,
+      }),
+    ).pipe(
+      map((result): proto.StartProductImportResponse =>
         result.kind === 'queued'
           ? { correlationId: request.correlationId, batchId: result.batchId, jobs: result.jobs }
           : {

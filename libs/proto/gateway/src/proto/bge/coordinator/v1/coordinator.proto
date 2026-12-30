@@ -73,6 +73,12 @@ service CoordinatorService {
   // upserts happen asynchronously in worker processes (gateway-worker
   // for fetches, worker for upserts).
   rpc StartGameImport(StartGameImportRequest) returns (StartGameImportResponse);
+
+  // Starts one import batch for the requested products (#1576). As
+  // StartGameImport, a request with a user is safe to send again, and it
+  // returns once the jobs are queued: the gateway worker fetches, and the
+  // worker stores.
+  rpc StartProductImport(StartProductImportRequest) returns (StartProductImportResponse);
 }
 
 message PingRequest {
@@ -352,4 +358,37 @@ message StartGameImportResponse {
   // when the user already started an import of different games with this
   // correlation_id.
   optional string refusal_reason = 6;
+}
+
+// One product an import asks for (#1576).
+message ImportProduct {
+  string gateway_id = 1;
+  string external_id = 2;
+}
+
+// The job that imports a requested product.
+message ImportProductJob {
+  string gateway_id = 1;
+  string external_id = 2;
+  string job_id = 3;
+}
+
+message StartProductImportRequest {
+  string correlation_id = 1;
+  optional string search_language = 2;
+  // null when triggered by system processes
+  optional string user_id = 3;
+  repeated ImportProduct products = 4;
+}
+
+message StartProductImportResponse {
+  string correlation_id = 1;
+  string batch_id = 2;
+  // One per requested product, in the order requested. A product requested
+  // twice has one.
+  repeated ImportProductJob jobs = 3;
+  // Set, with no batch, when the request was refused: CORRELATION_ID_REUSED
+  // when the user already started an import of something else with this
+  // correlation_id.
+  optional string refusal_reason = 4;
 }

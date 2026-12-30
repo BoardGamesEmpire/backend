@@ -6,10 +6,12 @@ import { Module } from '@nestjs/common';
 import { CoordinatorController } from './coordinator.controller';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
+import { ImportBatchStarterService } from './services/import-batch-starter.service';
+import { ProductImportEnqueuerService } from './services/product-import-enqueuer.service';
 
 @Module({
   imports: [
-    // AuditContextModule is not global; the enqueuer reads the CLS actor (#650).
+    // AuditContextModule is not global; the batch starter reads the CLS actor (#650).
     AuditContextModule,
     DatabaseModule,
     // Registers the import queues and flow producer too.
@@ -17,6 +19,6 @@ import { GameImportEnqueuerService } from './services/game-import-enqueuer.servi
     GatewayGameSearchModule,
   ],
   controllers: [CoordinatorController],
-  providers: [CoordinatorService, GameImportEnqueuerService],
+  providers: [CoordinatorService, GameImportEnqueuerService, ImportBatchStarterService, ProductImportEnqueuerService],
 })
 export class CoordinatorModule {}
