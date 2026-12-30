@@ -5,6 +5,7 @@ import {
   LanguageLinkStatus,
   LanguageTagSource,
   Prisma,
+  retryOnConflict,
 } from '@bge/database';
 import { canonicalizeTag, displayName, nativeDisplayName, parseTag } from '@bge/locale';
 import { Injectable, Logger } from '@nestjs/common';
@@ -314,18 +315,22 @@ export class LanguageLinkService {
 
     // `update: {}` leaves a row another writer created meanwhile as it is,
     // and answers with it.
-    const row = await this.db.languageGatewayLink.upsert({
-      where: { gatewayId_value_format: key },
-      create: {
-        ...key,
-        origin,
-        status: resolution.status,
-        tagId: resolution.tagId,
-        ...supplied,
-      },
-      update: {},
-      select: { status: true, tagId: true },
-    });
+    const row = await this.createOnlyUpsert(
+      () =>
+        this.db.languageGatewayLink.upsert({
+          where: { gatewayId_value_format: key },
+          create: {
+            ...key,
+            origin,
+            status: resolution.status,
+            tagId: resolution.tagId,
+            ...supplied,
+          },
+          update: {},
+          select: { status: true, tagId: true },
+        }),
+      signal,
+    );
 
     // Created here, or settled by whoever created it.
     if (row.status !== LanguageLinkStatus.Unresolved || resolution.status === LanguageLinkStatus.Unresolved) {
@@ -429,8 +434,8 @@ export class LanguageLinkService {
     }
 
     signal?.throwIfAborted();
-    const languageId = await this.ensureLanguage(iso6393, entry);
-    const createdTag = await this.createTag(canonical, languageId, entry);
+    const languageId = await this.ensureLanguage(iso6393, entry, signal);
+    const createdTag = await this.createTag(canonical, languageId, entry, signal);
     return { status: LanguageLinkStatus.Resolved, tagId: createdTag };
   }
 
@@ -468,8 +473,8 @@ export class LanguageLinkService {
     }
 
     signal?.throwIfAborted();
-    const languageId = await this.ensureLanguage(registryEntry.iso6393, entry);
-    const createdTag = await this.createTag(bareTag, languageId, entry);
+    const languageId = await this.ensureLanguage(registryEntry.iso6393, entry, signal);
+    const createdTag = await this.createTag(bareTag, languageId, entry, signal);
     return { status: LanguageLinkStatus.Resolved, tagId: createdTag };
   }
 
@@ -546,7 +551,7 @@ export class LanguageLinkService {
     return enriched?.iso6393 ?? null;
   }
 
-  private async ensureLanguage(iso6393: string, entry: GatewayLanguageInput): Promise<string> {
+  private async ensureLanguage(iso6393: string, entry: GatewayLanguageInput, signal?: AbortSignal): Promise<string> {
     const existing = await this.db.language.findUnique({ where: { iso6393 }, select: { id: true } });
     if (existing) {
       return existing.id;
@@ -558,44 +563,64 @@ export class LanguageLinkService {
     const name = (bareTag && displayName(bareTag)) ?? registryEntry?.name ?? entry.name ?? iso6393;
     const nativeName = (bareTag && nativeDisplayName(bareTag)) ?? entry.nativeName ?? null;
 
-    // Upsert (not create) so concurrent imports/interviews that both saw the
-    // language missing don't race to a duplicate-key crash on iso6393; the
-    // loser's insert resolves to a no-op update and returns the winner's row.
-    const language = await this.db.language.upsert({
-      where: { iso6393 },
-      create: { iso6393, iso6391, name, nativeName },
-      update: {},
-      select: { id: true },
-    });
+    const language = await this.createOnlyUpsert(
+      () =>
+        this.db.language.upsert({
+          where: { iso6393 },
+          create: { iso6393, iso6391, name, nativeName },
+          update: {},
+          select: { id: true },
+        }),
+      signal,
+    );
 
     this.logger.log(`Auto-added language '${name}' (${iso6393}) from gateway data`);
     return language.id;
   }
 
-  private async createTag(canonical: string, languageId: string, entry: GatewayLanguageInput): Promise<string> {
+  private async createTag(
+    canonical: string,
+    languageId: string,
+    entry: GatewayLanguageInput,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const parsed = parseTag(canonical);
     const name = displayName(canonical) ?? entry.name ?? canonical;
 
-    // Upsert guards the same check-then-create race as ensureLanguage: a
-    // concurrent worker may insert this tag between the caller's existence
-    // check and here. The unique 'tag' key makes the loser a no-op update.
-    const tag = await this.db.languageTag.upsert({
-      where: { tag: canonical },
-      create: {
-        tag: canonical,
-        script: parsed?.script ?? null,
-        region: parsed?.region ?? null,
-        name,
-        nativeName: nativeDisplayName(canonical) ?? entry.nativeName ?? null,
-        source: LanguageTagSource.Gateway,
-        languageId,
-      },
-      update: {},
-      select: { id: true },
-    });
+    const tag = await this.createOnlyUpsert(
+      () =>
+        this.db.languageTag.upsert({
+          where: { tag: canonical },
+          create: {
+            tag: canonical,
+            script: parsed?.script ?? null,
+            region: parsed?.region ?? null,
+            name,
+            nativeName: nativeDisplayName(canonical) ?? entry.nativeName ?? null,
+            source: LanguageTagSource.Gateway,
+            languageId,
+          },
+          update: {},
+          select: { id: true },
+        }),
+      signal,
+    );
 
     this.logger.log(`Auto-added language tag '${canonical}' (${name}) from gateway data`);
     return tag.id;
+  }
+
+  /**
+   * An upsert that leaves an existing row as it is. Prisma may run it as a
+   * lookup and then an insert, so a writer that loses a race is refused, and
+   * runs it once more to find the row (#1576). Starts no write once `signal`
+   * aborts.
+   */
+  private createOnlyUpsert<T>(upsert: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return retryOnConflict(() => {
+      signal?.throwIfAborted();
+      return upsert();
+    });
   }
 
   private async reviewRequired(): Promise<boolean> {

@@ -12,6 +12,7 @@ export * from './lib/services/batched-import-enqueuer.service';
 export * from './lib/services/expansion-spawner.service';
 export * from './lib/services/import-dispatcher.service';
 export * from './lib/services/import-status.service';
+export * from './lib/services/person.service';
 export * from './lib/utils/batch-status';
 export * from './lib/utils/idempotency-key';
 export * from './lib/utils/requested-games';

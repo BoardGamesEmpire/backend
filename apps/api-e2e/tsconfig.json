@@ -98,6 +98,9 @@
     },
     {
       "path": "../../libs/database"
+    },
+    {
+      "path": "../../libs/api/language"
     }
   ]
 }
