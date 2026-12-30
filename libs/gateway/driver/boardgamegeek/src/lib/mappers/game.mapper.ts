@@ -125,7 +125,7 @@ export function selectPrimaryName(names: readonly BggName[] | undefined): BggTex
  * name the client parsed as a number or a boolean, such as "2048", is kept as
  * text (#716).
  */
-function normalizeTitle(value: BggText | undefined): string | undefined {
+export function normalizeTitle(value: BggText | undefined): string | undefined {
   const trimmed = decodeText(value).trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
@@ -134,7 +134,7 @@ function normalizeTitle(value: BggText | undefined): string | undefined {
  * A thing's title: its primary name, picked by type (#1082), or, when that's
  * blank, the first of its other names that isn't (#716).
  */
-function selectThingTitle(thing: Pick<BggThing, 'names'>): string {
+export function selectThingTitle(thing: Pick<BggThing, 'names'>): string {
   const primary = normalizeTitle(selectPrimaryName(thing.names));
   if (primary) {
     return primary;
@@ -272,7 +272,7 @@ export interface NamedLink {
  * record named "" (#716). `toExternalId` writes the link's id, and a link it
  * gives none for is skipped too.
  */
-function namedLinksOfType(
+export function namedLinksOfType(
   thing: Pick<BggThing, 'links'>,
   type: BggLinkType,
   toExternalId: (id: number) => string | undefined = String,
@@ -322,7 +322,7 @@ export function toFamilyData({ externalId, name: value }: NamedLink): proto.Fami
  * An image URL as BGG meant it: the parser leaves an `&amp;` in its query
  * encoded (#716). A blank one is left out.
  */
-function decodeUrl(value: string | undefined): string | undefined {
+export function decodeUrl(value: string | undefined): string | undefined {
   return decodeText(value).trim() || undefined;
 }
 
@@ -330,7 +330,7 @@ function decodeUrl(value: string | undefined): string | undefined {
  * Coerces BGG's "0 means unknown" sentinel on a player count, play time,
  * minimum age or average rating into undefined (#869, #880).
  */
-function coercePositive(value: number | undefined): number | undefined {
+export function coercePositive(value: number | undefined): number | undefined {
   return typeof value === 'number' && value > 0 ? value : undefined;
 }
 
