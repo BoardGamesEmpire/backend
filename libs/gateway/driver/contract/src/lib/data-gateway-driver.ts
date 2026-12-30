@@ -52,7 +52,8 @@ import type { GatewayInboundEvent } from './types.js';
  *    empty. Without a `total`, a page with no products says the list has
  *    ended, so a driver sends one only past the end. One that may send an
  *    empty page sooner, as when it filters after paging, sends `total`
- *    (#1572).
+ *    (#1572). A list whose kinds rule out everything it could hold may end
+ *    with a `total` of 0 without being asked for (#1580).
  *  - `fetchProduct` takes a product's external ID and sends every version it
  *    knows. An ID that names no product, a version's included, answers
  *    NOT_FOUND with no product, as `fetchGame` does for a game (#1572).

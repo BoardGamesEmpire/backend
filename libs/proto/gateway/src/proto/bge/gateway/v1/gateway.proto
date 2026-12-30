@@ -520,7 +520,8 @@ message GatewayProductResult {
   // Set only on SOURCE_DONE, when the DataGateway knows it: the number of
   // products across every page, counted before `product_kinds`. Required with
   // `filtered_after_paging`, and by any DataGateway that may send a page with
-  // no products before the end (#1572).
+  // no products before the end (#1572). A list whose kinds rule out everything
+  // it could hold may end with a total of 0 without being asked for (#1580).
   optional int32 total = 6;
 
   // Set only on SOURCE_DONE, when `product_kinds` was applied to a page

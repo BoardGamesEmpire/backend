@@ -1,0 +1,731 @@
+[
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:419414",
+      "title": "Na křídlech: Dřevěná házecí budka",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2022,
+      "thumbnailUrl": "https://cf.geekdo-images.com/GZp_IggVclfouIZg12V0Tw__small/img/prflEpVCUq4ROkZ1DxUAVza16XQ=/fit-in/200x150/filters:strip_icc()/pic8156475.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/419414",
+      "averageRating": 10,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Dice tower for the board game Wingspan.\n\nThe hole for the dice is located on the roof, which makes it comfortable to throw the dice into and you don't have to chase them around the table all the time, plus the sound of the dice hitting the wood is very pleasant.\n\nThe outer dimensions are the same as the original box and therefore it fits in the box with the insert.\n\nMaterial: Wood\n\nThe box is carved from beech plywood and is delivered folded."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:337694",
+      "title": "Na skrzydłach: reDrewno Insert",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2021,
+      "thumbnailUrl": "https://cf.geekdo-images.com/QLXzQShadUYaVJpkJwzIwQ__small/img/wEeWHHIgYzPT-fNbgvIHaaIKB30=/fit-in/200x150/filters:strip_icc()/pic6146019.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/337694",
+      "averageRating": 9,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Insert for Wingspan with European Expansion and Oceania Expansion. It fits cards in premium sleeves."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:385692",
+      "title": "Wingspan (+Europa +Oceania +Asia): The GiftForge Insert",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2023,
+      "thumbnailUrl": "https://cf.geekdo-images.com/Ou5HpGOwNvW9f720uZ3f1g__small/img/E_Wr29wcStK3EW9KJatN5IgYYz4=/fit-in/200x150/filters:strip_icc()/pic7471149.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/385692",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:366161",
+          "gameTitle": "Wingspan Asia",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Tested with premium sleeved cards.\nThis product does not require assembly.\nLid fit: approx 4,2 cm. The lid is supported with an additional frame that protects the content of the box. \nMaterial: birch wood.\n\nPlease note that the insert does not support the storage of the dice tower!\nWe provide 4 pcs of dividers for the bird card holder.\n\nInsert size: 28,2 cm x 28,3 cm x 10,8 cm."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:382383",
+      "title": "Wingspan (+European and Oceania): Tower Rex Organizer",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2021,
+      "thumbnailUrl": "https://cf.geekdo-images.com/-T1zED0c6XVAefXCsRLY4g__small/img/yCgxzMvL1FoavQ1pFeM5VFZLXl4=/fit-in/200x150/filters:strip_icc()/pic7470170.png",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/382383",
+      "averageRating": 8.5,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290837",
+          "gameTitle": "Wingspan: Swift-Start Promo Pack",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Features:\n- With this organizer, you will spend time only on searching for new birds, building roosts and making one more cup of tea;\n- The organizer comes with a free dice tower and first player token;\n- All the trays are easily removed from the box, so you can set up and manage the table in any comfortable way;\n- The organizer is engraved with trees, birds and woodland imagery;\n- The organizer supports sleeved cards of up to 50 microns (MayDay, UltraPro, etc.);\n- The organizer is made out of HDF, which smells like a secret ornithologist's spot;\n- It also might be the best way to please your fellow friend with a small gift;\n- The assembly is easy and you will enjoy the game within 20 minutes.\n\nThe organizer comprises of:\n- Grand cardholder for all the bird cards from all the expansions and an aviary on top of it;\n- Covered tray for all the food tokens;\n- Covered tray for all the nectar tokens;\n- Covered tray for all the eggs;\n- An in-game cardholder for the bonus and automa cards;\n- 5 covered trays for the player tokens;\n- Tray for the goal tiles;\n- Free dice tower;\n- Free first player token.\n\nThe organizer supports:\n- Oceania Expansion;\n- European Expansion;\n- Swift Start Promo.\n\nOne organizer to hold them all!"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:476037",
+      "title": "Wingspan + 4 expansions: Feldherr Insert",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/13JfMWeynRbbW9j1I06liQ__small/img/TLvceLQXn1zSes23qnE2q8fLfVk=/fit-in/200x150/filters:strip_icc()/pic9743753.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/476037",
+      "averageRating": 8,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:366161",
+          "gameTitle": "Wingspan Asia",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:461932",
+          "gameTitle": "Wingspan: Americas Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "The Organizer fits perfectly into the original Wingspan core game box (organizer dimensions: 284 x 284 x 71 mm).\nIt comfortably holds all the components from the base game as well as the Europe, Oceania, Asia, and Americas expansions—all neatly stored in a single box.\n\nThe original bird tray and dice tower are no longer needed, as the organizer includes its own versions.\nCard holders and sorting trays can be used right on the table during the game, providing better organization and quicker access.\nInternal dimensions of card compartments: 59 x 89 mm - Suitable only for cards without protective sleeves.\n\nFive overlay frames, consisting of top and bottom sections, completely enclose the Hummingbirds Tracks, protecting them and preventing the game pieces from sliding during play.\nTen additional clips securely attach the Hummingbirds Player Mat Overlays to the game boards.\n\nWith five game boards and a scorepad inside, the lid of the board game box protrudes minimally, by about 5 mm.\nSuitable for vertical storage, ensuring that all components remain securely in place on the shelf and during transport.\nReady to use - no assembly required, just unpack and start playing!"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:347405",
+      "title": "Wingspan + European and Oceania expansion: Game Tamer Organizer",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2021,
+      "thumbnailUrl": "https://cf.geekdo-images.com/Z_Kexdhx9Q45SEpc_p_VqA__small/img/1-TmK9299tiTumKt68VNK10nGm0=/fit-in/200x150/filters:strip_icc()/pic6466857.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/347405",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Game Tamer organizer provides a beautiful nest for all your favorite birds! A practical and elegant way to store all components is a must for such an astonishing-looking game! Free your habitats of plastic once and for all with our new Wingspan organizer insert! Oh, and by the way, if You have any of the expansions, don't worry, they will fit in the same box! And did we mention that no assembly is required?"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:482233",
+      "title": "Wingspan + European, Oceania and Americas Expansions: Tower Rex Organizer",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/bQtOp01m28q_S7LoAMvnkQ__small/img/53_tHTsv_As4-yg6lAaXkTGC-h8=/fit-in/200x150/filters:strip_icc()/pic9885750.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/482233",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:461932",
+          "gameTitle": "Wingspan: Americas Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290837",
+          "gameTitle": "Wingspan: Swift-Start Promo Pack",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "TowerRex presents an upgraded wooden organizer for Wingspan Board Game, designed to store the base game together with the European, Oceania, and Americas Expansions. Keep your bird cards, food tokens, nectar, eggs, player pieces, and other game components neatly organized in dedicated removable trays, making setup faster and gameplay more comfortable.\n\nA functional board game storage solution, tabletop accessory upgrade, and thoughtful geek gift for Wingspan enthusiasts.\n\nThe wooden insert only. Any game components shown in the pictures for example purposes only.\n\nNot an official Stonemaier Games product.\n\nCOMPATIBLE WITH\n\n\n     Wingspan board game;\n     Swift Start Promo;\n     European Expansion;\n     Oceania Expansion;\n     Americas Expansion.\n\n\nMORE ADVANTAGES\n\n- With Towerrex insert effortlessly organize Wingspan resources in a 5-7 minute, giving you time for a relaxing pregame tea;\n- All the trays are easy to remove from the box, allowing you to set up and organize the table in any way that's most comfortable for you;\n- Card holders allow horizontal storage inside the game box and vertical card display during gameplay. Multiple compartments keep different card types neatly separated;\n- The dice tower provides smooth, controlled rolls, preventing dice from scattering across the table. Its detachable design allows compact storage for all five Wingspan dice to keep them safely stored between games;\n- The organizer accommodates standard Wingspan components and is also compatible with TowerRex upgraded tokens, including food tokens, nectar tokens, and player tokens (sold separately);\n- Treat yourself or surprise a fellow gamer with our board game accessory from TowerRex. It's the perfect way to take your gaming sessions to the next level.\n\nFEATURES\n\n\n     Wingspan insert is constructed of laser-cut high-density fiberboard (HDF) + acrylic, comes flat - packed;\n     Assembly required with instructions online, no glue needed;\n     It supports card sleeves up to 60 microns;\n     Horizontal and vertical storage of the organizer is supported;\n     Lid closes flush.\n\n\nImportant point! Check the sizing of your box before purchasing the organizer to avoid mismatching with printings and editions.\n\nSize of assembled organizer in base box:\n\nLength: 286mm / 11.26\"\nWidth: 286mm / 11.26\"\nHeight: 51mm / 2.01\"\n\nWHAT'S INCLUDED IN THE STORAGE BOX?\n\n- 3 Bird Card Holders;\n- 1 Card Holder — для Bonus Cards и Automa Cards;\n- 1 Small Card Holder – for Automa mini cards and hummingbird cards;\n- 1 Tile Tray;\n- 1 Food Token Tray;\n- 5 Player Token Trays;\n- 1 Nectar Token Tray;\n- 1 Egg Tray;\n- 1 Detachable Dice Tower with Rolling Tray;\n- 1 First Player Marker."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:479197",
+      "title": "Wingspan + Expansions: PolandGames Custom Token Set",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2024,
+      "thumbnailUrl": "https://cf.geekdo-images.com/7I-20OZBBC_OuNnJFAFvGw__small/img/CyjM3Cc8FJClu9Wkew-u3ykNe-0=/fit-in/200x150/filters:strip_icc()/pic9802971.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/479197",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:366161",
+          "gameTitle": "Wingspan Asia",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:290448",
+          "gameTitle": "Wingspan: European Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Wingspan + expansions token set contains tokens from the base game and all expansions (European, Oceania, and Asia) - 296 pcs.\n\n- 225 Food Tokens\n\nSeed (45 pcs)\n    Fish (45 pcs)\n    Fruit (45 pcs)\n    Rodent (45 pcs)\n    Invertebrate (45 pcs)\n\n- 69 Nectar tokens\n\n- 2 First Player tokens (blue from the base game and pink from the Asia expansion)\n\n\nUltra-durable tokens, made of 2mm plexiglass. Printed in UV technology with a translucent effect. Tokens have the same dimensions as cardboard ones.\n\n(From the publishers website)"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:481645",
+      "title": "Wingspan: Alternate Art Player Mats with Hummingbird Slots",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/R0GLBVSgB-xj8K0Wpe0-9g__small/img/VWeq1j4v3_Cv8dyT2Kz72ogBg9s=/fit-in/200x150/filters:strip_icc()/pic9962283.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/481645",
+      "averageRating": 8.66667,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:461932",
+          "gameTitle": "Wingspan: Americas Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "This alternate-art pack includes 5 double-sided cardboard player mats compatible with all Wingspan expansions. Both sides of the mats (standard and nectar) include slots for hummingbirds."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:477925",
+      "title": "Wingspan: AMAPrint3D Components Tray",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2026,
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/477925",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "This practical organizer is designed for Wingspan, helping players keep game components neatly arranged and easily accessible during play.\n\nEach type of food token has its own dedicated compartment. The organizer also includes two additional spaces for nectar tokens from the Oceania Expansion.\n\nA separate, spacious compartment for egg tokens helps keep the table organized and makes gameplay more convenient.\n\nThe thematic lid featuring the \"Wingspan\" logo allows all components to be stored inside the organizer between sessions, reducing setup time for future games.\n\nDimensions:\n\nWidth: approximately 15 cm\nDepth: approximately 7 cm\nHeight: approximately 5 cm\n\nThis organizer is an ideal accessory for Wingspan fans who value organization, convenience, and faster game setup. By keeping all tokens neatly sorted and within easy reach, it helps create a smoother and more enjoyable gameplay experience."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:482800",
+      "title": "Wingspan: Americas: Vision-Friendly Cards",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2026,
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/482800",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:366161",
+          "gameTitle": "Wingspan Asia",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:461932",
+          "gameTitle": "Wingspan: Americas Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "This pack of 111 bird cards from the Americas Expansion of Wingspan are graphically designed to be more visually accessible by removing any visual clutter that isn’t absolutely necessary for comprehending a card, making icons darker (and sometimes bigger, if necessary), and reformatting the power area (larger text, different font, higher contrast, and black text on a white background overlaid on the power’s color swatch in the background).\n\nThese cards are mechanically identical to their original counterparts. Each card is 57x87mm and is linen embossed for durability and longevity. While these cards are mechanically identical to the original cards, their primary purpose is to be used by themselves for vision friendliness, not in combination with standard Wingspan cards.\n\nVision-friendly cards are only available on their own; that is, the original format of the cards included in Wingspan remains the same. This pack does not include the 40 hummingbird cards in Wingspan Americas, as they are already vision friendly (the only relevant information on them is their icons)."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:400722",
+      "title": "Wingspan: BGExpansions Upgrade Kit",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "thumbnailUrl": "https://cf.geekdo-images.com/ulR7yEvl8yEx5XVlCiKEgQ__small/img/CEwBsDchQenBnHEb9Et3U80DwKI=/fit-in/200x150/filters:strip_icc()/pic7716011.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/400722",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Upgrade kit for Wingspan, containing food and birdhouse tokens for the ultimate bird enthusiasts!\n\nContents (145 pieces):\n\n·Food tokens (105):\n\n21 Rodent\n21 Fish\n21 Fruit\n21 Invertebrate\n21 Seed\n· Birdhouse tokens (40):\n\n8 Yellow birdhouses\n8 Blue birdhouses\n8 Red birdhouses\n8 Magenta birdhouses\n8 Light green birdhouses"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:279529",
+      "title": "Wingspan: Birdhouse Upgrade Kit (40 pcs)",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2019,
+      "thumbnailUrl": "https://cf.geekdo-images.com/UXf_jSDJgOUqT61pV3l3Rg__small/img/qOysGW0I73GUZUMhhn6AbpQ_pqM=/fit-in/200x150/filters:strip_icc()/pic5453226.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/279529",
+      "averageRating": 8.2125,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "This set contains:\n 40 plastic birdhouses, to replace the 40 wooden action cubes.\n\nThese birdhouses are often found as free .stl files available for 3D printers. Commercially, they have been produced by BGExpansions,"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:288012",
+      "title": "Wingspan: Broken Token Organizer",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2019,
+      "thumbnailUrl": "https://cf.geekdo-images.com/g--dZzVHjagwAWu3duzTfA__small/img/zhGQXzzt6PWOxLVtaev88lBnMYA=/fit-in/200x150/filters:strip_icc()/pic6241435.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/288012",
+      "averageRating": 7.83333,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "KEY FEATURES\n\n\n     Accommodates Meeple Source bird and resource token upgrades\n     Room in box for our Mini Dice Tower Kit - Birdhouse (DIT018)\n\n\nIf you're going to run the best wildlife preserves you'll need to make sure all the birds you attract have somewhere to go. Take proper care of them with the Wingspan Organizer compatible with Wingspan from Stonemaier Games.\n\nFeatures one Bird Market Tray, one Card Tray with Automa Card storage slot, one Food Token Tray with 5 internal compartments, one Egg tray, one Goal Tile Tray, one Dice/First Player Marker Tray, and 5 Bird Trays.  Each Bird Tray features an optional divider that can be used to separate Meeple Source meeple upgrades by species if you have acquired more than 5 styles.  The Bird Market Tray can be set atop the Card Tray with it's interlocking grooves, or deployed by itself on the table during gameplay.\n\nThe Broken Token's Birdhouse Mini Dice Tower (DIT108) is designed to fit where the included cardboard dice tower would normally go.\n\nThis product is a kit that requires assembly. The use of wood glue (sold separately) is recommended.'"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:319459",
+      "title": "Wingspan: Card Update Pack",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2019,
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/319459",
+      "averageRating": 9,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "The Wingspan update pack replaces some cards with typos in the first printing. The typos include 2 cards with minor gameplay errors, 1 card with an art error, 3 cards with incomplete descriptions, and 20 cards with misspelled words."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:369406",
+      "title": "Wingspan: Crocheted Egg & Food Token Nests",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/369406",
+      "averageRating": 10,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Be prepared to be the coolest Wingspan gamer at your next game night with these 6 hand-crafted, crocheted birds nests. The large nest is custom-made to accommodate all of the egg tokens for the game and each of the 5 smaller nests will hold each different type of food tokens comfortably. So much more stylish than using the plastic boxes or bowls from your kitchen!\n\nThe large nest is approximately 4.5x3 in. and the small nests are approximately 2x2 in. Sizes may vary slightly due to their handcrafted nature.\n\nAll nests will fit inside the Wingspan box when you are ready to pack up, so no need to worry about storing elsewhere!\n\nNests are machine washable in case of spillage on your game table!"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:484987",
+      "title": "Wingspan: DeluxyGames Birdfeeder Dice Tower",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "thumbnailUrl": "https://cf.geekdo-images.com/2ETfOmMtvTpZmnZUYGZ4YA__small/img/0hZnEZ6ZGLxwarx7volbRG0a4V4=/fit-in/200x150/filters:strip_icc()/pic9965378.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/484987",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "A birdfeeder-shaped replacement dice tower for Wingspan, manufactured by DeluxyGames. It guides dice into an integrated rolling tray. The tower comes apart for storage and fits inside the original game box.\n\nThis accessory contains the dice tower only and is separate from the DeluxyGames resource and player-piece upgrade kit. It is an unofficial accessory; dice, cards, the game and game box are not included."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:484946",
+      "title": "Wingspan: DeluxyGames Upgrade Kit",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "thumbnailUrl": "https://cf.geekdo-images.com/mrvBUIZOOt1YMBLpSy9XjA__small/img/20dgHvHCMxEt5IV5h5lUecSWJkU=/fit-in/200x150/filters:strip_icc()/pic9965377.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/484946",
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:366161",
+          "gameTitle": "Wingspan Asia",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        },
+        {
+          "gameExternalId": "thing:300580",
+          "gameTitle": "Wingspan: Oceania Expansion",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "Replacement food tokens, player birdhouses and a first-player bird for Wingspan, manufactured by DeluxyGames.\n\nThe Basic configuration contains 154 pieces: one first-player bird, 48 birdhouses (eight in each of six colours) and 105 food tokens (21 each of fish, invertebrates, rodents, fruit and seeds). The Asia configuration adds 16 birdhouses in black and white, for 170 pieces. The Asia and Oceania configuration also adds 69 nectar tokens, for 239 pieces. The Complete Set adds another 105 standard food tokens to that configuration, for 344 pieces. An Extra Resources configuration contains only 105 standard food tokens.\n\nFour nest containers are optional for the kit configurations and are not included in the stated totals. Eggs are not included. Extra Resources is an additional supply of tokens, not an expansion or a requirement for the European Expansion.\n\nThis is an unofficial accessory for Wingspan, Wingspan Asia and the Oceania Expansion. The games, cards, dice, trays and boards are not included."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:321747",
+      "title": "Wingspan: Double-Sided Wrapped-Edge Goal Board",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2020,
+      "thumbnailUrl": "https://cf.geekdo-images.com/EfpVmXWGG-7CYEd8AA0OyA__small/img/WcLvLWd6b3JCu2nK5k3ByUsT6aI=/fit-in/200x150/filters:strip_icc()/pic5843607.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/321747",
+      "averageRating": 8.78571,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "This double-sided goal board for Wingspan is designed and produced by Meeple Source, officially licensed by Stonemaier Games, and features gorgeous art by Natalia Rojas and Ana Maria Martinez Jaramillo (the artists for Wingspan). It is a high quality, thick, wrapped board with a matte finish for best visibility and beauty. Wingspan is already a stunning game. Add to that table presence by using this lovely goal board. It works perfectly on its own or in conjunction with other Meeple Source upgrades such as custom bird action markers and painted food tokens!\n\nThe size of the board is approximately 25cm x 28cm x 3.3mm (thickness).\n\n—description from the publisher"
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "product": {
+      "externalId": "thing:309487",
+      "title": "Wingspan: e-Raptor Insert",
+      "kind": "PRODUCT_KIND_ACCESSORY",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "platform": {
+        "externalId": "bgg-tabletop",
+        "name": "Tabletop",
+        "abbreviation": "TT",
+        "platformType": "PLATFORM_TYPE_TABLETOP"
+      },
+      "yearPublished": 2019,
+      "thumbnailUrl": "https://cf.geekdo-images.com/AqSWCPBCWjJzlaBZXdwi_A__small/img/iuXbgY0Oc3SnLKHmgZ7KgUmzx3o=/fit-in/200x150/filters:strip_icc()/pic5483900.jpg",
+      "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/309487",
+      "averageRating": 7.875,
+      "gameLinks": [
+        {
+          "gameExternalId": "thing:266192",
+          "gameTitle": "Wingspan",
+          "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+        }
+      ],
+      "versions": [],
+      "summary": "e-Raptor Insert compatible with Wingspan is a perfect accessory designed to organize and improve gameplay of the board game.\n\nThanks to this insert you can arrange all game components and keep them in order – no more mess on the table while playing. No more looking for necessary elements during the game.\n\nYou can hold all your player boards, tokens, sleeved cards, dials, map tiles etc. in one place without being afraid of losing control of the setting. They can be easily accessed and do not take as much space as during the game without an insert. Also, when the box is closed, the components are still kept in order, ready for setting another game quicker than ever before.\n\nYou can see the suggested components setup on the pictures.\n\nThe insert is durable and made of high quality HDF. To assemble it, there is no glue required. It allows to hold all components inside the box, including board, scenario book, map tiles and manual."
+    },
+    "filteredAfterPaging": false
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_SOURCE_DONE",
+    "total": 25,
+    "filteredAfterPaging": false
+  }
+]

@@ -1,11 +1,12 @@
 import * as proto from '@boardgamesempire/proto-gateway';
 import { bggNumberOf, formatBggId } from '../bgg-id';
 import { BggLinkType, BggThingType } from '../constants';
-import type { BggThing, BggThingSearchItem, BggVersion } from '../types';
+import type { BggThing, BggThingId, BggThingSearchItem, BggVersion } from '../types';
 import { decodeDescription, decodeText } from './decode-text';
 import {
   coercePositive,
   decodeUrl,
+  isInbound,
   namedLinksOfType,
   normalizeTitle,
   selectThingTitle,
@@ -14,8 +15,11 @@ import {
 } from './game.mapper';
 import { toLanguageDataList } from './language.mapper';
 
-/** The things BGE takes as products: RPG books, accessories and magazine issues (#1576). */
-export const PRODUCT_THING_TYPES = [BggThingType.RpgItem, BggThingType.RpgIssue] as const;
+/** A tabletop RPG's products: its books, accessories and magazine issues (#1576). */
+export const RPG_PRODUCT_THING_TYPES = [BggThingType.RpgItem, BggThingType.RpgIssue] as const;
+
+/** The things BGE takes as products: an RPG's, and board game accessories (#1580). */
+export const PRODUCT_THING_TYPES = [...RPG_PRODUCT_THING_TYPES, BggThingType.BoardGameAccessory] as const;
 
 interface Category {
   kind: proto.ProductKind;
@@ -30,15 +34,52 @@ const {
 } = proto.ProductGameRole;
 
 /**
- * Whether a product filter can keep anything BGG has: every product is a
- * tabletop RPG's. Of a product filter, only game types, excluded game types and
- * publish year narrow here (#1576).
+ * Whether a product filter keeps a game type. Of a product filter, only game
+ * types, excluded game types and publish year narrow here (#1576).
  */
-export function keepsProducts(filter: proto.SearchFilter | undefined): boolean {
+function wantsGameType(filter: proto.SearchFilter | undefined, gameType: proto.GameType): boolean {
   const gameTypes = filter?.gameTypes ?? [];
-  const rpg = proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME;
 
-  return (gameTypes.length === 0 || gameTypes.includes(rpg)) && !(filter?.excludedGameTypes ?? []).includes(rpg);
+  return (
+    (gameTypes.length === 0 || gameTypes.includes(gameType)) && !(filter?.excludedGameTypes ?? []).includes(gameType)
+  );
+}
+
+/** Whether a filter keeps a tabletop RPG's products (#1576). */
+export const keepsRpgProducts = (filter: proto.SearchFilter | undefined): boolean =>
+  wantsGameType(filter, proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME);
+
+/** Whether the kinds asked for, none meaning every kind, leave accessories in (#1580). */
+export const asksForAccessories = (kinds: readonly proto.ProductKind[]): boolean =>
+  kinds.length === 0 || kinds.includes(ACCESSORY);
+
+/**
+ * Whether a filter and the kinds asked for keep board game accessories: each is
+ * a board game's, and of kind Accessory (#1580).
+ */
+export const keepsAccessories = (
+  filter: proto.SearchFilter | undefined,
+  kinds: readonly proto.ProductKind[],
+): boolean => wantsGameType(filter, proto.GameType.GAME_TYPE_BOARD_GAME) && asksForAccessories(kinds);
+
+/**
+ * The thing types a product search asks for, none when BGG has nothing the
+ * search can send. Beside an RPG's products, accessories are asked for whatever
+ * the kinds, since a list's total counts what it has before them. Alone, kinds
+ * that leave them out end the search (#1576, #1580).
+ */
+export function toProductThingTypes(
+  filter: proto.SearchFilter | undefined,
+  kinds: readonly proto.ProductKind[],
+): BggThingType[] {
+  if (!keepsRpgProducts(filter)) {
+    return keepsAccessories(filter, kinds) ? [BggThingType.BoardGameAccessory] : [];
+  }
+
+  return [
+    ...RPG_PRODUCT_THING_TYPES,
+    ...(wantsGameType(filter, proto.GameType.GAME_TYPE_BOARD_GAME) ? [BggThingType.BoardGameAccessory] : []),
+  ];
 }
 
 /** The strongest first: a product has one role, the strongest of its categories (#1576). */
@@ -60,11 +101,20 @@ const CATEGORIES: ReadonlyMap<number, Category> = new Map([
   [2139, { kind: BOOK, role: SUPPORTS }], // Non-Game Book (but RPG Related)
 ]);
 
+const BOARD_GAME_ACCESSORY: Category = { kind: ACCESSORY, role: SUPPORTS };
 const UNCATEGORIZED: Category = { kind: OTHER, role: SUPPORTS };
 const ISSUE: Category = { kind: BOOK, role: ADDS };
 
-/** A magazine issue is a book that adds. Otherwise the strongest role wins, and on a tie the first sent (#1576). */
+/**
+ * A board game accessory supports its games (#1580). A magazine issue is a book
+ * that adds. Otherwise the strongest role wins, and on a tie the first sent
+ * (#1576).
+ */
 function categoryOf(thing: BggThing): Category {
+  if (thing.type === BggThingType.BoardGameAccessory) {
+    return BOARD_GAME_ACCESSORY;
+  }
+
   if (thing.type === BggThingType.RpgIssue) {
     return ISSUE;
   }
@@ -81,19 +131,63 @@ function categoryOf(thing: BggThing): Category {
   );
 }
 
-/** One link for each RPG line the thing names, all with its role. An item on no line has none (#1576). */
+/**
+ * One link for each game the thing names, all with its role: an RPG item names
+ * its lines (#1576), and an accessory, by inbound links, its board games
+ * (#1580). A thing that names none has none.
+ */
 function toGameLinks(thing: BggThing, role: proto.ProductGameRole): proto.ProductGameLinkData[] {
-  const links = namedLinksOfType(thing, BggLinkType.Rpg, (id) => formatBggId('family', id));
+  // `namedLinksOfType` reads outbound links only, so an accessory's are turned round first.
+  const links =
+    thing.type === BggThingType.BoardGameAccessory
+      ? namedLinksOfType(
+          {
+            links: thing.links
+              ?.filter((link) => isInbound(link.inbound))
+              .map((link) => ({ ...link, inbound: undefined })),
+          },
+          BggLinkType.BoardGameAccessory,
+          (id) => formatBggId('thing', id),
+        )
+      : namedLinksOfType(thing, BggLinkType.Rpg, (id) => formatBggId('family', id));
   const byId = new Map(links.map(({ externalId, name }) => [externalId, name]));
 
   return [...byId].map(([gameExternalId, gameTitle]) => ({ gameExternalId, gameTitle, role }));
 }
 
-/** The segment BGG's page URL takes for a thing of a type. */
-const segmentOf = (type: string): 'rpgissue' | 'rpgitem' => (type === BggThingType.RpgIssue ? 'rpgissue' : 'rpgitem');
+/**
+ * The segments of BGG's pages for a thing of a type and for its versions, and
+ * the link types it names its credits by (#1576, #1580).
+ */
+const pagesOf = (type: string) => {
+  if (type === BggThingType.BoardGameAccessory) {
+    return {
+      segment: 'boardgameaccessory',
+      versionSegment: 'bgaccessoryversion',
+      designers: BggLinkType.BoardGameDesigner,
+      artists: BggLinkType.BoardGameArtist,
+      publishers: BggLinkType.BoardGamePublisher,
+    };
+  }
+
+  const segment = type === BggThingType.RpgIssue ? 'rpgissue' : 'rpgitem';
+
+  return {
+    segment,
+    versionSegment: `${segment}version`,
+    designers: BggLinkType.RpgDesigner,
+    artists: BggLinkType.RpgArtist,
+    publishers: BggLinkType.RpgPublisher,
+  };
+};
 
 const toSourceUrl = (type: string, id: BggThing['id']): string =>
-  `https://boardgamegeek.com/${segmentOf(type)}/${bggNumberOf(id)}`;
+  `https://boardgamegeek.com/${pagesOf(type).segment}/${bggNumberOf(id)}`;
+
+const gameTypeOf = (type: string): proto.GameType =>
+  type === BggThingType.BoardGameAccessory
+    ? proto.GameType.GAME_TYPE_BOARD_GAME
+    : proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME;
 
 /** The year BGG gives, else the year of an issue's publication date; 0 is unknown (#1576). */
 function toYear(thing: BggThing): number | undefined {
@@ -116,7 +210,7 @@ function toVersionData(thing: BggThing, version: BggVersion, fallbackTitle: stri
     yearPublished: toPublishYear(version.yearpublished),
     thumbnailUrl: decodeUrl(version.thumbnail),
     imageUrl: decodeUrl(version.image),
-    sourceUrl: `https://boardgamegeek.com/${segmentOf(thing.type)}version/${bggNumberOf(version.id)}`,
+    sourceUrl: `https://boardgamegeek.com/${pagesOf(thing.type).versionSegment}/${bggNumberOf(version.id)}`,
     format: textOrUnset(version.format),
     isbn13: textOrUnset(version.isbn13),
     isbn10: textOrUnset(version.isbn10),
@@ -136,7 +230,7 @@ function toProductBase(thing: BggThing) {
     externalId: thing.id,
     title,
     kind,
-    gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+    gameType: gameTypeOf(thing.type),
     platform: TABLETOP_PLATFORM,
     yearPublished: toYear(thing),
     thumbnailUrl: decodeUrl(thing.thumbnail),
@@ -150,14 +244,15 @@ function toProductBase(thing: BggThing) {
 /** A product in full, as FetchProduct answers it, with every version BGG knows (#1576). */
 export function thingToProductData(thing: BggThing): proto.ProductData {
   const ratings = thing.statistics?.ratings;
+  const pages = pagesOf(thing.type);
 
   return {
     ...toProductBase(thing),
     description: toDescription(thing.description),
     imageUrl: decodeUrl(thing.image),
-    designers: namedLinksOfType(thing, BggLinkType.RpgDesigner),
-    artists: namedLinksOfType(thing, BggLinkType.RpgArtist),
-    publishers: namedLinksOfType(thing, BggLinkType.RpgPublisher),
+    designers: namedLinksOfType(thing, pages.designers),
+    artists: namedLinksOfType(thing, pages.artists),
+    publishers: namedLinksOfType(thing, pages.publishers),
     bayesRating: coercePositive(ratings?.bayesaverage),
     ratingsCount: ratings?.usersrated,
   } satisfies proto.ProductData;
@@ -171,11 +266,29 @@ export function thingToProductSearchData(thing: BggThing): proto.ProductSearchDa
   } satisfies proto.ProductSearchData;
 }
 
+/** The kind search alone says a thing is: an item's could be any, so Other (#1576). */
+const kindWithoutDetails = (type: string): proto.ProductKind => {
+  if (type === BggThingType.RpgIssue) {
+    return BOOK;
+  }
+
+  return type === BggThingType.BoardGameAccessory ? ACCESSORY : OTHER;
+};
+
+/** The accessories a board game lists, each once and in BGG's order (#1580). */
+export function getAccessoryIds(game: BggThing): BggThingId[] {
+  const ids = (game.links ?? [])
+    .filter((link) => link.type === BggLinkType.BoardGameAccessory && !isInbound(link.inbound))
+    .flatMap((link) => formatBggId('thing', link.id) ?? []);
+
+  return [...new Set(ids)];
+}
+
 /**
  * A search result filled in from its thing. The title and year stay as search
  * found them, since the page was filtered on them. Without a thing it is sent
- * as found: an item's kind is Other, an issue's Book, and it names no game
- * (#1576).
+ * as found: an item's kind is Other, an issue's Book, an accessory's Accessory,
+ * and it names no game (#1576, #1580).
  */
 export function searchItemToProductSearchData(item: BggThingSearchItem, thing?: BggThing): proto.ProductSearchData {
   const found = {
@@ -188,8 +301,8 @@ export function searchItemToProductSearchData(item: BggThingSearchItem, thing?: 
   if (!thing) {
     return {
       ...found,
-      kind: item.type === BggThingType.RpgIssue ? BOOK : OTHER,
-      gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+      kind: kindWithoutDetails(item.type),
+      gameType: gameTypeOf(item.type),
       platform: TABLETOP_PLATFORM,
       gameLinks: [],
       versions: [],

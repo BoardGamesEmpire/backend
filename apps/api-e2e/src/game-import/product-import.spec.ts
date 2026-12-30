@@ -306,6 +306,44 @@ describe('importing a product (#1576)', () => {
     expect((await productBySource(data.externalId)).gameLinks).toEqual([]);
   });
 
+  // As BoardGameGeek sends a board game accessory, which names the games it
+  // supports (#1580).
+  it('adds the first game an accessory names, and links another once it is imported', async () => {
+    const importer = await actors.user();
+    const [first, second, third] = ['thing:first', 'thing:second', 'thing:third'];
+    const accessory = {
+      externalId: 'thing:insert',
+      title: 'e2e insert',
+      kind: proto.ProductKind.PRODUCT_KIND_ACCESSORY,
+      gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+      platform: TABLETOP,
+      gameLinks: [first, second, third].map((gameExternalId) => ({
+        gameExternalId,
+        role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS,
+      })),
+    };
+    const gameIdOf = async (externalId: string) =>
+      (
+        await db.client.gameSource.findUnique({
+          where: { gatewayId_externalId: { gatewayId, externalId } },
+          select: { gameId: true },
+        })
+      )?.gameId;
+    const linkedGames = async () =>
+      (await productBySource(accessory.externalId)).gameLinks.map(({ gameId }) => gameId).sort();
+
+    const { batchId } = await importProduct(importer, accessory, 2);
+
+    expect((await batchOf(importer, batchId)).jobs).toHaveLength(2);
+    expect(await Promise.all([second, third].map(gameIdOf))).toEqual([undefined, undefined]);
+    expect(await linkedGames()).toEqual([await gameIdOf(first)]);
+
+    // Something that plays the second game brings it into the catalog.
+    await importProduct(importer, product('thing:rulebook', second), 2);
+
+    expect(await linkedGames()).toEqual([await gameIdOf(first), await gameIdOf(second)].sort());
+  });
+
   // Refused before the coordinator is asked, so no coordinator is needed.
   it('refuses more than 100 products at once with its own code', async () => {
     const importer = await actors.user();

@@ -13,9 +13,10 @@ interface Entry {
 }
 
 /**
- * The ids of a game's products, so paging a line's list asks BGG for the line
- * once (#1576). Callers at once share one load. A failed load, and a game BGG
- * has no line for, aren't kept.
+ * The ids of a game's products, so paging the list asks BGG for the game once:
+ * an RPG line's things (#1576) or a board game's accessories (#1580). Callers
+ * at once share one load. A failed load, and a game BGG doesn't have, aren't
+ * kept.
  */
 export class ProductIdsCache {
   private readonly entries = new Map<BggFamilyId | BggThingId, Entry>();
