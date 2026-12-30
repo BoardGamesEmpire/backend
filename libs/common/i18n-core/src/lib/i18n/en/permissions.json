@@ -36,7 +36,7 @@
   "read:game:friends-of-friends": "View the games of a friend of a friend that friends of friends can see.",
   "read:game:extended-network": "View games from people in your extended network, if the game reaches that far.",
   "read:game:shared": "View the games shared with you, or with a household you belong to.",
-  "read:job": "View the progress of every game import on the server.",
+  "read:job": "View the progress of every game and product import on the server.",
   "create:game": "Create games.",
   "update:game": "Edit any game.",
   "delete:game": "Delete any game.",

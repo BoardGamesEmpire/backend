@@ -1,6 +1,6 @@
-import { DatabaseService, JobStatus, JobType, ResourceType } from '@bge/database';
+import { Action, DatabaseService, JobStatus, JobType, ResourceType } from '@bge/database';
 import { GameImportStatusService } from '@bge/game-import';
-import { ScopeComposer } from '@bge/permissions';
+import { AbilityFactory, AbilityService, PermissionsService, ScopeComposer } from '@bge/permissions';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
@@ -227,6 +227,40 @@ describe('import status read scope', () => {
     expect(scoped.jobs.map((each) => each.jobId)).toEqual([batches.firstBase]);
 
     await readBatch(key, batches.second).expect(404);
+  });
+
+  // No route lists a product import job until the status service reads them, so
+  // the seeded rule is asked directly: the clause a query runs under, for a user
+  // holding `User` and nothing else (#1576).
+  it('lets every user read a product import job, and no job of another type (#1576)', async () => {
+    const [reader, owner] = await Promise.all([actors.user(), actors.user()]);
+    const batchId = await batch(owner.user.id, new Date());
+    const jobOfType = async (type: JobType) =>
+      (await db.client.job.create({ data: { type, userId: owner.user.id, batchId }, select: { id: true } })).id;
+
+    const gameImport = await jobOfType(JobType.GameImport);
+    const productImport = await jobOfType(JobType.ProductImport);
+    await jobOfType(JobType.GatewaySeed);
+
+    // The graph read the server makes, uncached. No request is running, so
+    // what the service reads from one is never reached.
+    const abilities = new AbilityService(
+      {} as never,
+      {} as never,
+      new PermissionsService(db.client as unknown as DatabaseService, {} as never, {} as never),
+      new AbilityFactory(),
+    );
+    const ability = (await abilities.loadFreshUserAbilities([reader.user.id])).get(reader.user.id);
+    if (!ability) {
+      throw new Error(`No ability for user ${reader.user.id}`);
+    }
+
+    // The clause is the whole `where`: nested in an `AND`, this client would
+    // drop a deny-all and every job would match.
+    const [clause] = abilities.getResourceConditionsForAbilities([ability], ResourceType.Job, Action.read);
+    const found = await db.client.job.findMany({ where: clause, select: { id: true } });
+
+    expect(found.map(({ id }) => id).sort()).toEqual([gameImport, productImport].sort());
   });
 
   // The pipe's own text says "uuid is expected", which names a format; the

@@ -92,6 +92,9 @@ export const GAME_DESCRIBERS = {
       target: { kind: 'game', gameId },
     }),
 
+  [NotificationType.ProductImported]: ({ productTitle }) =>
+    describeAs(t('notifications.product_imported.title', { productTitle })),
+
   [NotificationType.WatchedExpansionImported]: ({ baseGameTitle, gameId, gameTitle }) =>
     describeAs(t('notifications.watched_expansion_imported.title', { baseGameTitle, gameTitle }), {
       target: { kind: 'game', gameId },

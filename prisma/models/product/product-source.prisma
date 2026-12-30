@@ -12,10 +12,29 @@ model ProductSource {
   externalId String  @map("external_id")
   sourceUrl  String? @map("source_url")
 
+  // The external ids, on this DataGateway, of the games the product is linked
+  // to, by role, as the DataGateway last sent them. Importing a game finds the
+  // products already in the game catalog through these, so the link is made
+  // whichever of the two arrives first (#1576).
+  playsExternalIds     String[] @default([]) @map("plays_external_ids")
+  addsExternalIds      String[] @default([]) @map("adds_external_ids")
+  supportsExternalIds  String[] @default([]) @map("supports_external_ids")
+  componentExternalIds String[] @default([]) @map("component_external_ids")
+
+  // When an import last announced the product as new to the game catalog, or
+  // back in it. Null until one does, and again once a deleted product is
+  // brought back, so the first import to complete announces it even when an
+  // earlier one stored it and then failed (#1576). A version's stays null.
+  announcedAt DateTime? @map("announced_at") @db.Timestamptz(3)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([gatewayId, externalId])
   @@index([productId])
+  @@index([playsExternalIds], type: Gin)
+  @@index([addsExternalIds], type: Gin)
+  @@index([supportsExternalIds], type: Gin)
+  @@index([componentExternalIds], type: Gin)
   @@map("product_sources")
 }

@@ -712,7 +712,7 @@ A title a group can pick when deciding what to play, with facts of its own about
 _Avoid_: game record, title (that is only its name)
 
 **Game catalog**:
-Every game a server knows about.
+Every game and product a server knows about.
 _Avoid_: catalog on its own, catalogue, game library
 
 **Base game**:
@@ -1117,19 +1117,22 @@ One search that looks among the products on a server and asks DataGateways at th
 _Avoid_: item search; source (for one DataGateway's results); local, in system
 
 **Import**:
-Bringing a game from a DataGateway into the game catalog, with its platforms, releases, credits and taxonomy. If the game already has a DataGateway link to that item, its data is updated instead, unless it is frozen.
+Bringing a game from a DataGateway into the game catalog, with its platforms, releases, credits and taxonomy, or a product, with its versions, credits and links to games. If it already has a DataGateway link to that item, its data is updated instead, unless it is a frozen game.
 _Avoid_: upsert; fetch (that is only the first half)
 
 **Fetch**:
-Asking one DataGateway for a game's full data: the first half of an import, before the result is stored.
+Asking one DataGateway for a game's or a product's full data: the first half of an import, before the result is stored.
 
 **Import batch**:
-The games of one import request, tracked and reported as a group with one overall outcome: each requested game, its chosen expansions, and any added base game. A game is in it once, however many reasons there are for it.
+The games and products of one import request, tracked and reported as a group with one overall outcome: each requested game or requested product, a requested game's chosen expansions, and any added base game or added linked game. Each is in it once, however many reasons there are for it.
 _Avoid_: import flow, co-import
 
 **Requested game**:
 A game an import request asks for by name. One request can ask for many, from more than one DataGateway.
 _Avoid_: base job, main game; base game (what a game is, not why it is imported)
+
+**Requested product**:
+A product an import request asks for by name. One request can ask for many, from more than one DataGateway.
 
 **Chosen expansion**:
 An add-on picked along with a requested game, imported once that game is in the game catalog. Two requested games can share one.
@@ -1139,12 +1142,15 @@ _Avoid_: co-import, child import
 A base game the server adds to an import batch because a game in it needs one that is not in the game catalog.
 _Avoid_: missing base, implied game
 
+**Added linked game**:
+A game the server adds to an import batch because a product in it is linked to it and the game catalog lacks it.
+
 **Job origin**:
-Why a game is in its import batch: as a requested game, a chosen expansion or an added base game. It says nothing about whether the game is an expansion.
+Why a game or a product is in its import batch: as a requested game or requested product, a chosen expansion, an added base game or an added linked game. It says nothing about whether the game is an expansion.
 _Avoid_: job type, role
 
 **Re-import**:
-Fetching a game again from the DataGateway it came from.
+Fetching a game or a product again from the DataGateway it came from.
 _Avoid_: sync, re-sync, enrichment update
 
 **Import activity**:
