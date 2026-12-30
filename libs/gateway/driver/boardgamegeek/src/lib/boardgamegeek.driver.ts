@@ -393,7 +393,7 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         }
 
         const message = err instanceof Error ? err.message : String(err);
-        this.logger.error(`searchGames failed for correlationId=${request.correlationId}: ${message}`);
+        this.logger.error(`searchGames failed for correlationId=${request.correlationId}: ${failureKind(err)}`);
 
         return of({
           correlationId: request.correlationId,

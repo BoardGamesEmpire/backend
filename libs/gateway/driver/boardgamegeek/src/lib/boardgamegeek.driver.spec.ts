@@ -697,7 +697,8 @@ describe('BoardGameGeekDriver', () => {
     // driver logs, and what someone searches for is theirs.
     it.each([
       ['answers', () => of([])],
-      ['fails', () => throwError(() => new Error('API down'))],
+      // A failed call's message can quote the request's address, search text and all.
+      ['fails', () => throwError(() => new Error('request to /search?query=sekret-text failed'))],
     ])('names a search that %s by its correlationId, without its text (#876)', async (_, answered) => {
       bggCaller.call.mockReturnValueOnce(answered());
 
