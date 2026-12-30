@@ -8,17 +8,20 @@ import {
   Reach,
   ResourceType,
 } from '@bge/database';
-import { addProductVersion, createProduct } from '@bge/product';
+import { addProductVersion, createProduct, updateProduct } from '@bge/product';
 import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import request from 'supertest';
 import { arrangeGame, arrangePlatformGame, findWishlist } from '../list/list-fixtures';
+import { fire } from '../support/account-deletion-race';
 import type { Caller } from '../support/api-key';
 import { mintApiKey } from '../support/api-key';
 import { requireBaseUrl } from '../support/e2e-env';
 import { expectErrorEnvelope } from '../support/error-envelope';
+import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
+import { pausingBefore } from '../support/pausing-before';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { arrangeCollectionEntry, arrangeProductEntry } from './game-collection-fixtures';
@@ -444,6 +447,79 @@ describe('products in a collection (#1573)', () => {
 
   const addVersion = (productId: string, title: string) =>
     inTransaction((tx) => addProductVersion(tx, productId, { title }));
+
+  // A restore writes the entry twice, and the second write checks its
+  // `product_id` again, which waits on a product write that holds the product.
+  // That write is about to change the version the restore holds (#1576).
+  it('restores a copy’s version while its product’s kind changes, without a deadlock', async () => {
+    const owner = await actors.user();
+    const { productId, versionId } = await arrangeProduct(owner, Reach.Private);
+    const entryId = await arrangeProductEntry(db.client, owner.user.id, { productId, reach: Reach.Private, versionId });
+    const copyId = await onlyCopyOf(entryId);
+    // The revision to restore names the version, and the copy no longer does.
+    await patchCopy(owner, entryId, copyId, { productVersionId: null }).expect(200);
+
+    await withBarrier(async (barrier) => {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      let pausedBy!: (pid: number) => void;
+      const paused = new Promise<number>((resolve) => {
+        pausedBy = resolve;
+      });
+
+      // Paused with the product locked, before its versions are written.
+      const changing = db.client.$transaction(
+        async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          await updateProduct(
+            pausingBefore(tx, 'updateMany', 1, async () => {
+              pausedBy(pid);
+              await released;
+            }),
+            productId,
+            { kind: ProductKind.Deck, updatedById: owner.user.id },
+          );
+        },
+        { timeout: 20_000 },
+      );
+      const changed = changing.then(
+        () => 'committed',
+        (error: unknown) => `failed: ${String(error)}`,
+      );
+      const heldBy = await Promise.race([paused, changing.then(() => Promise.reject(new Error('never paused')))]);
+
+      const [revision] = await revisionsOf(owner, entryId, copyId);
+      const restoring = fire(() =>
+        request(baseUrl)
+          .post(`${copiesPath(entryId)}/${copyId}/revisions/${revision?.id}/restore`)
+          .set(owner.headers),
+      );
+      try {
+        // Under the 5s budget of the restore's transaction, which a longer wait would outlive.
+        await expectLockWaiter(barrier, {
+          heldBy,
+          description: 'the restore',
+          timeoutMs: 4_000,
+          settledEarly: restoring.settledEarly,
+        });
+      } finally {
+        release();
+      }
+
+      expect((await restoring.settled).status).toBe(200);
+      await expect(changed).resolves.toBe('committed');
+    });
+
+    await expect(db.client.collectionCopy.findUniqueOrThrow({ where: { id: copyId } })).resolves.toMatchObject({
+      productVersionId: versionId,
+    });
+    await expect(db.client.product.findUniqueOrThrow({ where: { id: versionId } })).resolves.toMatchObject({
+      kind: ProductKind.Deck,
+    });
+  });
 
   describe('adding a product', () => {
     it('adds it with one copy, again without another, and acquires it again once removed', async () => {

@@ -239,17 +239,19 @@ describe('copy revisions (#1231)', () => {
   // A deleted product is only stamped, so its foreign key never says it went:
   // the read asks. It asks for no read rule, as the history is the owner's.
   describe('restorableVersion (#1573)', () => {
-    it("gives back a live version of the entry's product, held until the restore commits", async () => {
+    it("gives back a live version of the entry's product, held after the product until the restore commits", async () => {
       const tx = createMockDatabaseService();
       tx.$queryRaw.mockResolvedValue([{ id: 'ver-1' }] as never);
 
       await expect(restorableVersion(asTx(tx), 'ver-1', 'prod-1')).resolves.toBe('ver-1');
 
-      const [query] = tx.$queryRaw.mock.calls[0] as unknown as [Prisma.Sql];
-      expect(rawQueryText(query)).toBe(
+      const [[product], [version]] = tx.$queryRaw.mock.calls as unknown as [Prisma.Sql][];
+      expect(rawQueryText(product)).toBe('SELECT id FROM products WHERE id = ? FOR KEY SHARE');
+      expect(product.values).toEqual(['prod-1']);
+      expect(rawQueryText(version)).toBe(
         'SELECT id FROM products WHERE id = ? AND parent_id = ? AND deleted_at IS NULL FOR SHARE',
       );
-      expect(query.values).toEqual(['ver-1', 'prod-1']);
+      expect(version.values).toEqual(['ver-1', 'prod-1']);
     });
 
     it('gives back none once it is gone', async () => {

@@ -921,6 +921,8 @@ describe('CollectionCopyService (#1231)', () => {
       } as never);
       db.$queryRaw
         .mockResolvedValueOnce([{ ...PRODUCT_ENTRY, lastUpdated: null }] as never)
+        // The product's lock, then the version's read.
+        .mockResolvedValueOnce([] as never)
         .mockResolvedValueOnce(held as never);
 
       await service.restore('gc-1', 'copy-1', 'rev-1');
