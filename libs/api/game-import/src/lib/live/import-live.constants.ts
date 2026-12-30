@@ -6,7 +6,7 @@ export const IMPORT_LIVE_TOPIC_TYPE = 'import';
 
 /**
  * The live topic of one import batch, `import:<batchId>` (#1541). Whoever may
- * poll `GET /games/import/:batchId` may follow it. Clients and e2e specs import
+ * poll `GET /games/import/:batchId` may follow it, a batch of products included (#1576). Clients and e2e specs import
  * this to build the string a subscribe frame carries.
  */
 export function importBatchTopic(batchId: string): string {
@@ -15,7 +15,8 @@ export function importBatchTopic(batchId: string): string {
 
 /**
  * The frame names of an import batch's live topic (#1541). Each carries ids and
- * a status only: a client fetches the rest through `GET /games/import/:batchId`.
+ * a status only, and a job's frame the entity it imports, a game or a product
+ * (#1576): a client fetches the rest through `GET /games/import/:batchId`.
  *
  * Frames can arrive out of order. The gateway worker publishes a job's start
  * and the worker its completion, each over its own Redis connection, so nothing

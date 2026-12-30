@@ -3,6 +3,7 @@ import { Action, JobType, liveEventWhere, PERMISSION_CATALOG, ResourceType } fro
 import type { AppAbility } from '@bge/permissions';
 import type { MockDatabaseService } from '@bge/testing';
 import { createMockDatabaseService } from '@bge/testing';
+import { subject } from '@casl/ability';
 import { createPrismaAbility } from '@casl/prisma';
 import { WEBHOOK_EVENT_DESCRIPTORS } from '../constants/webhook-event-types';
 import { WebhookVisibilityService } from './webhook-visibility.service';
@@ -43,6 +44,15 @@ describe('WebhookVisibilityService', () => {
     await expect(service.isVisibleTo(ResourceType.Game, 'game-1', [ability])).resolves.toBe(true);
     expect(db.game.count).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: 'game-1', deletedAt: null }),
+    });
+  });
+
+  it('filters soft-deleted rows for the Product subject too (#1576)', async () => {
+    db.product.count.mockResolvedValue(1);
+
+    await expect(service.isVisibleTo(ResourceType.Product, 'product-1', [ability])).resolves.toBe(true);
+    expect(db.product.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'product-1', deletedAt: null, AND: [expect.anything()] }),
     });
   });
 
@@ -212,7 +222,7 @@ describe('WebhookVisibilityService', () => {
     });
   });
 
-  it("carries read:job's condition into the Job check, so a job of another type cannot match (#479)", async () => {
+  it("carries read:job's condition into the Job check, so a job of another type cannot match (#479, #1576)", async () => {
     // The User role's own rule, taken from the catalog rather than restated, so
     // the check is the one a subscriber's ability really builds. The Job
     // subject has no soft delete, so this clause is all that limits the count.
@@ -229,8 +239,13 @@ describe('WebhookVisibilityService', () => {
     await service.isVisibleTo(ResourceType.Job, 'job-1', [userAbility]);
 
     expect(db.job.count.mock.calls[0][0]?.where).toMatchObject({
-      AND: [{ OR: [{ type: JobType.GameImport }] }],
+      AND: [{ OR: [{ type: { in: [JobType.GameImport, JobType.ProductImport] } }] }],
     });
+    for (const type of [JobType.GameImport, JobType.ProductImport]) {
+      expect(userAbility.can(Action.read, subject(ResourceType.Job, { type } as never))).toBe(true);
+    }
+
+    expect(userAbility.can(Action.read, subject(ResourceType.Job, { type: JobType.GatewaySeed } as never))).toBe(false);
   });
 
   it('fails loudly for an unmapped subject', async () => {

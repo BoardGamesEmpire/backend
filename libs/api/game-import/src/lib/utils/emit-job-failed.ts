@@ -42,7 +42,7 @@ export function emitJobFailedEvents(
   sanitized: SanitizedImportError,
   initiatedAt: Date,
 ): void {
-  const { jobId, batchId, gatewayId, externalId, origin } = context;
+  const { jobId, batchId, gatewayId, externalId, origin, entity } = context;
 
   events.emit(
     ImportJobFailedEvent.eventName,
@@ -57,7 +57,7 @@ export function emitJobFailedEvents(
         status: JobStatus.Failed,
         result: { errorCode: sanitized.code, error: sanitized.message },
       },
-      { batchId, gatewayId, externalId, origin },
+      { batchId, gatewayId, externalId, origin, entity },
       initiatedAt,
     ),
   );
@@ -77,6 +77,7 @@ export function emitJobFailedEvents(
         gatewayId,
         externalId,
         origin,
+        entity,
         errorCode: sanitized.code,
         error: sanitized.message,
       },

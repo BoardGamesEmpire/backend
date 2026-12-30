@@ -125,6 +125,22 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     text: { title: 'Root has a new expansion: The Riverfolk Expansion' },
   },
   {
+    type: NotificationType.ProductImported,
+    name: 'an imported product',
+    payload: {
+      batchId: 'batch-1',
+      jobId: 'job-1',
+      productId: 'product-1',
+      productTitle: 'Root: The Roleplaying Game',
+      thumbnail: null,
+    },
+    expected: {
+      message: { title: t('notifications.product_imported.title', { productTitle: 'Root: The Roleplaying Game' }) },
+      target: { kind: 'product', productId: 'product-1' },
+    },
+    text: { title: 'Root: The Roleplaying Game was added to the game catalog' },
+  },
+  {
     type: NotificationType.ImportFailed,
     name: 'says what its stored message says',
     payload: {
@@ -144,7 +160,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'importBatch', batchId: 'batch-1' },
     },
-    text: { title: 'An import failed', body: 'The requested game could not be found on the gateway.' },
+    text: { title: 'An import failed', body: 'The DataGateway has nothing with this ID.' },
   },
   {
     type: NotificationType.MediaContributionRejected,

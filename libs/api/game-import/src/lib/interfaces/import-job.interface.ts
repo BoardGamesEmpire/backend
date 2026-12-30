@@ -15,12 +15,22 @@ export enum ImportJobOrigin {
   ChosenExpansion = 'ChosenExpansion',
   /** A base game the server added because a game in the batch needed it. */
   AddedBaseGame = 'AddedBaseGame',
+
+  /** A game the server added because a product in the batch is linked to it (#1576). */
+  AddedLinkedGame = 'AddedLinkedGame',
+}
+
+/** What an import job imports (#1576). */
+export enum ImportEntity {
+  Game = 'game',
+  Product = 'product',
 }
 
 /**
  * Common fields shared by every job in the import flow. The DB Job row
- * is the user-facing tracking entity; one row per game-being-imported
- * (each requested game, chosen expansion and added base game).
+ * is the user-facing tracking entity; one row per thing being imported
+ * (each requested game, chosen expansion, added base game and requested
+ * product).
  */
 interface JobContext {
   /**
@@ -105,6 +115,18 @@ export interface GameImportJobPayload extends JobContext {
    * carry their own search language directly.
    */
   searchLanguage?: string;
+}
+
+/**
+ * Payload for ProductImport / ProductFetch jobs (#1576). The import processor
+ * reads the product's data from its fetch child's return value.
+ */
+export interface ProductImportJobPayload extends JobContext {
+  externalId: string;
+  searchLanguage?: string;
+
+  /** As on a game's fetch job (#928). */
+  throttle?: ThrottleState;
 }
 
 /** One game of a batched fetch: its Job row, its import batch and its external id (#928). */
@@ -205,6 +227,13 @@ export interface PersistedJobResult {
   gameId: string;
   gameTitle: string;
   platformGames: PlatformGameRef[];
+  thumbnail: string | null;
+}
+
+/** What Job.result holds for a completed product import (#1576). */
+export interface PersistedProductJobResult {
+  productId: string;
+  productTitle: string;
   thumbnail: string | null;
 }
 

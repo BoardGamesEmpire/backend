@@ -6,11 +6,14 @@ import { ScopeComposer } from '@bge/permissions';
 import type { MockAbilityService } from '@bge/testing';
 import { createMockAbilityService, MOCK_RESOURCE_CONDITION, paginationQuery } from '@bge/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ImportBatchStatus, ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportBatchStatus, ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { GameImportStatusService } from './import-status.service';
 
 const ME = 'user-7';
 const COND = MOCK_RESOURCE_CONDITION;
+
+/** The job types a batch holds (#1576). */
+const ANY_IMPORT = { in: [JobType.GameImport, JobType.ProductImport] };
 
 describe('GameImportStatusService', () => {
   let service: GameImportStatusService;
@@ -72,7 +75,7 @@ describe('GameImportStatusService', () => {
 
     expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, {
       batchId: 'batch-1',
-      type: JobType.GameImport,
+      type: ANY_IMPORT,
     });
   });
 
@@ -100,9 +103,9 @@ describe('GameImportStatusService', () => {
       await service.isWholeBatchReadable('batch-1');
 
       expect(compose.mock.calls[0]).toEqual(statusCall);
-      expect(db.job.count).toHaveBeenNthCalledWith(1, { where: { batchId: 'batch-1', type: JobType.GameImport } });
+      expect(db.job.count).toHaveBeenNthCalledWith(1, { where: { batchId: 'batch-1', type: ANY_IMPORT } });
       expect(db.job.count).toHaveBeenNthCalledWith(2, {
-        where: { batchId: 'batch-1', type: JobType.GameImport, AND: [COND] },
+        where: { batchId: 'batch-1', type: ANY_IMPORT, AND: [COND] },
       });
     });
 
@@ -199,7 +202,7 @@ describe('GameImportStatusService', () => {
 
     expect(db.job.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { batchId: 'batch-1', type: JobType.GameImport, AND: [COND] },
+        where: { batchId: 'batch-1', type: ANY_IMPORT, AND: [COND] },
         // Expansion rows are created after their base, but createdAt does not
         // order them among themselves, so base-first ordering comes from
         // parentJobId nulls-first and id breaks the rest.
@@ -213,6 +216,7 @@ describe('GameImportStatusService', () => {
       jobs: [
         {
           jobId: 'base-job',
+          entity: ImportEntity.Game,
           status: JobStatus.Completed,
           origin: ImportJobOrigin.Requested,
           parentJobId: null,
@@ -230,6 +234,7 @@ describe('GameImportStatusService', () => {
         },
         {
           jobId: 'exp-job',
+          entity: ImportEntity.Game,
           status: JobStatus.Running,
           origin: ImportJobOrigin.ChosenExpansion,
           parentJobId: 'base-job',
@@ -271,7 +276,7 @@ describe('GameImportStatusService', () => {
         status: JobStatus.Failed,
         parentJobId: null,
         gameId: null,
-        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
         payload: { correlationId: 'corr-1', externalId: 'ext-1' },
         startedAt,
         completedAt: null,
@@ -293,13 +298,75 @@ describe('GameImportStatusService', () => {
     );
   });
 
+  describe('a product job (#1576)', () => {
+    const productJob = {
+      id: 'product-job',
+      type: JobType.ProductImport,
+      status: JobStatus.Completed,
+      parentJobId: null,
+      gameId: null,
+      productId: 'product-1',
+      result: { productId: 'product-1', productTitle: 'Player Handbook', thumbnail: null },
+      importBatch: { correlationId: 'corr-1' },
+      payload: { externalId: 'thing:1', gatewayId: 'bgg', origin: 'Requested' },
+    };
+    const addedGame = {
+      id: 'game-job',
+      type: JobType.GameImport,
+      status: JobStatus.Pending,
+      parentJobId: 'product-job',
+      gameId: null,
+      productId: null,
+      result: null,
+      importBatch: { correlationId: 'corr-1' },
+      payload: { externalId: 'family:1', gatewayId: 'bgg', origin: 'AddedLinkedGame' },
+    };
+
+    it("says each job's entity, and names the product where a game job names the game", async () => {
+      db.job.findMany.mockResolvedValue([productJob, addedGame]);
+
+      const { jobs } = await service.getBatchStatus('batch-1');
+
+      expect(jobs[0]).toMatchObject({
+        entity: ImportEntity.Product,
+        productId: 'product-1',
+        productTitle: 'Player Handbook',
+        thumbnail: null,
+      });
+      expect(jobs[0]).toMatchObject({ gameId: undefined, gameTitle: undefined, platformGames: undefined });
+      expect(jobs[1]).toMatchObject({
+        entity: ImportEntity.Game,
+        origin: ImportJobOrigin.AddedLinkedGame,
+        parentJobId: 'product-job',
+        productId: undefined,
+        productTitle: undefined,
+      });
+    });
+
+    it('lists a batch holding only product jobs', async () => {
+      db.importBatch.findMany.mockResolvedValue([{ id: 'batch-1', correlationId: 'corr-1' }]);
+      db.importBatch.count.mockResolvedValue(1);
+      db.job.findMany.mockResolvedValue([{ ...productJob, batchId: 'batch-1' }]);
+
+      const { rows } = await service.listBatchesForUser(paginationQuery());
+
+      expect(rows).toEqual([
+        expect.objectContaining({
+          batchId: 'batch-1',
+          jobs: [expect.objectContaining({ entity: ImportEntity.Product })],
+        }),
+      ]);
+      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, { type: ANY_IMPORT });
+    });
+  });
+
   /**
    * #411, #515. The page is a page of `ImportBatch` rows, and `total` counts
    * them, both through one `where` that asks for a batch with at least one job
    * the `Job` ceiling admits.
    */
   describe('listBatchesForUser', () => {
-    const READABLE_BATCHES = { userId: ME, jobs: { some: { type: JobType.GameImport, AND: [COND] } } };
+    const READABLE_BATCHES = { userId: ME, jobs: { some: { type: ANY_IMPORT, AND: [COND] } } };
 
     const row = (over: Partial<Record<string, unknown>>) => ({
       id: 'job-x',
@@ -322,7 +389,7 @@ describe('GameImportStatusService', () => {
     it("pages the acting user's batches with a readable job, newest first", async () => {
       await service.listBatchesForUser(paginationQuery({ page: 2, limit: 5 }));
 
-      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, { type: JobType.GameImport });
+      expect(compose).toHaveBeenCalledWith(ResourceType.Job, Action.read, { type: ANY_IMPORT });
       expect(db.importBatch.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: READABLE_BATCHES,
@@ -360,7 +427,7 @@ describe('GameImportStatusService', () => {
 
       expect(db.job.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { batchId: { in: ['batch-2', 'batch-1'] }, type: JobType.GameImport, AND: [COND] },
+          where: { batchId: { in: ['batch-2', 'batch-1'] }, type: ANY_IMPORT, AND: [COND] },
           orderBy: [{ parentJobId: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
         }),
       );

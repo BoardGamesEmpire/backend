@@ -21,6 +21,7 @@ export * from './plugin-unit-enablement';
 export * from './prisma-errors';
 export * from './product-summary';
 export * from './profile-conditions';
+export * from './retry-on-conflict';
 export * from './risk-ordering';
 export * from './server-admin';
 export * from './share-conditions';

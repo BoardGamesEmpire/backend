@@ -15,3 +15,13 @@
 export function importJobKey(batchId: string, gatewayId: string, externalId: string): string {
   return `${batchId}:${JSON.stringify([gatewayId, externalId])}`;
 }
+
+/**
+ * The `Job.idempotencyKey` of a product's import job, one per product of a
+ * DataGateway in an import batch (#1576). The `product:` part keeps it apart
+ * from a game's: a batch can hold a product and a game with one external id,
+ * as an RPG line and a book of it can be.
+ */
+export function productImportJobKey(batchId: string, gatewayId: string, externalId: string): string {
+  return `${batchId}:product:${JSON.stringify([gatewayId, externalId])}`;
+}

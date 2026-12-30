@@ -281,6 +281,11 @@ export async function restorableRelease(
  * deleted by stamping it, which its foreign key never sees, so the stamp is
  * checked here.
  *
+ * The product is locked first, `FOR KEY SHARE`, the order a product write locks
+ * the two in. A restore writes the entry twice, and the second write checks its
+ * `product_id` again, which takes that lock: taken only then, it would wait on
+ * a product write that is itself waiting for the version held here (#1576).
+ *
  * It asks for no read rule: the revision is the user's own history of a copy
  * they own, so a version made private since comes back.
  */
@@ -289,6 +294,7 @@ export async function restorableVersion(
   versionId: string,
   productId: string,
 ): Promise<string | null> {
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM products WHERE id = ${productId} FOR KEY SHARE`);
   const [held] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT id FROM products WHERE id = ${versionId} AND parent_id = ${productId} AND deleted_at IS NULL FOR SHARE
   `);

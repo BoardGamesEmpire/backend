@@ -6,6 +6,7 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
+import { ImportBatchStarterService } from './services/import-batch-starter.service';
 
 describe('CoordinatorService', () => {
   let service: CoordinatorService;
@@ -29,6 +30,7 @@ describe('CoordinatorService', () => {
           } satisfies Partial<jest.Mocked<GatewayRegistryService>>,
         },
         GameImportEnqueuerService,
+        ImportBatchStarterService,
         { provide: AuditContextService, useValue: { getActor: jest.fn().mockReturnValue(null) } },
         {
           provide: ImportDispatcherService,

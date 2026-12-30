@@ -14,14 +14,11 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import { EXTERNAL_ID_MAX_LENGTH, trim, trimmed } from './external-id';
 
 /** Most games one import may ask for, its expansions included (#122). */
 export const MAX_IMPORT_GAMES = 1_000;
 
-const EXTERNAL_ID_MAX_LENGTH = 128;
-
-const trim = (value: unknown): unknown => (typeof value === 'string' ? value.trim() : value);
-const trimmed = Transform(({ value }) => trim(value));
 const eachTrimmed = Transform(({ value }) => (Array.isArray(value) ? value.map(trim) : value));
 
 export class ImportGameDto {

@@ -11,6 +11,7 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     initiatorType: InitiatorType.User,
     userId: null,
     gameId: null,
+    productId: null,
     batchId: null,
     bullmqJobId: null,
     idempotencyKey: null,

@@ -9,6 +9,9 @@
   "expansion_imported": {
     "title": "The expansion {gameTitle} was imported"
   },
+  "product_imported": {
+    "title": "{productTitle} was added to the game catalog"
+  },
   "watched_expansion_imported": {
     "title": "{baseGameTitle} has a new expansion: {gameTitle}"
   },

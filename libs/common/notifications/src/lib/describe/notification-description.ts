@@ -5,6 +5,7 @@ import type { NotificationPayloadMap } from '../interfaces';
 /** What a notification is about, for a client to open (#1608). */
 export type NotificationTarget =
   | { gameId: string; kind: 'game' }
+  | { kind: 'product'; productId: string }
   | {
       chatMessageId?: string;
       chatMessageSequence?: number;

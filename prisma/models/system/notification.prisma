@@ -34,6 +34,11 @@ enum NotificationType {
   ExpansionImported
   WatchedExpansionImported
   /**
+   * A product a user's import batch added to the game catalog (#1576).
+   * Payload: { productId, productTitle, thumbnail, jobId, batchId }
+   */
+  ProductImported
+  /**
    * Import job failed terminally; payload distinguishes base game vs expansion.
    */
   ImportFailed

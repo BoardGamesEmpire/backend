@@ -4,10 +4,15 @@ import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
 import { InjectFlowProducer, InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
+import type { FlowJob } from 'bullmq';
 import { FlowProducer, Queue } from 'bullmq';
 import { FlowProducerNames, JobNames, QueueNames } from '../constants/queue.constants';
-import { BATCHED_FETCH_JOB_OPTS, buildBaseFlow, priorityOpts } from '../flows/import-flow.builder';
-import type { BatchedFetchJobPayload, GameImportJobPayload } from '../interfaces/import-job.interface';
+import { BATCHED_FETCH_JOB_OPTS, buildBaseFlow, buildProductFlow, priorityOpts } from '../flows/import-flow.builder';
+import type {
+  BatchedFetchJobPayload,
+  GameImportJobPayload,
+  ProductImportJobPayload,
+} from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 
 /** A requested game whose Job row is written, ready to queue. */
@@ -22,7 +27,18 @@ export interface DispatchedGame {
   started?: boolean;
 }
 
-/** What every game of one dispatch shares. */
+/** A requested product whose Job row is written, ready to queue (#1576). */
+export interface DispatchedProduct {
+  batchId: string;
+  externalId: string;
+  gatewayId: string;
+  jobId: string;
+
+  /** As on {@link DispatchedGame}. */
+  started?: boolean;
+}
+
+/** What every game or product of one dispatch shares. */
 export interface DispatchContext {
   /** Whether the imports are background traffic, run after the ones a user started (#928). */
   background?: boolean;
@@ -140,14 +156,7 @@ export class ImportDispatcherService {
     const notStarted = alone.filter((game) => !game.started);
 
     if (notStarted.length > 0) {
-      const flows = notStarted.map((game) => buildBaseFlow(importPayload(game, context), meta));
-
-      // A producer that is closing takes nothing and answers undefined. A request
-      // still running when the server stops can meet one, and its batch must not
-      // read as queued then: nothing would ever run it (#900).
-      if ((await this.flowProducer.addBulk(flows)) === undefined) {
-        throw new Error(`${flows.length} import(s) were not queued: the server is stopping`);
-      }
+      await this.addFlows(notStarted.map((game) => buildBaseFlow(importPayload(game, context), meta)));
     }
 
     if (groups.length > 0) {
@@ -171,6 +180,35 @@ export class ImportDispatcherService {
     this.logger.log(
       `Queued ${games.length} import(s): ${notStarted.length} ordinary flow(s), ${groups.length} batched fetch(es)`,
     );
+  }
+
+  /**
+   * Adds a flow for each product whose job has not started (#1576). There is no
+   * batched product fetch. Dispatching again is as safe as for games.
+   */
+  async dispatchProducts(
+    products: readonly DispatchedProduct[],
+    context: DispatchContext,
+    meta: JobActorMeta,
+  ): Promise<void> {
+    const notStarted = products.filter((product) => !product.started);
+
+    if (notStarted.length > 0) {
+      await this.addFlows(notStarted.map((product) => buildProductFlow(productPayload(product, context), meta)));
+    }
+
+    this.logger.log(`Queued ${notStarted.length} of ${products.length} product import(s)`);
+  }
+
+  /**
+   * A producer that is closing takes nothing and answers undefined. A request
+   * still running when the server stops can meet one, and its batch must not
+   * read as queued then: nothing would ever run it (#900).
+   */
+  private async addFlows(flows: FlowJob[]): Promise<void> {
+    if ((await this.flowProducer.addBulk(flows)) === undefined) {
+      throw new Error(`${flows.length} import(s) were not queued: the server is stopping`);
+    }
   }
 }
 
@@ -202,6 +240,21 @@ function importPayload(game: DispatchedGame, context: DispatchContext): GameImpo
     initiatorType: context.initiatorType,
     userId: context.userId,
     expansionExternalIds: [...game.expansionExternalIds],
+    searchLanguage: context.searchLanguage,
+    origin: ImportJobOrigin.Requested,
+  };
+}
+
+function productPayload(product: DispatchedProduct, context: DispatchContext): ProductImportJobPayload {
+  return {
+    jobId: product.jobId,
+    background: context.background,
+    batchId: product.batchId,
+    correlationId: context.correlationId,
+    gatewayId: product.gatewayId,
+    externalId: product.externalId,
+    initiatorType: context.initiatorType,
+    userId: context.userId,
     searchLanguage: context.searchLanguage,
     origin: ImportJobOrigin.Requested,
   };

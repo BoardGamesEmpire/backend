@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
-import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
+import { ImportEntity } from '../interfaces/import-job.interface';
 import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
+import { NotAtDataGatewayError } from './not-at-data-gateway.error';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from './sanitize-import-error';
 
 describe('sanitizeImportError', () => {
@@ -18,9 +19,9 @@ describe('sanitizeImportError', () => {
   });
 
   it('classifies a NOT_FOUND answer from a DataGateway as NOT_FOUND (#970)', () => {
-    expect(sanitizeImportError(new GatewayGameNotFoundError('bgg', '123'), 'fetch')).toEqual({
+    expect(sanitizeImportError(new NotAtDataGatewayError(ImportEntity.Game, 'bgg', '123'), 'fetch')).toEqual({
       code: ImportErrorCode.NotFound,
-      message: 'The requested game could not be found on the gateway.',
+      message: 'The DataGateway has nothing with this ID.',
     });
   });
 

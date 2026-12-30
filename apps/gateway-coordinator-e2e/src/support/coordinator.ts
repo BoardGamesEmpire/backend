@@ -165,6 +165,12 @@ export interface StartGameImportReply {
   readonly refusalReason?: string;
 }
 
+export interface StartProductImportCall {
+  readonly correlationId: string;
+  readonly products: readonly { readonly externalId: string; readonly gatewayId: string }[];
+  readonly userId?: string;
+}
+
 export interface ConnectGatewayCall {
   readonly authType: string;
   readonly connectionPort: number;
@@ -197,6 +203,9 @@ export interface CoordinatorClient {
   searchProducts(gatewayId: string, query: string): Promise<CoordinatorProductFrame[]>;
 
   startGameImport(call: StartGameImportCall): Promise<StartGameImportReply>;
+
+  /** StartProductImport's reply has the shape of StartGameImport's (#1576). */
+  startProductImport(call: StartProductImportCall): Promise<StartGameImportReply>;
 }
 
 /** One frame of a DataGateway's SearchGames stream: enums by name. */
@@ -416,6 +425,7 @@ function coordinatorClient(client: ServiceClient): CoordinatorClient {
     reinterviewGateway: (gatewayId) => unary(client, 'ReinterviewGateway', { gatewayId }, callMetadata(E2E_ACTOR)),
     connectGateway: (call) => unary(client, 'ConnectGateway', call, callMetadata(E2E_ACTOR)),
     startGameImport: (call) => unary(client, 'StartGameImport', call, callMetadata(E2E_ACTOR)),
+    startProductImport: (call) => unary(client, 'StartProductImport', call, callMetadata(E2E_ACTOR)),
   };
 }
 

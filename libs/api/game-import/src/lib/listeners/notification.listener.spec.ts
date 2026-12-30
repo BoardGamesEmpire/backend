@@ -4,8 +4,8 @@ import { isI18nMessage } from '@bge/i18n';
 import type { NotificationsService } from '@bge/notifications-service';
 import { Logger } from '@nestjs/common';
 import type { ImportJobCompletedContext } from '../events/import.events';
-import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportJobCompletedEvent, ImportJobFailedEvent, ProductImportJobCompletedEvent } from '../events/import.events';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportErrorCode, importErrorMessage } from '../utils/sanitize-import-error';
 import { NotificationListener } from './notification.listener';
 
@@ -41,7 +41,13 @@ const makeFailed = (errorCode: ImportErrorCode = ImportErrorCode.GatewayError) =
       status: JobStatus.Failed,
       result: { errorCode, error: importErrorMessage(errorCode) },
     },
-    { batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: ImportJobOrigin.Requested },
+    {
+      batchId: 'batch-1',
+      entity: ImportEntity.Game,
+      gatewayId: 'bgg',
+      externalId: 'ext-1',
+      origin: ImportJobOrigin.Requested,
+    },
     new Date(),
   );
 
@@ -117,6 +123,61 @@ describe('NotificationListener', () => {
     });
   });
 
+  describe('handleProductImported (#1576)', () => {
+    const makeProductCompleted = (addedToCatalog = true) =>
+      new ProductImportJobCompletedEvent(
+        { id: 'job-1', status: JobStatus.Running },
+        { id: 'job-1', status: JobStatus.Completed, productId: 'product-1' },
+        {
+          addedToCatalog,
+          batchId: 'batch-1',
+          externalId: 'thing:1',
+          gatewayId: 'bgg',
+          origin: ImportJobOrigin.Requested,
+          productId: 'product-1',
+          productTitle: 'Player Handbook',
+          thumbnail: null,
+        },
+        new Date(),
+      );
+
+    it('notifies the requesting user that the product was added', async () => {
+      await listener.handleProductImported(makeProductCompleted());
+
+      expect(notifications.create).toHaveBeenCalledWith({
+        userId: 'user-7',
+        type: NotificationType.ProductImported,
+        payload: {
+          batchId: 'batch-1',
+          jobId: 'job-1',
+          productId: 'product-1',
+          productTitle: 'Player Handbook',
+          thumbnail: null,
+        },
+      });
+    });
+
+    it('notifies nobody of a re-import, or of one no user asked for', async () => {
+      await listener.handleProductImported(makeProductCompleted(false));
+      auditContext.getActor.mockReturnValue(SYSTEM_ACTOR);
+      await listener.handleProductImported(makeProductCompleted());
+
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('never throws into the emitter when notification creation fails', async () => {
+      const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      notifications.create.mockRejectedValue(new Error('db down'));
+
+      await expect(listener.handleProductImported(makeProductCompleted())).resolves.toBeUndefined();
+
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to create Notification for userId=user-7 productId=product-1: db down',
+        expect.any(String),
+      );
+    });
+  });
+
   describe('handleFailed (JobFailed)', () => {
     it('notifies the initiating user with the sanitized classification from the Job.result snapshot', async () => {
       await listener.handleFailed(makeFailed());
@@ -135,6 +196,15 @@ describe('NotificationListener', () => {
           error: expect.objectContaining({ key: 'errors.game_import.failure.gateway_error' }),
         },
       });
+    });
+
+    it("names a product job's type (#1576)", async () => {
+      const failed = makeFailed();
+      Object.assign(failed, { entity: ImportEntity.Product });
+
+      await listener.handleFailed(failed);
+
+      expect(notifications.create.mock.calls[0][0].payload.jobType).toBe(JobType.ProductImport);
     });
 
     it("stores a translation marker keyed on the job's own errorCode, not the English copy", async () => {

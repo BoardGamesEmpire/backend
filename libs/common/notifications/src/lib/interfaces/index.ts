@@ -41,6 +41,15 @@ export interface WatchedExpansionImportedPayload {
   thumbnail: string | null;
 }
 
+/** A product a user's import batch added to the game catalog (#1576). */
+export interface ProductImportedPayload {
+  batchId: string;
+  jobId: string;
+  productId: string;
+  productTitle: string;
+  thumbnail: string | null;
+}
+
 /**
  * An import job failed terminally. `jobType` is the generic discriminator
  * clients key off (game import today, profile sync etc. later); the rest is
@@ -64,8 +73,8 @@ export interface ImportFailedPayload {
   jobType: JobType;
 
   /**
-   * Why the job was in its import batch: `Requested`, `ChosenExpansion` or
-   * `AddedBaseGame` (#971).
+   * Why the job was in its import batch: `Requested`, `ChosenExpansion`,
+   * `AddedBaseGame` (#971) or `AddedLinkedGame` (#1576).
    */
   origin: string;
 }
@@ -497,6 +506,7 @@ export type NotificationPayloadMap = {
   [NotificationType.PluginSecurityAdvisory]: PluginSecurityAdvisoryPayload;
   [NotificationType.PluginUpdateActivated]: PluginUpdateActivatedPayload;
   [NotificationType.PluginUpdateStaged]: PluginConsentOwedPayload;
+  [NotificationType.ProductImported]: ProductImportedPayload;
   [NotificationType.UsernameVariantAssigned]: UsernameVariantAssignedPayload;
   [NotificationType.WatchedExpansionImported]: WatchedExpansionImportedPayload;
 };

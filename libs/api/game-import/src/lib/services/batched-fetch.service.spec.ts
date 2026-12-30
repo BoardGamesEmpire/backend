@@ -16,9 +16,9 @@ import { ImportJobStartedEvent } from '../events/import.events';
 import type { BatchedFetchGame, BatchedFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
-import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { LostLockError } from '../utils/lost-lock.error';
+import { NotAtDataGatewayError } from '../utils/not-at-data-gateway.error';
 import { BatchedFetchService } from './batched-fetch.service';
 import type { FetchJobFailureService } from './fetch-job-failure.service';
 
@@ -159,7 +159,14 @@ describe('BatchedFetchService (#928)', () => {
     expect(events.emit).toHaveBeenCalledWith(
       WebhookEventType.ImportJobStarted,
       expect.objectContaining({
-        data: { jobId: 'job-1', batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: 'Requested' },
+        data: {
+          jobId: 'job-1',
+          batchId: 'batch-1',
+          gatewayId: 'bgg',
+          externalId: 'ext-1',
+          origin: 'Requested',
+          entity: 'game',
+        },
       }),
     );
   });
@@ -417,11 +424,12 @@ describe('BatchedFetchService (#928)', () => {
     expect(context).toEqual({
       jobId: 'job-2',
       batchId: 'batch-2',
+      entity: 'game',
       gatewayId: 'bgg',
       externalId: 'ext-2',
       origin: ImportJobOrigin.Requested,
     });
-    expect(error).toBeInstanceOf(GatewayGameNotFoundError);
+    expect(error).toBeInstanceOf(NotAtDataGatewayError);
     expect(importQueue.add).toHaveBeenCalledTimes(2);
     expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
     expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();

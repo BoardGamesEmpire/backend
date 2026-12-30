@@ -59,7 +59,7 @@ export class WebhookVisibilityService {
    * so referencing it from these field-level closures is safe.
    */
   private readonly checks: ReadonlyMap<ResourceType, VisibilityCheck> = new Map<ResourceType, VisibilityCheck>([
-    // Event and Game are soft-deleted — a tombstoned row is visible only to an
+    // Event, Game and Product are soft-deleted — a tombstoned row is visible only to an
     // event that fires after its subject's delete (`subjectDeleted`). A live
     // event is `liveEventWhere`, as on the REST read, so a deleted household's
     // events are refused too (#992). The scope carries no `OR`, so the
@@ -95,6 +95,11 @@ export class WebhookVisibilityService {
       ResourceType.Game,
       (id, abilities, options) =>
         this.exists(this.db.game.count({ where: this.scope(ResourceType.Game, id, abilities, true, options) })),
+    ],
+    [
+      ResourceType.Product,
+      (id, abilities, options) =>
+        this.exists(this.db.product.count({ where: this.scope(ResourceType.Product, id, abilities, true, options) })),
     ],
     // The base User role's `read:job` reaches import jobs only (#479): they
     // describe public content (mirroring the ImportActivity feed), so a

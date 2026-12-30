@@ -3,10 +3,11 @@
  * own: which platform a product is on, its links to games, the one level of
  * versions, and what a version copies from its parent.
  *
- * The product routes (#1577) call these, and the import (#1576) will, so the
- * two can't disagree. Every function runs in the caller's open transaction,
- * under the default READ COMMITTED isolation, and checks no permission:
- * whoever calls one has already decided the actor may.
+ * The product routes (#1577) call these, and the import (#1576) does, through
+ * `product-import-writes`, so the two can't disagree. Every function runs in
+ * the caller's open transaction, under the default READ COMMITTED isolation,
+ * and checks no permission: whoever calls one has already decided the actor
+ * may.
  *
  * Rows are locked in one order, which any other write to a product follows
  * too: the users the write refers to (`FOR KEY SHARE`), then the product (`FOR
@@ -18,8 +19,8 @@
  * takes {@link lockUserKeyShare} on the users it stamps before the first,
  * since a later write's user locks would come after an earlier one's product.
  */
-import type { GameType, Product, ProductGame, ProductGameRole, ProductKind, Reach } from '@bge/database';
-import { lockUserKeyShare, Prisma, TABLETOP_PLATFORM_SLUG } from '@bge/database';
+import type { GameType, Product, ProductGame, ProductGameRole, ProductKind } from '@bge/database';
+import { lockUserKeyShare, Prisma, Reach, TABLETOP_PLATFORM_SLUG } from '@bge/database';
 import {
   productGameLinkedTwice,
   productGameNotFound,
@@ -27,6 +28,7 @@ import {
   productNotFound,
   productPlatformNotFound,
   productPlatformRequired,
+  productServerOwnedStaysPublic,
   productVersionFollowsParent,
   productVersionHasNoLinks,
   productVersionNotNestable,
@@ -94,7 +96,12 @@ export interface UpdateProductInput extends Partial<
 /** What a write reads of a product once it holds the row (#1571). */
 export interface LockedProduct {
   createdById: string | null;
+  gameType: GameType | null;
   id: string;
+
+  /** Its creator is a service account, as an imported product's is (#1576). */
+  isServerOwned: boolean;
+
   kind: ProductKind;
   parentId: string | null;
   platformId: string | null;
@@ -102,35 +109,61 @@ export interface LockedProduct {
 }
 
 /**
- * The live product `id`, with its row locked until the transaction ends, or
- * `PRODUCT_NOT_FOUND` when no live product has the id (#1571). Every write to
- * a product, its delete included, takes this lock before it writes, so two
- * writes take turns: a link added while a platform is cleared, or a version
- * added while the reach changes, is judged against what the other write left.
+ * The product `id`, deleted or not, with its row locked until the transaction
+ * ends, or null when no product has the id (#1571). Every write to a product,
+ * its delete included, takes this lock before it writes, so two writes take
+ * turns: a link added while a platform is cleared, or a version added while the
+ * reach changes, is judged against what the other write left.
  *
  * The product's creator and last updater are locked first (see the order
- * above). Both are read without a lock, so one window is left: another write
- * can commit a new updater between that read and the product lock. That user
- * is not locked, and locking them now would be the reverse order. Should they
- * delete their account while this transaction runs, and this write then needs
- * a version their deletion holds, Postgres aborts one of the two (40P01), and
- * nothing of the aborted one is written. A creator only ever changes to null,
- * by that deletion, so there is no such window for them.
+ * above), a deleted product's too, since a re-import restores it (#1576). Both
+ * are read without a lock, so one window is left: another write can commit a
+ * new updater between that read and the product lock. That user is not locked,
+ * and locking them now would be the reverse order. Should they delete their
+ * account while this transaction runs, and this write then needs a version
+ * their deletion holds, Postgres aborts one of the two (40P01), and nothing of
+ * the aborted one is written. A creator only ever changes to null, by that
+ * deletion, so there is no such window for them.
  *
  * The row is read after the lock, not with it: under READ COMMITTED a second
  * statement sees what a transaction that held the lock before us committed.
  * Raw SQL because Prisma has no row-locking clause.
  */
-export async function lockLiveProduct(tx: Prisma.TransactionClient, id: string): Promise<LockedProduct> {
+export async function lockProduct(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<(LockedProduct & { deletedAt: Date | null }) | null> {
   await lockStampedUsers(tx, id);
-  await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${id} AND "deleted_at" IS NULL FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${id} FOR UPDATE`;
 
   const product = await tx.product.findUnique({
-    where: { id, deletedAt: null },
-    select: { createdById: true, id: true, kind: true, parentId: true, platformId: true, reach: true },
+    where: { id },
+    select: {
+      createdBy: { select: { isServiceAccount: true } },
+      createdById: true,
+      deletedAt: true,
+      gameType: true,
+      id: true,
+      kind: true,
+      parentId: true,
+      platformId: true,
+      reach: true,
+    },
   });
 
   if (product === null) {
+    return null;
+  }
+
+  const { createdBy, ...locked } = product;
+
+  return { ...locked, isServerOwned: createdBy?.isServiceAccount === true };
+}
+
+/** {@link lockProduct} for a product that has to be live: `PRODUCT_NOT_FOUND` when it is deleted or missing (#1571). */
+export async function lockLiveProduct(tx: Prisma.TransactionClient, id: string): Promise<LockedProduct> {
+  const product = await lockProduct(tx, id);
+  if (product === null || product.deletedAt !== null) {
     throw productNotFound(id);
   }
 
@@ -280,7 +313,8 @@ export async function removeProductGameLink(
  * the same transaction, since a version's are its parent's. A version takes no
  * new kind, platform, game type or reach (`PRODUCT_VERSION_FOLLOWS_PARENT`).
  * Clearing the platform while a Plays link stands is
- * `PRODUCT_PLATFORM_REQUIRED`.
+ * `PRODUCT_PLATFORM_REQUIRED`. A product the server owns stays Public
+ * (`PRODUCT_SERVER_OWNED_STAYS_PUBLIC`, #1576).
  */
 export async function updateProduct(
   tx: Prisma.TransactionClient,
@@ -305,6 +339,12 @@ export async function updateProduct(
     title,
     updatedById,
   } = changes;
+  // Before the version rules: a version of a product the server owns would
+  // otherwise be told to change its parent, which refuses too.
+  if (reach !== undefined && reach !== Reach.Public && product.isServerOwned) {
+    throw productServerOwnedStaysPublic();
+  }
+
   const isVersion = product.parentId !== null;
   const changesKindOrReach =
     (kind !== undefined && kind !== product.kind) || (reach !== undefined && reach !== product.reach);
@@ -371,7 +411,7 @@ export async function softDeleteProduct(tx: Prisma.TransactionClient, id: string
  */
 async function lockStampedUsers(tx: Prisma.TransactionClient, id: string): Promise<void> {
   const stamps = await tx.product.findUnique({
-    where: { id, deletedAt: null },
+    where: { id },
     select: { createdById: true, updatedById: true },
   });
   const userIds = new Set([stamps?.createdById, stamps?.updatedById].filter((userId) => typeof userId === 'string'));
@@ -411,15 +451,15 @@ function assertOneLinkPerGame(links: readonly ProductLinkInput[]): void {
 }
 
 /**
- * Refuses a game that is missing or deleted, and locks the others until the
- * transaction ends (#1571). Games are hard-deleted: unlocked, one could go
+ * The live games among `gameIds`, each locked `FOR KEY SHARE` in id order until
+ * the transaction ends (#1571). Games are hard-deleted: unlocked, one could go
  * between this check and the link's insert, which would then fail on its
  * foreign key. `FOR KEY SHARE` makes that delete wait. A delete that got there
  * first is waited for, and its row is not among those returned.
  */
-async function assertLiveGames(tx: Prisma.TransactionClient, gameIds: readonly string[]): Promise<void> {
+export async function lockLiveGames(tx: Prisma.TransactionClient, gameIds: readonly string[]): Promise<Set<string>> {
   if (gameIds.length === 0) {
-    return;
+    return new Set();
   }
 
   const games = await tx.$queryRaw<{ id: string }[]>`
@@ -428,7 +468,13 @@ async function assertLiveGames(tx: Prisma.TransactionClient, gameIds: readonly s
     ORDER BY "id"
     FOR KEY SHARE
   `;
-  const found = new Set(games.map(({ id }) => id));
+
+  return new Set(games.map(({ id }) => id));
+}
+
+/** Refuses a game that is missing or deleted, and locks the others (#1571). */
+async function assertLiveGames(tx: Prisma.TransactionClient, gameIds: readonly string[]): Promise<void> {
+  const found = await lockLiveGames(tx, gameIds);
   const missing = gameIds.find((id) => !found.has(id));
   if (missing !== undefined) {
     throw productGameNotFound(missing);

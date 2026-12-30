@@ -67,7 +67,7 @@ export class GameImportController {
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({
     status: Http.Conflict,
-    description: 'The correlationId started an import of different games: IMPORT_CORRELATION_ID_REUSED',
+    description: 'The correlationId started an import of something else: IMPORT_CORRELATION_ID_REUSED',
   })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.Game))
   @Post()
@@ -108,7 +108,7 @@ export class GameImportController {
       .pipe(
         map((result) => {
           // The one reason the coordinator gives: the id started an import of
-          // different games. Answering with that one would drop this request
+          // something else. Answering with that one would drop this request
           // without a word (#900).
           if (result.refusalReason) {
             throw new CodedHttpException(
@@ -154,15 +154,21 @@ export class GameImportController {
   }
 
   @ApiOperation({
-    summary: 'Poll the status of an async game import',
+    summary: 'Poll the status of an async game or product import',
     description:
       'Returns the per-job states of an import batch plus a derived batch ' +
       'rollup. An API key sees only the jobs its scope admits, and the rollup ' +
-      'covers just those. Once a job reaches Completed its entry carries the persisted ' +
-      'gameId and the platformGameIds that collections key on. Pending/Running ' +
+      'covers just those. A batch started by POST /products/import is read here too. Once a game job ' +
+      'reaches Completed its entry carries the persisted gameId and the platformGameIds that ' +
+      'collections key on, and a product job its productId. Pending/Running ' +
       'have no server-side timeout; clients should apply their own polling deadline.',
   })
-  @ApiParam({ name: 'batchId', type: String, format: 'uuid', description: 'batchId returned by POST /games/import' })
+  @ApiParam({
+    name: 'batchId',
+    type: String,
+    format: 'uuid',
+    description: 'batchId returned by POST /games/import or POST /products/import',
+  })
   @ApiResponse({ status: Http.Ok, type: ImportBatchStatusResponseDto })
   @ApiResponse({ status: Http.BadRequest, description: 'Malformed batchId (not a UUID): IMPORT_BATCH_ID_INVALID' })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })

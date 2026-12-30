@@ -70,6 +70,14 @@ describe('WebhookEventRegistry', () => {
       expect(subjects).toEqual([ResourceType.Event]);
     });
 
+    it('describes product.product.imported.v1 as read on the product (#1576)', () => {
+      expect(WebhookEventType.ProductImported).toBe('product.product.imported.v1');
+      expect(registry.require(WebhookEventType.ProductImported)).toMatchObject({
+        subject: ResourceType.Product,
+        requiredAction: Action.read,
+      });
+    });
+
     it('spans subjects for the import lifecycle (Game for imported, Job for the rest)', () => {
       const subjects = registry.subjectsFor([
         WebhookEventType.GameImported,
@@ -108,6 +116,7 @@ describe('WebhookEventRegistry', () => {
         WebhookEventType.EventReopened,
         WebhookEventType.EventPolicyUpdated,
         WebhookEventType.GameImported,
+        WebhookEventType.ProductImported,
         WebhookEventType.ImportJobStarted,
         WebhookEventType.ImportJobFailed,
         WebhookEventType.ImportBatchCompleted,

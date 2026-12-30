@@ -1,8 +1,8 @@
 import type { I18nMessage, I18nPath } from '@bge/i18n';
 import { t } from '@bge/i18n';
 import { NotFoundException } from '@nestjs/common';
-import { GatewayGameNotFoundError } from './gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from './gateway-throttled-too-long.error';
+import { NotAtDataGatewayError } from './not-at-data-gateway.error';
 
 /**
  * Stable, client-facing failure classification for import jobs. Intentionally
@@ -35,8 +35,8 @@ export enum ImportErrorCode {
  * catalog spec checks the pair.
  */
 const SAFE_MESSAGE: Record<ImportErrorCode, string> = {
-  [ImportErrorCode.NotFound]: 'The requested game could not be found on the gateway.',
-  [ImportErrorCode.GatewayError]: 'Fetching game data from the gateway failed.',
+  [ImportErrorCode.NotFound]: 'The DataGateway has nothing with this ID.',
+  [ImportErrorCode.GatewayError]: 'Fetching from the DataGateway failed.',
   [ImportErrorCode.InternalError]: 'The import failed due to an internal error.',
   [ImportErrorCode.BaseImportFailed]: 'Skipped because the import that added it to the batch failed.',
   [ImportErrorCode.GatewayThrottled]: 'The DataGateway stayed busy for too long. Try the import again later.',
@@ -90,7 +90,7 @@ function importErrorCode(error: unknown, origin: ImportErrorOrigin): ImportError
     return ImportErrorCode.GatewayThrottled;
   }
 
-  if (error instanceof GatewayGameNotFoundError || error instanceof NotFoundException) {
+  if (error instanceof NotAtDataGatewayError || error instanceof NotFoundException) {
     return ImportErrorCode.NotFound;
   }
 

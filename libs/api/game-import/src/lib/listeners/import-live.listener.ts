@@ -4,7 +4,12 @@ import { describeThrown } from '@bge/logger';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ImportEvents } from '../constants/queue.constants';
-import type { ImportJobCompletedEvent, ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
+import type {
+  ImportJobCompletedEvent,
+  ImportJobFailedEvent,
+  ImportJobStartedEvent,
+  ProductImportJobCompletedEvent,
+} from '../events/import.events';
 import type { ImportBatchCompletedEvent } from '../interfaces/import-job.interface';
 import { ImportLiveFrames, importBatchTopic } from '../live/import-live.constants';
 
@@ -20,7 +25,8 @@ import { ImportLiveFrames, importBatchTopic } from '../live/import-live.constant
  * emits its completion. A failure and the batch's completion are emitted by
  * whichever process finishes the job or the batch.
  *
- * A frame carries ids and a status only, never a title, an error or a count:
+ * A frame carries ids, the entity (a game or a product, #1576) and a status
+ * only, never a title, an error or a count:
  * whoever may follow the batch fetches the rest through the REST route, which
  * checks them again (#1541).
  *
@@ -44,6 +50,7 @@ export class ImportLiveListener {
   @OnEvent(ImportEvents.JobCompleted, { async: true })
   async handleJobCompleted(event: ImportJobCompletedEvent): Promise<void> {
     this.publish(event.batchId, ImportLiveFrames.JobCompleted, {
+      entity: event.entity,
       externalId: event.externalId,
       gameId: event.after.gameId,
       jobId: event.subjectId,
@@ -54,6 +61,7 @@ export class ImportLiveListener {
   @OnEvent(ImportEvents.JobFailed, { async: true })
   async handleJobFailed(event: ImportJobFailedEvent): Promise<void> {
     this.publish(event.batchId, ImportLiveFrames.JobFailed, {
+      entity: event.entity,
       externalId: event.externalId,
       jobId: event.subjectId,
       status: event.after.status,
@@ -63,8 +71,21 @@ export class ImportLiveListener {
   @OnEvent(ImportEvents.JobStarted, { async: true })
   async handleJobStarted(event: ImportJobStartedEvent): Promise<void> {
     this.publish(event.batchId, ImportLiveFrames.JobStarted, {
+      entity: event.entity,
       externalId: event.externalId,
       jobId: event.subjectId,
+      status: event.after.status,
+    });
+  }
+
+  /** A product job's completed frame names its product where a game job's names its game (#1576). */
+  @OnEvent(ImportEvents.ProductJobCompleted, { async: true })
+  async handleProductJobCompleted(event: ProductImportJobCompletedEvent): Promise<void> {
+    this.publish(event.batchId, ImportLiveFrames.JobCompleted, {
+      entity: event.entity,
+      externalId: event.externalId,
+      jobId: event.subjectId,
+      productId: event.productId,
       status: event.after.status,
     });
   }

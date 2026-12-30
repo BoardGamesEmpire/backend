@@ -1,6 +1,6 @@
 import { JobStatus } from '@bge/database';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ImportBatchStatus, ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportBatchStatus, ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportErrorCode } from '../utils/sanitize-import-error';
 
 export class ImportPlatformGameDto {
@@ -14,8 +14,20 @@ export class ImportPlatformGameDto {
 }
 
 export class ImportJobStatusDto {
-  @ApiProperty({ description: "The job's id. For a requested game, the jobId POST /games/import answered" })
+  @ApiProperty({
+    description:
+      "The job's id. For a requested game or product, the jobId POST /games/import or /products/import answered",
+  })
   jobId!: string;
+
+  @ApiProperty({
+    enum: ImportEntity,
+    enumName: 'ImportEntity',
+    description:
+      'What the job imports, a game or a product. A product job has productId and productTitle, and no gameId, ' +
+      'gameTitle or platformGames.',
+  })
+  entity!: ImportEntity;
 
   @ApiProperty({
     enum: JobStatus,
@@ -27,9 +39,10 @@ export class ImportJobStatusDto {
     enum: ImportJobOrigin,
     enumName: 'ImportJobOrigin',
     description:
-      'Why the job is in the batch: Requested is a game the import asked for, ChosenExpansion is an ' +
-      'expansion chosen with one, and AddedBaseGame is a base game the server added because a game in the ' +
-      'batch needed it. It says nothing about whether the game is an expansion; see the game itself.',
+      'Why the job is in the batch: Requested is a game or product the import asked for, ChosenExpansion is ' +
+      'an expansion chosen with a game, AddedBaseGame is a base game the server added because a game in the ' +
+      'batch needed it, and AddedLinkedGame is a game the server added because a product in the batch is ' +
+      'linked to it. It says nothing about whether the game is an expansion; see the game itself.',
   })
   origin!: ImportJobOrigin;
 
@@ -38,8 +51,9 @@ export class ImportJobStatusDto {
     nullable: true,
     description:
       'Job id of the job that brought this one into the batch: the requested game for a chosen expansion, ' +
-      'or the game that needed an added base game. Null for a requested game. A game has one job per ' +
-      'batch, so an expansion two requested games share is under whichever of them added it first.',
+      'the game that needed an added base game, or the product linked to an added game. Null for a requested ' +
+      'game or product. A game has one job per batch, so an expansion two requested games share is under ' +
+      'whichever of them added it first.',
   })
   parentJobId?: string | null;
 
@@ -54,12 +68,12 @@ export class ImportJobStatusDto {
   })
   requestedExpansions?: string[];
 
-  @ApiProperty({ description: 'External id of the game at its DataGateway' })
+  @ApiProperty({ description: 'External id of the game or product at its DataGateway' })
   externalId!: string;
 
   @ApiProperty({
     description:
-      'Id of the DataGateway the game is imported from. Together with externalId it names one game of the batch',
+      'Id of the DataGateway the job imports from. Together with entity and externalId it names one job of the batch',
   })
   gatewayId!: string;
 
@@ -68,6 +82,12 @@ export class ImportJobStatusDto {
 
   @ApiPropertyOptional({ description: 'Game title — present once the job completes' })
   gameTitle?: string;
+
+  @ApiPropertyOptional({ description: 'Persisted Product id — present once a product job completes' })
+  productId?: string;
+
+  @ApiPropertyOptional({ description: 'Product title — present once a product job completes' })
+  productTitle?: string;
 
   @ApiPropertyOptional({ type: String, nullable: true, description: 'Thumbnail URL — present once the job completes' })
   thumbnail?: string | null;
@@ -103,7 +123,7 @@ export class ImportJobStatusDto {
 }
 
 export class ImportBatchStatusResponseDto {
-  @ApiProperty({ description: 'Batch id returned by POST /games/import' })
+  @ApiProperty({ description: 'Batch id returned by POST /games/import or POST /products/import' })
   batchId!: string;
 
   @ApiProperty({ description: 'Correlation id supplied when the import was started' })
@@ -119,6 +139,9 @@ export class ImportBatchStatusResponseDto {
   })
   status!: ImportBatchStatus;
 
-  @ApiProperty({ type: [ImportJobStatusDto], description: 'Requested games first, then the games their jobs added' })
+  @ApiProperty({
+    type: [ImportJobStatusDto],
+    description: 'Requested games and products first, then the games their jobs added',
+  })
   jobs!: ImportJobStatusDto[];
 }

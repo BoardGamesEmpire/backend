@@ -13,9 +13,13 @@ model Job {
   gameId String? @map("game_id")
   game   Game?   @relation(fields: [gameId], references: [id], onDelete: SetNull)
 
-  // The import batch a game import belongs to. Cascade: a batch that could not
-  // be queued is deleted with its jobs, so a repeat of its request starts
-  // again (#900).
+  // The product a product import stored (#1576).
+  productId String?  @map("product_id")
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  // The import batch a game or product import belongs to. Cascade: a batch
+  // that could not be queued is deleted with its jobs, so a repeat of its
+  // request starts again (#900).
   importBatch ImportBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
   batchId     String?      @map("batch_id")
 
@@ -64,6 +68,7 @@ enum InitiatorType {
 
 enum JobType {
   GameImport
+  ProductImport
   GameEnrich
   ArtistEnrich
   DesignerEnrich

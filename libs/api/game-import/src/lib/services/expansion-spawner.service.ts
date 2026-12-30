@@ -47,6 +47,26 @@ export interface SpawnBaseGameInput {
   userId: string | null;
 }
 
+export interface SpawnLinkedGamesInput {
+  /** Whether the import is background traffic; the added games inherit it (#928). */
+  background?: boolean;
+
+  batchId: string;
+  correlationId: string;
+
+  /** External ids of the games to add. */
+  externalIds: readonly string[];
+
+  gatewayId: string;
+  initiatorType: InitiatorType;
+
+  /** The Job row id of the product linked to them — becomes their parentJobId. */
+  parentJobId: string;
+
+  searchLanguage?: string;
+  userId: string | null;
+}
+
 interface ClaimInput {
   batchId: string;
   correlationId: string;
@@ -80,10 +100,10 @@ interface ClaimedRow {
 
 /**
  * Creates and enqueues the flows of the expansions chosen with a requested
- * game, once its DataGateway link exists, and the flow of a base game that a
- * game in the batch needs (#971). Runs in apps/worker (a *producer* to the
- * fetch queue — it never consumes fetch jobs, so the worker still never calls
- * a gateway).
+ * game, once its DataGateway link exists, the flow of a base game that a game
+ * in the batch needs (#971), and the flows of the games a product is linked to
+ * (#1576). Runs in apps/worker (a *producer* to the fetch queue — it never
+ * consumes fetch jobs, so the worker still never calls a gateway).
  *
  * A game has one job per batch, and the job that added it first owns it
  * (#122). Two requested games can share an expansion, and an expansion or a
@@ -245,6 +265,51 @@ export class ExpansionSpawnerService {
     this.logger.log(
       `Added base game externalId=${input.externalId} for jobId=${input.parentJobId} batchId=${input.batchId}`,
     );
+  }
+
+  /**
+   * Adds the games a product is linked to and the game catalog lacks (#1576),
+   * as `spawnBaseGame` adds one. A game the batch already imports, for another
+   * product or for itself, is left to its job, so a line two products share is
+   * imported once. An added game adds no base game of its own.
+   */
+  async spawnLinkedGames(input: SpawnLinkedGamesInput, meta: JobActorMeta): Promise<void> {
+    const rows = await this.claimRows({
+      batchId: input.batchId,
+      correlationId: input.correlationId,
+      externalIds: input.externalIds,
+      gatewayId: input.gatewayId,
+      initiatorType: input.initiatorType,
+      origin: ImportJobOrigin.AddedLinkedGame,
+      parentJobId: input.parentJobId,
+      userId: input.userId,
+    });
+
+    if (rows.length === 0) {
+      return;
+    }
+
+    await this.flowProducer.addBulk(
+      rows.map(({ externalId, id }) =>
+        buildBaseFlow(
+          {
+            jobId: id,
+            background: input.background,
+            batchId: input.batchId,
+            correlationId: input.correlationId,
+            gatewayId: input.gatewayId,
+            externalId,
+            initiatorType: input.initiatorType,
+            userId: input.userId,
+            searchLanguage: input.searchLanguage,
+            origin: ImportJobOrigin.AddedLinkedGame,
+          } satisfies GameImportJobPayload,
+          meta,
+        ),
+      ),
+    );
+
+    this.logger.log(`Added ${rows.length} linked game(s) for jobId=${input.parentJobId} batchId=${input.batchId}`);
   }
 
   /**

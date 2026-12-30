@@ -6,7 +6,12 @@ import type { FlowJob, FlowProducer, Queue } from 'bullmq';
 import { JobNames, QueueNames } from '../constants/queue.constants';
 import type { BatchedFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
-import type { DispatchContext, DispatchedGame, GatewayFetchRoutes } from './import-dispatcher.service';
+import type {
+  DispatchContext,
+  DispatchedGame,
+  DispatchedProduct,
+  GatewayFetchRoutes,
+} from './import-dispatcher.service';
 import { ImportDispatcherService } from './import-dispatcher.service';
 
 interface BulkJob {
@@ -279,6 +284,44 @@ describe('ImportDispatcherService (#122, #928)', () => {
 
       expect(addJobs).not.toHaveBeenCalled();
       expect(addFlows).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('products (#1576)', () => {
+    const products: DispatchedProduct[] = [
+      { batchId: 'batch-1', externalId: 'thing:1', gatewayId: 'bgg', jobId: 'job-1' },
+      { batchId: 'batch-1', externalId: 'thing:2', gatewayId: 'bgg', jobId: 'job-2', started: true },
+    ];
+
+    it('queues a flow per product whose job has not started, with no batched fetch', async () => {
+      await service.dispatchProducts(products, context, meta);
+
+      expect(findMany).not.toHaveBeenCalled();
+      expect(addJobs).not.toHaveBeenCalled();
+      expect(flows().map((flow) => [flow.name, flow.opts?.jobId])).toEqual([[JobNames.ProductImport, 'job-1']]);
+      expect(flows()[0].data).toMatchObject({
+        jobId: 'job-1',
+        batchId: 'batch-1',
+        gatewayId: 'bgg',
+        externalId: 'thing:1',
+        searchLanguage: 'en',
+        userId: 'user-7',
+        origin: ImportJobOrigin.Requested,
+      });
+      expect(extractJobMeta(flows()[0].data)).toEqual(meta);
+    });
+
+    it('queues nothing for a job already started', async () => {
+      await service.dispatchProducts([products[1]], context, meta);
+
+      expect(addFlows).not.toHaveBeenCalled();
+    });
+
+    // BullMQ answers so once its producer is closing, without queueing anything.
+    it('fails when the queue takes nothing because the server is stopping', async () => {
+      addFlows.mockResolvedValue(undefined);
+
+      await expect(service.dispatchProducts(products, context, meta)).rejects.toThrow('the server is stopping');
     });
   });
 });
