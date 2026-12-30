@@ -20,6 +20,9 @@ export enum BggThingType {
  */
 export const BGG_RPG_LINE_TYPE = 'rpg';
 
+/** What a search can keep: things by their type, and RPG lines (#1575). */
+export type BggSearchType = BggThingType | typeof BGG_RPG_LINE_TYPE;
+
 /**
  * BGG link `type` values embedded inside thing responses.
  *
@@ -41,6 +44,7 @@ export enum BggLinkType {
   BoardGamePublisher = 'boardgamepublisher',
   BoardGameVersion = 'boardgameversion',
   Language = 'language',
+  RpgMechanic = 'rpgmechanic',
 }
 
 /**
@@ -60,9 +64,9 @@ export enum BggNameType {
 }
 
 /**
- * Default `type` filter used on search queries — restricts results to
- * board-game-domain items, excluding RPGs, video games, and accessories
- * which BGE does not import via this gateway.
+ * The thing types a search asks for: board games and their expansions, not
+ * RPG items, video games or accessories, which BGE does not import via this
+ * gateway. RPG lines are games too, but no thing type names them (#1575).
  */
 export const DEFAULT_BGG_SEARCH_TYPES: readonly BggThingType[] = [
   BggThingType.BoardGame,
@@ -78,6 +82,7 @@ export const DEFAULT_SEARCH_LIMIT = 20;
 
 /**
  * Maximum thing IDs per batched thing.query call. BGG accepts large ID
- * lists but throttles aggressively; 20 is a safe per-call ceiling.
+ * lists but throttles aggressively; 20 is a safe per-call ceiling. A call
+ * for RPG lines keeps to it too (#1575).
  */
 export const MAX_THINGS_PER_BATCH = 20;

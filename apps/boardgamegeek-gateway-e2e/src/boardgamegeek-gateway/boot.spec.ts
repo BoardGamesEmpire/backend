@@ -49,7 +49,11 @@ describe('the BoardGameGeek gateway over gRPC', () => {
         'CAPABILITY_LIST_MECHANICS',
         'CAPABILITY_FIND_UPSTREAM_ACCOUNT',
       ],
-      filterableAxes: ['SEARCH_FILTER_AXIS_CONTENT_TYPE', 'SEARCH_FILTER_AXIS_PUBLISH_YEAR'],
+      filterableAxes: [
+        'SEARCH_FILTER_AXIS_CONTENT_TYPE',
+        'SEARCH_FILTER_AXIS_GAME_TYPE',
+        'SEARCH_FILTER_AXIS_PUBLISH_YEAR',
+      ],
       languageCodeFormats: {
         acceptedRequestFormats: ['LANGUAGE_CODE_FORMAT_NAME'],
         responseFormat: 'LANGUAGE_CODE_FORMAT_NAME',
@@ -65,6 +69,10 @@ describe('the BoardGameGeek gateway over gRPC', () => {
     expect(new Set(reply.coverage?.platformTypes)).toEqual(new Set(['PLATFORM_TYPE_TABLETOP']));
     expect(new Set(reply.coverage?.contentTypes)).toEqual(
       new Set(['CONTENT_TYPE_BASE_GAME', 'CONTENT_TYPE_BUNDLE', 'CONTENT_TYPE_EXPANSION']),
+    );
+    // Its RPG lines are games too (#1575).
+    expect(new Set(reply.coverage?.gameTypes)).toEqual(
+      new Set(['GAME_TYPE_BOARD_GAME', 'GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME']),
     );
   });
 

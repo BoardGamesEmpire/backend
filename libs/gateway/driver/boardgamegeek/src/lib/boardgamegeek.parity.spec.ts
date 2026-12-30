@@ -107,6 +107,45 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
     expectGolden(golden('search-tzolkin-expansions.json'), frames);
   });
 
+  // New with #1575, so its golden is the driver's own, recorded from BGG's answers.
+  it('searchGames for Dungeon Crawler Carl, whose RPG line is on the first page', async () => {
+    const frames = await lastValueFrom(
+      driver.searchGames({ correlationId, query: 'Dungeon Crawler Carl' }).pipe(toArray()),
+    );
+
+    expect(frames.map(({ game }) => game?.externalId)).toEqual([
+      'thing:459928',
+      'family:118267',
+      'thing:469120',
+      'thing:469121',
+      undefined,
+    ]);
+    expectGolden(golden('search-dungeon-crawler-carl.json'), frames);
+  });
+
+  // Its fixture is the request the driver made before it knew RPG lines (#1575).
+  it('searchGames for Dungeon Crawler Carl with the game types the api leaves out by default', async () => {
+    const filter: proto.SearchFilter = {
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [
+        proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+        proto.GameType.GAME_TYPE_TRADING_CARD_GAME,
+      ],
+    };
+    const frames = await lastValueFrom(
+      driver.searchGames({ correlationId, query: 'Dungeon Crawler Carl', filter }).pipe(toArray()),
+    );
+
+    expect(frames.map(({ game }) => game?.externalId)).toEqual([
+      'thing:459928',
+      'thing:469120',
+      'thing:469121',
+      undefined,
+    ]);
+  });
+
   it("fetchGame for Tzolk'in", async () => {
     expectGolden(
       golden('fetch-126163.json'),
@@ -118,6 +157,14 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
     expectGolden(
       golden('fetch-unknown.json'),
       await firstValueFrom(driver.fetchGame({ correlationId, externalId: 'thing:999999999' })),
+    );
+  });
+
+  // New with #1575, so its golden is the driver's own, recorded from BGG's answer.
+  it('fetchGame for the Dungeon Crawler Carl RPG line', async () => {
+    expectGolden(
+      golden('fetch-rpg-line-118267.json'),
+      await firstValueFrom(driver.fetchGame({ correlationId, externalId: 'family:118267' })),
     );
   });
 

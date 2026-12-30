@@ -172,6 +172,9 @@ export interface BggSearchItem<Id extends BggFamilyId | BggThingId = BggFamilyId
   yearpublished?: number;
 }
 
+/** A search item that is an RPG line, which `/family` answers for (#1575). */
+export type BggRpgLineSearchItem = BggSearchItem<BggFamilyId>;
+
 /** A search item `/thing` can answer for. */
 export type BggThingSearchItem = BggSearchItem<BggThingId>;
 
@@ -224,6 +227,28 @@ export interface BggFamily {
 
   /** Empty when the answer gave none. */
   name: BggText;
+}
+
+/**
+ * An RPG line, such as the Dungeon Crawler Carl RPG: a family BGG types
+ * `rpg`, which stands for the whole RPG and is a game here (#1575). A
+ * `BggFamily` is another thing, a group of games. The line's items, its
+ * books and accessories, are left out: they are no part of the game, and a
+ * large line lists over a thousand. BGG gives a line no year, player counts,
+ * play time or rating.
+ */
+export interface BggRpgLine {
+  description?: BggText;
+  id: BggFamilyId;
+  image?: string;
+
+  /** Its `rpgmechanic` links, empty when it has none. */
+  mechanics: BggLink[];
+
+  /** As a thing's: absent when the answer has no such element. */
+  names?: BggName[];
+
+  thumbnail?: string;
 }
 
 /**

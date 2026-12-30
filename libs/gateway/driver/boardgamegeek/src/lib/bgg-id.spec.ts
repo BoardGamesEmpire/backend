@@ -1,6 +1,6 @@
 import { InvalidExternalIdError } from '@boardgamesempire/gateway-driver-contract';
 import type { BggIdScheme } from './bgg-id';
-import { bggNumberOf, formatBggId, isBggId, parseBggId } from './bgg-id';
+import { bggNumberOf, formatBggId, isBggId, parseBggGameId, parseBggId } from './bgg-id';
 
 const SCHEMES: readonly BggIdScheme[] = ['thing', 'family', 'version'];
 
@@ -63,6 +63,22 @@ describe('BGG ids by numbering scheme (#1567)', () => {
     'thing:99999999999999999999',
   ])('refuses %p, whose number is not written as BGG writes it (#1067)', (externalId) => {
     expect(refusal('thing', externalId)).toBeInstanceOf(InvalidExternalIdError);
+  });
+
+  // A game is a thing, or an RPG line, which BGG numbers as a family (#1575).
+  it.each(['thing:13', 'family:118267'])("reads %p as a game's id", (externalId) => {
+    expect(parseBggGameId(externalId)).toBe(externalId);
+  });
+
+  it.each([
+    ['13', "'thing:' or 'family:'"],
+    ['version:13', "'thing:' or 'family:'"],
+    ['thing:0', "'thing:'"],
+    ['family:abc', "'family:'"],
+    ['family:0', "'family:'"],
+  ])("refuses %p as a game's id, expecting %s", (externalId, expected) => {
+    expect(() => parseBggGameId(externalId)).toThrow(`expected ${expected} and a positive integer`);
+    expect(() => parseBggGameId(externalId)).toThrow(InvalidExternalIdError);
   });
 
   it('tells an id of one scheme from another', () => {

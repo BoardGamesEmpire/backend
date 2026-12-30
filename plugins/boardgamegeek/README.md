@@ -2,7 +2,8 @@
 
 BoardGameGeek as an official plugin DataGateway (#1084). A server admin
 installs it from its plugin artifact, adds the BoardGameGeek API key, and the
-server searches BoardGameGeek and imports its games into the game catalog.
+server searches BoardGameGeek and imports its board games and tabletop RPGs
+into the game catalog. An RPG is imported as its RPG line, without its books.
 
 The plugin is a thin shell. `src/plugin.ts` builds the driver from
 `libs/gateway/driver/boardgamegeek`, the same code the remote BoardGameGeek
@@ -30,7 +31,12 @@ It names no execution mode, so the server runs it in its own process.
 
 `manifest.json` and `package.json` carry the same version, and `bge-plugin`
 refuses the plugin when they differ (`PACKAGE_VERSION_MISMATCH`). Change both
-together.
+together, and `package-lock.json` with them.
+
+Raise the version whenever what the driver declares changes, such as a
+capability or a game type it covers. A server asks an installed plugin again
+only when Ping reports another version or its answers are a day old, so until
+then it would route searches by the answers of the build before.
 
 ## Commands
 

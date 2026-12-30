@@ -798,7 +798,7 @@ The kind of game something is: a board game, video game, tabletop RPG, trading c
 _Avoid_: game kind; not to be confused with content type, platform type or category
 
 **RPG line**:
-Planned: the one game that stands for a whole tabletop RPG, such as the Dungeon Crawler Carl RPG or D&D 5th Edition. Its books, adventures and accessories are products linked to it. A rules edition that its DataGateway lists separately is an RPG line of its own, so "5th Edition" there is part of the game's name, not an edition.
+The one game that stands for a whole tabletop RPG, such as the Dungeon Crawler Carl RPG or D&D 5th Edition. Its books, adventures and accessories are products linked to it. A rules edition that its DataGateway lists separately is an RPG line of its own, so "5th Edition" there is part of the game's name, not an edition.
 _Avoid_: RPG system (one system can run many lines), series, core rulebook (a product); line on its own
 
 **Content type**:

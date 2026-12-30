@@ -58,8 +58,9 @@ interface CallOutcome {
  * payload and no fetch child. A game answered not found fails its row, a
  * healthy answer. The games left (throttled, answered ERROR, or never answered
  * because the stream errored) stay in the job, which narrows its data to them
- * as soon as the call's answers are acted on, before it fails for BullMQ's
- * retry or delays itself until the longest wait the throttled ones asked for.
+ * as soon as the call's answers are acted on. While any of them is throttled,
+ * the job then delays itself until the longest wait they asked for, whether or
+ * not the call also failed (#1575). Otherwise it fails for BullMQ's retry.
  *
  * A game belongs to its import job once that job exists: both a hand-off and
  * an ordinary flow add the import job under the game's Job row id. The queue
@@ -143,11 +144,16 @@ export class BatchedFetchService {
         return;
       }
 
-      this.logger.warn(
-        `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed; ${outcome.remaining.length} game(s) left for a retry`,
-      );
+      // BullMQ retries within seconds. With a game throttled, that would spend
+      // the job's attempts inside the wait it was asked for, and fail a game
+      // that was only throttled, so the wait comes first (#1575).
+      if (outcome.throttledWaits.length === 0) {
+        this.logger.warn(
+          `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed; ${outcome.remaining.length} game(s) left for a retry`,
+        );
 
-      throw outcome.failure;
+        throw outcome.failure;
+      }
     }
 
     if (outcome.remaining.length === 0) {
@@ -443,6 +449,9 @@ export class BatchedFetchService {
    * A call that settled any game wasn't throttled in a row with the one
    * before: the upstream answered, so the count starts again, with the
    * backoff from 5 seconds and a fresh clock for the longest throttled wait.
+   *
+   * Giving up is final. A call that also failed throws that failure instead,
+   * so the games that were never throttled keep their retries (#1575).
    */
   private async waitOutThrottle(
     job: Job<BatchedFetchJobPayload>,
@@ -460,6 +469,15 @@ export class BatchedFetchService {
     );
 
     if (decision.kind === 'give-up') {
+      if (outcome.failure !== undefined) {
+        this.logger.warn(
+          `${job.name} id=${job.id} gatewayId=${gatewayId} — the call failed, and the wait would pass the longest ` +
+            `throttled wait of ${maxWaitHours}h; ${outcome.remaining.length} game(s) left for a retry`,
+        );
+
+        throw outcome.failure;
+      }
+
       this.logger.warn(
         `${job.name} id=${job.id} gatewayId=${gatewayId} — gave up on ${outcome.remaining.length} game(s): ` +
           `the wait would pass the longest throttled wait of ${maxWaitHours}h`,

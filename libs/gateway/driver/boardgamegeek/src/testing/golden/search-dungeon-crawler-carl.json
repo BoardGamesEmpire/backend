@@ -1,0 +1,160 @@
+[
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "thing:459928",
+      "title": "Dungeon Crawler Carl: Unstoppable",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/Fmffs0284FvbRRM-2VqZdQ__small/img/QSa2JnhFDFEXEOaNKDZnotTSxW4=/fit-in/200x150/filters:strip_icc()/pic9745791.png",
+      "sourceUrl": "https://boardgamegeek.com/boardgame/459928",
+      "averageRating": 8.74963,
+      "minPlayers": 1,
+      "maxPlayers": 2,
+      "baseGameExternalIds": [],
+      "summary": "Don’t have a full party? No problem.\n\nThis version of Unstoppable is set in the 18-floor World Dungeon of the Dungeon Crawler Carl novel. Fight your way through mobs and bosses as Carl or Princess Donut! Play solo or bring along a friend for a co-op crawl! You’ll battle against neighborhood, borough, and city bosses while gearing up and leveling your chosen hero to survive and reach the next floor.\n\nKey Features:\n\nSolo or 2-player deck-building adventure based on Unstoppable system.\nCard-crafting mechanic allows you to upgrade abilities and equipment as you play.\nManage risk as upgrading your abilities and equipment also causes the boss to grow in power.",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "default",
+          "platform": {
+            "externalId": "bgg-tabletop",
+            "name": "Tabletop",
+            "abbreviation": "TT",
+            "platformType": "PLATFORM_TYPE_TABLETOP"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2026-01-01",
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "family:118267",
+      "contentType": "CONTENT_TYPE_BASE_GAME",
+      "gameType": "GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME",
+      "sourceUrl": "https://boardgamegeek.com/rpg/118267",
+      "crossReferences": [],
+      "baseGameExternalIds": [],
+      "title": "Dungeon Crawler Carl Role Playing Game",
+      "thumbnailUrl": "https://cf.geekdo-images.com/EMY4dRP1amM1K1071qGt9w__small/img/L6XQ4omaiLMYdzsBMhBxe0o6yjM=/fit-in/200x150/filters:strip_icc()/pic9634448.jpg",
+      "summary": "Compete for fame (or just try to survive) as a dungeon crawler in a rpg-themed gameshow designed by an alien AI who is not your friend.\n\nFrom the Renegade Game Studios website:\nENTER YOUR VERY OWN WORLD DUNGEON IN THIS FULL SKILL-BASED TTRPG!\nBuild your character from the ground up with nearly infinite combinations of backgrounds, skills, races, and classes. Roll dice, rack up achievements, entertain your viewers, crack open loot boxes, and try not to get killed.\n\nFight mobs and dangerous bosses across an ever-deepening dungeon that gets harder the further you descend. Craft cool and unique items, make up your own skills, and choose from dozens of races and classes. The System AI, gods, factions, talk show hosts, and thousands of other NPCs are all waiting to make your life interesting for quadrillions of viewers. Other crawlers might want to join you. Or kill you. Sometimes both.",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "thing:469120",
+      "title": "Dungeon Crawler Carl: Unstoppable – Crawler Chaos",
+      "contentType": "CONTENT_TYPE_EXPANSION",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/Ufn15VhNRZq45TK_dCAGjw__small/img/3qRdZd_hYZupRfUFGxdr8fItNPs=/fit-in/200x150/filters:strip_icc()/pic9745751.png",
+      "sourceUrl": "https://boardgamegeek.com/boardgameexpansion/469120",
+      "averageRating": 8.54688,
+      "minPlayers": 1,
+      "maxPlayers": 2,
+      "baseGameExternalIds": [
+        "thing:459928"
+      ],
+      "summary": "CHOOSE YOUR CRAWLER!\n\nA new cast of Crawlers enters the World Dungeon! Expand your copy of Dungeon Crawler Carl Unstoppable with new playable crawlers, including the durable Katia, the supportive Imani, the spell-slinging Prepotente, and the nimble brawler Archie. You can even build your own crawler and take on the dungeon yourself!\n\nThis Expansion Includes An All New Story from Dungeon World: Earth!\n\n—description from the publisher",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "default",
+          "platform": {
+            "externalId": "bgg-tabletop",
+            "name": "Tabletop",
+            "abbreviation": "TT",
+            "platformType": "PLATFORM_TYPE_TABLETOP"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2026-01-01",
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_RESULT",
+    "game": {
+      "externalId": "thing:469121",
+      "title": "Dungeon Crawler Carl: Unstoppable – The Iron Tangle",
+      "contentType": "CONTENT_TYPE_EXPANSION",
+      "gameType": "GAME_TYPE_BOARD_GAME",
+      "yearPublished": 2026,
+      "thumbnailUrl": "https://cf.geekdo-images.com/RNCJ9RI6kfUhCeEliPsERg__small/img/Y0C2d_ZiUpwozw8oys8LeLM0muA=/fit-in/200x150/filters:strip_icc()/pic9745749.png",
+      "sourceUrl": "https://boardgamegeek.com/boardgameexpansion/469121",
+      "averageRating": 8.73962,
+      "minPlayers": 1,
+      "maxPlayers": 2,
+      "baseGameExternalIds": [
+        "thing:459928"
+      ],
+      "summary": "Welcome to the Fourth Floor of the World Dungeon: The Iron Tangle!\n\nYou’ll get lost in the thousands of interconnected subway tunnels, with new monsters popping up out of every corner. Luckily, you’ve leveled up your game and have access to some new Tactics, Allies, and Upgrades to help you against these dangerous new threats.\n\nFind your way to the stairs, or look for alternate paths out, just don’t get stuck in The Abyss!\n\n—description from the publisher",
+      "availablePlatforms": [
+        {
+          "externalId": "bgg-tabletop",
+          "name": "Tabletop",
+          "abbreviation": "TT",
+          "platformType": "PLATFORM_TYPE_TABLETOP"
+        }
+      ],
+      "availableReleases": [
+        {
+          "externalId": "default",
+          "platform": {
+            "externalId": "bgg-tabletop",
+            "name": "Tabletop",
+            "abbreviation": "TT",
+            "platformType": "PLATFORM_TYPE_TABLETOP"
+          },
+          "status": "RELEASE_STATUS_RELEASED",
+          "releaseDate": "2026-01-01",
+          "localizations": [],
+          "languages": []
+        }
+      ],
+      "crossReferences": []
+    }
+  },
+  {
+    "correlationId": "golden",
+    "status": "RESULT_STATUS_SOURCE_DONE"
+  }
+]

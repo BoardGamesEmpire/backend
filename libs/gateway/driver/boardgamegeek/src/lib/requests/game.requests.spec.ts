@@ -5,15 +5,17 @@ import { createBggClient } from '../client/bgg-client';
 import type {
   BggClientLike,
   BggFamilyQueryParams,
+  BggRpgLineQueryParams,
   BggSearchQueryParams,
   BggThingQueryParams,
 } from '../client/bgg-client.interface';
-import { BggThingType, DEFAULT_BGG_SEARCH_TYPES } from '../constants';
-import type { BggFamily, BggSearchItem, BggSearchResult, BggThing, BggThingId } from '../types';
+import { BGG_RPG_LINE_TYPE, BggThingType, DEFAULT_BGG_SEARCH_TYPES } from '../constants';
+import type { BggFamily, BggRpgLine, BggSearchItem, BggSearchResult, BggThing, BggThingId } from '../types';
 import {
   chunk,
   collapseSearchItems,
   fetchFamilyRequest,
+  fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
   searchGamesRequest,
@@ -82,7 +84,7 @@ describe('searchGamesRequest', () => {
     expect(result.map((item) => item.id)).toEqual(['thing:2']);
   });
 
-  it('leaves out an RPG line, which BGG numbers as a family and no result can show yet (#1567)', async () => {
+  it('leaves out an RPG line when it isn’t kept (#1575)', async () => {
     const { client } = buildMockClient({
       searchResults: [
         {
@@ -98,6 +100,85 @@ describe('searchGamesRequest', () => {
     const result = await firstValueFrom(searchGamesRequest('Catan')(client));
 
     expect(result.map((item) => item.id)).toEqual(['thing:1']);
+  });
+
+  describe('keeping RPG lines (#1575)', () => {
+    const thing = (id: number, type = BggThingType.BoardGame, yearpublished?: number): BggSearchItem => ({
+      id: thingId(id),
+      type,
+      name: `Thing ${id}`,
+      yearpublished,
+    });
+    const line = (id: number): BggSearchItem => ({ id: `family:${id}`, type: 'rpg', name: `Line ${id}` });
+
+    /** The ids a page holds, over `items` as BGG lists them: things first, then lines. */
+    const page = async (
+      items: BggSearchItem[],
+      {
+        limit = 20,
+        offset = 0,
+        keep = [...DEFAULT_BGG_SEARCH_TYPES, BGG_RPG_LINE_TYPE],
+        publishYear,
+      }: {
+        keep?: Parameters<typeof searchGamesRequest>[3];
+        limit?: number;
+        offset?: number;
+        publishYear?: Parameters<typeof searchGamesRequest>[4];
+      } = {},
+    ) => {
+      const { client, search } = buildMockClient({ searchResults: [{ total: items.length, items }] });
+      const found = await firstValueFrom(searchGamesRequest('x', limit, offset, keep, publishYear)(client));
+
+      return { ids: found.map(({ id }) => id), asked: search.mock.calls[0][0].type };
+    };
+
+    it('asks BGG for lines beside both thing types, and for lines alone when only they are kept', async () => {
+      await expect(page([])).resolves.toMatchObject({ asked: ['boardgame', 'boardgameexpansion', 'rpg'] });
+      await expect(page([], { keep: [BggThingType.BoardGame, BGG_RPG_LINE_TYPE] })).resolves.toMatchObject({
+        asked: ['boardgame', 'boardgameexpansion', 'rpg'],
+      });
+      await expect(page([], { keep: [BGG_RPG_LINE_TYPE] })).resolves.toMatchObject({ asked: ['rpg'] });
+    });
+
+    // BGG lists every thing before the first line, so without this a line
+    // falls pages behind: Pathfinder's first came 160th (checked live 2026-12-29).
+    it('alternates things and lines, a thing first, until one runs out, each in BGG’s order', async () => {
+      await expect(page([thing(1), thing(2), thing(3), thing(4), line(8), line(9)])).resolves.toMatchObject({
+        ids: ['thing:1', 'family:8', 'thing:2', 'family:9', 'thing:3', 'thing:4'],
+      });
+      await expect(page([thing(1), line(7), line(8), line(9)])).resolves.toMatchObject({
+        ids: ['thing:1', 'family:7', 'family:8', 'family:9'],
+      });
+    });
+
+    it('counts an expansion as a board game in that order, once', async () => {
+      await expect(
+        page([thing(1), thing(2), thing(2, BggThingType.BoardGameExpansion), line(8), line(9)]),
+      ).resolves.toMatchObject({ ids: ['thing:1', 'family:8', 'thing:2', 'family:9'] });
+    });
+
+    it('pages the alternated list, so pages join up without a gap or a repeat', async () => {
+      const items = [thing(1), thing(2), thing(3), line(8), line(9)];
+
+      await expect(page(items, { limit: 2 })).resolves.toMatchObject({ ids: ['thing:1', 'family:8'] });
+      await expect(page(items, { limit: 2, offset: 2 })).resolves.toMatchObject({ ids: ['thing:2', 'family:9'] });
+      await expect(page(items, { limit: 2, offset: 4 })).resolves.toMatchObject({ ids: ['thing:3'] });
+    });
+
+    it('keeps a thing and a line that share a number', async () => {
+      await expect(page([thing(118267), line(118267)])).resolves.toMatchObject({
+        ids: ['thing:118267', 'family:118267'],
+      });
+    });
+
+    it('keeps a line, which has no year, in a publish-year range only when it includes unknown ones', async () => {
+      const items = [thing(1, BggThingType.BoardGame, 2020), line(8)];
+
+      await expect(page(items, { publishYear: { min: 2000 } })).resolves.toMatchObject({ ids: ['thing:1'] });
+      await expect(page(items, { publishYear: { min: 2000, includeUnknown: true } })).resolves.toMatchObject({
+        ids: ['thing:1', 'family:8'],
+      });
+    });
   });
 
   it('pages after collapsing, so a page holds distinct games (#777)', async () => {
@@ -458,25 +539,41 @@ describe('chunk', () => {
   });
 });
 
+describe('fetchRpgLinesRequest (#1575)', () => {
+  it('asks for every line in one call, by number, and answers what BGG has', async () => {
+    const line: BggRpgLine = { id: 'family:7', mechanics: [] };
+    const { client, rpgLine } = buildMockClient({ rpgLineResults: [line] });
+
+    await expect(firstValueFrom(fetchRpgLinesRequest(['family:7', 'family:8'])(client))).resolves.toEqual([line]);
+
+    expect(rpgLine).toHaveBeenCalledTimes(1);
+    expect(rpgLine).toHaveBeenCalledWith({ id: [7, 8] }, expect.any(AbortSignal));
+  });
+});
+
 interface MockClientFixture {
   client: BggClientLike;
   family: jest.Mock<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>;
+  rpgLine: jest.Mock<Promise<BggRpgLine[]>, [BggRpgLineQueryParams, AbortSignal?]>;
   search: jest.Mock<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>;
   thing: jest.Mock<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>;
 }
 
 function buildMockClient(options?: {
   familyResults?: BggFamily[];
+  rpgLineResults?: BggRpgLine[];
   searchResults?: BggSearchResult[];
   thingResults?: BggThing[];
 }): MockClientFixture {
   const family = jest.fn<Promise<BggFamily[]>, [BggFamilyQueryParams, AbortSignal?]>();
+  const rpgLine = jest.fn<Promise<BggRpgLine[]>, [BggRpgLineQueryParams, AbortSignal?]>();
   const thing = jest.fn<Promise<BggThing[]>, [BggThingQueryParams, AbortSignal?]>();
   const search = jest.fn<Promise<BggSearchResult[]>, [BggSearchQueryParams, AbortSignal?]>();
 
   thing.mockResolvedValue(options?.thingResults ?? []);
   search.mockResolvedValue(options?.searchResults ?? []);
   family.mockResolvedValue(options?.familyResults ?? []);
+  rpgLine.mockResolvedValue(options?.rpgLineResults ?? []);
 
   return {
     client: {
@@ -484,9 +581,11 @@ function buildMockClient(options?: {
       search: { query: search },
       user: { query: jest.fn() },
       family: { query: family },
+      rpgLine: { query: rpgLine },
     },
     thing,
     search,
     family,
+    rpgLine,
   };
 }

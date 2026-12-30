@@ -7,9 +7,9 @@ import { map, takeUntil, toArray } from 'rxjs/operators';
 import { BggCaller } from './bgg-caller';
 import { BoardGameGeekDriver } from './boardgamegeek.driver';
 import type { BggRequest } from './client/bgg-client.interface';
-import { BggLinkType, BggNameType, BggThingType, MAX_THINGS_PER_BATCH } from './constants';
+import { BGG_RPG_LINE_TYPE, BggLinkType, BggNameType, BggThingType, MAX_THINGS_PER_BATCH } from './constants';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
-import type { BggFamily, BggThing, BggThingId, BggThingSearchItem } from './types';
+import type { BggFamily, BggRpgLine, BggRpgLineSearchItem, BggThing, BggThingId, BggThingSearchItem } from './types';
 
 // ---------------------------------------------------------------------------
 // The driver's BggCaller is mocked, to isolate the driver from BGG. Only its
@@ -117,9 +117,18 @@ describe('BoardGameGeekDriver', () => {
       );
     });
 
-    it('declares publish year and content type as its filterable axes', async () => {
+    // Board game comes first: it's what BGG mostly holds.
+    it('covers board games and tabletop RPGs (#1575)', async () => {
+      expect((await describeOnce({})).coverage?.gameTypes).toEqual([
+        proto.GameType.GAME_TYPE_BOARD_GAME,
+        proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+      ]);
+    });
+
+    it('declares content type, game type and publish year as its filterable axes', async () => {
       expect((await describeOnce({})).filterableAxes).toEqual([
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE,
+        proto.SearchFilterAxis.SEARCH_FILTER_AXIS_GAME_TYPE,
         proto.SearchFilterAxis.SEARCH_FILTER_AXIS_PUBLISH_YEAR,
       ]);
     });
@@ -239,7 +248,7 @@ describe('BoardGameGeekDriver', () => {
     it('answers a malformed id NOT_FOUND without asking BGG for it, and fetches the rest', async () => {
       bggCaller.call.mockReturnValue(of([thing(5)]));
 
-      const answers = await fetchGames(['thing:5', 'not-a-number', 'thing:0x10', '5', 'family:5']);
+      const answers = await fetchGames(['thing:5', 'not-a-number', 'thing:0x10', '5', 'family:0', 'version:5']);
 
       expect(bggCaller.call).toHaveBeenCalledTimes(1);
       const byId = new Map(answers.map((answer) => [answer.externalId, answer]));
@@ -248,8 +257,10 @@ describe('BoardGameGeekDriver', () => {
       expect(byId.get('not-a-number')?.message).toContain('not-a-number');
       expect(byId.get('thing:0x10')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
       expect(byId.get('5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
-      expect(byId.get('family:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
-      expect(byId.get('family:5')?.message).toContain("expected 'thing:'");
+      expect(byId.get('family:0')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('family:0')?.message).toContain("expected 'family:'");
+      expect(byId.get('version:5')?.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(byId.get('version:5')?.message).toContain("expected 'thing:'");
     });
 
     it('asks BGG for the well-formed ids alone', async () => {
@@ -323,6 +334,112 @@ describe('BoardGameGeekDriver', () => {
         proto.ResultStatus.RESULT_STATUS_ERROR,
       ]);
       expect(answers[1].game).toBeUndefined();
+    });
+
+    // BGG numbers RPG lines as families, which /thing can't answer for (#1575).
+    describe('naming RPG lines (#1575)', () => {
+      /** Answers a call by what it asks BGG for, so either order of the two passes. */
+      const answerBy = ({ lines, things }: { lines: Observable<BggRpgLine[]>; things: Observable<BggThing[]> }) =>
+        bggCaller.call.mockImplementation((bggRequest) => {
+          const asked: string[] = [];
+          const query = (what: string) => ({
+            query: async () => {
+              asked.push(what);
+              return [];
+            },
+          });
+
+          (bggRequest as BggRequest<unknown>)({ thing: query('thing'), rpgLine: query('rpgLine') } as never)
+            .subscribe()
+            .unsubscribe();
+
+          return asked[0] === 'rpgLine' ? lines : things;
+        });
+
+      /** Every answer sent before the stream ended, and the error it ended with, if any. */
+      const fetchAll = async (externalIds: string[]) => {
+        const answers: proto.FetchGamesResponse[] = [];
+        const error = await new Promise<unknown>((resolve) => {
+          driver.fetchGames({ correlationId: 'c', externalIds }).subscribe({
+            next: (answer) => answers.push(answer),
+            error: resolve,
+            complete: () => resolve(undefined),
+          });
+        });
+
+        return { answers, error };
+      };
+
+      const statuses = (answers: proto.FetchGamesResponse[]) =>
+        Object.fromEntries(answers.map(({ externalId, status }) => [externalId, status]));
+
+      it('answers a thing and an RPG line with the same number, each its own game', async () => {
+        answerBy({ things: of([thing(118267)]), lines: of([DCC_LINE]) });
+
+        const answers = await fetchGames(['thing:118267', 'family:118267']);
+
+        expect(bggCaller.call).toHaveBeenCalledTimes(2);
+        expect(new Map(answers.map(({ externalId, game }) => [externalId, game?.gameType]))).toEqual(
+          new Map([
+            ['thing:118267', proto.GameType.GAME_TYPE_BOARD_GAME],
+            ['family:118267', proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME],
+          ]),
+        );
+      });
+
+      it('makes one call when every id is an RPG line, and answers NOT_FOUND for a family that is none', async () => {
+        answerBy({ things: of([]), lines: of([DCC_LINE]) });
+
+        const answers = await fetchGames(['family:118267', 'family:60542']);
+
+        expect(bggCaller.call).toHaveBeenCalledTimes(1);
+        expect(statuses(answers)).toEqual({
+          'family:118267': proto.ResultStatus.RESULT_STATUS_RESULT,
+          'family:60542': proto.ResultStatus.RESULT_STATUS_NOT_FOUND,
+        });
+      });
+
+      it('counts things and RPG lines together against its limit', async () => {
+        const ids = Array.from({ length: MAX_THINGS_PER_BATCH }, (_, index) => `thing:${index + 1}`);
+
+        await expect(fetchGames([...ids, 'family:1'])).rejects.toMatchObject({ code: 3 });
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      });
+
+      // The answers already sent stand, and only the failed call's ids are asked for again (#925).
+      it.each([
+        ['things', 'family:118267', () => ({ things: throwError(() => new Error('API down')), lines: of([DCC_LINE]) })],
+        ['RPG lines', 'thing:5', () => ({ things: of([thing(5)]), lines: throwError(() => new Error('API down')) })],
+      ])("sends the other call's answers before it errors when the call for %s fails", async (_label, kept, calls) => {
+        answerBy(calls());
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(error).toMatchObject({ message: 'API down' });
+        expect(answers.map(({ externalId }) => externalId)).toEqual([kept]);
+      });
+
+      it('waits for a slower call before it errors, whichever call fails first', async () => {
+        answerBy({
+          things: throwError(() => new Error('API down')),
+          lines: timer(5).pipe(map(() => [DCC_LINE])),
+        });
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(error).toMatchObject({ message: 'API down' });
+        expect(statuses(answers)).toEqual({ 'family:118267': proto.ResultStatus.RESULT_STATUS_RESULT });
+      });
+
+      it('errors once, and logs both, when both calls fail', async () => {
+        answerBy({ things: throwError(() => new Error('one')), lines: throwError(() => new Error('two')) });
+
+        const { answers, error } = await fetchAll(['thing:5', 'family:118267']);
+
+        expect(answers).toEqual([]);
+        expect(error).toMatchObject({ message: 'one' });
+        expect(logger.error).toHaveBeenCalledTimes(2);
+      });
     });
   });
 
@@ -664,14 +781,13 @@ describe('BoardGameGeekDriver', () => {
         return search.mock.calls[0]?.[0]?.type;
       };
 
-      it('asks BGG for base games and expansions when the search isn’t filtered', async () => {
-        await expect(typesAskedFor(undefined)).resolves.toEqual([
-          BggThingType.BoardGame,
-          BggThingType.BoardGameExpansion,
-        ]);
+      it('asks BGG for base games, expansions and RPG lines when the search isn’t filtered (#1575)', async () => {
+        const everything = [BggThingType.BoardGame, BggThingType.BoardGameExpansion, BGG_RPG_LINE_TYPE];
+
+        await expect(typesAskedFor(undefined)).resolves.toEqual(everything);
         await expect(
           typesAskedFor({ platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [] }),
-        ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion]);
+        ).resolves.toEqual(everything);
       });
 
       it('asks BGG for both thing types whatever the filter, and keeps only the content types named (#777)', async () => {
@@ -690,7 +806,7 @@ describe('BoardGameGeekDriver', () => {
             gameTypes: [],
             excludedGameTypes: [],
           }),
-        ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion]);
+        ).resolves.toEqual([BggThingType.BoardGame, BggThingType.BoardGameExpansion, BGG_RPG_LINE_TYPE]);
       });
 
       it('sends no expansion from a search filtered to base games, though BGG also labels it a base game (#777)', async () => {
@@ -837,6 +953,187 @@ describe('BoardGameGeekDriver', () => {
       });
     });
 
+    describe('filtered by game type (#1575)', () => {
+      const { GAME_TYPE_BOARD_GAME: BOARD_GAME, GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME: TTRPG } = proto.GameType;
+      const { CONTENT_TYPE_BASE_GAME: BASE_GAME, CONTENT_TYPE_EXPANSION: EXPANSION } = proto.ContentType;
+      const THINGS = [BggThingType.BoardGame, BggThingType.BoardGameExpansion];
+
+      /** The types the search asked BGG for, or undefined when it asked nothing, with every frame it sent. */
+      const searchWith = async (filter: Partial<proto.SearchFilter>) => {
+        const search = jest.fn().mockResolvedValue([]);
+        bggCaller.call.mockImplementation((bggRequest) =>
+          (bggRequest as BggRequest<unknown>)({ search: { query: search } } as never),
+        );
+
+        const frames = await firstValueFrom(
+          driver
+            .searchGames({
+              correlationId: 'c',
+              query: 'x',
+              filter: { platformTypes: [], contentTypes: [], gameTypes: [], excludedGameTypes: [], ...filter },
+            })
+            .pipe(toArray()),
+        );
+
+        return { asked: search.mock.calls[0]?.[0].type, frames };
+      };
+
+      it.each<[string, Partial<proto.SearchFilter>, string[]]>([
+        [
+          'the types a search leaves out by default',
+          { excludedGameTypes: [TTRPG, proto.GameType.GAME_TYPE_TRADING_CARD_GAME] },
+          THINGS,
+        ],
+        ['board games', { gameTypes: [BOARD_GAME] }, THINGS],
+        ['RPGs', { gameTypes: [TTRPG] }, [BGG_RPG_LINE_TYPE]],
+        ['board games and RPGs', { gameTypes: [BOARD_GAME, TTRPG] }, [...THINGS, BGG_RPG_LINE_TYPE]],
+        ['no board games', { excludedGameTypes: [BOARD_GAME] }, [BGG_RPG_LINE_TYPE]],
+        ['both, with one of them left out', { gameTypes: [BOARD_GAME, TTRPG], excludedGameTypes: [TTRPG] }, THINGS],
+        ['base games that are RPGs', { gameTypes: [TTRPG], contentTypes: [BASE_GAME] }, [BGG_RPG_LINE_TYPE]],
+        ['expansions of either type', { contentTypes: [EXPANSION] }, THINGS],
+      ])('asks BGG only for what %s can be', async (_label, filter, asked) => {
+        await expect(searchWith(filter)).resolves.toMatchObject({ asked });
+      });
+
+      it.each<[string, Partial<proto.SearchFilter>]>([
+        ['a game type BGG has none of', { gameTypes: [proto.GameType.GAME_TYPE_VIDEO_GAME] }],
+        ['nothing it covers', { excludedGameTypes: [BOARD_GAME, TTRPG] }],
+        ['RPG expansions, which BGG has none of', { gameTypes: [TTRPG], contentTypes: [EXPANSION] }],
+        ['RPG bundles', { gameTypes: [TTRPG], contentTypes: [proto.ContentType.CONTENT_TYPE_BUNDLE] }],
+      ])('ends at once, without asking BGG, when it leaves %s', async (_label, filter) => {
+        await expect(searchWith(filter)).resolves.toEqual({
+          asked: undefined,
+          frames: [{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE }],
+        });
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('finding RPG lines (#1575)', () => {
+      const LINE_ITEM: BggRpgLineSearchItem = { id: 'family:118267', type: 'rpg', name: 'Dungeon Crawler Carl RPG' };
+
+      interface Upstream {
+        lines?: jest.Mock;
+        search: (BggRpgLineSearchItem | BggThingSearchItem)[];
+        things?: jest.Mock;
+      }
+
+      /** The games a search sends over a stand-in client, and whether it ended with SOURCE_DONE. */
+      const searchOver = async ({
+        lines = jest.fn().mockResolvedValue([]),
+        search,
+        things = jest.fn().mockResolvedValue([]),
+      }: Upstream) => {
+        bggCaller.call.mockImplementation((bggRequest) =>
+          (bggRequest as BggRequest<unknown>)({
+            search: { query: jest.fn().mockResolvedValue([{ total: search.length, items: search }]) },
+            thing: { query: things },
+            rpgLine: { query: lines },
+          } as never),
+        );
+
+        const frames = await firstValueFrom(
+          driver.searchGames({ correlationId: 'c', query: 'x', limit: 50 }).pipe(toArray()),
+        );
+
+        return {
+          done: frames.at(-1)?.status === proto.ResultStatus.RESULT_STATUS_SOURCE_DONE,
+          games: frames.flatMap(({ game }) => game ?? []),
+        };
+      };
+
+      it('sends a line filled in from /family, as a base game typed a tabletop RPG, with no release', async () => {
+        const lines = jest.fn().mockResolvedValue([DCC_LINE]);
+
+        const { games } = await searchOver({ search: [LINE_ITEM], lines });
+
+        expect(lines).toHaveBeenCalledWith({ id: [118267] }, expect.anything());
+        expect(games).toEqual([
+          expect.objectContaining({
+            externalId: 'family:118267',
+            title: 'Dungeon Crawler Carl RPG',
+            contentType: proto.ContentType.CONTENT_TYPE_BASE_GAME,
+            gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+            thumbnailUrl: 'https://cf.geekdo.com/dcc-thumb.jpg',
+            summary: 'Compete for fame.',
+            availableReleases: [],
+          }),
+        ]);
+      });
+
+      it('sends a thing and a line that share a number, each with its own details', async () => {
+        const { games } = await searchOver({
+          search: [{ ...CATAN_SEARCH, id: 'thing:118267' }, LINE_ITEM],
+          things: jest.fn().mockResolvedValue([{ ...CATAN_THING, id: 'thing:118267' }]),
+          lines: jest.fn().mockResolvedValue([DCC_LINE]),
+        });
+
+        expect(games.map(({ externalId, thumbnailUrl }) => [externalId, thumbnailUrl])).toEqual([
+          ['thing:118267', 'https://cf.geekdo.com/catan-thumb.jpg'],
+          ['family:118267', 'https://cf.geekdo.com/dcc-thumb.jpg'],
+        ]);
+      });
+
+      it('asks for lines in batches of 20, apart from the things', async () => {
+        const ids = Array.from({ length: 25 }, (_, index) => index + 1);
+        const lines = jest.fn().mockResolvedValue([]);
+        const things = jest.fn().mockResolvedValue([]);
+
+        await searchOver({
+          search: [CATAN_SEARCH, ...ids.map((id): BggRpgLineSearchItem => ({ ...LINE_ITEM, id: `family:${id}` }))],
+          lines,
+          things,
+        });
+
+        expect(lines.mock.calls.map(([params]) => params.id)).toEqual([ids.slice(0, 20), ids.slice(20)]);
+        expect(things).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['fails', () => jest.fn().mockRejectedValue(new Error('BGG is down')), 'BGG is down'],
+        ['leaves the line out', () => jest.fn().mockResolvedValue([]), 'BGG left out family:118267'],
+      ])(
+        'sends a line as search found it, with a warning, when /family %s, and keeps the things’ details',
+        async (_label, lines, warning) => {
+          const { done, games } = await searchOver({
+            search: [CATAN_SEARCH, LINE_ITEM],
+            things: jest.fn().mockResolvedValue([CATAN_THING]),
+            lines: lines(),
+          });
+
+          expect(done).toBe(true);
+          expect(games.map(({ title, thumbnailUrl }) => [title, thumbnailUrl])).toEqual([
+            ['Catan', 'https://cf.geekdo.com/catan-thumb.jpg'],
+            ['Dungeon Crawler Carl RPG', undefined],
+          ]);
+          expect(logger.warn).toHaveBeenCalledTimes(1);
+          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(warning));
+        },
+      );
+
+      it('sends a stalled line as search found it at the deadline things have', async () => {
+        jest.useFakeTimers();
+
+        try {
+          const searched = searchOver({
+            search: [CATAN_SEARCH, LINE_ITEM],
+            things: jest.fn().mockResolvedValue([CATAN_THING]),
+            lines: jest.fn().mockReturnValue(new Promise(() => undefined)),
+          });
+          await jest.advanceTimersByTimeAsync(12_000);
+
+          const { done, games } = await searched;
+          expect(done).toBe(true);
+          expect(games.map(({ thumbnailUrl }) => thumbnailUrl)).toEqual([
+            'https://cf.geekdo.com/catan-thumb.jpg',
+            undefined,
+          ]);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
     describe('filtered by publish year (#719)', () => {
       it('narrows by the publish-year range it is sent', async () => {
         const search = jest.fn().mockResolvedValue([
@@ -911,7 +1208,36 @@ describe('BoardGameGeekDriver', () => {
       expect(response.message).toContain('API down');
     });
 
-    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+    it('answers an RPG line for a family id, asking BGG for that line (#1575)', async () => {
+      bggCaller.call.mockReturnValue(of([DCC_LINE]));
+
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'family:118267' }));
+
+      expect(response).toMatchObject({
+        status: proto.ResultStatus.RESULT_STATUS_RESULT,
+        game: {
+          externalId: 'family:118267',
+          title: 'Dungeon Crawler Carl Role Playing Game',
+          gameType: proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+        },
+      });
+
+      const query = jest.fn().mockResolvedValue([]);
+      await firstValueFrom((bggCaller.call.mock.calls[0][0] as BggRequest<unknown>)({ rpgLine: { query } } as never));
+      expect(query).toHaveBeenCalledWith({ id: [118267] }, expect.anything());
+    });
+
+    // BGG answers a board game family with nothing when it's asked for as an RPG line (checked live 2026-12-29).
+    it('answers NOT_FOUND for a family that is no RPG line (#1575)', async () => {
+      bggCaller.call.mockReturnValue(of([]));
+
+      const response = await firstValueFrom(driver.fetchGame({ correlationId: 'c', externalId: 'family:60542' }));
+
+      expect(response.status).toBe(proto.ResultStatus.RESULT_STATUS_NOT_FOUND);
+      expect(response.message).toContain('family:60542');
+    });
+
+    it.each(['not-a-number', '13', 'version:13'])(
       'returns NOT_FOUND with a parse-error message when externalId is %p (#970, #1567)',
       async (externalId) => {
         // No game can have the ID, so it isn't a failed call and must not count toward auto-disable.
@@ -1060,7 +1386,28 @@ describe('BoardGameGeekDriver', () => {
       expect(frames[0].message).toContain('BGG unreachable');
     });
 
-    it.each(['not-a-number', '13', 'family:13', 'version:13'])(
+    // BGG lists no expansions of an RPG line: its books are products (#1575).
+    it('answers an empty list for an RPG line, without asking BGG (#1575)', async () => {
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'family:118267' }).pipe(toArray()),
+      );
+
+      expect(frames).toEqual([{ correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE }]);
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it.each(['family:abc', 'family:0'])('emits ERROR for %p, which is no family id (#1575)', async (baseExternalId) => {
+      const frames = await firstValueFrom(
+        driver.fetchExpansions({ correlationId: 'c', baseExternalId }).pipe(toArray()),
+      );
+
+      expect(frames).toHaveLength(1);
+      expect(frames[0].status).toBe(proto.ResultStatus.RESULT_STATUS_ERROR);
+      expect(frames[0].message).toContain("expected 'family:'");
+      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+
+    it.each(['not-a-number', '13', 'version:13'])(
       'emits ERROR when baseExternalId is %p and never calls BggCaller (#1567)',
       async (baseExternalId) => {
         const frames = await firstValueFrom(
@@ -1469,4 +1816,13 @@ const BASE_WITH_TWO_EXPANSIONS: BggThing = {
 const BASE_WITH_NO_EXPANSIONS: BggThing = {
   ...CATAN_THING,
   links: (CATAN_THING.links ?? []).filter((l) => l.type !== BggLinkType.BoardGameExpansion),
+};
+
+/** The Dungeon Crawler Carl RPG. Thing 118267 is an unrelated video game (#1567). */
+const DCC_LINE: BggRpgLine = {
+  id: 'family:118267',
+  names: [{ type: BggNameType.Primary, value: 'Dungeon Crawler Carl Role Playing Game' }],
+  description: 'Compete for fame.',
+  thumbnail: 'https://cf.geekdo.com/dcc-thumb.jpg',
+  mechanics: [{ type: BggLinkType.RpgMechanic, id: 2094, value: 'Skill Based (buy or gain skills)' }],
 };

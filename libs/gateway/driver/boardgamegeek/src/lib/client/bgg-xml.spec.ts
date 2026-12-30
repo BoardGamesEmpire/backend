@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseFamilies, parseSearch, parseThings, parseUser } from './bgg-xml';
+import { parseFamilies, parseRpgLines, parseSearch, parseThings, parseUser } from './bgg-xml';
 
 /**
  * A live `thing` answer from 2026-10-22, trimmed to one game (Tzolk'in): its
@@ -387,5 +387,79 @@ describe('parseFamilies (#1450)', () => {
 
   it('fails on an answer with no items document, so a proxy page never reads as no family', () => {
     expect(() => parseFamilies('<html><body>Please wait</body></html>')).toThrow('BGG answered without an <items>');
+  });
+});
+
+/** A `/family` answer to `type=rpg` holding one item of `inner`. */
+const rpgLineXml = (inner: string, attributes = 'type="rpg" id="118267"') =>
+  `<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse">` +
+  `<item ${attributes}>${inner}</item></items>`;
+
+describe('parseRpgLines (#1575)', () => {
+  it("reads the recorded answer for the Dungeon Crawler Carl line, without the line's items", () => {
+    const lines = parseRpgLines(
+      readFileSync(join(__dirname, '../../testing/fixtures/family__id=118267__type=rpg.xml'), 'utf8'),
+    );
+
+    expect(lines).toEqual([
+      {
+        id: 'family:118267',
+        names: [{ type: 'primary', sortindex: 1, value: 'Dungeon Crawler Carl Role Playing Game' }],
+        description: expect.stringMatching(/^Compete for fame/),
+        image: expect.stringMatching(/^https:.*pic9634448\.jpg$/),
+        thumbnail: expect.stringMatching(/^https:.*pic9634448\.jpg$/),
+        mechanics: [
+          { type: 'rpgmechanic', id: 2122, value: 'Dice (Various)', inbound: undefined },
+          { type: 'rpgmechanic', id: 2096, value: 'Level Based (Earn XP and level up)', inbound: undefined },
+          { type: 'rpgmechanic', id: 2094, value: 'Skill Based (buy or gain skills)', inbound: undefined },
+        ],
+      },
+    ]);
+  });
+
+  it('keeps the outbound mechanic links alone, not a system, a family, an item or an inbound link', () => {
+    const [line] = parseRpgLines(
+      rpgLineXml(
+        '<link type="rpg" id="1" value="Core Rulebook" inbound="true"/>' +
+          '<link type="rpgsystem" id="2" value="D&amp;D 5E Game System"/>' +
+          '<link type="rpgfamily" id="3" value="Dungeons &amp; Dragons"/>' +
+          '<link type="rpgmechanic" id="4" value="Pointing here" inbound="true"/>' +
+          '<link type="rpgmechanic" id="2088" value="Dice (Primarily d20)"/>',
+      ),
+    );
+
+    expect(line.mechanics.map(({ id }) => id)).toEqual([2088]);
+  });
+
+  it('keeps text as sent, since the mapper decodes it (#716, #863)', () => {
+    const [line] = parseRpgLines(
+      rpgLineXml('<name type="primary" sortindex="1" value="D&amp;D"/><description>a&amp;mdash;b</description>'),
+    );
+
+    expect(line.names?.[0].value).toBe('D&amp;D');
+    expect(line.description).toBe('a&amp;mdash;b');
+  });
+
+  it('reads several lines from one answer', () => {
+    const lines = parseRpgLines(
+      '<items termsofuse=""><item type="rpg" id="118267"/><item type="rpg" id="17181"/></items>',
+    );
+
+    expect(lines.map(({ id }) => id)).toEqual(['family:118267', 'family:17181']);
+  });
+
+  it.each([
+    ['another type of family', 'type="boardgamefamily" id="60542"'],
+    ['no valid id', 'type="rpg" id="0"'],
+  ])('leaves out an item with %s', (_label, attributes) => {
+    expect(parseRpgLines(rpgLineXml('<name type="primary" value="X"/>', attributes))).toEqual([]);
+  });
+
+  it('reads an answer with no item as no lines', () => {
+    expect(parseRpgLines('<items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse"></items>')).toEqual([]);
+  });
+
+  it('fails on an answer with no items document, so a proxy page never reads as no line', () => {
+    expect(() => parseRpgLines('<html><body>Please wait</body></html>')).toThrow('BGG answered without an <items>');
   });
 });

@@ -1,15 +1,17 @@
 import type { UpstreamFetch } from '@boardgamesempire/gateway-driver-contract';
 import { discardBody } from '@boardgamesempire/gateway-driver-contract';
 import { setTimeout as wait } from 'node:timers/promises';
+import { BGG_RPG_LINE_TYPE } from '../constants';
 import type {
   BggClientLike,
   BggFamilyQueryParams,
+  BggRpgLineQueryParams,
   BggSearchQueryParams,
   BggThingQueryParams,
   BggUserQueryParams,
 } from './bgg-client.interface';
 import { BggHttpError } from './bgg-http.error';
-import { parseFamilies, parseSearch, parseThings, parseUser } from './bgg-xml';
+import { parseFamilies, parseRpgLines, parseSearch, parseThings, parseUser } from './bgg-xml';
 
 export const BGG_BASE_URL = 'https://boardgamegeek.com/xmlapi2';
 
@@ -101,6 +103,10 @@ export function createBggClient(options: BggClientOptions): BggClientLike {
     family: {
       query: async (params: BggFamilyQueryParams, signal?: AbortSignal) =>
         parseFamilies(await get('family', { ...params }, signal)),
+    },
+    rpgLine: {
+      query: async ({ id }: BggRpgLineQueryParams, signal?: AbortSignal) =>
+        parseRpgLines(await get('family', { id, type: BGG_RPG_LINE_TYPE }, signal)),
     },
     thing: {
       query: async (params: BggThingQueryParams, signal?: AbortSignal) =>

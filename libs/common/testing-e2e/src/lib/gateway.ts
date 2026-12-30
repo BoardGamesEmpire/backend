@@ -81,6 +81,7 @@ export interface GatewayDescribeReply {
 
   readonly coverage: {
     readonly contentTypes: readonly string[];
+    readonly gameTypes: readonly string[];
     readonly platformTypes: readonly string[];
   } | null;
 

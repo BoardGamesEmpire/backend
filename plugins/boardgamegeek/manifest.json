@@ -1,12 +1,12 @@
 {
   "slug": "data-gateway-boardgamegeek",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "bgeCompat": ">=0.0.0 <1.0.0",
   "category": "data-gateway",
   "scope": "server",
   "displayName": { "en": "BoardGameGeek" },
   "description": {
-    "en": "Searches BoardGameGeek and imports its board games into the game catalog."
+    "en": "Searches BoardGameGeek and imports its board games and tabletop RPGs into the game catalog."
   },
   "features": [],
   "permissions": { "declares": [], "checks": [] },
