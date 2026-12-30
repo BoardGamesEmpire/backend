@@ -8,6 +8,7 @@ import {
   productNotFound,
   productPlatformNotFound,
   productPlatformRequired,
+  productServerOwnedStaysPublic,
   productVersionFollowsParent,
   productVersionHasNoLinks,
   productVersionNotNestable,
@@ -55,6 +56,12 @@ describe('product refusals (#1571)', () => {
       'PRODUCT_DESCRIPTION_TOO_LONG',
     ],
     ['a game linked twice', () => productGameLinkedTwice('g'), HttpStatus.BAD_REQUEST, 'PRODUCT_GAME_LINKED_TWICE'],
+    [
+      'narrowing an imported product',
+      () => productServerOwnedStaysPublic(),
+      HttpStatus.BAD_REQUEST,
+      'PRODUCT_SERVER_OWNED_STAYS_PUBLIC',
+    ],
   ])('answers %s with its status and code', (_case, build, status, code) => {
     const error = build();
 

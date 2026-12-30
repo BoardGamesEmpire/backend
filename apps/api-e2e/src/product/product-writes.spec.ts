@@ -11,10 +11,10 @@ import {
 } from '@bge/product';
 import { randomUUID } from 'node:crypto';
 import { arrangeUser } from '../database/play-fixtures';
-import { expectLockWaiter, withBarrier } from '../support/lock-barrier';
 import { tabletopPlatform } from '../support/seeded-platforms';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import { behind, deletingAccountDuring } from './concurrent-writes';
 
 /**
  * The rules `@bge/product` holds that need more than one row (#1571): a
@@ -74,143 +74,6 @@ describe('writing products (#1571)', () => {
 
   const update = (id: string, changes: Omit<Parameters<typeof updateProduct>[2], 'updatedById'>) =>
     inTransaction((tx) => updateProduct(tx, id, { updatedById: createdById, ...changes }));
-
-  /**
-   * Runs `first` in a transaction and holds it open, starts `second` in
-   * another, and lets `first` commit only once `second` is waiting on a lock it
-   * holds. `second`'s outcome is what is returned. A `second` that finishes
-   * without waiting fails here: it decided on the state `first` had not yet
-   * committed, which is the race the row lock exists to close.
-   */
-  async function behind<T>(
-    first: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    second: (tx: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return withBarrier(async (barrier) => {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-
-      let holding!: (pid: number) => void;
-      const held = new Promise<number>((resolve) => {
-        holding = resolve;
-      });
-
-      const holder = db.client.$transaction(
-        async (tx) => {
-          await first(tx);
-          const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-          holding(pid);
-          await released;
-        },
-        { timeout: 20_000 },
-      );
-      // A failure in `first` rejects before `held` ever resolves.
-      const heldBy = await Promise.race([held, holder.then(() => Promise.reject(new Error('never held')))]);
-
-      let settled: string | undefined;
-      const waiter = db.client.$transaction(second, { timeout: 20_000 });
-      waiter.then(
-        () => (settled = 'it succeeded'),
-        (error: unknown) => (settled = `it failed: ${String(error)}`),
-      );
-
-      try {
-        await expectLockWaiter(barrier, { description: 'the second write', heldBy, settledEarly: () => settled });
-      } finally {
-        release();
-        await holder;
-      }
-
-      return waiter;
-    });
-  }
-
-  /** `tx`, with its `product[method]` held back until `pause` resolves. */
-  function pausingBefore(
-    tx: Prisma.TransactionClient,
-    method: 'create' | 'update',
-    pause: () => Promise<void>,
-  ): Prisma.TransactionClient {
-    const product = new Proxy(tx.product, {
-      get: (delegate, property) =>
-        property === method
-          ? async (args: unknown) => {
-              await pause();
-
-              return Reflect.apply(delegate[method], delegate, [args]);
-            }
-          : Reflect.get(delegate, property),
-    });
-
-    return new Proxy(tx, {
-      get: (client, property) => (property === 'product' ? product : Reflect.get(client, property)),
-    });
-  }
-
-  /**
-   * Runs `write` in a transaction paused just before it calls
-   * `tx.product[pausedAt]`, so it holds its product row and has written
-   * nothing, then deletes the account of `userId`, and lets the write go on
-   * once the deletion is waiting on it. Both must succeed: a write that had not
-   * locked the user first would leave each waiting on the other, and Postgres
-   * would abort one.
-   */
-  async function deletingAccountDuring(
-    userId: string,
-    pausedAt: 'create' | 'update',
-    write: (tx: Prisma.TransactionClient) => Promise<unknown>,
-  ): Promise<void> {
-    await withBarrier(async (barrier) => {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-
-      let pausedBy!: (pid: number) => void;
-      const paused = new Promise<number>((resolve) => {
-        pausedBy = resolve;
-      });
-
-      const writing = db.client.$transaction(
-        async (tx) => {
-          const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-
-          return write(
-            pausingBefore(tx, pausedAt, async () => {
-              pausedBy(pid);
-              await released;
-            }),
-          );
-        },
-        { timeout: 20_000 },
-      );
-      // A write that fails or finishes before the pause rejects the race.
-      const heldBy = await Promise.race([paused, writing.then(() => Promise.reject(new Error('never paused')))]);
-
-      let settled: string | undefined;
-      const deletion = db.client.user.delete({ where: { id: userId } }).then(
-        () => (settled = 'it succeeded'),
-        (error: unknown) => {
-          settled = `it failed: ${String(error)}`;
-          throw error;
-        },
-      );
-      const outcomes = Promise.allSettled([writing, deletion]);
-
-      try {
-        await expectLockWaiter(barrier, { description: 'the account deletion', heldBy, settledEarly: () => settled });
-      } finally {
-        release();
-      }
-
-      const failures = (await outcomes).flatMap((outcome) =>
-        outcome.status === 'rejected' ? [String(outcome.reason)] : [],
-      );
-      expect(failures).toEqual([]);
-    });
-  }
 
   describe('the platform', () => {
     it('puts a product with no platform named on Tabletop', async () => {
@@ -545,6 +408,7 @@ describe('writing products (#1571)', () => {
 
       await expect(
         behind(
+          db.client,
           (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Plays }),
           (tx) => updateProduct(tx, id, { platformId: null, updatedById: createdById }),
         ),
@@ -558,6 +422,7 @@ describe('writing products (#1571)', () => {
 
       await expect(
         behind(
+          db.client,
           (tx) => updateProduct(tx, id, { platformId: null, updatedById: createdById }),
           (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Plays }),
         ),
@@ -570,6 +435,7 @@ describe('writing products (#1571)', () => {
 
       await expect(
         behind(
+          db.client,
           (tx) => updateProduct(tx, parentId, { reach: Reach.Public, updatedById: createdById }),
           (tx) => addProductVersion(tx, parentId, { title: 'e2e version' }),
         ),
@@ -581,6 +447,7 @@ describe('writing products (#1571)', () => {
       let versionId = '';
 
       await behind(
+        db.client,
         async (tx) => {
           ({ id: versionId } = await addProductVersion(tx, parentId, { title: 'e2e version' }));
         },
@@ -596,6 +463,7 @@ describe('writing products (#1571)', () => {
 
       await expect(
         behind(
+          db.client,
           (tx) => softDeleteProduct(tx, id, createdById),
           (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
         ),
@@ -608,6 +476,7 @@ describe('writing products (#1571)', () => {
       const { id } = await create();
 
       await behind(
+        db.client,
         (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
         (tx) => softDeleteProduct(tx, id, createdById),
       );
@@ -621,6 +490,7 @@ describe('writing products (#1571)', () => {
       let versionId = '';
 
       await behind(
+        db.client,
         async (tx) => {
           ({ id: versionId } = await addProductVersion(tx, parentId, { title: 'e2e version' }));
         },
@@ -637,6 +507,7 @@ describe('writing products (#1571)', () => {
 
       await expect(
         behind(
+          db.client,
           (tx) => tx.game.delete({ where: { id: gameId } }),
           (tx) => setProductGameLink(tx, id, { gameId, role: ProductGameRole.Adds }),
         ),
@@ -651,7 +522,7 @@ describe('writing products (#1571)', () => {
     it('lets both finish when the creator is deleted while a version is added', async () => {
       const { id: parentId } = await create();
 
-      await deletingAccountDuring(createdById, 'create', (tx) =>
+      await deletingAccountDuring(db.client, createdById, { method: 'create' }, (tx) =>
         addProductVersion(tx, parentId, { title: 'e2e version' }),
       );
 
@@ -664,7 +535,7 @@ describe('writing products (#1571)', () => {
     it('lets both finish when the creator is deleted while they edit the product', async () => {
       const { id } = await create();
 
-      await deletingAccountDuring(createdById, 'update', (tx) =>
+      await deletingAccountDuring(db.client, createdById, { method: 'update' }, (tx) =>
         updateProduct(tx, id, { title: 'e2e edited', updatedById: createdById }),
       );
 
@@ -681,7 +552,7 @@ describe('writing products (#1571)', () => {
         await db.client.product.update({ where: { id }, data: { updatedById: previousUpdaterId } });
       }
 
-      await deletingAccountDuring(previousUpdaterId, 'update', (tx) =>
+      await deletingAccountDuring(db.client, previousUpdaterId, { method: 'update' }, (tx) =>
         updateProduct(tx, parentId, { reach: Reach.Public, updatedById: createdById }),
       );
 
@@ -694,7 +565,7 @@ describe('writing products (#1571)', () => {
       const updaterId = await arrangeUser(db.client);
       const { id } = await create();
 
-      await deletingAccountDuring(updaterId, 'update', (tx) =>
+      await deletingAccountDuring(db.client, updaterId, { method: 'update' }, (tx) =>
         updateProduct(tx, id, { title: 'e2e edited', updatedById: updaterId }),
       );
 

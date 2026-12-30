@@ -91,8 +91,9 @@ export class ProductController {
     description:
       'An empty body or a field that failed validation (no code); a new description that is too long ' +
       '(PRODUCT_DESCRIPTION_TOO_LONG); clearing the platform while a Plays link stands ' +
-      '(PRODUCT_PLATFORM_REQUIRED); or a new kind, platform, game type or reach on a version ' +
-      '(PRODUCT_VERSION_FOLLOWS_PARENT)',
+      '(PRODUCT_PLATFORM_REQUIRED); a new kind, platform, game type or reach on a version ' +
+      '(PRODUCT_VERSION_FOLLOWS_PARENT); or a reach other than Public on an imported product ' +
+      '(PRODUCT_SERVER_OWNED_STAYS_PUBLIC)',
   })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
@@ -164,7 +165,9 @@ export class ProductController {
 
   @ApiOperation({
     summary: 'Unlink a product from a game',
-    description: 'Removes the link, also once you can no longer read its game. See #1577.',
+    description:
+      'Removes the link, also once you can no longer read its game. If the product’s DataGateway names the game, the ' +
+      'next import of either adds the link again; a changed role is kept. See #1577 and #1576.',
   })
   @ApiParam({ name: 'id', type: String })
   @ApiParam({ name: 'gameId', type: String })

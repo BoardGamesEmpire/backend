@@ -33,6 +33,15 @@ export function productVersionNotNestable(): CodedHttpException {
   );
 }
 
+/** Narrowing the reach of a product the server owns, such as an imported one (#1576). */
+export function productServerOwnedStaysPublic(): CodedHttpException {
+  return new CodedHttpException(
+    Http.BadRequest,
+    'PRODUCT_SERVER_OWNED_STAYS_PUBLIC',
+    t('errors.product.server_owned_stays_public'),
+  );
+}
+
 /** A version has no links of its own: it is read through its parent's (#1571). */
 export function productVersionHasNoLinks(): CodedHttpException {
   return new CodedHttpException(

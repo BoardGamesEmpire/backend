@@ -21,10 +21,18 @@ A write answers the product without the product read rule, since the caller just
 - Versions are one deep, and have no links of their own.
 - Deleting a product deletes its versions with it, by their tombstones.
 - A version's reach, creator and kind are copied from its product, and reach and kind change with it in the same transaction. Its platform and game type stay null and are read from the product.
+- A product a service account created, as an imported one is, stays Public.
 
 Each function runs in the caller's transaction, under READ COMMITTED. Rows are locked in one order, which any other write to a product follows too: the users it refers to, then the product, then the games it links, then its links or versions. Users come first so a write can't deadlock with an account deletion. Every write to an existing product takes its row lock, so two writes to a product take turns. **None of them checks a permission**: whoever calls one has already decided the actor may. `description` is stored as given, so a caller sanitizes it first.
 
-The routes call them, adding the permission, the game read check, the sanitizing and the keyed create. The import (#1576) calls them next.
+The routes call them, adding the permission, the game read check, the sanitizing and the keyed create.
+
+`product-import-writes.ts` holds what an import writes (#1576), built on the same functions:
+
+- `importProduct` stores the product a DataGateway link names: new (Public, the service account's), updated, or brought back with the versions deleted with it. It links no game. The link stores the external ids of the games the DataGateway names, by role.
+- `addMissingProductGameLinks` adds the links a product lacks. It never changes a role or removes a link, and a product deleted in the meantime takes none, without failing.
+
+A caller of `importProduct` runs its whole transaction again when it fails with a unique violation or a deadlock, either of which aborts it. A unique violation is what another import of the same new product leaves; a deadlock can come from an account deletion that the lock order doesn't cover.
 
 ## Running unit tests
 

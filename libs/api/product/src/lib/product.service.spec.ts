@@ -267,6 +267,7 @@ describe('ProductService', () => {
       // The row `lockLiveProduct` reads, and the users it stamps.
       db.product.findUnique.mockResolvedValue({
         createdById: 'user-1',
+        deletedAt: null,
         id: 'product-1',
         kind: 'Book',
         parentId: null,
@@ -327,6 +328,7 @@ describe('ProductService', () => {
       unwrapTransaction(db);
       db.product.findUnique.mockResolvedValue({
         createdById: 'user-1',
+        deletedAt: null,
         id: 'product-1',
         kind: 'Book',
         parentId: null,
