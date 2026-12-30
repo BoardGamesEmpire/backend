@@ -29,6 +29,18 @@ const {
   PRODUCT_GAME_ROLE_SUPPORTS: SUPPORTS,
 } = proto.ProductGameRole;
 
+/**
+ * Whether a product filter can keep anything BGG has: every product is a
+ * tabletop RPG's. Of a product filter, only game types, excluded game types and
+ * publish year narrow here (#1576).
+ */
+export function keepsProducts(filter: proto.SearchFilter | undefined): boolean {
+  const gameTypes = filter?.gameTypes ?? [];
+  const rpg = proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME;
+
+  return (gameTypes.length === 0 || gameTypes.includes(rpg)) && !(filter?.excludedGameTypes ?? []).includes(rpg);
+}
+
 /** The strongest first: a product has one role, the strongest of its categories (#1576). */
 const ROLE_STRENGTH: readonly proto.ProductGameRole[] = [PLAYS, ADDS, SUPPORTS];
 

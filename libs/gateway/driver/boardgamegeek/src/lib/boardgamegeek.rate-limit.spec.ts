@@ -51,6 +51,12 @@ const fetchGames = (driver: BoardGameGeekDriver) =>
 const fetchExpansions = (driver: BoardGameGeekDriver) =>
   firstValueFrom(driver.fetchExpansions({ correlationId: 'c', baseExternalId: 'thing:13' }).pipe(toArray()));
 
+const searchProducts = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.searchProducts({ correlationId: 'c', query: 'catan', productKinds: [] }).pipe(toArray()));
+
+const fetchProduct = (driver: BoardGameGeekDriver) =>
+  firstValueFrom(driver.fetchProduct({ correlationId: 'c', externalId: 'thing:13' }));
+
 // A 429 the caller's one retry can't absorb is throttled, not an error, so
 // the server waits and asks again rather than read it as a failure (#1770).
 describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => {
@@ -146,6 +152,28 @@ describe('BoardGameGeekDriver when BGG throttles past its retry (#1770)', () => 
       await expect(fetchFamilyGames(driverOver(alwaysThrottled()))).resolves.toEqual([
         { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED, retryAfterMs: 1 },
       ]);
+    });
+  });
+
+  describe('products (#1576)', () => {
+    it('answers a product search RATE_LIMITED, then SOURCE_DONE', async () => {
+      await expect(searchProducts(driverOver(alwaysThrottled()))).resolves.toEqual([
+        {
+          correlationId: 'c',
+          status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+          retryAfterMs: 1,
+          filteredAfterPaging: false,
+        },
+        { correlationId: 'c', status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE, filteredAfterPaging: false },
+      ]);
+    });
+
+    it('answers a product fetch RATE_LIMITED with the wait BGG asked for', async () => {
+      await expect(fetchProduct(driverOver(throttledPastTheCap()))).resolves.toEqual({
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 120_000,
+      });
     });
   });
 
