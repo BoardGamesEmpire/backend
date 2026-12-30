@@ -15,6 +15,7 @@ import {
   chunk,
   collapseSearchItems,
   fetchFamilyRequest,
+  fetchRpgLineItemIdsRequest,
   fetchRpgLinesRequest,
   fetchThingRequest,
   fetchThingsRequest,
@@ -582,6 +583,7 @@ function buildMockClient(options?: {
       user: { query: jest.fn() },
       family: { query: family },
       rpgLine: { query: rpgLine },
+      rpgLineItems: { query: jest.fn() },
     },
     thing,
     search,
@@ -589,3 +591,13 @@ function buildMockClient(options?: {
     rpgLine,
   };
 }
+
+describe('fetchRpgLineItemIdsRequest (#1576)', () => {
+  it('asks for the line by its number', async () => {
+    const query = jest.fn().mockResolvedValue(['thing:1']);
+    const client = { rpgLineItems: { query } } as unknown as BggClientLike;
+
+    await expect(firstValueFrom(fetchRpgLineItemIdsRequest('family:118267')(client))).resolves.toEqual(['thing:1']);
+    expect(query).toHaveBeenCalledWith({ id: 118267 }, expect.any(AbortSignal));
+  });
+});

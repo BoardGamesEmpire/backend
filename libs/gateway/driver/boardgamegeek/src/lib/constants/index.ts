@@ -45,6 +45,13 @@ export enum BggLinkType {
   BoardGameVersion = 'boardgameversion',
   Language = 'language',
   RpgMechanic = 'rpgmechanic',
+
+  /** A line's items name it outbound, and the line names them inbound (#1576). */
+  Rpg = 'rpg',
+  RpgCategory = 'rpgcategory',
+  RpgDesigner = 'rpgdesigner',
+  RpgArtist = 'rpgartist',
+  RpgPublisher = 'rpgpublisher',
 }
 
 /**

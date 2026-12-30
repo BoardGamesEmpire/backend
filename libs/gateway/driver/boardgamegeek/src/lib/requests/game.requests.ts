@@ -191,6 +191,14 @@ export function fetchRpgLinesRequest(ids: readonly BggFamilyId[]): BggRequest<Bg
 }
 
 /**
+ * The things an RPG line lists, or undefined when BGG has no such line. A large
+ * line answers with over a thousand, so callers cache them (#1576).
+ */
+export function fetchRpgLineItemIdsRequest(id: BggFamilyId): BggRequest<BggThingId[] | undefined> {
+  return (client) => fromAbortable((signal) => client.rpgLineItems.query({ id: bggNumberOf(id) }, signal));
+}
+
+/**
  * Fetch a batch of BGG things by ids in a single request.
  *
  * The caller is responsible for keeping `ids.length` at or below

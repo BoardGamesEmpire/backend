@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse"><item type="rpgitem" id="482291">
+         <thumbnail>https://cf.geekdo-images.com/jAhvYTPRjbVxqGNckVXd0A__small/img/c7SXJ66HXaW51Ndg6QG4wcN818s=/fit-in/200x150/filters:strip_icc()/pic9895431.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/jAhvYTPRjbVxqGNckVXd0A__original/img/NeffuCt4usBbNUS6rDZ8QkQpgiA=/0x0/filters:format(jpeg)/pic9895431.jpg</image>
+				<name type="primary" sortindex="1" value="Dungeon Crawler Carl RPG “I Will Kill Your Mother” Dice Tray" />
+					<link type="rpg" id="118267" value="Dungeon Crawler Carl Role Playing Game" />
+			               													<description>The Dungeon Crawler Carl RPG &amp;ldquo;I Will Kill Your Mother&amp;rdquo; Dice Tray is a fold-flat tray with magnetic assembly. Features a faux leather exterior with a foil logo, and Samantha screaming IWKYM on the interior.</description>
+										               				<yearpublished value="2026" />
+			               				<seriescode value="" />
+					<link type="rpgcategory" id="2086" value="Accessory (dice, maps, screens, cards)" />
+					<link type="rpgpublisher" id="28072" value="Renegade Game Studios" />
+					<link type="rpgdesigner" id="774" value="Matt Hyra" />
+					<link type="rpgartist" id="89716" value="Luciano Fleitas" />
+	<versions><item type="rpgitemversion" id="821405">
+         <thumbnail>https://cf.geekdo-images.com/jAhvYTPRjbVxqGNckVXd0A__small/img/c7SXJ66HXaW51Ndg6QG4wcN818s=/fit-in/200x150/filters:strip_icc()/pic9895431.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/jAhvYTPRjbVxqGNckVXd0A__original/img/NeffuCt4usBbNUS6rDZ8QkQpgiA=/0x0/filters:format(jpeg)/pic9895431.jpg</image>
+				<name type="primary" sortindex="1" value="Campaign Exclusive" />
+						               				<yearpublished value="2026" />
+						               				<format value="physical" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="RGS02956" />
+						               				<pagecount value="0" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="10.75" />
+						               				<height value="8.25" />
+						               				<weight value="0" />
+						               													<description></description>
+</item>
+</versions>
+   		<statistics page="1">
+								<ratings >
+			<usersrated value="0" />
+			<average value="0" />
+			<bayesaverage value="0" />
+			<stddev value="0" />
+			<median value="0" />
+			<owned value="10" />
+			<trading value="0" />
+			<wanting value="0" />
+			<wishing value="1" />
+			<numcomments value="1" />
+			<numweights value="0" />
+			<averageweight value="0" />
+			</ratings>
+								</statistics>
+</item>
+</items>

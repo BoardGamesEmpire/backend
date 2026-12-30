@@ -131,6 +131,13 @@ const toVersion = (version: XmlElement): BggVersion | undefined => {
     length: Number(valueOf(version, 'length')),
     depth: Number(valueOf(version, 'depth')),
     weight: Number(valueOf(version, 'weight')),
+    format: valueOf(version, 'format'),
+    isbn10: valueOf(version, 'isbn10'),
+    isbn13: valueOf(version, 'isbn13'),
+    pagecount: toNumber(valueOf(version, 'pagecount')),
+    description: textOf(version, 'description'),
+    thumbnail: textOf(version, 'thumbnail'),
+    image: textOf(version, 'image'),
   };
 };
 
@@ -153,6 +160,7 @@ const toThing = (item: XmlElement): BggThing | undefined => {
     image: textOf(item, 'image'),
     description: textOf(item, 'description'),
     yearpublished: toNumber(valueOf(item, 'yearpublished')),
+    datepublished: valueOf(item, 'datepublished'),
     minplayers: toNumber(valueOf(item, 'minplayers')),
     maxplayers: toNumber(valueOf(item, 'maxplayers')),
     playingtime: toNumber(valueOf(item, 'playingtime')),
@@ -275,6 +283,32 @@ const toRpgLine = (item: XmlElement): BggRpgLine | undefined => {
 /** The RPG lines in a `/family` answer to `type=rpg` (#1575). */
 export function parseRpgLines(xml: string): BggRpgLine[] {
   return elements(itemsOf(xml)['item']).flatMap((item) => toRpgLine(item) ?? []);
+}
+
+/**
+ * The things an RPG line lists, in a `/family` answer to `type=rpg`: its
+ * inbound `rpg` links, each once and in BGG's order, which is by title with
+ * magazine issues after the books (#1576). Undefined when BGG has no such line.
+ *
+ * Not every link names a thing: BGG also lists a line's settings and other
+ * lines this way, under ids that are things too. Whoever fetches them tells the
+ * two apart by the thing's own link back to the line.
+ */
+export function parseRpgLineItemIds(xml: string): BggThingId[] | undefined {
+  const line = elements(itemsOf(xml)['item']).find(
+    (item) => idOf(item, 'family') !== undefined && attribute(item, 'type') === BGG_RPG_LINE_TYPE,
+  );
+
+  if (line === undefined) {
+    return undefined;
+  }
+
+  // Filtered before they're read as links: a large line links over a thousand items.
+  const ids = elements(line['link'])
+    .filter((link) => attribute(link, 'type') === BggLinkType.Rpg && isInbound(attribute(link, 'inbound')))
+    .flatMap((link) => formatBggId('thing', Number(attribute(link, 'id'))) ?? []);
+
+  return [...new Set(ids)];
 }
 
 /** A `/search` answer. `items` is absent when BGG matched nothing, as it was with `bgg-ts-client` (#967). */

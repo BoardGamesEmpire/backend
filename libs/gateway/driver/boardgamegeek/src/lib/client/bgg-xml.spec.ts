@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseFamilies, parseRpgLines, parseSearch, parseThings, parseUser } from './bgg-xml';
+import { parseFamilies, parseRpgLineItemIds, parseRpgLines, parseSearch, parseThings, parseUser } from './bgg-xml';
 
 /**
  * A live `thing` answer from 2026-10-22, trimmed to one game (Tzolk'in): its
@@ -461,5 +461,77 @@ describe('parseRpgLines (#1575)', () => {
 
   it('fails on an answer with no items document, so a proxy page never reads as no line', () => {
     expect(() => parseRpgLines('<html><body>Please wait</body></html>')).toThrow('BGG answered without an <items>');
+  });
+});
+
+// RPG books, magazine issues and a line's item list, from live answers of
+// 2026-12-29, trimmed (#1576).
+describe('reading products (#1576)', () => {
+  const fixture = (name: string) => readFileSync(join(__dirname, '../mappers/fixtures', `${name}.xml`), 'utf8');
+
+  it('reads what a version says of its format, ISBNs, pages, pictures and description', () => {
+    const [book] = parseThings(fixture('thing-472443'));
+
+    expect(book.versions).toHaveLength(2);
+    expect(book.versions?.[0]).toMatchObject({
+      id: 'version:804155',
+      name: 'First Printing',
+      format: 'hardcover',
+      isbn13: '9781957311869',
+      isbn10: '',
+      pagecount: 648,
+      productcode: 'RGS01186',
+      description: '',
+      thumbnail: expect.stringContaining('pic9628164'),
+      image: expect.stringContaining('pic9628164'),
+    });
+    expect(book.versions?.[1]).toMatchObject({ format: 'electronic', isbn13: '', pagecount: 650 });
+  });
+
+  it("reads a magazine issue's publication date, since BGG gives it no year", () => {
+    const [issue] = parseThings(fixture('issue-361225'));
+
+    expect(issue.type).toBe('rpgissue');
+    expect(issue.datepublished).toBe('2021-04-30');
+    expect(issue.yearpublished).toBeUndefined();
+  });
+
+  describe("a line's item list", () => {
+    const dccLine = readFileSync(join(__dirname, '../../testing/fixtures/family__id=118267__type=rpg.xml'), 'utf8');
+
+    // By title, with magazine issues after the books, so sorting by id would mix them.
+    it('lists the things the line names, each once, in BGG’s order', () => {
+      const ids = parseRpgLineItemIds(dccLine);
+
+      expect(ids).toHaveLength(13);
+      expect(ids?.slice(0, 3)).toEqual(['thing:472443', 'thing:472442', 'thing:482291']);
+      expect(ids?.at(-1)).toBe('thing:486334');
+    });
+
+    it('keeps the order of a large line’s cut, issues after the books', () => {
+      const ids = parseRpgLineItemIds(fixture('rpg-line-17181-cut'));
+
+      expect(ids).toHaveLength(60);
+      expect(ids?.[0]).toBe('thing:258732');
+      expect(ids?.[30]).toBe('thing:387');
+      expect(ids?.[40]).toBe('thing:221993');
+      expect(ids?.at(-1)).toBe('thing:280859');
+    });
+
+    it('is undefined when BGG has no such line', () => {
+      expect(parseRpgLineItemIds('<items termsofuse="x"></items>')).toBeUndefined();
+      expect(parseRpgLineItemIds('<items><item type="boardgamefamily" id="1"/></items>')).toBeUndefined();
+    });
+
+    it('leaves out links that name no line item', () => {
+      const xml =
+        '<items><item type="rpg" id="1">' +
+        '<link type="rpg" id="5" inbound="true"/><link type="rpg" id="5" inbound="true"/>' +
+        '<link type="rpg" id="6"/><link type="rpg" id="0" inbound="true"/>' +
+        '<link type="rpgmechanic" id="7" inbound="true"/>' +
+        '</item></items>';
+
+      expect(parseRpgLineItemIds(xml)).toEqual(['thing:5']);
+    });
   });
 });
