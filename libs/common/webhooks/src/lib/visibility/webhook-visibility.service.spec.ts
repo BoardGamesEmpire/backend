@@ -47,6 +47,15 @@ describe('WebhookVisibilityService', () => {
     });
   });
 
+  it('filters soft-deleted rows for the Product subject too (#1576)', async () => {
+    db.product.count.mockResolvedValue(1);
+
+    await expect(service.isVisibleTo(ResourceType.Product, 'product-1', [ability])).resolves.toBe(true);
+    expect(db.product.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'product-1', deletedAt: null, AND: [expect.anything()] }),
+    });
+  });
+
   it('does NOT apply a deletedAt guard for the Job subject (no soft-delete column)', async () => {
     db.job.count.mockResolvedValue(1);
 

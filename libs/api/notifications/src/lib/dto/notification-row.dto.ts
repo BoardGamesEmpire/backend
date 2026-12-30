@@ -30,6 +30,14 @@ export class GameNotificationTargetDto implements TargetOf<'game'> {
   gameId!: string;
 }
 
+export class ProductNotificationTargetDto implements TargetOf<'product'> {
+  @ApiProperty({ enum: ['product'], description: 'Opens a product.' })
+  kind!: 'product';
+
+  @ApiProperty()
+  productId!: string;
+}
+
 export class EventNotificationTargetDto implements TargetOf<'event'> {
   @ApiProperty({ enum: ['event'], description: 'Opens an event.' })
   kind!: 'event';
@@ -166,6 +174,7 @@ type ModelOf<Kind extends NotificationTarget['kind']> = Kind extends 'pluginCons
 /** Every kind of target and its model. A kind missing here, or one too many, fails `tsc`. */
 const TARGET_MODELS: { readonly [K in NotificationTarget['kind']]: new () => ModelOf<K> } = {
   game: GameNotificationTargetDto,
+  product: ProductNotificationTargetDto,
   event: EventNotificationTargetDto,
   household: HouseholdNotificationTargetDto,
   householdInvites: HouseholdInvitesNotificationTargetDto,
@@ -207,6 +216,7 @@ export class UnreadNotificationRowDto {
   })
   target?:
     | GameNotificationTargetDto
+    | ProductNotificationTargetDto
     | EventNotificationTargetDto
     | HouseholdNotificationTargetDto
     | HouseholdInvitesNotificationTargetDto

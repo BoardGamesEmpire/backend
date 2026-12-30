@@ -3,8 +3,15 @@ import { t } from '@bge/i18n';
 import { AbilityService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { IMPORT_JOB_TYPES } from '../constants/import-job-types';
 import type { ImportBatchStatusResponseDto, ImportJobStatusDto } from '../dto/import-status.dto';
-import type { ImportJobOrigin, PersistedJobFailure, PersistedJobResult } from '../interfaces/import-job.interface';
+import type {
+  ImportJobOrigin,
+  PersistedJobFailure,
+  PersistedJobResult,
+  PersistedProductJobResult,
+} from '../interfaces/import-job.interface';
+import { ImportEntity } from '../interfaces/import-job.interface';
 import { deriveBatchStatus } from '../utils/batch-status';
 import { importErrorMarker } from '../utils/sanitize-import-error';
 
@@ -18,10 +25,12 @@ import { importErrorMarker } from '../utils/sanitize-import-error';
  */
 const JOB_SELECT = {
   id: true,
+  type: true,
   batchId: true,
   status: true,
   parentJobId: true,
   gameId: true,
+  productId: true,
   result: true,
   payload: true,
   startedAt: true,
@@ -30,8 +39,11 @@ const JOB_SELECT = {
 
 type JobRow = Prisma.JobGetPayload<{ select: typeof JOB_SELECT }>;
 
+/** A batch's jobs: games and products (#1576). */
+const ANY_IMPORT = { in: [...IMPORT_JOB_TYPES] } satisfies Prisma.EnumJobTypeFilter<'Job'>;
+
 /**
- * Requested games first (parentJobId null), then the games their jobs added.
+ * Requested games and products first (parentJobId null), then the games their jobs added.
  * Rows of one insert share a createdAt, so it does not order them among
  * themselves; id breaks ties deterministically.
  */
@@ -93,13 +105,14 @@ export class GameImportStatusService {
    * - Every job the batch has now must be readable. That catches a denial
    *   pinned to one of them. The counts and the requested jobs come from one
    *   snapshot, so a job created between them can't skew the comparison.
-   * - An expansion job that each requested job could spawn next must be
-   *   readable. It has no id yet, so an allow pinned to an existing job's id
+   * - A game job that each requested job could spawn next must be
+   *   readable: an expansion of a game, or a game a product is linked to
+   *   (#1576). It has no id yet, so an allow pinned to an existing job's id
    *   can't admit it. Each is asked about, because a permission pinned to one
    *   parent job says nothing of what the others spawn (#122).
    */
   async isWholeBatchReadable(batchId: string): Promise<boolean> {
-    const batchJobs = { batchId, type: JobType.GameImport } satisfies Prisma.JobWhereInput;
+    const batchJobs = { batchId, type: ANY_IMPORT } satisfies Prisma.JobWhereInput;
     const [total, readable, requested] = await this.db.$transaction(
       [
         this.db.job.count({ where: batchJobs }),
@@ -116,7 +129,7 @@ export class GameImportStatusService {
       return false;
     }
 
-    // The expansion each requested job would spawn next. Its id is empty, so it
+    // The game job each requested job would spawn next. Its id is empty, so it
     // matches no rule pinned to a job that exists.
     return requested.every(({ id, initiatorType, userId }) =>
       this.abilityService.currentActorCan(Action.read, ResourceType.Job, {
@@ -154,7 +167,7 @@ export class GameImportStatusService {
     // DatabaseService restores it, from anywhere in a top-level `where`.
     const readableBatches = {
       userId,
-      jobs: { some: this.scopeComposer.compose(ResourceType.Job, Action.read, { type: JobType.GameImport }) },
+      jobs: { some: this.scopeComposer.compose(ResourceType.Job, Action.read, { type: ANY_IMPORT }) },
     } satisfies Prisma.ImportBatchWhereInput;
 
     /**
@@ -187,7 +200,7 @@ export class GameImportStatusService {
         const jobs = await tx.job.findMany({
           where: this.scopeComposer.compose(ResourceType.Job, Action.read, {
             batchId: { in: batches.map((batch) => batch.id) },
-            type: JobType.GameImport,
+            type: ANY_IMPORT,
           }),
           orderBy: BATCH_JOB_ORDER,
           select: JOB_SELECT,
@@ -220,7 +233,7 @@ export class GameImportStatusService {
    * topic read a job through the same ceiling (#1541).
    */
   private readableBatchJobsWhere(batchId: string) {
-    return this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: JobType.GameImport });
+    return this.scopeComposer.compose(ResourceType.Job, Action.read, { batchId, type: ANY_IMPORT });
   }
 
   private toBatchDto(batchId: string, correlationId: string, jobs: JobRow[]): ImportBatchStatusResponseDto {
@@ -241,10 +254,12 @@ export class GameImportStatusService {
       origin: ImportJobOrigin;
     };
     // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma types a JSON column as JsonValue; this lib's processors write the job's result in this shape (#1321)
-    const result = (job.result ?? undefined) as Partial<PersistedJobResult & PersistedJobFailure> | undefined;
+    const result = (job.result ?? undefined) as
+      Partial<PersistedJobResult & PersistedProductJobResult & PersistedJobFailure> | undefined;
 
     return {
       jobId: job.id,
+      entity: job.type === JobType.ProductImport ? ImportEntity.Product : ImportEntity.Game,
       status: job.status,
       // Every producer stamps it on the row's payload (#971).
       origin: payload.origin,
@@ -259,6 +274,8 @@ export class GameImportStatusService {
       gameTitle: result?.gameTitle,
       thumbnail: result?.thumbnail,
       platformGames: result?.platformGames,
+      productId: job.productId ?? result?.productId,
+      productTitle: result?.productTitle,
       errorCode: result?.errorCode,
       // Translated from the machine-readable `errorCode`, not the English `error`
       // the worker persisted at failure time, so it renders in the reader's

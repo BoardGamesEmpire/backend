@@ -153,6 +153,9 @@
   "game_import": {
     "enqueued": "Import enqueued"
   },
+  "product_import": {
+    "enqueued": "Import enqueued"
+  },
   "feedback": {
     "submitted": "Feedback report submitted successfully"
   },

@@ -136,6 +136,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
     },
     expected: {
       message: { title: t('notifications.product_imported.title', { productTitle: 'Root: The Roleplaying Game' }) },
+      target: { kind: 'product', productId: 'product-1' },
     },
     text: { title: 'Root: The Roleplaying Game was added to the game catalog' },
   },

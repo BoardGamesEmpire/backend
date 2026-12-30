@@ -51,6 +51,7 @@ const ROW_FIELDS = ['id', 'type', 'message', 'read', 'payload', 'createdAt'];
 /** Every target kind, and the fields it always has and may have (#1608). */
 const TARGETS: Record<NotificationTarget['kind'], { model: string; optional: string[]; required: string[] }> = {
   game: { model: 'GameNotificationTargetDto', required: ['gameId'], optional: [] },
+  product: { model: 'ProductNotificationTargetDto', required: ['productId'], optional: [] },
   event: {
     model: 'EventNotificationTargetDto',
     required: ['eventId'],
@@ -191,11 +192,11 @@ describe('the OpenAPI notification row (#1608)', () => {
     expect(properties?.['read']).toMatchObject({ type: 'boolean' });
   });
 
-  it.each(ROW_MODELS)('documents the target of a %s as one of the eleven, told apart by kind', (name) => {
+  it.each(ROW_MODELS)('documents the target of a %s as one of the twelve, told apart by kind', (name) => {
     const models = Object.entries(TARGETS).map(([kind, { model }]) => [kind, refTo(model)] as const);
     const { properties } = schema(name);
 
-    expect(models).toHaveLength(11);
+    expect(models).toHaveLength(12);
     expect(properties?.['target']).toEqual({
       description: expect.any(String),
       oneOf: models.map(([, $ref]) => ({ $ref })),

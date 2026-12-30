@@ -1,6 +1,7 @@
 export * from './lib/constants/queue.constants';
 export * from './lib/dto/import-start.dto';
 export * from './lib/dto/import-status.dto';
+export * from './lib/dto/product-import-start.dto';
 export * from './lib/flows/import-flow.builder';
 export * from './lib/game-import-batch.module';
 export * from './lib/game-import-consumer.module';

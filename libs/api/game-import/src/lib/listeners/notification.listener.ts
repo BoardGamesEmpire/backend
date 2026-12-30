@@ -4,19 +4,27 @@ import { logFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
+import { ImportJobCompletedEvent, ImportJobFailedEvent, ProductImportJobCompletedEvent } from '../events/import.events';
+import { ImportEntity } from '../interfaces/import-job.interface';
 import { importErrorMarker } from '../utils/sanitize-import-error';
+
+/** The job type of each entity, which clients tell a failed import apart by. */
+const JOB_TYPE = {
+  [ImportEntity.Game]: JobType.GameImport,
+  [ImportEntity.Product]: JobType.ProductImport,
+} as const satisfies Record<ImportEntity, JobType>;
 
 /**
  * Creates a Notification for the importing user when a new game or expansion
- * is added to the system for the first time.
+ * is added to the system for the first time, and when a product is added to
+ * the game catalog (#1576).
  *
  * The importing user is derived from the CLS actor (restored per BullMQ job
  * by ActorAwareWorkerHost and propagated through EventEmitter2), never from
  * the event payload.
  *
  * Skipped when:
- *   - created = false (re-import / enrichment update — no new content)
+ *   - nothing new was added (re-import / enrichment update)
  *   - no user behind the actor (system/external-initiated import — no user to notify)
  */
 @Injectable()
@@ -62,6 +70,36 @@ export class NotificationListener {
     }
   }
 
+  /** A product new to the game catalog, or brought back to it (#1576). */
+  @OnEvent(ProductImportJobCompletedEvent.eventName, { async: true })
+  async handleProductImported(event: ProductImportJobCompletedEvent): Promise<void> {
+    const { productId } = event;
+    const userId = this.requestingUserId();
+
+    if (!event.addedToCatalog || !userId) {
+      return this.logger.debug(
+        `NotificationListener skipping jobId=${event.subjectId} productId=${productId} ` +
+          `addedToCatalog=${event.addedToCatalog} userId=${userId}`,
+      );
+    }
+
+    try {
+      await this.notifications.create({
+        userId,
+        type: NotificationType.ProductImported,
+        payload: {
+          batchId: event.batchId,
+          jobId: event.subjectId,
+          productId,
+          productTitle: event.productTitle,
+          thumbnail: event.thumbnail,
+        },
+      });
+    } catch (err) {
+      logFailure(this.logger, `Failed to create Notification for userId=${userId} productId=${productId}`, err);
+    }
+  }
+
   /**
    * Notifies the initiating user when their import fails terminally.
    * System-initiated imports (no user behind the CLS actor) produce no
@@ -86,11 +124,11 @@ export class NotificationListener {
         userId,
         type: NotificationType.ImportFailed,
         payload: {
-          // ImportFailed is shared by every import domain (game today, profile
-          // sync etc. later). jobType is the generic discriminator clients tell
+          // ImportFailed is shared by every import domain (games and products
+          // today, profile sync etc. later). jobType is the generic discriminator clients tell
           // them apart by; the remaining fields are jobType-specific detail. What
           // the notification says is worked out when it is read (#1608).
-          jobType: JobType.GameImport,
+          jobType: JOB_TYPE[event.entity],
           jobId: event.subjectId,
           batchId: event.batchId,
           gatewayId: event.gatewayId,

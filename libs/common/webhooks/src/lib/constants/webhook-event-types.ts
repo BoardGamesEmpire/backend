@@ -14,10 +14,12 @@ import { Action, ResourceType } from '@bge/database';
  * versa) is a no-op, not a silent partial feature.
  *
  * v1 ships the Event domain (including the event policy's change), the household ownership
- * transfer, the household lifecycle and membership changes, and the game-import lifecycle. The
- * Event and household events fire in apps/api; the import events fire in the worker processes
- * (GameImported / ImportJobFailed / ImportBatchCompleted in apps/worker; ImportJobStarted and
- * fetch-side failures in apps/gateway-worker). All three run the dispatcher.
+ * transfer, the household lifecycle and membership changes, and the import lifecycle of games and
+ * products. The Event and household events fire in apps/api; the import events fire in the worker
+ * processes (GameImported / ProductImported / ImportJobFailed / ImportBatchCompleted in
+ * apps/worker; ImportJobStarted and fetch-side failures in apps/gateway-worker). All three run the
+ * dispatcher. The job events keep their `game.` names and say in `entity` what the job imports
+ * (#1576).
  * `game.game.updated.v1` remains absent until enrichment adopts the
  * `WebhookEmittableEvent` envelope.
  */
@@ -33,6 +35,8 @@ export const WebhookEventType = {
   EventPolicyUpdated: 'event.policy.updated.v1',
   /** A game (base or expansion) was persisted by an import job. */
   GameImported: 'game.game.imported.v1',
+  /** A product reached the game catalog through an import job, new or brought back (#1576). */
+  ProductImported: 'product.product.imported.v1',
   /** An import job began fetching from its gateway. */
   ImportJobStarted: 'game.import.started.v1',
   /** An import job failed terminally (all retries exhausted). */
@@ -99,8 +103,8 @@ export type WebhookEventMeta = {
  *
  * Import lifecycle events use `Job` as their subject — the import Job row is
  * the thing a subscriber observes (gated by `read:job`); `GameImported` uses
- * `Game`, since by then the game exists and game read-visibility is the right
- * audience test. `requiredAction` defaults to `read` (visibility, not mutation,
+ * `Game` and `ProductImported` uses `Product`, since by then the game or product
+ * exists and its read-visibility is the right audience test. `requiredAction` defaults to `read` (visibility, not mutation,
  * is the gate); override only for events exposing more sensitive material, and
  * list the override in the registry spec.
  */
@@ -115,6 +119,7 @@ export const WEBHOOK_EVENT_DESCRIPTORS: Record<WebhookEventType, WebhookEventMet
   // The policy row is the subject, so the audience is who can read the policy.
   [WebhookEventType.EventPolicyUpdated]: { subject: ResourceType.EventPolicy, requiredAction: Action.read },
   [WebhookEventType.GameImported]: { subject: ResourceType.Game, requiredAction: Action.read },
+  [WebhookEventType.ProductImported]: { subject: ResourceType.Product, requiredAction: Action.read },
   [WebhookEventType.ImportJobStarted]: { subject: ResourceType.Job, requiredAction: Action.read },
   [WebhookEventType.ImportJobFailed]: { subject: ResourceType.Job, requiredAction: Action.read },
   [WebhookEventType.ImportBatchCompleted]: { subject: ResourceType.Job, requiredAction: Action.read },

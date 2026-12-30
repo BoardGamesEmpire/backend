@@ -2,6 +2,7 @@ import type { DatabaseService } from '@bge/database';
 import { ContentFormat, InitiatorType, JobStatus, ProductGameRole, ResourceType } from '@bge/database';
 import type { JobActorMeta } from '@bge/queue-actor-context';
 import { wrapJobData } from '@bge/queue-actor-context';
+import { WebhookEventType } from '@bge/webhooks';
 import * as proto from '@boardgamesempire/proto-gateway';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
@@ -177,6 +178,41 @@ describe('ProductImportHandler (#1576)', () => {
       addedToCatalog,
       after: { id: 'job-1', status: JobStatus.Completed, productId: 'product-1' },
     });
+  });
+
+  const webhook = () => emit.mock.calls.filter(([name]) => name === WebhookEventType.ProductImported);
+
+  it('sends the product.imported webhook for a product new to the game catalog, or brought back', async () => {
+    await handler.run(makeJob());
+
+    expect(webhook()).toEqual([
+      [
+        WebhookEventType.ProductImported,
+        {
+          data: {
+            jobId: 'job-1',
+            batchId: 'batch-1',
+            productId: 'product-1',
+            productTitle: 'Player Handbook',
+            thumbnail: 'https://example.test/t.png',
+            origin: ImportJobOrigin.Requested,
+            gatewayId: 'bgg',
+            externalId: 'thing:1',
+          },
+          householdId: null,
+          occurrenceId: 'job-1',
+          subjectId: 'product-1',
+        },
+      ],
+    ]);
+  });
+
+  it('sends no webhook for a product announced before', async () => {
+    db.productSource.updateMany.mockResolvedValue({ count: 0 });
+
+    await handler.run(makeJob());
+
+    expect(webhook()).toEqual([]);
   });
 
   it('fails for a job whose row is gone, storing nothing', async () => {

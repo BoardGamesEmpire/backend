@@ -1,5 +1,6 @@
 import { DatabaseService, JobStatus, Prisma } from '@bge/database';
 import { extractJobMeta } from '@bge/queue-actor-context';
+import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Job } from 'bullmq';
@@ -76,8 +77,7 @@ export class ProductImportHandler {
       return result;
     }
 
-    this.events.emit(
-      ProductImportJobCompletedEvent.eventName,
+    this.emitCompleted(
       new ProductImportJobCompletedEvent(
         { id: jobId, status: JobStatus.Running },
         { id: jobId, status: JobStatus.Completed, productId },
@@ -134,6 +134,38 @@ export class ProductImportHandler {
         return { addedToCatalog: announced.count > 0, completed: true };
       },
       { timeout: PRODUCT_TRANSACTION_TIMEOUT_MS },
+    );
+  }
+
+  /**
+   * Emits the in-process completion event and, for a product new to the game
+   * catalog or brought back to it, the `product.product.imported.v1` webhook,
+   * as a game's import does for a new source. The occurrence is the job, so a
+   * repeated emit is delivered once.
+   */
+  private emitCompleted(event: ProductImportJobCompletedEvent): void {
+    this.events.emit(ProductImportJobCompletedEvent.eventName, event);
+
+    if (!event.addedToCatalog) {
+      return;
+    }
+
+    this.events.emit(
+      WebhookEventType.ProductImported,
+      webhookEnvelope({
+        subjectId: event.productId,
+        occurrenceId: event.subjectId,
+        data: {
+          jobId: event.subjectId,
+          batchId: event.batchId,
+          productId: event.productId,
+          productTitle: event.productTitle,
+          thumbnail: event.thumbnail,
+          origin: event.origin,
+          gatewayId: event.gatewayId,
+          externalId: event.externalId,
+        },
+      }),
     );
   }
 

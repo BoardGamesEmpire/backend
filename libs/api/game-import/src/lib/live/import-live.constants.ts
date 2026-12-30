@@ -6,7 +6,7 @@ export const IMPORT_LIVE_TOPIC_TYPE = 'import';
 
 /**
  * The live topic of one import batch, `import:<batchId>` (#1541). Whoever may
- * poll `GET /games/import/:batchId` may follow it. Clients and e2e specs import
+ * poll `GET /games/import/:batchId` may follow it, a batch of products included (#1576). Clients and e2e specs import
  * this to build the string a subscribe frame carries.
  */
 export function importBatchTopic(batchId: string): string {
