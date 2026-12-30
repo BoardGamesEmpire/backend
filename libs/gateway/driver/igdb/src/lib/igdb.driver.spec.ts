@@ -299,8 +299,8 @@ describe('IgdbDriver', () => {
     });
   });
 
-  // Neither official driver declares a product capability yet, so the server
-  // never asks; a request that asks anyway is told UNIMPLEMENTED (#1572).
+  // IGDB declares no product capability, so the server never asks; a request
+  // that asks anyway is told UNIMPLEMENTED (#1572).
   describe('products (#1572)', () => {
     it.each([
       ['SearchProducts', () => driver.searchProducts({ correlationId: 'c', query: 'dice', productKinds: [] })],

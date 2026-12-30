@@ -254,6 +254,9 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
         proto.Capability.CAPABILITY_LIST_CATEGORIES,
         proto.Capability.CAPABILITY_LIST_MECHANICS,
         proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+        proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+        proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+        proto.Capability.CAPABILITY_FETCH_PRODUCT,
       ],
 
       /** The kinds of thing search and fetch ask BGG for, as the game mapper types them. */

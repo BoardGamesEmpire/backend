@@ -207,4 +207,36 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
 
     expectGolden(golden('family-games-60542-past-end.json'), frames);
   });
+
+  // New with #1576, so their goldens are the driver's own, recorded from BGG's answers.
+  it('searchProducts for Dungeon Crawler Carl', async () => {
+    const frames = await lastValueFrom(
+      driver.searchProducts({ correlationId, query: 'Dungeon Crawler Carl', productKinds: [] }).pipe(toArray()),
+    );
+
+    expectGolden(golden('search-products-dungeon-crawler-carl.json'), frames);
+  });
+
+  it('fetchProduct for the Dungeon Crawler Carl Starter Set', async () => {
+    expectGolden(
+      golden('fetch-product-472442.json'),
+      await firstValueFrom(driver.fetchProduct({ correlationId, externalId: 'thing:472442' })),
+    );
+  });
+
+  it('fetchProductsForGame for the Dungeon Crawler Carl RPG line', async () => {
+    const frames = await lastValueFrom(
+      driver
+        .fetchProductsForGame({
+          correlationId,
+          gameExternalId: 'family:118267',
+          limit: 20,
+          offset: 0,
+          productKinds: [],
+        })
+        .pipe(toArray()),
+    );
+
+    expectGolden(golden('products-family-118267.json'), frames);
+  });
 });

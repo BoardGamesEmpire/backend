@@ -48,6 +48,9 @@ describe('the BoardGameGeek gateway over gRPC', () => {
         'CAPABILITY_LIST_CATEGORIES',
         'CAPABILITY_LIST_MECHANICS',
         'CAPABILITY_FIND_UPSTREAM_ACCOUNT',
+        'CAPABILITY_SEARCH_PRODUCTS',
+        'CAPABILITY_FETCH_PRODUCTS_FOR_GAME',
+        'CAPABILITY_FETCH_PRODUCT',
       ],
       filterableAxes: [
         'SEARCH_FILTER_AXIS_CONTENT_TYPE',
