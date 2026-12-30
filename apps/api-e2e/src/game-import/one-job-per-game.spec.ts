@@ -1,6 +1,6 @@
 import type { DatabaseService } from '@bge/database';
 import { InitiatorType, JobStatus, JobType } from '@bge/database';
-import { ExpansionSpawnerService, importJobKey, ImportJobOrigin } from '@bge/game-import';
+import { ExpansionSpawnerService, importJobKey, ImportJobOrigin, productImportJobKey } from '@bge/game-import';
 import type { FlowJob, FlowProducer } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 import type { TestDatabase } from '../support/test-db';
@@ -55,6 +55,31 @@ describe('one job per game in an import batch', () => {
           initiatorType: InitiatorType.System,
           batchId,
           idempotencyKey: importJobKey(batchId, GATEWAY, externalId),
+          payload: { externalId, gatewayId: GATEWAY, origin: ImportJobOrigin.Requested },
+        },
+        select: { id: true },
+      });
+      jobIds.push(id);
+    }
+
+    return { batchId, jobIds };
+  };
+
+  /** A batch that asked for these products, each with a job already running (#1576). */
+  const arrangeProducts = async (...externalIds: string[]) => {
+    const { id: batchId } = await db.client.importBatch.create({
+      data: { correlationId: randomUUID() },
+      select: { id: true },
+    });
+    const jobIds: string[] = [];
+    for (const externalId of externalIds) {
+      const { id } = await db.client.job.create({
+        data: {
+          type: JobType.ProductImport,
+          status: JobStatus.Running,
+          initiatorType: InitiatorType.System,
+          batchId,
+          idempotencyKey: productImportJobKey(batchId, GATEWAY, externalId),
           payload: { externalId, gatewayId: GATEWAY, origin: ImportJobOrigin.Requested },
         },
         select: { id: true },
@@ -122,6 +147,23 @@ describe('one job per game in an import batch', () => {
 
     expect(started).toHaveLength(1);
     expect(started[0].data).toMatchObject({ externalId: '3', origin: ImportJobOrigin.ChosenExpansion });
+  });
+
+  // An RPG line adds its game from every product of the line (#1576).
+  it('adds one job for a line two products share, when both add it at the same moment', async () => {
+    for (let round = 0; round < 20; round += 1) {
+      started.length = 0;
+      const { batchId, jobIds } = await arrangeProducts('book-1', 'book-2');
+
+      await Promise.all(
+        jobIds.map((parentJobId) =>
+          spawner.spawnLinkedGames({ ...shared(batchId, parentJobId), externalIds: ['family:line'] }, meta),
+        ),
+      );
+
+      expect(startedGames()).toEqual(['family:line']);
+      expect(await db.client.job.count({ where: { batchId, type: JobType.GameImport } })).toBe(1);
+    }
   });
 
   // A flow is added under its row's id, so BullMQ drops the second add.

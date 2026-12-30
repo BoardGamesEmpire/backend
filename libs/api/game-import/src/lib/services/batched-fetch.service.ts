@@ -17,13 +17,13 @@ import type {
   BatchedFetchJobPayload,
   GameImportJobPayload,
 } from '../interfaces/import-job.interface';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { JobFailureContext } from '../utils/emit-job-failed';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
-import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { holdsLock } from '../utils/holds-lock';
 import { LostLockError } from '../utils/lost-lock.error';
+import { NotAtDataGatewayError } from '../utils/not-at-data-gateway.error';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
 import { FetchJobFailureService } from './fetch-job-failure.service';
@@ -378,7 +378,7 @@ export class BatchedFetchService {
       for (const game of answered) {
         await this.failure.fail(
           batchedFetchGameContext(job.data, game),
-          new GatewayGameNotFoundError(job.data.gatewayId, game.externalId, answer.message),
+          new NotAtDataGatewayError(ImportEntity.Game, job.data.gatewayId, game.externalId, answer.message),
         );
         settled.add(game.jobId);
       }
@@ -531,6 +531,7 @@ export function batchedFetchGameContext(
     gatewayId: data.gatewayId,
     externalId: game.externalId,
     origin: ImportJobOrigin.Requested,
+    entity: ImportEntity.Game,
   };
 }
 

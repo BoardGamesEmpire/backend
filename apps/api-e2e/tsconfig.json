@@ -10,6 +10,9 @@
   "include": ["jest.config.ts", "src/**/*.ts"],
   "references": [
     {
+      "path": "../../libs/proto/gateway/tsconfig.json"
+    },
+    {
       "path": "../../libs/common/server-logs"
     },
     {

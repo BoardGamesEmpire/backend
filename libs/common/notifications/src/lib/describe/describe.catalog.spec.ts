@@ -84,7 +84,7 @@ describe('describeNotification (real catalog, #1608)', () => {
       throughJson(payload as ImportFailedPayload),
     ).message;
 
-    expect(body && render(body)).toBe('The requested game could not be found on the gateway.');
+    expect(body && render(body)).toBe('The DataGateway has nothing with this ID.');
   });
 
   it('shows an event title as written', () => {

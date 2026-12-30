@@ -3,6 +3,7 @@ import type { Job } from '@bge/database';
 import { ResourceType } from '@bge/database';
 import { ImportEvents } from '../constants/queue.constants';
 import type { ImportJobOrigin, PlatformGameRef } from '../interfaces/import-job.interface';
+import { ImportEntity } from '../interfaces/import-job.interface';
 import type { ImportErrorCode } from '../utils/sanitize-import-error';
 
 /**
@@ -36,6 +37,10 @@ type ImportJobStatusSnapshot = Readonly<Pick<Job, 'id' | 'status'>>;
  */
 export interface ImportJobEventContext {
   batchId: string;
+
+  /** Whether the job imports a game or a product (#1576). */
+  entity: ImportEntity;
+
   externalId: string;
   gatewayId: string;
   origin: ImportJobOrigin;
@@ -52,6 +57,7 @@ export class ImportJobStartedEvent extends MutationEvent<Job> {
   readonly gatewayId: string;
   readonly externalId: string;
   readonly origin: ImportJobOrigin;
+  readonly entity: ImportEntity;
 
   constructor(
     before: ImportJobStatusSnapshot,
@@ -65,6 +71,7 @@ export class ImportJobStartedEvent extends MutationEvent<Job> {
     this.gatewayId = context.gatewayId;
     this.externalId = context.externalId;
     this.origin = context.origin;
+    this.entity = context.entity;
   }
 }
 
@@ -74,7 +81,7 @@ export class ImportJobStartedEvent extends MutationEvent<Job> {
  */
 type ImportJobCompletedSnapshot = Readonly<Pick<Job, 'id' | 'status'> & { gameId: string }>;
 
-export interface ImportJobCompletedContext extends ImportJobEventContext {
+export interface ImportJobCompletedContext extends Omit<ImportJobEventContext, 'entity'> {
   /** The base games the import linked the game to, in the order its DataGateway named them (#971). */
   baseGameIds: string[];
 
@@ -109,6 +116,7 @@ export class ImportJobCompletedEvent extends MutationEvent<Job> {
   readonly gatewayId: string;
   readonly externalId: string;
   readonly origin: ImportJobOrigin;
+  readonly entity = ImportEntity.Game;
 
   /** True when the game is an add-on with a base game, whatever its origin (#971). */
   readonly isExpansion: boolean;
@@ -142,6 +150,53 @@ export class ImportJobCompletedEvent extends MutationEvent<Job> {
   }
 }
 
+type ProductImportJobCompletedSnapshot = Readonly<Pick<Job, 'id' | 'status'> & { productId: string }>;
+
+export interface ProductImportJobCompletedContext extends Omit<ImportJobEventContext, 'entity'> {
+  /** True when the product is new to the game catalog, or back in it, and no import has announced it. */
+  addedToCatalog: boolean;
+
+  productId: string;
+  productTitle: string;
+  thumbnail: string | null;
+}
+
+/** Running → Completed transition of a product import job's Job row (#1576). */
+export class ProductImportJobCompletedEvent extends MutationEvent<Job> {
+  static readonly eventName = ImportEvents.ProductJobCompleted;
+  declare readonly before: ImportJobStatusSnapshot;
+  declare readonly after: ProductImportJobCompletedSnapshot;
+  readonly subject = ResourceType.Job;
+  readonly subjectId: string;
+  readonly batchId: string;
+  readonly gatewayId: string;
+  readonly externalId: string;
+  readonly origin: ImportJobOrigin;
+  readonly entity = ImportEntity.Product;
+  readonly productId: string;
+  readonly productTitle: string;
+  readonly thumbnail: string | null;
+  readonly addedToCatalog: boolean;
+
+  constructor(
+    before: ImportJobStatusSnapshot,
+    after: ProductImportJobCompletedSnapshot,
+    context: ProductImportJobCompletedContext,
+    initiatedAt: Date,
+  ) {
+    super(before, after, initiatedAt);
+    this.subjectId = after.id;
+    this.batchId = context.batchId;
+    this.gatewayId = context.gatewayId;
+    this.externalId = context.externalId;
+    this.origin = context.origin;
+    this.productId = context.productId;
+    this.productTitle = context.productTitle;
+    this.thumbnail = context.thumbnail;
+    this.addedToCatalog = context.addedToCatalog;
+  }
+}
+
 /**
  * Sanitized failure classification persisted to `Job.result` on terminal
  * failure — the SAME object the guarded transition wrote, so the audit row,
@@ -172,6 +227,7 @@ export class ImportJobFailedEvent extends MutationEvent<Job> {
   readonly gatewayId: string;
   readonly externalId: string;
   readonly origin: ImportJobOrigin;
+  readonly entity: ImportEntity;
 
   constructor(
     before: ImportJobFailedBeforeSnapshot,
@@ -185,5 +241,6 @@ export class ImportJobFailedEvent extends MutationEvent<Job> {
     this.gatewayId = context.gatewayId;
     this.externalId = context.externalId;
     this.origin = context.origin;
+    this.entity = context.entity;
   }
 }

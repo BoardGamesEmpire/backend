@@ -5,7 +5,7 @@ import type { NotificationsService } from '@bge/notifications-service';
 import { Logger } from '@nestjs/common';
 import type { ImportJobCompletedContext } from '../events/import.events';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportErrorCode, importErrorMessage } from '../utils/sanitize-import-error';
 import { NotificationListener } from './notification.listener';
 
@@ -41,7 +41,13 @@ const makeFailed = (errorCode: ImportErrorCode = ImportErrorCode.GatewayError) =
       status: JobStatus.Failed,
       result: { errorCode, error: importErrorMessage(errorCode) },
     },
-    { batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: ImportJobOrigin.Requested },
+    {
+      batchId: 'batch-1',
+      entity: ImportEntity.Game,
+      gatewayId: 'bgg',
+      externalId: 'ext-1',
+      origin: ImportJobOrigin.Requested,
+    },
     new Date(),
   );
 

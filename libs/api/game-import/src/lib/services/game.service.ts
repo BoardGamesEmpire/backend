@@ -21,6 +21,7 @@ import { BaseGameLinkService } from './base-game-link.service';
 import { toReleaseDate, toReleaseRegion } from './helpers';
 import { PersonUpsertService } from './person.service';
 import { PlatformUpsertService } from './platform.service';
+import { ProductGameLinkService } from './product-game-link.service';
 
 interface UpsertedGame {
   /**
@@ -46,6 +47,7 @@ export class GameUpsertService {
     private readonly platform: PlatformUpsertService,
     private readonly serviceAccount: ServiceAccountService,
     private readonly baseGameLinks: BaseGameLinkService,
+    private readonly productGameLinks: ProductGameLinkService,
   ) {}
 
   /**
@@ -56,7 +58,8 @@ export class GameUpsertService {
    * and the game is then linked to its base games and its add-ons in the game
    * catalog. `choices` are the import request's: they link an expansion to the
    * games it was chosen with when its DataGateway names no base game (#971,
-   * #122).
+   * #122). The products in the game catalog whose DataGateway link names this
+   * game are linked to it (#1576).
    */
   async upsert(
     fetched: GameData,
@@ -79,6 +82,10 @@ export class GameUpsertService {
       baseExternalIds: gameData.baseGameExternalIds ?? [],
       ...choices,
     });
+
+    // After the DataGateway link is stored, so a product stored meanwhile finds
+    // this game if this look misses it (#1576).
+    await this.productGameLinks.linkGame({ externalId: gameData.externalId, gameId, gatewayId });
 
     return { gameId, gameCreated, sourceCreated, platformGames, baseGameIds, baseGameToAdd, isExpansion };
   }

@@ -9,7 +9,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { I18nModule, I18nService } from 'nestjs-i18n';
 import { ImportJobFailedEvent } from '../events/import.events';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportErrorCode, importErrorMessage } from '../utils/sanitize-import-error';
 import { NotificationListener } from './notification.listener';
 
@@ -73,7 +73,13 @@ describe('ImportFailed notification read-back (real catalog)', () => {
           status: JobStatus.Failed,
           result: { errorCode: ImportErrorCode.NotFound, error: importErrorMessage(ImportErrorCode.NotFound) },
         },
-        { batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: ImportJobOrigin.Requested },
+        {
+          batchId: 'batch-1',
+          entity: ImportEntity.Game,
+          gatewayId: 'bgg',
+          externalId: 'ext-1',
+          origin: ImportJobOrigin.Requested,
+        },
         new Date(),
       ),
     );
@@ -97,7 +103,7 @@ describe('ImportFailed notification read-back (real catalog)', () => {
       {
         payload: expect.objectContaining({
           errorCode: ImportErrorCode.NotFound,
-          error: 'The requested game could not be found on the gateway.',
+          error: 'The DataGateway has nothing with this ID.',
         }),
       },
     ]);

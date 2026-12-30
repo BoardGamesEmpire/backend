@@ -1,6 +1,6 @@
 import { MutationEvent } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
-import { JobStatus } from '@bge/database';
+import { JobStatus, JobType } from '@bge/database';
 import { WebhookEventType } from '@bge/webhooks';
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 import { ImportEvents } from '../constants/queue.constants';
@@ -108,6 +108,29 @@ describe('ImportBatchCompletionService', () => {
       data: { batchId: 'batch-1', status: ImportBatchStatus.PartiallyCompleted },
     });
     expect(deliveries[0][1].data).not.toHaveProperty('baseJobId');
+  });
+
+  // A product's job and the games it added are one batch (#1576): a game that
+  // fails leaves the product imported without that link.
+  it('counts product jobs with the games they add, so a failed game leaves the batch PartiallyCompleted', async () => {
+    db.job.findMany.mockResolvedValue([
+      { ...baseRow(JobStatus.Completed), id: 'product-job' },
+      { ...expansionRow(JobStatus.Failed, 'added-game-job'), parentJobId: 'product-job' },
+    ]);
+
+    await service.checkAndEmit('batch-1');
+
+    const types = { in: [JobType.GameImport, JobType.ProductImport] };
+    expect(db.job.count).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ batchId: 'batch-1', type: types }) }),
+    );
+    expect(db.job.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { batchId: 'batch-1', type: types } }),
+    );
+    expect(events.emit).toHaveBeenCalledWith(
+      ImportEvents.BatchComplete,
+      expect.objectContaining({ status: ImportBatchStatus.PartiallyCompleted }),
+    );
   });
 
   it('never throws into the caller when the query fails', async () => {

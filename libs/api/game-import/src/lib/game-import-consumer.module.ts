@@ -12,12 +12,15 @@ import { ImportActivityListener } from './listeners/import-activity.listener';
 import { ImportLiveListener } from './listeners/import-live.listener';
 import { NotificationListener } from './listeners/notification.listener';
 import { GameImportProcessor } from './processors/game-import.processor';
+import { ProductImportHandler } from './processors/product-import.handler';
 import { BaseGameLinkService } from './services/base-game-link.service';
 import { ImportBatchCompletionService } from './services/batch-completion.service';
 import { ExpansionSpawnerService } from './services/expansion-spawner.service';
 import { GameUpsertService } from './services/game.service';
 import { PersonUpsertService } from './services/person.service';
 import { PlatformUpsertService } from './services/platform.service';
+import { ProductGameLinkService } from './services/product-game-link.service';
+import { ProductUpsertService } from './services/product-upsert.service';
 import { ReleaseGraphResolver } from './services/release-graph.resolver';
 
 /**
@@ -30,7 +33,7 @@ import { ReleaseGraphResolver } from './services/release-graph.resolver';
     DatabaseModule,
     LanguageLinkModule,
     NotificationsServiceModule,
-    // ServiceAccountService: imported games are owned by the service account.
+    // ServiceAccountService: imported games and products are owned by the service account.
     ServicesModule,
     // Platforms, categories, mechanics and families resolve through their links (#718).
     VocabularyLinkModule,
@@ -53,6 +56,9 @@ import { ReleaseGraphResolver } from './services/release-graph.resolver';
     NotificationListener,
     PersonUpsertService,
     PlatformUpsertService,
+    ProductGameLinkService,
+    ProductImportHandler,
+    ProductUpsertService,
     ReleaseGraphResolver,
   ],
 })

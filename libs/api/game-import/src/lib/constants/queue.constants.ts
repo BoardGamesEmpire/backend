@@ -59,6 +59,7 @@ export enum FlowProducerNames {
 export enum ImportEvents {
   JobStarted = 'import.job.started',
   JobCompleted = 'import.job.completed',
+  ProductJobCompleted = 'import.product-job.completed',
   JobFailed = 'import.job.failed',
   BatchComplete = 'import.batch.complete',
 }

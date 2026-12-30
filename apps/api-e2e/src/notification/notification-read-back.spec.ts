@@ -92,7 +92,7 @@ describe('notification read-back', () => {
     const [notification] = unread;
     expect(notification.type).toBe(NotificationType.ImportFailed);
     expect(notification.payload?.['errorCode']).toBe('GATEWAY_ERROR');
-    expect(notification.payload?.['error']).toBe('Fetching game data from the gateway failed.');
+    expect(notification.payload?.['error']).toBe('Fetching from the DataGateway failed.');
 
     // The history list renders the same marker the same way (#1597).
     const listResponse = await request(baseUrl).get(LIST_PATH).set(reader.headers).expect(200);
@@ -101,7 +101,7 @@ describe('notification read-back', () => {
     expect(listed).toHaveLength(1);
     expect(listed[0].id).toBe(notification.id);
     expect(listed[0].payload?.['errorCode']).toBe('GATEWAY_ERROR');
-    expect(listed[0].payload?.['error']).toBe('Fetching game data from the gateway failed.');
+    expect(listed[0].payload?.['error']).toBe('Fetching from the DataGateway failed.');
   });
 
   it('says who invited the reader to what, and opens the invite (#1608)', async () => {
@@ -137,10 +137,10 @@ describe('notification read-back', () => {
 
     for (const rows of [unread, listed]) {
       expect(rows).toHaveLength(1);
-      expect(rows[0].payload?.['error']).toBe('Fetching game data from the gateway failed.');
+      expect(rows[0].payload?.['error']).toBe('Fetching from the DataGateway failed.');
       expect(rows[0].message).toEqual({
         title: 'An import failed',
-        body: 'Fetching game data from the gateway failed.',
+        body: 'Fetching from the DataGateway failed.',
       });
       expect(rows[0].target).toEqual({ kind: 'importBatch', batchId: 'batch-1' });
     }

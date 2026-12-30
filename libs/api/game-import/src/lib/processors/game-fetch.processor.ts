@@ -11,21 +11,38 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Job } from 'bullmq';
 import { firstValueFrom } from 'rxjs';
 import { JobNames, QueueNames } from '../constants/queue.constants';
-import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
+import type {
+  BatchedFetchJobPayload,
+  GameFetchJobPayload,
+  ProductImportJobPayload,
+} from '../interfaces/import-job.interface';
+import { ImportEntity } from '../interfaces/import-job.interface';
 import { batchedFetchGameContext, BatchedFetchService } from '../services/batched-fetch.service';
 import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
-import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { holdsLock } from '../utils/holds-lock';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
 import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { isFinalFailure, willFailFinally } from '../utils/is-final-failure';
+import { NotAtDataGatewayError } from '../utils/not-at-data-gateway.error';
 import { startFetchJobRow } from '../utils/start-fetch-job-row';
 import { decideThrottleWait, delayJobUntil } from '../utils/throttle-wait';
 
-type SingleFetchJob = Job<GameFetchJobPayload>;
+/** A fetch job for one game or one product: the two carry the same fields (#1576). */
+type SingleFetchJob = Job<GameFetchJobPayload | ProductImportJobPayload>;
 type FetchQueueJob = SingleFetchJob | Job<BatchedFetchJobPayload>;
+
+/** What a fetch of each entity asks the DataGateway to be able to do. */
+const FETCH_CAPABILITY = {
+  [ImportEntity.Game]: DataGatewayCapability.Fetch,
+  [ImportEntity.Product]: DataGatewayCapability.FetchProduct,
+} as const satisfies Record<ImportEntity, DataGatewayCapability>;
+
+/** What a job named for the fetch queue fetches: a product only when it is a `product.fetch` (#1576). */
+function entityOf(job: Pick<Job, 'name'>): ImportEntity {
+  return job.name === JobNames.ProductFetch ? ImportEntity.Product : ImportEntity.Game;
+}
 
 /**
  * Whether a job on the fetch queue is a batched fetch. A job's name is the
@@ -37,10 +54,11 @@ function isBatchedFetchJob(job: FetchQueueJob): job is Job<BatchedFetchJobPayloa
 }
 
 /**
- * Consumes fetch jobs in the gateway-worker. Each job calls a specific gateway's
- * FetchGame RPC via the shared GatewayRegistryService (no callback to the
- * coordinator). The return value is the resolved GameData, stored by BullMQ and
- * consumed by the parent import job via getChildrenValues().
+ * Consumes fetch jobs in the gateway-worker. Each job calls a specific
+ * gateway's FetchGame or FetchProduct RPC via the shared GatewayRegistryService
+ * (no callback to the coordinator). The return value is the resolved GameData
+ * or ProductData, stored by BullMQ and consumed by the parent import job via
+ * getChildrenValues().
  *
  * Extends ActorAwareWorkerHost: the originating actor + correlation are restored
  * into CLS for the duration of processJob, so gateway-registry reporting and any
@@ -59,8 +77,8 @@ function isBatchedFetchJob(job: FetchQueueJob): job is Job<BatchedFetchJobPayloa
  */
 @Processor(QueueNames.GatewayFetch)
 export class GameFetchProcessor extends ActorAwareWorkerHost<
-  GameFetchJobPayload | BatchedFetchJobPayload,
-  proto.GameData | undefined
+  GameFetchJobPayload | ProductImportJobPayload | BatchedFetchJobPayload,
+  proto.GameData | proto.ProductData | undefined
 > {
   private readonly logger = new Logger(GameFetchProcessor.name);
 
@@ -75,7 +93,10 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     super();
   }
 
-  protected async processJob(job: FetchQueueJob, token?: string): Promise<proto.GameData | undefined> {
+  protected async processJob(
+    job: FetchQueueJob,
+    token?: string,
+  ): Promise<proto.GameData | proto.ProductData | undefined> {
     try {
       // A batched fetch hands its games to their import jobs itself, so it
       // returns nothing for a parent to read (#928).
@@ -110,7 +131,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       // never hides the fetch's error; onFailed then tries the write again.
       const error = err instanceof Error ? err : new Error(String(err));
 
-      await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
+      await guardWorkerEvent(this.logger, `fetch job ${job.data.jobId} terminal-failure handling`, () =>
         this.failSingleFetchRow(job, error),
       );
 
@@ -118,9 +139,10 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     }
   }
 
-  private async fetchOne(job: SingleFetchJob, token: string | undefined): Promise<proto.GameData> {
+  private async fetchOne(job: SingleFetchJob, token: string | undefined): Promise<proto.GameData | proto.ProductData> {
     const initiatedAt = new Date();
     const { jobId, batchId, gatewayId, externalId, searchLanguage, correlationId, origin } = job.data;
+    const entity = entityOf(job);
 
     this.logger.log(`${job.name} jobId=${jobId} gatewayId=${gatewayId} externalId=${externalId} — fetching`);
 
@@ -130,7 +152,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     const status = await startFetchJobRow(
       this.db,
       this.events,
-      { jobId, batchId, gatewayId, externalId, origin },
+      { jobId, batchId, gatewayId, externalId, origin, entity },
       job.id?.toString(),
       initiatedAt,
     );
@@ -157,46 +179,49 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // DataGateway did nothing wrong.
     const { driver, languageFormats } = await this.gatewayRegistry.resolveWithFormats(
       gatewayId,
-      DataGatewayCapability.Fetch,
+      FETCH_CAPABILITY[entity],
     );
 
     // The job's data keeps the tag, so a retry translates it afresh (#39).
     const sentLanguage = await this.searchLanguages.translate(gatewayId, searchLanguage, languageFormats);
 
     try {
-      const response = await firstValueFrom(
-        driver.fetchGame({
-          correlationId,
-          externalId,
-          searchLanguage: sentLanguage,
-          // Every import is background, even one a user started: the queue's
-          // priority, not the traffic class, puts user-started imports first
-          // (#925, #928).
-          trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
-        }),
-      );
+      const request = {
+        correlationId,
+        externalId,
+        searchLanguage: sentLanguage,
+        // Every import is background, even one a user started: the queue's
+        // priority, not the traffic class, puts user-started imports first
+        // (#925, #928).
+        trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
+      };
+      const response =
+        entity === ImportEntity.Product
+          ? await firstValueFrom(driver.fetchProduct(request))
+          : await firstValueFrom(driver.fetchGame(request));
+      const fetched = 'product' in response ? response.product : 'game' in response ? response.game : undefined;
 
-      // An answer with no game is read by its status. Throttled is checked
-      // first: it carries no game either, and must never read as "not found"
-      // (#925). NOT_FOUND is a missing game, a healthy answer. Any other
-      // status says the call failed, and must never read as "not found" either:
-      // that would report a failing DataGateway healthy (#970).
+      // An answer with nothing fetched is read by its status. Throttled is
+      // checked first: it carries nothing either, and must never read as "not
+      // found" (#925). NOT_FOUND is a missing game or product, a healthy answer.
+      // Any other status says the call failed, and must never read as "not
+      // found" either: that would report a failing DataGateway healthy (#970).
       const throttled = throttledError(response);
       if (throttled) {
         throw throttled;
       }
 
-      if (!response.game) {
+      if (!fetched) {
         if (response.status !== proto.ResultStatus.RESULT_STATUS_NOT_FOUND) {
           throw new GatewayFetchFailedError(response.status, response.message);
         }
 
-        throw new GatewayGameNotFoundError(gatewayId, externalId, response.message);
+        throw new NotAtDataGatewayError(entity, gatewayId, externalId, response.message);
       }
 
       this.gatewayRegistry.reportSuccess(gatewayId);
       this.logger.log(`${job.name} jobId=${jobId} externalId=${externalId} — fetch complete`);
-      return response.game;
+      return fetched;
     } catch (err) {
       // A throttled DataGateway is healthy: it paced its upstream. Nothing is
       // reported, so it never counts toward auto-disable. The job waits the
@@ -216,14 +241,14 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
         throw err;
       }
 
-      // A clean NOT_FOUND answer (the GatewayGameNotFoundError thrown above)
+      // A clean NOT_FOUND answer (the NotAtDataGatewayError thrown above)
       // means the gateway answered correctly — the external id simply doesn't
       // exist there. That is a HEALTHY interaction, not a gateway failure:
       // counting it toward auto-disable would let a handful of bad ids trip the
       // failure threshold and disable a perfectly healthy gateway for every
       // user. Only genuine call/transport errors feed failure tracking. The
       // error is unrecoverable, so the id isn't asked for again (#970).
-      if (err instanceof GatewayGameNotFoundError) {
+      if (err instanceof NotAtDataGatewayError) {
         this.gatewayRegistry.reportSuccess(gatewayId);
       } else {
         await this.gatewayRegistry.reportFailure(gatewayId, err);
@@ -296,7 +321,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
     // usually failed the row already, and this write finds it Failed; it
     // covers a failure thrown before processJob ran, or a write there that
     // failed.
-    await guardWorkerEvent(this.logger, `game fetch job ${job.data.jobId} terminal-failure handling`, () =>
+    await guardWorkerEvent(this.logger, `fetch job ${job.data.jobId} terminal-failure handling`, () =>
       this.runInActorScope(job, () => this.failSingleFetchRow(job, error)),
     );
   }
@@ -316,7 +341,7 @@ export class GameFetchProcessor extends ActorAwareWorkerHost<
       this.logger.error(`${job.name} jobId=${jobId} failed permanently`, error.stack);
     }
 
-    await this.failure.fail({ jobId, batchId, gatewayId, externalId, origin }, error);
+    await this.failure.fail({ jobId, batchId, gatewayId, externalId, origin, entity: entityOf(job) }, error);
   }
 
   /**

@@ -1,4 +1,3 @@
-import type { ContentFormat } from '@bge/database';
 import { DatabaseService, JobStatus, Prisma } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import { ActorAwareWorkerHost, extractJobMeta } from '@bge/queue-actor-context';
@@ -15,8 +14,10 @@ import type {
   ImportJobResult,
   PersistedJobFailure,
   PersistedJobResult,
+  PersistedProductJobResult,
+  ProductImportJobPayload,
 } from '../interfaces/import-job.interface';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { BaseGameLinkService } from '../services/base-game-link.service';
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
 import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
@@ -24,22 +25,42 @@ import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
 import { ImportJobGoneError } from '../utils/import-job-gone.error';
+import { contentFormatOf, markImportRunning } from '../utils/import-job-row';
 import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
+import { ProductImportHandler } from './product-import.handler';
+
+type ImportQueueJob = Job<GameImportJobPayload> | Job<ProductImportJobPayload>;
+
+/** Whether a job on the import queue imports a product (#1576). A job's name is the one its producer gave it. */
+function isProductImportJob(
+  job: Job<GameImportJobPayload | ProductImportJobPayload>,
+): job is Job<ProductImportJobPayload> {
+  return job.name === JobNames.ProductImport;
+}
+
+/** Whether a job on the import queue imports a game, asked for or chosen with one. */
+function isGameImportJob(job: Job<GameImportJobPayload | ProductImportJobPayload>): job is Job<GameImportJobPayload> {
+  return job.name === JobNames.GameImport || job.name === JobNames.ExpansionImport;
+}
 
 /**
  * Persists each game of an import batch, in apps/worker, from the GameData its
- * fetch child returned.
+ * fetch child returned. A product's job goes to ProductImportHandler (#1576),
+ * and `onFailed` serves both.
  *
  * A requested game, once persisted, adds the flows of the expansions chosen
  * with it. Any game the request named — the requested game or a chosen
  * expansion — that needs a base game the game catalog lacks adds that base
- * game to the batch; an added base game adds none (#971). Base game links are
- * made by whichever of the two games persists second, so the order the flows
- * finish in doesn't matter.
+ * game to the batch. An added base game adds none (#971), and nor does a game
+ * a product added (#1576). Base game links are made by whichever of the two
+ * games persists second, so the order the flows finish in doesn't matter.
  */
 @Processor(QueueNames.GamesImport)
-export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPayload, ImportJobResult> {
+export class GameImportProcessor extends ActorAwareWorkerHost<
+  GameImportJobPayload | ProductImportJobPayload,
+  ImportJobResult | PersistedProductJobResult
+> {
   private readonly logger = new Logger(GameImportProcessor.name);
 
   constructor(
@@ -49,21 +70,23 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     private readonly batchCompletion: ImportBatchCompletionService,
     private readonly expansionSpawner: ExpansionSpawnerService,
     private readonly baseGameLinks: BaseGameLinkService,
+    private readonly productImport: ProductImportHandler,
   ) {
     super();
   }
 
-  protected processJob(job: Job<GameImportJobPayload>): Promise<ImportJobResult> {
-    switch (job.name) {
-      case JobNames.GameImport:
-      case JobNames.ExpansionImport: {
-        return this.processImport(job);
-      }
-
-      default: {
-        throw new Error(`Unknown job name: ${job.name}`);
-      }
+  protected processJob(
+    job: Job<GameImportJobPayload | ProductImportJobPayload>,
+  ): Promise<ImportJobResult | PersistedProductJobResult> {
+    if (isGameImportJob(job)) {
+      return this.processImport(job);
     }
+
+    if (isProductImportJob(job)) {
+      return this.productImport.run(job);
+    }
+
+    throw new Error(`Unknown job name: ${job.name}`);
   }
 
   private async processImport(job: Job<GameImportJobPayload>): Promise<ImportJobResult> {
@@ -80,15 +103,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
 
     // Fetch processor already moved status to Running and stamped startedAt on
     // the Pending → Running transition. This call only records the import job's
-    // own bullmqJobId — it must not re-stamp startedAt, or the true start time
-    // (which JobStarted semantics and the status endpoints report) would shift
-    // later to when this parent job ran.
-    const running = await this.markRunning(jobId, job.id!.toString());
-    if (running.count === 0) {
-      await this.assertRowExists(jobId);
-    }
+    // own bullmqJobId.
+    await markImportRunning(this.db, jobId, job.id!.toString());
 
-    const contentFormat = await this.contentFormatOf(gatewayId);
+    const contentFormat = await contentFormatOf(this.db, gatewayId);
     // Asked of the batch, not read off this job: a game has one job however
     // many requested games chose it, and its origin is only the first reason
     // the batch had for it (#122).
@@ -114,9 +132,11 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
 
     // A game that needs a base game the game catalog lacks adds it to the
     // batch, before Completed for the same reason. Only the games the request
-    // named do: an added base game never adds another (#971), unless a
-    // requested game chose it too (#122).
-    const isNamedByRequest = origin !== ImportJobOrigin.AddedBaseGame || chosenWith.length > 0;
+    // named do. An added base game never adds another (#971), unless a
+    // requested game chose it too (#122), and nor does a game a product added
+    // (#1576).
+    const isNamedByRequest =
+      (origin !== ImportJobOrigin.AddedBaseGame && origin !== ImportJobOrigin.AddedLinkedGame) || chosenWith.length > 0;
     if (upserted.baseGameToAdd && isNamedByRequest) {
       await this.spawnBaseGame(job, upserted.baseGameToAdd);
     }
@@ -172,34 +192,6 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     await this.batchCompletion.checkAndEmit(batchId);
 
     return result;
-  }
-
-  /**
-   * Throws when the job's row is gone, rather than finished: its batch was
-   * deleted after Redis took the job. Importing the game would announce
-   * nothing, and asking for it again would then read as a re-import and
-   * announce nothing either (#122).
-   */
-  private async assertRowExists(jobId: string): Promise<void> {
-    const row = await this.db.job.findUnique({ where: { id: jobId }, select: { id: true } });
-
-    if (row === null) {
-      throw new ImportJobGoneError(jobId);
-    }
-  }
-
-  /**
-   * The content format the DataGateway's free text arrives in, as its last
-   * interview stored it. Null when it declared none, or when its row is gone,
-   * and the text is then read as plain text.
-   */
-  private async contentFormatOf(gatewayId: string): Promise<ContentFormat | null> {
-    const gateway = await this.db.dataGateway.findUnique({
-      where: { id: gatewayId },
-      select: { contentFormat: true },
-    });
-
-    return gateway?.contentFormat ?? null;
   }
 
   /**
@@ -320,8 +312,9 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
   }
 
   @OnWorkerEvent('failed')
-  async onFailed(job: Job<GameImportJobPayload>, error: Error): Promise<void> {
+  async onFailed(job: ImportQueueJob, error: Error): Promise<void> {
     const { jobId, batchId, gatewayId, externalId, origin } = job.data;
+    const entity = job.name === JobNames.ProductImport ? ImportEntity.Product : ImportEntity.Game;
 
     if (!isFinalFailure(job, error)) {
       return this.logger.warn(
@@ -337,7 +330,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
     // mirroring the successful path in processJob. Guarded so an error in the
     // bookkeeping/emit path can't escape this `failed` listener as an unhandled
     // rejection and crash the worker (taking down every in-flight job with it).
-    await guardWorkerEvent(this.logger, `game import job ${jobId} terminal-failure handling`, () =>
+    await guardWorkerEvent(this.logger, `${entity} import job ${jobId} terminal-failure handling`, () =>
       this.runInActorScope(job, async () => {
         // A row that is gone is no failure to report (#122).
         if (!(error instanceof ImportJobGoneError)) {
@@ -377,8 +370,9 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
         }
 
         // Cancel any still-Pending rows this job added to the batch: the
-        // expansions chosen with a requested game, or the base game a game
-        // needed (#971), so any job can have them. In the common cases the job
+        // expansions chosen with a requested game, the base game a game needed
+        // (#971), or the games a product is linked to (#1576), so any job can
+        // have them. In the common cases the job
         // never persisted, so it added no rows and this is a no-op — but it
         // guarantees the batch can't hang Running forever on orphaned children
         // (e.g. a crash after row creation but before their flows enqueued,
@@ -401,7 +395,12 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
           data: { status: JobStatus.Cancelled, result: cancellation as unknown as Prisma.InputJsonValue },
         });
 
-        emitJobFailedEvents(this.events, { jobId, batchId, externalId, gatewayId, origin }, sanitized, initiatedAt);
+        emitJobFailedEvents(
+          this.events,
+          { jobId, batchId, externalId, gatewayId, origin, entity },
+          sanitized,
+          initiatedAt,
+        );
 
         await this.batchCompletion.checkAndEmit(batchId);
       }),
@@ -446,20 +445,6 @@ export class GameImportProcessor extends ActorAwareWorkerHost<GameImportJobPaylo
         },
       }),
     );
-  }
-
-  private markRunning(jobId: string, bullmqJobId: string) {
-    // startedAt is owned by the fetch processor (set on the first
-    // Pending → Running transition); deliberately not touched here so the
-    // reported start time isn't pushed later to when this parent job ran.
-    //
-    // Guarded against terminal states (same discipline as markCompleted and
-    // onFailed): a row cancelled by its base's failure sweep must not be
-    // resurrected to Running by an expansion flow that was already in flight.
-    return this.db.job.updateMany({
-      where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
-      data: { status: JobStatus.Running, bullmqJobId },
-    });
   }
 
   /**

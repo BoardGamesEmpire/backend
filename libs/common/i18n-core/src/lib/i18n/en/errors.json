@@ -532,8 +532,8 @@
     "too_many_games": "This import asks for {requested} games, counting expansions. One import can have at most {max}. Import them in smaller groups.",
     "correlation_id_reused": "An import of different games was already started with this id. Start this one as a new import.",
     "failure": {
-      "not_found": "The requested game could not be found on the gateway.",
-      "gateway_error": "Fetching game data from the gateway failed.",
+      "not_found": "The DataGateway has nothing with this ID.",
+      "gateway_error": "Fetching from the DataGateway failed.",
       "internal_error": "The import failed due to an internal error.",
       "base_import_failed": "Skipped because the import that added it to the batch failed.",
       "gateway_throttled": "The DataGateway stayed busy for too long. Try the import again later."

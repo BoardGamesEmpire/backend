@@ -1,5 +1,12 @@
 import { InitiatorType, JobStatus, JobType, ResourceType } from '@bge/database';
-import { importBatchTopic, ImportJobOrigin, ImportLiveFrames, JobNames, QueueNames } from '@bge/game-import';
+import {
+  importBatchTopic,
+  ImportEntity,
+  ImportJobOrigin,
+  ImportLiveFrames,
+  JobNames,
+  QueueNames,
+} from '@bge/game-import';
 import type { LiveFrame, LiveSubscribed } from '@bge/live';
 import { LIVE_NAMESPACE, LIVE_PRESENCE_TTL_MS, LIVE_TOPIC_NOT_FOUND, LiveEvents, livePresenceKey } from '@bge/live';
 import { RedisLivePresence } from '@bge/live-emitter';
@@ -20,8 +27,9 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { useWorker } from '../support/worker';
 
-/** The data of an `import:job-failed` frame: ids and a status only (#1541). */
+/** The data of an `import:job-failed` frame: ids, the entity and a status only (#1541, #1576). */
 interface JobFailedData {
+  readonly entity: string;
   readonly externalId: string;
   readonly jobId: string;
   readonly status: string;
@@ -196,7 +204,7 @@ describe('WebSocket live import topic (#1541)', () => {
 
     expect(await failed).toEqual({
       topic,
-      data: { jobId: batch.jobId, externalId: EXTERNAL_ID, status: JobStatus.Failed },
+      data: { entity: ImportEntity.Game, jobId: batch.jobId, externalId: EXTERNAL_ID, status: JobStatus.Failed },
     });
   });
 

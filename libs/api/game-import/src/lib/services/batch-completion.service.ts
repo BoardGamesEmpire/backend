@@ -1,9 +1,10 @@
 import type { Prisma } from '@bge/database';
-import { DatabaseService, JobStatus, JobType } from '@bge/database';
+import { DatabaseService, JobStatus } from '@bge/database';
 import { logFailure } from '@bge/logger';
 import { WebhookEventType, webhookEnvelope } from '@bge/webhooks';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { IMPORT_JOB_TYPES } from '../constants/import-job-types';
 import { ImportEvents } from '../constants/queue.constants';
 import type { ImportBatchCompletedEvent, ImportBatchCounts } from '../interfaces/import-job.interface';
 import { deriveBatchStatus, isTerminal } from '../utils/batch-status';
@@ -41,14 +42,18 @@ export class ImportBatchCompletionService {
       // Cheap gate first: this runs after every terminal write in the batch,
       // so the common case (batch still open) must not fetch full rows.
       const openJobs = await this.db.job.count({
-        where: { batchId, type: JobType.GameImport, status: { in: [JobStatus.Pending, JobStatus.Running] } },
+        where: {
+          batchId,
+          type: { in: [...IMPORT_JOB_TYPES] },
+          status: { in: [JobStatus.Pending, JobStatus.Running] },
+        },
       });
       if (openJobs > 0) {
         return;
       }
 
       const jobs = await this.db.job.findMany({
-        where: { batchId, type: JobType.GameImport },
+        where: { batchId, type: { in: [...IMPORT_JOB_TYPES] } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
@@ -109,7 +114,7 @@ export class ImportBatchCompletionService {
 type RequestedJobRow = Pick<Prisma.JobGetPayload<object>, 'parentJobId' | 'payload'>;
 
 /**
- * The job of the game the request named first. Rows of one insert share a
+ * The job of the game or product the request named first. Rows of one insert share a
  * createdAt and have random ids, so the order they are read in doesn't say
  * (#122). The one job of a sync's batch has no position and needs none.
  */

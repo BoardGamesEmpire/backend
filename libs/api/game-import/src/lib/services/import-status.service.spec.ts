@@ -271,7 +271,7 @@ describe('GameImportStatusService', () => {
         status: JobStatus.Failed,
         parentJobId: null,
         gameId: null,
-        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
         payload: { correlationId: 'corr-1', externalId: 'ext-1' },
         startedAt,
         completedAt: null,

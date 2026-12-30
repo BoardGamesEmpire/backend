@@ -9,7 +9,7 @@ import { ImportJobStartedEvent } from '../events/import.events';
  * Moves one game's Job row Pending → Running when its fetch starts, and emits
  * the started events on that transition only. Retries, delays and a batched
  * fetch's later runs find the row Running and emit nothing. Shared by a fetch
- * job and each game of a batched fetch (#928).
+ * job, a product's included, and each game of a batched fetch (#928).
  *
  * Answers the row's status: Running once this call or an earlier one started
  * it, or whatever status an earlier attempt left, such as Failed when it
@@ -26,7 +26,7 @@ export async function startFetchJobRow(
   bullmqJobId: string | undefined,
   initiatedAt: Date,
 ): Promise<JobStatus | undefined> {
-  const { jobId, batchId, gatewayId, externalId, origin } = context;
+  const { jobId, batchId, gatewayId, externalId, origin, entity } = context;
 
   const transitioned = await db.job.updateMany({
     where: { id: jobId, status: JobStatus.Pending },
@@ -44,7 +44,7 @@ export async function startFetchJobRow(
     new ImportJobStartedEvent(
       { id: jobId, status: JobStatus.Pending },
       { id: jobId, status: JobStatus.Running },
-      { batchId, gatewayId, externalId, origin },
+      { batchId, gatewayId, externalId, origin, entity },
       initiatedAt,
     ),
   );
@@ -54,7 +54,7 @@ export async function startFetchJobRow(
     webhookEnvelope({
       subjectId: jobId,
       occurrenceId: jobId,
-      data: { jobId, batchId, gatewayId, externalId, origin },
+      data: { jobId, batchId, gatewayId, externalId, origin, entity },
     }),
   );
 

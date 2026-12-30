@@ -159,7 +159,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
       },
       target: { kind: 'importBatch', batchId: 'batch-1' },
     },
-    text: { title: 'An import failed', body: 'The requested game could not be found on the gateway.' },
+    text: { title: 'An import failed', body: 'The DataGateway has nothing with this ID.' },
   },
   {
     type: NotificationType.MediaContributionRejected,

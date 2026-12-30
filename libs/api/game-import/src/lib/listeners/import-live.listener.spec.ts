@@ -2,15 +2,21 @@ import { JobStatus } from '@bge/database';
 import type { LivePublisher } from '@bge/live';
 import { Logger } from '@nestjs/common';
 import { ImportEvents } from '../constants/queue.constants';
-import { ImportJobCompletedEvent, ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
+import {
+  ImportJobCompletedEvent,
+  ImportJobFailedEvent,
+  ImportJobStartedEvent,
+  ProductImportJobCompletedEvent,
+} from '../events/import.events';
 import type { ImportBatchCompletedEvent } from '../interfaces/import-job.interface';
-import { ImportBatchStatus, ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportBatchStatus, ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportLiveFrames, importBatchTopic } from '../live/import-live.constants';
 import { ImportErrorCode } from '../utils/sanitize-import-error';
 import { ImportLiveListener } from './import-live.listener';
 
 const CONTEXT = {
   batchId: 'b1',
+  entity: ImportEntity.Game,
   externalId: 'ext-1',
   gatewayId: 'bgg',
   origin: ImportJobOrigin.Requested,
@@ -27,7 +33,7 @@ describe('ImportLiveListener (#1541)', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('publishes a started job with its id, external id and status only', async () => {
+  it('publishes a started job with its id, external id, entity and status only', async () => {
     const event = new ImportJobStartedEvent(
       { id: 'j1', status: JobStatus.Pending },
       { id: 'j1', status: JobStatus.Running },
@@ -39,6 +45,7 @@ describe('ImportLiveListener (#1541)', () => {
 
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish).toHaveBeenCalledWith(importBatchTopic('b1'), ImportLiveFrames.JobStarted, {
+      entity: ImportEntity.Game,
       externalId: 'ext-1',
       jobId: 'j1',
       status: JobStatus.Running,
@@ -65,9 +72,35 @@ describe('ImportLiveListener (#1541)', () => {
     await listener.handleJobCompleted(event);
 
     expect(publish).toHaveBeenCalledWith(importBatchTopic('b1'), ImportLiveFrames.JobCompleted, {
+      entity: ImportEntity.Game,
       externalId: 'ext-1',
       gameId: 'game-1',
       jobId: 'j1',
+      status: JobStatus.Completed,
+    });
+  });
+
+  it('publishes a completed product with its product id in place of a game id (#1576)', async () => {
+    const event = new ProductImportJobCompletedEvent(
+      { id: 'j1', status: JobStatus.Running },
+      { id: 'j1', status: JobStatus.Completed, productId: 'product-1' },
+      {
+        ...CONTEXT,
+        addedToCatalog: true,
+        productId: 'product-1',
+        productTitle: 'Player Handbook',
+        thumbnail: 'http://x/y.png',
+      },
+      new Date(),
+    );
+
+    await listener.handleProductJobCompleted(event);
+
+    expect(publish).toHaveBeenCalledWith(importBatchTopic('b1'), ImportLiveFrames.JobCompleted, {
+      entity: ImportEntity.Product,
+      externalId: 'ext-1',
+      jobId: 'j1',
+      productId: 'product-1',
       status: JobStatus.Completed,
     });
   });
@@ -87,6 +120,7 @@ describe('ImportLiveListener (#1541)', () => {
     await listener.handleJobFailed(event);
 
     expect(publish).toHaveBeenCalledWith(importBatchTopic('b1'), ImportLiveFrames.JobFailed, {
+      entity: ImportEntity.Game,
       externalId: 'ext-1',
       jobId: 'j1',
       status: JobStatus.Failed,
@@ -110,7 +144,7 @@ describe('ImportLiveListener (#1541)', () => {
     });
   });
 
-  it('listens, asynchronously, to each of the four import events', () => {
+  it('listens, asynchronously, to every import event', () => {
     // `@OnEvent` records each handler's event names on the method. The worker
     // and the gateway worker each emit some of them, so a missing one drops a
     // frame in one process only.

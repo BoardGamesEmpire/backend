@@ -14,16 +14,16 @@ import { of, throwError } from 'rxjs';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
 import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import type { BatchedFetchService } from '../services/batched-fetch.service';
 import { FetchJobFailureService } from '../services/fetch-job-failure.service';
 import { GatewayFetchFailedError } from '../utils/gateway-fetch-failed.error';
-import { GatewayGameNotFoundError } from '../utils/gateway-game-not-found.error';
 import { GatewayThrottledTooLongError } from '../utils/gateway-throttled-too-long.error';
 import { ImportAlreadyFailedError } from '../utils/import-already-failed.error';
 import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { LostLockError } from '../utils/lost-lock.error';
+import { NotAtDataGatewayError } from '../utils/not-at-data-gateway.error';
 import type { ThrottleState } from '../utils/throttle-decision';
 import { GameFetchProcessor } from './game-fetch.processor';
 
@@ -40,6 +40,7 @@ describe('GameFetchProcessor', () => {
   let batchCompletion: { checkAndEmit: jest.Mock };
   let runWith: jest.Mock;
   let fetchGame: jest.Mock;
+  let fetchProduct: jest.Mock;
   let translate: jest.Mock;
   let batchedFetch: { isHandedOff: jest.Mock; run: jest.Mock };
 
@@ -83,6 +84,13 @@ describe('GameFetchProcessor', () => {
       extendLock: jest.fn().mockResolvedValue(1),
     }) as unknown as Job<GameFetchJobPayload>;
 
+  const makeProductJob = (over: { attempts?: number; attemptsMade?: number } = {}): Job<GameFetchJobPayload> => {
+    const job = makeJob(over);
+    job.name = JobNames.ProductFetch;
+
+    return job;
+  };
+
   const NOW = 1_800_000_000_000;
   const SECOND = 1000;
   const HOUR = 3_600 * SECOND;
@@ -101,8 +109,11 @@ describe('GameFetchProcessor', () => {
     };
     jest.spyOn(Date, 'now').mockReturnValue(NOW);
     fetchGame = jest.fn();
+    fetchProduct = jest.fn();
     gatewayRegistry = {
-      resolveWithFormats: jest.fn().mockResolvedValue({ driver: { fetchGame }, contentFormat: null, languageFormats }),
+      resolveWithFormats: jest
+        .fn()
+        .mockResolvedValue({ driver: { fetchGame, fetchProduct }, contentFormat: null, languageFormats }),
       reportSuccess: jest.fn(),
       reportFailure: jest.fn().mockResolvedValue(undefined),
     };
@@ -345,6 +356,65 @@ describe('GameFetchProcessor', () => {
       });
     });
 
+    describe('a product job (#1576)', () => {
+      it('asks FetchProduct for a product job, and returns the product', async () => {
+        const product = { externalId: 'ext-1', title: 'Player Handbook' } as proto.ProductData;
+        fetchProduct.mockReturnValue(of({ product }));
+
+        await expect(processor.process(makeProductJob())).resolves.toBe(product);
+
+        expect(gatewayRegistry.resolveWithFormats).toHaveBeenCalledWith('bgg', DataGatewayCapability.FetchProduct);
+        expect(fetchProduct).toHaveBeenCalledWith({
+          correlationId: 'corr-1',
+          externalId: 'ext-1',
+          searchLanguage: 'en',
+          trafficClass: proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND,
+        });
+        expect(fetchGame).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
+        expect(events.emit).toHaveBeenCalledWith(
+          ImportJobStartedEvent.eventName,
+          expect.objectContaining({ entity: ImportEntity.Product }),
+        );
+      });
+
+      it("fails a product the DataGateway doesn't have without a retry, and reports success", async () => {
+        fetchProduct.mockReturnValue(of({ status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }));
+
+        const failure = await processor.process(makeProductJob()).catch((err: unknown) => err);
+
+        expect(failure).toBeInstanceOf(NotAtDataGatewayError);
+        expect(failure).toBeInstanceOf(UnrecoverableError);
+        expect((failure as Error).message).toContain('no product for externalId=ext-1');
+        expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+        expect(db.job.updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ result: expect.objectContaining({ errorCode: 'NOT_FOUND' }) }),
+          }),
+        );
+        expect(events.emit).toHaveBeenCalledWith(
+          ImportJobFailedEvent.eventName,
+          expect.objectContaining({ entity: ImportEntity.Product }),
+        );
+        expect(events.emit).toHaveBeenCalledWith(
+          WebhookEventType.ImportJobFailed,
+          expect.objectContaining({ data: expect.objectContaining({ entity: 'product' }) }),
+        );
+      });
+
+      it('delays a throttled product fetch, without reporting', async () => {
+        fetchProduct.mockReturnValue(throttledAnswer(30 * SECOND));
+        const job = makeProductJob();
+
+        await expect(processor.process(job, 'token-1')).rejects.toBeInstanceOf(DelayedError);
+
+        expect(job.moveToDelayed).toHaveBeenCalledWith(NOW + 30 * SECOND, 'token-1');
+        expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
+        expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
+      });
+    });
+
     // The coordinator makes its own routing decision on a call the gateway
     // worker relays to a plugin DataGateway, and refuses one whose plugin or
     // capability was switched off since this process's decision (#1083).
@@ -396,7 +466,14 @@ describe('GameFetchProcessor', () => {
       expect(events.emit).toHaveBeenCalledWith(
         WebhookEventType.ImportJobStarted,
         expect.objectContaining({
-          data: { jobId: 'job-1', batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: 'Requested' },
+          data: {
+            jobId: 'job-1',
+            batchId: 'batch-1',
+            gatewayId: 'bgg',
+            externalId: 'ext-1',
+            origin: 'Requested',
+            entity: 'game',
+          },
         }),
       );
 
@@ -415,7 +492,7 @@ describe('GameFetchProcessor', () => {
         of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
       );
 
-      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+      await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotAtDataGatewayError);
       expect(gatewayRegistry.reportFailure).not.toHaveBeenCalled();
       expect(gatewayRegistry.reportSuccess).toHaveBeenCalledWith('bgg');
     });
@@ -431,7 +508,7 @@ describe('GameFetchProcessor', () => {
       const failure = await processor.process(makeJob()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(GatewayFetchFailedError);
-      expect(failure).not.toBeInstanceOf(GatewayGameNotFoundError);
+      expect(failure).not.toBeInstanceOf(NotAtDataGatewayError);
       expect(gatewayRegistry.reportFailure).toHaveBeenCalledWith('bgg', failure);
       expect(gatewayRegistry.reportSuccess).not.toHaveBeenCalled();
     });
@@ -451,7 +528,7 @@ describe('GameFetchProcessor', () => {
           of({ correlationId: 'corr-1', status: proto.ResultStatus.RESULT_STATUS_NOT_FOUND, message: 'nope' }),
         );
 
-        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotAtDataGatewayError);
 
         expect(db.job.updateMany).toHaveBeenCalledWith(failedWrite('NOT_FOUND'));
         expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
@@ -502,7 +579,7 @@ describe('GameFetchProcessor', () => {
           data.status === JobStatus.Failed ? Promise.reject(new Error('db down')) : Promise.resolve({ count: 1 }),
         );
 
-        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(GatewayGameNotFoundError);
+        await expect(processor.process(makeJob())).rejects.toBeInstanceOf(NotAtDataGatewayError);
       });
     });
 
@@ -710,7 +787,7 @@ describe('GameFetchProcessor', () => {
     // Asking again for a missing game gets the same answer and spends the
     // upstream's budget: NOT_FOUND fails the row on its first attempt (#970).
     it('marks the row Failed with NOT_FOUND on its first attempt, which BullMQ does not retry', async () => {
-      const error = new GatewayGameNotFoundError('bgg', 'ext-1', 'nope');
+      const error = new NotAtDataGatewayError(ImportEntity.Game, 'bgg', 'ext-1', 'nope');
       expect(error).toBeInstanceOf(UnrecoverableError);
 
       await processor.onFailed(makeJob({ attemptsMade: 1, attempts: 3 }), error);
@@ -720,7 +797,7 @@ describe('GameFetchProcessor', () => {
         data: {
           status: JobStatus.Failed,
           error: expect.stringContaining('ext-1'),
-          result: { errorCode: 'NOT_FOUND', error: 'The requested game could not be found on the gateway.' },
+          result: { errorCode: 'NOT_FOUND', error: 'The DataGateway has nothing with this ID.' },
         },
       });
     });
@@ -763,7 +840,7 @@ describe('GameFetchProcessor', () => {
         data: {
           status: JobStatus.Failed,
           error: 'gateway down',
-          result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+          result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
         },
       });
 
@@ -779,7 +856,7 @@ describe('GameFetchProcessor', () => {
       expect(failed.after).toEqual({
         id: 'job-1',
         status: JobStatus.Failed,
-        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+        result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
       });
       expect(failed).toMatchObject({ batchId: 'batch-1', gatewayId: 'bgg', externalId: 'ext-1', origin: 'Requested' });
       expect(failed).not.toHaveProperty('isExpansion');
@@ -839,7 +916,7 @@ describe('GameFetchProcessor', () => {
       expect(db.job.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
           }),
         }),
       );
@@ -856,7 +933,7 @@ describe('GameFetchProcessor', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             errorCode: 'GATEWAY_ERROR',
-            error: 'Fetching game data from the gateway failed.',
+            error: 'Fetching from the DataGateway failed.',
           }),
         }),
       );
@@ -938,7 +1015,7 @@ describe('GameFetchProcessor', () => {
           data: {
             status: JobStatus.Failed,
             error: '14 UNAVAILABLE',
-            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching game data from the gateway failed.' },
+            result: { errorCode: 'GATEWAY_ERROR', error: 'Fetching from the DataGateway failed.' },
           },
         });
       }

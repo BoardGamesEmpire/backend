@@ -73,8 +73,8 @@ export interface ImportFailedPayload {
   jobType: JobType;
 
   /**
-   * Why the job was in its import batch: `Requested`, `ChosenExpansion` or
-   * `AddedBaseGame` (#971).
+   * Why the job was in its import batch: `Requested`, `ChosenExpansion`,
+   * `AddedBaseGame` (#971) or `AddedLinkedGame` (#1576).
    */
   origin: string;
 }

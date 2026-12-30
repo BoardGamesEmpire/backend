@@ -10,7 +10,7 @@ import { UnrecoverableError } from 'bullmq';
 import { JobNames } from '../constants/queue.constants';
 import { ImportJobCompletedEvent, ImportJobFailedEvent } from '../events/import.events';
 import type { GameImportJobPayload, ImportJobResult } from '../interfaces/import-job.interface';
-import { ImportJobOrigin } from '../interfaces/import-job.interface';
+import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
 import type { BaseGameLinkService } from '../services/base-game-link.service';
 import type { ImportBatchCompletionService } from '../services/batch-completion.service';
 import type { ExpansionSpawnerService } from '../services/expansion-spawner.service';
@@ -18,6 +18,7 @@ import type { GameUpsertService } from '../services/game.service';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
 import { ImportJobGoneError } from '../utils/import-job-gone.error';
 import { GameImportProcessor } from './game-import.processor';
+import type { ProductImportHandler } from './product-import.handler';
 
 jest.mock('../utils/extract-game-data');
 const extractMock = extractGameDataFromChildren as jest.MockedFunction<typeof extractGameDataFromChildren>;
@@ -38,6 +39,7 @@ describe('GameImportProcessor', () => {
     spawnBaseGame: jest.Mock;
   };
   let baseGameLinks: { linkChosen: jest.Mock };
+  let productImport: { run: jest.Mock };
   let runWith: jest.Mock;
 
   const meta: JobActorMeta = { actor: { kind: 'user', userId: 'user-7' }, correlationId: 'corr-1' };
@@ -89,6 +91,7 @@ describe('GameImportProcessor', () => {
       spawn: jest.fn().mockResolvedValue(undefined),
       spawnBaseGame: jest.fn().mockResolvedValue(undefined),
     };
+    productImport = { run: jest.fn().mockResolvedValue(undefined) };
     runWith = jest.fn((_init: unknown, fn: () => unknown) => fn());
     extractMock.mockReturnValue({ externalId: 'ext-1', title: 'Catan', thumbnailUrl: 'http://x/y.png' } as ReturnType<
       typeof extractGameDataFromChildren
@@ -101,6 +104,7 @@ describe('GameImportProcessor', () => {
       batchCompletion as unknown as ImportBatchCompletionService,
       expansionSpawner as unknown as ExpansionSpawnerService,
       baseGameLinks as unknown as BaseGameLinkService,
+      productImport as unknown as ProductImportHandler,
     );
     // ActorAwareWorkerHost injects auditContext as a property; set it directly.
     (processor as unknown as { auditContext: { runWith: typeof runWith } }).auditContext = { runWith };
@@ -722,6 +726,14 @@ describe('GameImportProcessor', () => {
       expect(expansionSpawner.spawnBaseGame).toHaveBeenCalledWith(expect.objectContaining({ externalId: '13' }), meta);
     });
 
+    it('an added linked game adds no base game (#1576)', async () => {
+      await processor.process(
+        makeJob(JobNames.GameImport, { ...basePayload, origin: ImportJobOrigin.AddedLinkedGame }),
+      );
+
+      expect(expansionSpawner.spawnBaseGame).not.toHaveBeenCalled();
+    });
+
     it('adds nothing for a game that needs no base game', async () => {
       gameUpsert.upsert.mockResolvedValue({ ...needsBaseGame, baseGameToAdd: undefined });
 
@@ -729,6 +741,15 @@ describe('GameImportProcessor', () => {
 
       expect(expansionSpawner.spawnBaseGame).not.toHaveBeenCalled();
     });
+  });
+
+  it('hands a product.import job to the product handler (#1576)', async () => {
+    const job = makeJob(JobNames.ProductImport, basePayload);
+
+    await processor.process(job);
+
+    expect(productImport.run).toHaveBeenCalledWith(job);
+    expect(gameUpsert.upsert).not.toHaveBeenCalled();
   });
 
   it('throws on an unknown job name', async () => {
@@ -786,6 +807,7 @@ describe('GameImportProcessor', () => {
         result: { errorCode: 'INTERNAL_ERROR', error: 'The import failed due to an internal error.' },
       });
       expect(failed.origin).toBe(ImportJobOrigin.Requested);
+      expect(failed.entity).toBe(ImportEntity.Game);
       expect(failed).not.toHaveProperty('userId');
       expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
     });
@@ -911,6 +933,22 @@ describe('GameImportProcessor', () => {
         expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Failed }) }),
       );
       expect(events.emit).toHaveBeenCalledWith(ImportJobFailedEvent.eventName, expect.any(ImportJobFailedEvent));
+    });
+
+    it('fails a product job as a game job fails, naming its entity and cancelling the games it added (#1576)', async () => {
+      await processor.onFailed(
+        makeJob(JobNames.ProductImport, basePayload, { attemptsMade: 1, attempts: 1 }),
+        new Error('boom'),
+      );
+
+      expect(events.emit).toHaveBeenCalledWith(
+        ImportJobFailedEvent.eventName,
+        expect.objectContaining({ entity: ImportEntity.Product }),
+      );
+      expect(db.job.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { parentJobId: 'job-1', status: JobStatus.Pending } }),
+      );
+      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
     });
 
     it('only warns while retries remain', async () => {

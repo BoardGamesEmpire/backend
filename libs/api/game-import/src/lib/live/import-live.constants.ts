@@ -15,7 +15,8 @@ export function importBatchTopic(batchId: string): string {
 
 /**
  * The frame names of an import batch's live topic (#1541). Each carries ids and
- * a status only: a client fetches the rest through `GET /games/import/:batchId`.
+ * a status only, and a job's frame the entity it imports, a game or a product
+ * (#1576): a client fetches the rest through `GET /games/import/:batchId`.
  *
  * Frames can arrive out of order. The gateway worker publishes a job's start
  * and the worker its completion, each over its own Redis connection, so nothing

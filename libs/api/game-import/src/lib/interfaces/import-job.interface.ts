@@ -15,6 +15,9 @@ export enum ImportJobOrigin {
   ChosenExpansion = 'ChosenExpansion',
   /** A base game the server added because a game in the batch needed it. */
   AddedBaseGame = 'AddedBaseGame',
+
+  /** A game the server added because a product in the batch is linked to it (#1576). */
+  AddedLinkedGame = 'AddedLinkedGame',
 }
 
 /** What an import job imports (#1576). */
@@ -224,6 +227,13 @@ export interface PersistedJobResult {
   gameId: string;
   gameTitle: string;
   platformGames: PlatformGameRef[];
+  thumbnail: string | null;
+}
+
+/** What Job.result holds for a completed product import (#1576). */
+export interface PersistedProductJobResult {
+  productId: string;
+  productTitle: string;
   thumbnail: string | null;
 }
 

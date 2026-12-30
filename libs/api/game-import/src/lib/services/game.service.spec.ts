@@ -19,6 +19,7 @@ import { GameUpsertService } from './game.service';
 import { PersonUpsertService } from './person.service';
 import type { PlatformGameMap } from './platform.service';
 import { PlatformUpsertService } from './platform.service';
+import { ProductGameLinkService } from './product-game-link.service';
 
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
@@ -31,6 +32,7 @@ describe('GameUpsertService', () => {
   let personService: jest.Mocked<PersonUpsertService>;
   let serviceAccount: { resolveOrEnsure: jest.Mock };
   let baseGameLinks: { link: jest.Mock };
+  let productGameLinks: { linkGame: jest.Mock };
 
   const GATEWAY_ID = 'gw-bgg';
   const SERVICE_ACCOUNT_ID = 'service-account';
@@ -54,6 +56,7 @@ describe('GameUpsertService', () => {
 
     serviceAccount = { resolveOrEnsure: jest.fn().mockResolvedValue({ id: SERVICE_ACCOUNT_ID }) };
     baseGameLinks = { link: jest.fn().mockResolvedValue({ baseGameIds: [], isExpansion: false }) };
+    productGameLinks = { linkGame: jest.fn().mockResolvedValue(undefined) };
 
     const { module, db: mockDb } = await createTestingModuleWithDb({
       providers: [
@@ -63,6 +66,7 @@ describe('GameUpsertService', () => {
         { provide: PersonUpsertService, useValue: personService },
         { provide: ServiceAccountService, useValue: serviceAccount },
         { provide: BaseGameLinkService, useValue: baseGameLinks },
+        { provide: ProductGameLinkService, useValue: productGameLinks },
       ],
     });
 
@@ -743,6 +747,33 @@ describe('GameUpsertService', () => {
 
   // #971: every import stores the base game ids its DataGateway sent on its
   // DataGateway link, then links the game to its base games and its add-ons.
+  describe('products that name the game (#1576)', () => {
+    const linked = { externalId: bggGameData().externalId, gameId: 'game-1', gatewayId: GATEWAY_ID };
+
+    // A product stored meanwhile looks for the game by its GameSource.
+    it('links them to a new game, once its GameSource is stored', async () => {
+      stubNewGameCreation('game-1');
+      stubPlatformGameMap();
+
+      await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
+
+      expect(productGameLinks.linkGame).toHaveBeenCalledWith(linked);
+      // The GameSource is stored by the write that creates the game.
+      expect(db.game.create.mock.invocationCallOrder[0]).toBeLessThan(
+        productGameLinks.linkGame.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('links them to a game the game catalog already holds', async () => {
+      stubExistingGame('game-1');
+      stubPlatformGameMap();
+
+      await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
+
+      expect(productGameLinks.linkGame).toHaveBeenCalledWith(linked);
+    });
+  });
+
   describe('base games', () => {
     const expansionData = (overrides: Partial<GameData> = {}) =>
       bggGameData({
