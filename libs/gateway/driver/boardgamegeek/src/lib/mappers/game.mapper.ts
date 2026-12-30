@@ -32,7 +32,6 @@ import { toLanguageDataList } from './language.mapper';
 const BGG_CONTENT_TYPES: Readonly<Record<string, readonly proto.ContentType[]>> = {
   [BggThingType.BoardGame]: [proto.ContentType.CONTENT_TYPE_BASE_GAME, proto.ContentType.CONTENT_TYPE_BUNDLE],
   [BggThingType.BoardGameExpansion]: [proto.ContentType.CONTENT_TYPE_EXPANSION],
-  [BggThingType.BoardGameAccessory]: [proto.ContentType.CONTENT_TYPE_ACCESSORY],
 };
 
 /** The usual content type of a BGG thing type, without looking at its links. */

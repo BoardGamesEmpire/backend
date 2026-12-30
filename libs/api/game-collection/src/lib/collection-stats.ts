@@ -16,8 +16,8 @@ export type CountedEntry = Prisma.GameCollectionGetPayload<{ select: typeof COUN
 
 /**
  * The add-ons counted apart from games: the ones that need their base game to
- * be played. Not `ADD_ON_CONTENT_TYPES`, which also has standalone expansions,
- * mods and accessories. Those count as games here, as clients show them.
+ * be played. Not `ADD_ON_CONTENT_TYPES`, which also has standalone expansions
+ * and mods. Those count as games here, as clients show them.
  */
 const EXPANSION_TYPES: ReadonlySet<ContentType> = new Set([ContentType.Expansion, ContentType.DLC]);
 

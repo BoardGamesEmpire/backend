@@ -64,7 +64,6 @@ const CONTENT_TYPES: ByProtoName<ContentType> = {
   [proto.ContentType.CONTENT_TYPE_EXPANSION]: ContentType.Expansion,
   [proto.ContentType.CONTENT_TYPE_DLC]: ContentType.DLC,
   [proto.ContentType.CONTENT_TYPE_STANDALONE_EXPANSION]: ContentType.StandaloneExpansion,
-  [proto.ContentType.CONTENT_TYPE_ACCESSORY]: ContentType.Accessory,
   [proto.ContentType.CONTENT_TYPE_BUNDLE]: ContentType.Bundle,
   [proto.ContentType.CONTENT_TYPE_REMAKE]: ContentType.Remake,
   [proto.ContentType.CONTENT_TYPE_REMASTER]: ContentType.Remaster,

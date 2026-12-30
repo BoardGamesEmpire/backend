@@ -7,7 +7,7 @@ const entry = (gameId: string, gameType: ContentType, platformType: ContentType 
   platformGame: { contentType: platformType, game: { contentType: gameType }, gameId },
 });
 
-const { Accessory, BaseGame, DLC, Expansion, Mod, StandaloneExpansion } = ContentType;
+const { BaseGame, DLC, Expansion, Mod, StandaloneExpansion } = ContentType;
 
 describe('countCollection (#1910)', () => {
   it.each<[string, CountedEntry[], { expansions: number; games: number }]>([
@@ -20,9 +20,9 @@ describe('countCollection (#1910)', () => {
       { games: 0, expansions: 1 },
     ],
     [
-      'a standalone expansion, a mod and an accessory',
-      [entry('a', StandaloneExpansion), entry('b', Mod), entry('c', Accessory)],
-      { games: 3, expansions: 0 },
+      'a standalone expansion and a mod',
+      [entry('a', StandaloneExpansion), entry('b', Mod)],
+      { games: 2, expansions: 0 },
     ],
     // One platform sells it as a game in its own right, so the owner has a game.
     [

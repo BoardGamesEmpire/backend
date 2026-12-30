@@ -4,7 +4,6 @@
  * consistent with all other DB enums.
  */
 enum ContentType {
-  Accessory
   BaseGame
   Bundle
   DLC

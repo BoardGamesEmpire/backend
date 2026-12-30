@@ -175,7 +175,7 @@ describe('game.mapper', () => {
 
     it('answers null when an axis names nothing IGDB has, so IGDB isn’t asked', () => {
       expect(toSearchNarrowing(filter({ platformTypes: [proto.PlatformType.PLATFORM_TYPE_TABLETOP] }))).toBeNull();
-      expect(toSearchNarrowing(filter({ contentTypes: [proto.ContentType.CONTENT_TYPE_ACCESSORY] }))).toBeNull();
+      expect(toSearchNarrowing(filter({ contentTypes: [proto.ContentType.CONTENT_TYPE_UNSPECIFIED] }))).toBeNull();
     });
 
     // IGDB dates a game by its first release, in Unix seconds, and a year is

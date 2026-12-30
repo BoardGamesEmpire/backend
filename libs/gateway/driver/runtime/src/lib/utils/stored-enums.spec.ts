@@ -68,6 +68,14 @@ describe('stored enums', () => {
     expect(new Set(stored).size).toBe(sent.length);
   });
 
+  // A DataGateway built before the accessory content type was removed still
+  // sends its number, which this server reads as it does any other it doesn't
+  // know (#1580).
+  it('stores no content type for accessory, by the number or the name it had', () => {
+    expect(toStoredContentType(5)).toBeUndefined();
+    expect(toStoredContentType('CONTENT_TYPE_ACCESSORY')).toBeUndefined();
+  });
+
   it('sends every stored game type as a proto value that is stored as it again (#1568)', () => {
     for (const stored of Object.values(GameType)) {
       expect(toStoredGameType(toProtoGameType(stored))).toBe(stored);

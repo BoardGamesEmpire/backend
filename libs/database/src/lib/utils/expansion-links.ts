@@ -187,7 +187,6 @@ export const ADD_ON_CONTENT_TYPES: ReadonlySet<ContentType> = new Set([
   ContentType.DLC,
   ContentType.Mod,
   ContentType.StandaloneExpansion,
-  ContentType.Accessory,
 ]);
 
 /**

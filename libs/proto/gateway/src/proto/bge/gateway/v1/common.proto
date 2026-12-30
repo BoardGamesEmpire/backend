@@ -8,7 +8,9 @@ enum ContentType {
   CONTENT_TYPE_EXPANSION = 2;
   CONTENT_TYPE_DLC = 3;
   CONTENT_TYPE_STANDALONE_EXPANSION = 4;
-  CONTENT_TYPE_ACCESSORY = 5;
+  // An accessory is a product, not a game (#1580).
+  reserved 5;
+  reserved "CONTENT_TYPE_ACCESSORY";
   CONTENT_TYPE_BUNDLE = 6;
   CONTENT_TYPE_REMAKE = 7;
   CONTENT_TYPE_REMASTER = 8;

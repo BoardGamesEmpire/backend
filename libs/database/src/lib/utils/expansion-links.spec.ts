@@ -304,15 +304,9 @@ describe('linkPlatformIds', () => {
 });
 
 describe('ADD_ON_CONTENT_TYPES', () => {
-  it('is exactly the five content types that add to a base game (#1391)', () => {
+  it('is exactly the four content types that add to a base game (#1391)', () => {
     expect([...ADD_ON_CONTENT_TYPES].sort()).toEqual(
-      [
-        ContentType.Expansion,
-        ContentType.DLC,
-        ContentType.Mod,
-        ContentType.StandaloneExpansion,
-        ContentType.Accessory,
-      ].sort(),
+      [ContentType.Expansion, ContentType.DLC, ContentType.Mod, ContentType.StandaloneExpansion].sort(),
     );
   });
 });
