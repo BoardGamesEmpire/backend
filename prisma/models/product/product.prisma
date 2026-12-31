@@ -56,8 +56,10 @@ model Product {
   versionCopies      CollectionCopy[] @relation("ProductVersionCopies")
   listEntries        ListEntry[]      @relation("ProductListEntries")
   versionListEntries ListEntry[]      @relation("ProductVersionListEntries")
-  // The product import jobs that stored it (#1576).
+  // The product import jobs that stored it (#1576), and its import activity
+  // (#2062).
   jobs               Job[]
+  importActivities   ImportActivity[]
 
   // Access control. A version's reach and creator are its parent's.
   reach       Reach   @default(Private)

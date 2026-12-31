@@ -253,8 +253,6 @@ describe('GameUpsertService', () => {
 
       const result = await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
 
-      expect(result.gameCreated).toBe(true);
-      expect(result.sourceCreated).toBe(true);
       expect(result.gameId).toBe('game-new');
       expect(db.game.create).toHaveBeenCalled();
     });
@@ -297,8 +295,6 @@ describe('GameUpsertService', () => {
 
       const result = await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
 
-      expect(result.gameCreated).toBe(false);
-      expect(result.sourceCreated).toBe(false);
       expect(result.gameId).toBe('game-existing');
       expect(db.game.update).toHaveBeenCalled();
     });
@@ -499,7 +495,7 @@ describe('GameUpsertService', () => {
 
       const result = await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
 
-      expect(result).toMatchObject({ gameId: 'game-raced', gameCreated: false, sourceCreated: false });
+      expect(result).toMatchObject({ gameId: 'game-raced' });
       expect(db.game.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'game-raced' } }));
     });
 
@@ -512,7 +508,7 @@ describe('GameUpsertService', () => {
 
       const result = await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
 
-      expect(result).toMatchObject({ gameId: 'game-raced', gameCreated: false });
+      expect(result).toMatchObject({ gameId: 'game-raced' });
       expect(db.game.update).not.toHaveBeenCalled();
     });
 

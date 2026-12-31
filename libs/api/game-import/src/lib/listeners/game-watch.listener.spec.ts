@@ -21,8 +21,7 @@ const makeExpansionCompleted = (ctx: Partial<ImportJobCompletedContext> = {}) =>
       origin: ImportJobOrigin.ChosenExpansion,
       gameTitle: 'Seafarers',
       thumbnail: null,
-      gameCreated: true,
-      sourceCreated: true,
+      addedToCatalog: true,
       platformGames: [],
       baseGameIds: ['base-game-1'],
       isExpansion: true,
@@ -140,8 +139,8 @@ describe('GameWatchListener', () => {
     expect(db.gameWatch.findMany).not.toHaveBeenCalled();
   });
 
-  it('skips re-imports (no new source)', async () => {
-    await listener.handle(makeExpansionCompleted({ sourceCreated: false }));
+  it('skips a game an import announced before (#2069)', async () => {
+    await listener.handle(makeExpansionCompleted({ addedToCatalog: false }));
     expect(db.gameWatch.findMany).not.toHaveBeenCalled();
   });
 

@@ -2,8 +2,8 @@ import type { Actor, AuditContextService } from '@bge/actor-context';
 import type { DatabaseService } from '@bge/database';
 import { JobStatus } from '@bge/database';
 import { Logger } from '@nestjs/common';
-import type { ImportJobCompletedContext } from '../events/import.events';
-import { ImportJobCompletedEvent } from '../events/import.events';
+import type { ImportJobCompletedContext, ProductImportJobCompletedContext } from '../events/import.events';
+import { ImportJobCompletedEvent, ProductImportJobCompletedEvent } from '../events/import.events';
 import { ImportJobOrigin } from '../interfaces/import-job.interface';
 import { ImportActivityListener } from './import-activity.listener';
 
@@ -21,11 +21,28 @@ const makeCompleted = (ctx: Partial<ImportJobCompletedContext> = {}) =>
       origin: ImportJobOrigin.Requested,
       gameTitle: 'Catan',
       thumbnail: 'http://x/y.png',
-      gameCreated: true,
-      sourceCreated: true,
+      addedToCatalog: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
+      ...ctx,
+    },
+    new Date(),
+  );
+
+const makeProductCompleted = (ctx: Partial<ProductImportJobCompletedContext> = {}) =>
+  new ProductImportJobCompletedEvent(
+    { id: 'job-1', status: JobStatus.Running },
+    { id: 'job-1', status: JobStatus.Completed, productId: 'product-1' },
+    {
+      addedToCatalog: true,
+      batchId: 'batch-1',
+      externalId: 'thing:1',
+      gatewayId: 'bgg',
+      origin: ImportJobOrigin.Requested,
+      productId: 'product-1',
+      productTitle: 'Player Handbook',
+      thumbnail: 'https://example.test/t.png',
       ...ctx,
     },
     new Date(),
@@ -56,7 +73,7 @@ describe('ImportActivityListener', () => {
         importedById: 'user-7',
         gatewayId: 'bgg',
         isExpansion: false,
-        gameTitle: 'Catan',
+        title: 'Catan',
         thumbnail: 'http://x/y.png',
       },
     });
@@ -72,8 +89,8 @@ describe('ImportActivityListener', () => {
     );
   });
 
-  it('skips re-imports (no new source)', async () => {
-    await listener.handle(makeCompleted({ sourceCreated: false }));
+  it('skips a game an import announced before (#2069)', async () => {
+    await listener.handle(makeCompleted({ addedToCatalog: false }));
     expect(db.importActivity.create).not.toHaveBeenCalled();
   });
 
@@ -88,5 +105,40 @@ describe('ImportActivityListener', () => {
       'Failed to write ImportActivity for gameId=game-1: db down',
       failure.stack,
     );
+  });
+
+  describe('a product (#2062)', () => {
+    it('records one added to the game catalog, attributed to the CLS user actor', async () => {
+      await listener.handleProductImported(makeProductCompleted());
+
+      expect(db.importActivity.create).toHaveBeenCalledWith({
+        data: {
+          productId: 'product-1',
+          importedById: 'user-7',
+          gatewayId: 'bgg',
+          title: 'Player Handbook',
+          thumbnail: 'https://example.test/t.png',
+        },
+      });
+    });
+
+    it('skips one an import announced before', async () => {
+      await listener.handleProductImported(makeProductCompleted({ addedToCatalog: false }));
+
+      expect(db.importActivity.create).not.toHaveBeenCalled();
+    });
+
+    it('never throws into the emitter when the write fails', async () => {
+      const failure = new Error('db down');
+      const loggedError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      db.importActivity.create.mockRejectedValue(failure);
+
+      await expect(listener.handleProductImported(makeProductCompleted())).resolves.toBeUndefined();
+
+      expect(loggedError).toHaveBeenCalledWith(
+        'Failed to write ImportActivity for productId=product-1: db down',
+        failure.stack,
+      );
+    });
   });
 });

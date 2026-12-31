@@ -33,7 +33,7 @@ export const WebhookEventType = {
   EventReopened: 'event.event.reopened.v1',
   /** The event's policy changed; the names of what changed, never the values (#796). */
   EventPolicyUpdated: 'event.policy.updated.v1',
-  /** A game (base or expansion) was persisted by an import job. */
+  /** A game, an expansion included, reached the game catalog through an import job (#2069). */
   GameImported: 'game.game.imported.v1',
   /** A product reached the game catalog through an import job, new or brought back (#1576). */
   ProductImported: 'product.product.imported.v1',

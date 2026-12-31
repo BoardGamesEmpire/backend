@@ -14,7 +14,7 @@ import type {
   PublisherData,
 } from '@boardgamesempire/proto-gateway';
 import { Injectable, Logger } from '@nestjs/common';
-import { PRODUCT_TRANSACTION_TIMEOUT_MS } from '../constants/product-transaction.constants';
+import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 import { PersonUpsertService } from './person.service';
 import { PlatformUpsertService } from './platform.service';
 
@@ -54,7 +54,7 @@ export class ProductUpsertService {
     const result = await retryOnConflict(async () => {
       const input = await this.toImportedProduct(fetched, gatewayId, contentFormat, owner.id);
 
-      return this.db.$transaction((tx) => importProduct(tx, input), { timeout: PRODUCT_TRANSACTION_TIMEOUT_MS });
+      return this.db.$transaction((tx) => importProduct(tx, input), IMPORT_TRANSACTION_OPTIONS);
     });
 
     if (result.skippedVersionIds.length > 0) {

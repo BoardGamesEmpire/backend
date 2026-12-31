@@ -167,6 +167,25 @@ export class BaseGameLinkService {
   }
 
   /**
+   * The base games an add-on is linked to in the game catalog, oldest link
+   * first, whichever import made the links (#2069). None for a game of another
+   * content type: one that moved off the add-on content types can keep a link
+   * its DataGateway doesn't name, and is no expansion for it (#1391).
+   */
+  async baseGamesOf(gameId: string): Promise<string[]> {
+    const links = await this.db.gameExpansion.findMany({
+      where: {
+        expansionGameId: gameId,
+        expansionGame: { is: { contentType: { in: [...ADD_ON_CONTENT_TYPES] } } },
+      },
+      select: { baseGameId: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+
+    return links.map(({ baseGameId }) => baseGameId);
+  }
+
+  /**
    * The base games to look for: those the DataGateway names, leaving out the
    * game itself, or else the requested games it was chosen with. A DataGateway
    * that names other base games decides; the requested games are not linked

@@ -24,6 +24,11 @@ model GameSource {
   contentExternalIds   String[] @default([]) @map("content_external_ids")
   bundleExternalIds    String[] @default([]) @map("bundle_external_ids")
 
+  // When an import announced the game as new to the game catalog. Null until
+  // one does, so the first import to complete announces it even when an earlier
+  // run stored it and then failed or was cut off (#2069).
+  announcedAt DateTime? @map("announced_at") @db.Timestamptz(3)
+
   metadata Json? @map("metadata")
 
   // Sync management

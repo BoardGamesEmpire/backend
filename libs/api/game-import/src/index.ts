@@ -20,5 +20,6 @@ export * from './lib/services/product-upsert.service';
 export * from './lib/services/release-graph.resolver';
 export * from './lib/utils/batch-status';
 export * from './lib/utils/idempotency-key';
+export { completeImportJob } from './lib/utils/import-job-row';
 export * from './lib/utils/requested-games';
 export * from './lib/utils/sanitize-import-error';

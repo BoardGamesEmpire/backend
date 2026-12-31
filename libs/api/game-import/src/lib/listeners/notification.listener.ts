@@ -15,16 +15,16 @@ const JOB_TYPE = {
 } as const satisfies Record<ImportEntity, JobType>;
 
 /**
- * Creates a Notification for the importing user when a new game or expansion
- * is added to the system for the first time, and when a product is added to
- * the game catalog (#1576).
+ * Creates a Notification for the importing user when a game, an expansion
+ * included, or a product is added to the game catalog (#1576). The first import
+ * of it to complete is the one that announces it (#2069).
  *
  * The importing user is derived from the CLS actor (restored per BullMQ job
  * by ActorAwareWorkerHost and propagated through EventEmitter2), never from
  * the event payload.
  *
  * Skipped when:
- *   - nothing new was added (re-import / enrichment update)
+ *   - nothing new was added (a re-import)
  *   - no user behind the actor (system/external-initiated import — no user to notify)
  */
 @Injectable()
@@ -41,10 +41,10 @@ export class NotificationListener {
     const { gameId } = event.after;
     const userId = this.requestingUserId();
 
-    if (!event.sourceCreated || !userId) {
+    if (!event.addedToCatalog || !userId) {
       return this.logger.debug(
         `NotificationListener skipping jobId=${event.subjectId} gameId=${gameId} ` +
-          `created=${event.sourceCreated} userId=${userId}`,
+          `addedToCatalog=${event.addedToCatalog} userId=${userId}`,
       );
     }
 

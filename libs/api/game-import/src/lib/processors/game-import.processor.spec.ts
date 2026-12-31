@@ -26,7 +26,9 @@ const extractMock = extractGameDataFromChildren as jest.MockedFunction<typeof ex
 describe('GameImportProcessor', () => {
   let processor: GameImportProcessor;
   let db: {
+    $transaction: jest.Mock;
     dataGateway: { findUnique: jest.Mock };
+    gameSource: { updateMany: jest.Mock };
     job: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   };
   let gameUpsert: jest.Mocked<Pick<GameUpsertService, 'upsert'>>;
@@ -38,7 +40,7 @@ describe('GameImportProcessor', () => {
     spawn: jest.Mock;
     spawnBaseGame: jest.Mock;
   };
-  let baseGameLinks: { linkChosen: jest.Mock };
+  let baseGameLinks: { baseGamesOf: jest.Mock; linkChosen: jest.Mock };
   let productImport: { run: jest.Mock };
   let runWith: jest.Mock;
 
@@ -57,6 +59,13 @@ describe('GameImportProcessor', () => {
   /** A game nobody chose as an expansion, with no expansions of its own. */
   const noChoices = { fallbackBaseExternalIds: [] };
 
+  /** A game linked to no base game. */
+  const imported: ImportJobResult = { gameId: 'game-1', platformGames: [], baseGameIds: [], isExpansion: false };
+
+  /** What went out under an event name, in order. */
+  const emitted = (name: string): unknown[] =>
+    events.emit.mock.calls.filter(([each]) => each === name).map(([, payload]) => payload);
+
   const makeJob = (
     name: string,
     payload: object,
@@ -74,6 +83,8 @@ describe('GameImportProcessor', () => {
 
   beforeEach(() => {
     db = {
+      $transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) => work(db)),
+      gameSource: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       job: {
         findUnique: jest.fn().mockResolvedValue({ id: 'job-1' }),
         update: jest.fn().mockResolvedValue(undefined),
@@ -84,7 +95,10 @@ describe('GameImportProcessor', () => {
     gameUpsert = { upsert: jest.fn() };
     events = { emit: jest.fn() };
     batchCompletion = { checkAndEmit: jest.fn().mockResolvedValue(undefined) };
-    baseGameLinks = { linkChosen: jest.fn().mockResolvedValue([]) };
+    baseGameLinks = {
+      baseGamesOf: jest.fn().mockResolvedValue([]),
+      linkChosen: jest.fn().mockResolvedValue([]),
+    };
     expansionSpawner = {
       importedGames: jest.fn().mockResolvedValue([]),
       requestedGamesThatChose: jest.fn().mockResolvedValue([]),
@@ -116,8 +130,6 @@ describe('GameImportProcessor', () => {
     const platformGames = [{ platformId: 'plat-1', platformGameId: 'pg-1' }];
     const result: ImportJobResult = {
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames,
       baseGameIds: [],
       isExpansion: false,
@@ -166,8 +178,6 @@ describe('GameImportProcessor', () => {
   it('imports the game from its payload when a batched fetch added the job with no fetch child', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -185,8 +195,6 @@ describe('GameImportProcessor', () => {
   describe('content format', () => {
     const imported: ImportJobResult = {
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -235,8 +243,6 @@ describe('GameImportProcessor', () => {
     };
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -271,8 +277,6 @@ describe('GameImportProcessor', () => {
     };
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -292,8 +296,6 @@ describe('GameImportProcessor', () => {
   it('passes a background import on to the expansions it spawns, and not otherwise (#928)', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -311,8 +313,6 @@ describe('GameImportProcessor', () => {
   it('does not spawn when a base requested no expansions', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -323,16 +323,14 @@ describe('GameImportProcessor', () => {
     expect(expansionSpawner.spawn).not.toHaveBeenCalled();
   });
 
-  it('skips completion events when the row is already terminal (guarded markCompleted no-ops)', async () => {
+  it('skips completion events when the row is already terminal (the guarded completion no-ops)', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
     });
-    // Both markRunning and markCompleted no-op: the row was cancelled (e.g. its
+    // Both guarded writes no-op: the row was cancelled (e.g. its
     // base failed) while this flow was in flight.
     db.job.updateMany.mockResolvedValue({ count: 0 });
 
@@ -344,8 +342,7 @@ describe('GameImportProcessor', () => {
   });
 
   // Queueing a batch failed part way, so the batch was deleted, but Redis had
-  // taken this game's flow. Its import would go unannounced, and the game
-  // would then read as a re-import when the user asks for it again.
+  // taken this game's flow. Its import would add a game that nobody is told of.
   describe('a job whose row is gone (#122)', () => {
     beforeEach(() => {
       db.job.updateMany.mockResolvedValue({ count: 0 });
@@ -378,8 +375,6 @@ describe('GameImportProcessor', () => {
     const platformGames = [{ platformId: 'plat-1', platformGameId: 'pg-1' }];
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames,
       baseGameIds: [],
       isExpansion: false,
@@ -400,31 +395,48 @@ describe('GameImportProcessor', () => {
     expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
   });
 
-  it('skips the imported webhook on re-imports (no new source) but still emits JobCompleted', async () => {
-    gameUpsert.upsert.mockResolvedValue({
-      gameId: 'game-1',
-      gameCreated: false,
-      sourceCreated: false,
-      platformGames: [],
-      baseGameIds: [],
-      isExpansion: false,
-    });
+  // Asked of the game's DataGateway link, not of this run: a run that stored the
+  // game and then failed told nobody, and the next one finds it already there.
+  it.each([
+    ['one not announced yet', 1, true],
+    ['one announced before', 0, false],
+  ])('says %s was added to the catalog when %i is claimed: %s (#2069)', async (_case, count, addedToCatalog) => {
+    db.gameSource.updateMany.mockResolvedValue({ count });
+    gameUpsert.upsert.mockResolvedValue(imported);
 
     await processor.process(makeJob(JobNames.GameImport, basePayload));
 
-    const completedCall = events.emit.mock.calls.find(([name]) => name === ImportJobCompletedEvent.eventName);
-    expect(completedCall).toBeDefined();
-    const completed = completedCall![1] as ImportJobCompletedEvent;
-    expect(completed.subjectId).toBe('job-1');
-    expect(completed.sourceCreated).toBe(false);
-    expect(events.emit).not.toHaveBeenCalledWith(WebhookEventType.GameImported, expect.anything());
+    expect(db.gameSource.updateMany).toHaveBeenCalledWith({
+      where: { gatewayId: 'bgg', externalId: 'ext-1', announcedAt: null },
+      data: { announcedAt: expect.any(Date) },
+    });
+    expect(emitted(ImportJobCompletedEvent.eventName)).toEqual([expect.objectContaining({ addedToCatalog })]);
+    expect(emitted(WebhookEventType.GameImported)).toHaveLength(addedToCatalog ? 1 : 0);
+  });
+
+  it('tells a webhook subscriber nothing of which record was new (#2069)', async () => {
+    gameUpsert.upsert.mockResolvedValue(imported);
+
+    await processor.process(makeJob(JobNames.GameImport, basePayload));
+
+    const [envelope] = emitted(WebhookEventType.GameImported) as [{ data: object }];
+    expect(envelope.data).toMatchObject({ gameId: 'game-1', gameTitle: 'Catan' });
+    expect(envelope.data).not.toHaveProperty('gameCreated');
+    expect(envelope.data).not.toHaveProperty('sourceCreated');
+  });
+
+  it('announces nothing when completing the job fails (#2069)', async () => {
+    db.gameSource.updateMany.mockRejectedValue(new Error('db down'));
+    gameUpsert.upsert.mockResolvedValue(imported);
+
+    await expect(processor.process(makeJob(JobNames.GameImport, basePayload))).rejects.toThrow('db down');
+
+    expect(events.emit).not.toHaveBeenCalled();
   });
 
   it('marks Running without re-stamping startedAt (owned by the fetch processor)', async () => {
     gameUpsert.upsert.mockResolvedValue({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -443,8 +455,6 @@ describe('GameImportProcessor', () => {
   describe('origin and base game links', () => {
     const linkedTo = (baseGameIds: string[], isExpansion = baseGameIds.length > 0): ImportJobResult => ({
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds,
       isExpansion,
@@ -622,6 +632,59 @@ describe('GameImportProcessor', () => {
       error.mockRestore();
     });
 
+    // An import that stored the expansion and linked it to the game it was
+    // chosen with, then failed, told nobody. This one was chosen with none.
+    it('announces an expansion with the base games an earlier import linked it to (#2069)', async () => {
+      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+      baseGameLinks.baseGamesOf.mockResolvedValue(['g-822', 'g-13']);
+
+      await processor.process(makeJob(JobNames.GameImport, basePayload));
+
+      expect(baseGameLinks.baseGamesOf).toHaveBeenCalledWith('game-1');
+      // Those its DataGateway named come first.
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13', 'g-822'] });
+    });
+
+    it('announces an expansion only an earlier import linked as an expansion (#2069)', async () => {
+      gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+      baseGameLinks.baseGamesOf.mockResolvedValue(['g-13']);
+
+      const result = await processor.process(makeJob(JobNames.GameImport, basePayload));
+
+      expect(result).toMatchObject({ isExpansion: true, baseGameIds: ['g-13'] });
+      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13'] });
+      expect(events.emit).toHaveBeenCalledWith(
+        WebhookEventType.GameImported,
+        expect.objectContaining({ data: expect.objectContaining({ isExpansion: true, baseGameIds: ['g-13'] }) }),
+      );
+    });
+
+    it('leaves the earlier links out of the re-import of a game announced before (#2069)', async () => {
+      db.gameSource.updateMany.mockResolvedValue({ count: 0 });
+      gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+      baseGameLinks.baseGamesOf.mockResolvedValue(['g-13']);
+
+      await processor.process(makeJob(JobNames.GameImport, basePayload));
+
+      expect(completedEvent()).toMatchObject({ addedToCatalog: false, baseGameIds: [] });
+    });
+
+    // Announced without them, an expansion only the earlier import linked would
+    // go out as no expansion, and no later import could put that right. So the
+    // import fails with the announcement unclaimed, and the next one makes it.
+    it('leaves the announcement to a later import when reading the earlier links fails (#2069)', async () => {
+      gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+      baseGameLinks.baseGamesOf.mockRejectedValue(new Error('connection reset'));
+
+      await expect(processor.process(makeJob(JobNames.GameImport, basePayload))).rejects.toThrow('connection reset');
+
+      expect(db.gameSource.updateMany).not.toHaveBeenCalled();
+      expect(db.job.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Completed }) }),
+      );
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
     it('carries the origin on the failed event and webhook, with no isExpansion', async () => {
       await processor.onFailed(
         makeJob(
@@ -647,8 +710,6 @@ describe('GameImportProcessor', () => {
   describe('adding a base game', () => {
     const needsBaseGame: ImportJobResult = {
       gameId: 'game-1',
-      gameCreated: true,
-      sourceCreated: true,
       platformGames: [],
       baseGameIds: [],
       baseGameToAdd: '13',
@@ -689,6 +750,9 @@ describe('GameImportProcessor', () => {
       const completedIdx = db.job.updateMany.mock.calls.findIndex(([arg]) => arg?.data?.status === JobStatus.Completed);
       expect(upsertOrder).toBeLessThan(spawnOrder);
       expect(spawnOrder).toBeLessThan(db.job.updateMany.mock.invocationCallOrder[completedIdx]);
+      // Nor is the game announced before then: a run that fails to add the base
+      // game leaves the announcement to the next (#2069).
+      expect(spawnOrder).toBeLessThan(db.gameSource.updateMany.mock.invocationCallOrder[0]);
     });
 
     it.each([ImportJobOrigin.Requested, ImportJobOrigin.ChosenExpansion])(
