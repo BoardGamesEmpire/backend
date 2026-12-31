@@ -72,7 +72,7 @@ GHCR creates a package private. Once an org owner has made these public, after t
 If a repository of yours names these images and Renovate updates it, three of Renovate's defaults matter:
 
 - **Versioning:** set `versioning` to `semver`. By default, Renovate reads the suffix of a container tag, such as `-rc.1`, as a variant of the image and not as a pre-release.
-- **Release age:** GitHub's container registry doesn't say when a tag was published. If you set `minimumReleaseAge`, Renovate holds these updates for good, unless `minimumReleaseAgeBehaviour` is `timestamp-optional`.
+- **Release age:** GitHub's container registry doesn't say when a tag was published. If you set `minimumReleaseAge`, Renovate holds these updates for good, unless `minimumReleaseAgeBehaviour` is `timestamp-optional`. With that setting it proposes them at once, so the wait doesn't protect you here.
 - **Automerge:** while the version is `0.x`, a minor release can hold a breaking change, so don't automerge minor updates without reading the notes. A rule for minor and patch updates doesn't cover `digest` updates, which is how a moved `edge` arrives if you pin it by digest.
 
 ```json
@@ -89,7 +89,7 @@ If a repository of yours names these images and Renovate updates it, three of Re
 }
 ```
 
-The group keeps the BGE image and its DataGateways at one version, as they were tested.
+The group puts the BGE image and its DataGateways in one pull request, but Renovate doesn't check that their versions match. If a release was only partly published, some of them stay at the older version. Before you merge, check that they all move to the same one, as they were tested.
 
 ## Roles
 

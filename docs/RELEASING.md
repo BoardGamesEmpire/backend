@@ -61,6 +61,7 @@ Once that commit's CI run has finished, re-run its `publish images` job. `GitHub
 Each step can be repeated: what an earlier attempt wrote is left as it is.
 
 - **`tested commit` failed:** CI failed on master's newest commit. Fix master, or re-run that CI run if it was a flake, then run `release.yml` again.
+- **`tested commit` says the newest commit has no CI run:** its message probably holds a skip marker, such as `[skip ci]`, and GitHub starts no run for such a push. Merge something without one. That commit's CI run tests both, and the next release carries both.
 - **`release` failed on the App's credentials:** the `release` environment lacks the variable or the secret.
 - **`release` failed to push, with `GH013` or "rule violations":** the App isn't on the ruleset's bypass list.
 - **`release` failed to push, with "fetch first" or as a non-fast-forward:** a merge landed meanwhile. Run it again, or leave it to the next night.

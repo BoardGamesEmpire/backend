@@ -36,9 +36,9 @@ jobs:
   # own, and hold back neither a merge nor a publish, so they don't hold a
   # release either.
   #
-  # It fails, rather than skip, when the run failed or never finished: GitHub
-  # notifies about a failed run, and a skipped one looks like a night with
-  # nothing to release.
+  # It fails, rather than skip, when the run failed, never finished or never
+  # started: GitHub notifies about a failed run, and a skipped one looks like a
+  # night with nothing to release.
   tested:
     name: tested commit
     if: github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/backend'
@@ -60,12 +60,21 @@ jobs:
         run: |
           set -euo pipefail
           deadline=$((SECONDS + 5400))
+          waiting_for=''
           while :; do
             sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
-            # A push's run can take a moment to appear, which reads as still running.
             run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=master" \
               --jq '.workflow_runs[0] | "\(.status // "none") \(.conclusion // "none") \(.html_url // "")"')"
             read -r status conclusion url <<< "$run"
+            # A push's run can take a moment to appear. One that hasn't after ten
+            # minutes isn't coming: a commit message with `[skip ci]` starts none.
+            if [ "$sha" != "$waiting_for" ] || [ "$status" != none ]; then
+              waiting_for="$sha"
+              no_run_since=$SECONDS
+            elif [ $((SECONDS - no_run_since)) -ge 600 ]; then
+              echo "::error::master's newest commit, $sha, has no CI run, so nothing is released. A skip marker such as [skip ci] in its message prevents one. See 'When something fails' in docs/RELEASING.md."
+              exit 1
+            fi
             if [ "$status" = completed ] && [ "$conclusion" = success ]; then
               echo "$sha passed CI. $url"
               echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -79,7 +88,7 @@ jobs:
               echo "::error::CI on master's newest commit, $sha, had not finished after an hour and a half, so nothing is released. $url"
               exit 1
             fi
-            echo "$sha is still being tested (its CI run: $status). Looking again in 30 seconds."
+            echo "$sha hasn't passed CI yet (its CI run: $status). Looking again in 30 seconds."
             sleep 30
           done
 
