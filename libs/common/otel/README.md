@@ -11,10 +11,11 @@ import 'reflect-metadata';
 import { getActorSnapshotFromCls } from '@bge/actor-context';
 import { bootstrapObservability, registerShutdownHandlers } from '@bge/otel';
 import { env } from '@bge/env';
+import { BGE_VERSION } from '@bge/version';
 
 const { otel, bootstrapLogger } = bootstrapObservability({
   serviceName: 'bge-api',
-  serviceVersion: process.env['npm_package_version'] ?? '0.0.0',
+  serviceVersion: BGE_VERSION,
   environment: env.provide('NODE_ENV', { defaultValue: 'development' }),
   actorContextProvider: getActorSnapshotFromCls,
 });

@@ -5,7 +5,6 @@ import Joi from 'joi';
 export interface CoordinatorConfig {
   host: string;
   port: number;
-  version: string;
 }
 
 export default registerAs('coordinator', () =>
@@ -29,11 +28,6 @@ export default registerAs('coordinator', () =>
       // As the schema reads it: parseInt would read `5e4` as 5.
       mutators: Number,
     },
-    {
-      keyTo: 'version',
-      key: 'COORDINATOR_VERSION',
-      defaultValue: '1.0.0',
-    },
   ]),
 );
 
@@ -47,5 +41,4 @@ export const coordinatorConfigValidationSchema = {
   // Takes IPv4 and IPv6 addresses too.
   COORDINATOR_GRPC_HOST: Joi.string().hostname().allow(''),
   COORDINATOR_GRPC_PORT: Joi.number().port().allow(''),
-  COORDINATOR_VERSION: Joi.string().default('1.0.0'),
 };
