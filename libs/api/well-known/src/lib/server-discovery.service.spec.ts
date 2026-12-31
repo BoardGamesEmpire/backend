@@ -4,15 +4,19 @@ import { PluginCategory } from '@bge/database';
 import type { RunningServerPlugin } from '@bge/plugin';
 import { PluginInventoryService } from '@bge/plugin';
 import { createTestingModuleWithDb } from '@bge/testing';
+import { serverVersion } from '@bge/version';
 import { SERVER_DISCOVERY_SCHEMA_VERSION } from './constants';
 import { ServerDiscoveryService } from './server-discovery.service';
+
+// Mocked, so these specs hold whatever version the workspace is at.
+jest.mock('@bge/version', () => ({ serverVersion: jest.fn() }));
 
 /**
  * The complete set of top-level keys signed-in server discovery is documented
  * to expose (#78). Adding a field to ServerDiscoveryDto without updating this
  * list, or the reverse, fails the shape lock below.
  */
-const DOCUMENTED_KEYS = ['discoverySchemaVersion', 'coreAreas', 'serverPlugins'].sort();
+const DOCUMENTED_KEYS = ['discoverySchemaVersion', 'serverVersion', 'coreAreas', 'serverPlugins'].sort();
 
 /**
  * The core areas this server ships today (#78). A key is added when a core
@@ -35,6 +39,7 @@ describe('ServerDiscoveryService (#78)', () => {
   });
 
   beforeEach(async () => {
+    jest.mocked(serverVersion).mockReturnValue('0.4.1');
     inventory = { listRunningOnServer: jest.fn().mockResolvedValue([]) };
     recipients = { among: jest.fn().mockReturnValue([]) };
 
@@ -60,6 +65,20 @@ describe('ServerDiscoveryService (#78)', () => {
 
     expect(SERVER_DISCOVERY_SCHEMA_VERSION).toBe(1);
     expect(discovery.discoverySchemaVersion).toBe(1);
+  });
+
+  it('reports the server version the build was stamped with (#2018)', async () => {
+    const discovery = await service.getServerDiscovery();
+
+    expect(discovery.serverVersion).toBe('0.4.1');
+  });
+
+  it('leaves serverVersion out altogether before the first release (#2018)', async () => {
+    jest.mocked(serverVersion).mockReturnValue(undefined);
+
+    const discovery = await service.getServerDiscovery();
+
+    expect(Object.keys(discovery)).not.toContain('serverVersion');
   });
 
   it('advertises exactly the shipped core areas, each on', async () => {

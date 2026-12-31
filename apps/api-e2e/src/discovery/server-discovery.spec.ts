@@ -2,11 +2,23 @@ import type { Plugin } from '@bge/database';
 import { PluginCategory, PluginScope } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import request from 'supertest';
 import { arrangeInventoryPlugin, arrangePluginLoad } from '../plugin/inventory-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+
+/**
+ * The version the api under test was stamped with, from the root package.json.
+ * At 0.0.0, before the first release, the api has no server version to report
+ * (#2018). Worked out here, so a release doesn't break this suite.
+ */
+const { version: STAMPED_VERSION } = JSON.parse(
+  readFileSync(join(__dirname, '..', '..', '..', '..', 'package.json'), 'utf8'),
+) as { version: string };
+const EXPECTED_VERSION = STAMPED_VERSION === '0.0.0' ? {} : { serverVersion: STAMPED_VERSION };
 
 /**
  * Signed-in server discovery on the wire (#78): who may read it, its shape,
@@ -69,13 +81,16 @@ describe('signed-in server discovery (#78)', () => {
 
     const { body } = await readAs(user.headers);
 
-    expect(Object.keys(body).sort()).toEqual(['coreAreas', 'discoverySchemaVersion', 'serverPlugins']);
+    expect(Object.keys(body).sort()).toEqual(
+      ['coreAreas', 'discoverySchemaVersion', 'serverPlugins', ...Object.keys(EXPECTED_VERSION)].sort(),
+    );
+    expect(body).toMatchObject(EXPECTED_VERSION);
     expect(body.discoverySchemaVersion).toBe(1);
     expect(body.coreAreas).toEqual({ households: true, events: true, friendships: true });
     expect(Array.isArray(body.serverPlugins)).toBe(true);
   });
 
-  it('answers an anonymous user the same way, plugins included', async () => {
+  it('answers an anonymous user the same way, server version (#2018) and plugins included', async () => {
     const anonymousUser = await actors.anonymous();
     // An anonymous user holds no plugin read, so this fails if the read is
     // ever composed under the actor's ceiling.
@@ -83,6 +98,7 @@ describe('signed-in server discovery (#78)', () => {
 
     const { body } = await readAs(anonymousUser.headers);
 
+    expect(body).toMatchObject(EXPECTED_VERSION);
     expect(body.coreAreas).toEqual({ households: true, events: true, friendships: true });
     expect(entryFor(body, plugin.slug)).toEqual({
       slug: plugin.slug,
@@ -206,6 +222,19 @@ describe('signed-in server discovery (#78)', () => {
       .get(PATH)
       .set({ ...user.headers, 'If-None-Match': first.headers['etag'] })
       .expect(304);
+  });
+
+  // That document answers with no session at all, so a version there would reach a
+  // scanner that never signs in. One that signs in anonymously reads the version from
+  // signed-in discovery, which #2018 accepts.
+  it('keeps the server version out of the public bge-identity document', async () => {
+    const { body } = await request(baseUrl).get('/.well-known/bge-identity').expect(200);
+
+    expect(
+      Object.keys(body)
+        .filter((key) => /version/i.test(key))
+        .sort(),
+    ).toEqual(['bge_max_client_version', 'bge_min_client_version', 'well_known_schema_version']);
   });
 
   it('is where the bge-identity document points', async () => {

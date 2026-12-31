@@ -1,16 +1,18 @@
 # @bge/version
 
-The product version, stamped into the build: the root `package.json`'s `version`, exported as `BGE_VERSION`.
+The server version, stamped into the build from the root `package.json`'s `version`.
 
-- The api checks plugin manifests' `bgeCompat` ranges against it (#212).
-- The BoardGameGeek, IGDB and stub DataGateways report it on Ping. The server re-interviews a DataGateway when the version it reports changes (#712).
+- `BGE_VERSION` is the stamp itself, `0.0.0` until the first release (#601).
+  - The api checks plugin manifests' `bgeCompat` ranges against it (#212).
+  - The BoardGameGeek, IGDB and stub DataGateways report it on Ping, and the server re-interviews a DataGateway when the version it reports changes (#712).
+  - The coordinator reports it on its own Ping, and every process role in its telemetry (#2018).
+- `serverVersion()` is the stamp to show or record, and undefined at `0.0.0`, which means "unknown" (#2018).
+  - Signed-in server discovery leaves its `serverVersion` key out then, and a feedback report stores `null`.
 
-It reads `0.0.0` until server releases bump the root version (#601). It isn't the `BGE_VERSION` environment variable, which an operator sets and `DeploymentInfoService` reports.
+Nothing reads the version from the environment, so it can't disagree with the build that is running.
 
 ## How it's made
 
 This project's `generate` target runs `libs/scripts/src/bin/generate-bge-version.js`, which writes `src/lib/generated/bge-version.ts`. The file is gitignored. Nx runs `generate` before a typecheck, test or build of any project that imports this library. The script refuses a version that isn't valid semver, so a bad version fails the build.
 
-Each app bundles the constant, so an app always reports the version it was built at.
-
-A cached build can keep the previous version after the root version changes. The generated file is gitignored, so it isn't among the inputs of the builds that bundle it (#311). The image build starts without a cache, so images always carry the right version. Locally, build with `--skip-nx-cache` after changing the version.
+Each app bundles the constant, so an app always reports the version it was built at. Changing the root version re-runs every app build, because each hashes the generated file. `docs/NX_CACHING.md` says how, and what a new target that depends on the version needs.

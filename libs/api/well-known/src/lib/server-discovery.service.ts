@@ -1,5 +1,6 @@
 import { AnalyticsRecipientsService } from '@bge/analytics-host';
 import { PluginInventoryService } from '@bge/plugin';
+import { serverVersion } from '@bge/version';
 import { Injectable } from '@nestjs/common';
 import { SERVER_DISCOVERY_SCHEMA_VERSION } from './constants';
 import {
@@ -10,9 +11,10 @@ import {
 } from './dto/server-discovery.dto';
 
 /**
- * Builds signed-in server discovery (#78): the core areas the server offers,
- * the plugins running on it at server scope, and who receives analytics
- * events from it (#49). All are worked out from the server's state on every
+ * Builds signed-in server discovery (#78): the server version (#2018), the
+ * core areas the server offers, the plugins running on it at server scope, and
+ * who receives analytics events from it (#49). The version is fixed when the
+ * server is built. The rest is worked out from the server's state on every
  * read; nothing here is cached, so a plugin switched off is gone from the next
  * answer.
  */
@@ -28,6 +30,13 @@ export class ServerDiscoveryService {
 
     const dto = new ServerDiscoveryDto();
     dto.discoverySchemaVersion = SERVER_DISCOVERY_SCHEMA_VERSION;
+
+    // Left out before the first release, when there is no version to show (#2018).
+    const version = serverVersion();
+    if (version !== undefined) {
+      dto.serverVersion = version;
+    }
+
     dto.coreAreas = this.coreAreas();
     dto.serverPlugins = running.map((plugin) => {
       const entry = new RunningServerPluginDto();

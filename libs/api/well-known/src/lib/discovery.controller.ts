@@ -14,7 +14,12 @@ import { ServerDiscoveryService } from './server-discovery.service';
  * signed-in actor may read, as with `GET /users/me`, so there is no
  * permission to hold and nothing to hide from a narrower role. An anonymous
  * user gets the same answer as a registered one; #488 decides otherwise if a
- * difference is ever needed.
+ * difference is ever needed. The server version is part of that answer (#2018),
+ * so while registration is open, as it is by default, anyone can read it by
+ * signing in anonymously first. Leaving it out of the bge-identity document
+ * keeps it only from a caller that never signs in. The rest of what an admin
+ * diagnoses a server by, such as its git SHA and its dependencies' versions, is
+ * not part of the answer: #79 keeps that to admins.
  *
  * `private, no-cache`, for the freshness reasoning of the bge-identity document
  * (#585): a plugin switched off must not stay listed in a cached copy, and an
@@ -44,6 +49,8 @@ export class DiscoveryController {
     description:
       'The fuller view of server discovery, for any signed-in user, anonymous users included. ' +
       '`discoverySchemaVersion` is bumped only on a breaking change to this document. ' +
+      '`serverVersion` is the version of Board Games Empire the server runs. The key is left out by a build ' +
+      'from before the first release. ' +
       '`coreAreas` holds a key for each core area the server ships, `true` when the server offers it; the ' +
       'server works these out from its own state, and a client reads a missing key as not offered. ' +
       '`serverPlugins` lists the plugins running at server scope, ordered by slug, each with its plugin ' +
