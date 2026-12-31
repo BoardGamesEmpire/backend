@@ -24,6 +24,9 @@
       "path": "../logger/tsconfig.lib.json"
     },
     {
+      "path": "../version/tsconfig.lib.json"
+    },
+    {
       "path": "../../database/tsconfig.lib.json"
     }
   ],

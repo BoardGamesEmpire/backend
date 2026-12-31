@@ -1,3 +1,4 @@
+import type { Actor } from '@bge/actor-context';
 import { AuditContextService } from '@bge/actor-context';
 import { CHECK_POLICIES_KEY } from '@bge/permissions';
 import { createTestingModuleWithDb } from '@bge/testing';
@@ -8,6 +9,7 @@ import { SERVER_DISCOVERY_PATH } from './constants';
 import { DiscoveryController } from './discovery.controller';
 import { ServerDiscoveryDto } from './dto/server-discovery.dto';
 import { SnakeCaseInterceptor } from './interceptors/snakecase.interceptor';
+import type { ServerDiscoveryReader } from './server-discovery.service';
 import { ServerDiscoveryService } from './server-discovery.service';
 
 /**
@@ -20,12 +22,15 @@ const OPTIONAL_AUTH_KEY = OptionalAuth().KEY;
 
 describe('DiscoveryController (#78)', () => {
   let controller: DiscoveryController;
-  let discovery: { getServerDiscovery: jest.Mock<Promise<ServerDiscoveryDto>, [string?]> };
-  let auditContext: { getLocale: jest.Mock<string | null, []> };
+  let discovery: { getServerDiscovery: jest.Mock<Promise<ServerDiscoveryDto>, [ServerDiscoveryReader]> };
+  let auditContext: { getActorOrThrow: jest.Mock<Actor, []>; getLocale: jest.Mock<string | null, []> };
 
   beforeEach(async () => {
     discovery = { getServerDiscovery: jest.fn().mockResolvedValue(new ServerDiscoveryDto()) };
-    auditContext = { getLocale: jest.fn().mockReturnValue(null) };
+    auditContext = {
+      getActorOrThrow: jest.fn().mockReturnValue({ kind: 'user', userId: 'user-1' }),
+      getLocale: jest.fn().mockReturnValue(null),
+    };
 
     const { module } = await createTestingModuleWithDb({
       controllers: [DiscoveryController],
@@ -81,12 +86,29 @@ describe('DiscoveryController (#78)', () => {
 
     await controller.getServer();
 
-    expect(discovery.getServerDiscovery).toHaveBeenCalledWith('de');
+    expect(discovery.getServerDiscovery).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
   });
 
   it('passes no locale when the request names none, so the default applies', async () => {
     await controller.getServer();
 
-    expect(discovery.getServerDiscovery).toHaveBeenCalledWith(undefined);
+    expect(discovery.getServerDiscovery).toHaveBeenCalledWith(expect.objectContaining({ locale: undefined }));
   });
+
+  // Anyone can open an anonymous session until #489 closes that, so a version
+  // shown there would be public.
+  it.each<{ actor: Actor; seesServerVersion: boolean }>([
+    { actor: { kind: 'user', userId: 'user-1' }, seesServerVersion: true },
+    { actor: { kind: 'apiKey', apiKeyId: 'key-1', userId: 'user-1' }, seesServerVersion: true },
+    { actor: { kind: 'anonymous', userId: 'user-2' }, seesServerVersion: false },
+  ])(
+    'answers $actor.kind with the server version: $seesServerVersion (#2018)',
+    async ({ actor, seesServerVersion }) => {
+      auditContext.getActorOrThrow.mockReturnValue(actor);
+
+      await controller.getServer();
+
+      expect(discovery.getServerDiscovery).toHaveBeenCalledWith(expect.objectContaining({ seesServerVersion }));
+    },
+  );
 });

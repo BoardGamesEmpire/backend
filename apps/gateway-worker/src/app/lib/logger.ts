@@ -1,10 +1,11 @@
 import { getActorSnapshotFromCls } from '@bge/actor-context';
 import { env } from '@bge/env';
 import { bootstrapObservability } from '@bge/otel';
+import { BGE_VERSION } from '@bge/version';
 
 const { otel, baseLogger } = bootstrapObservability({
   serviceName: 'bge-gateway-worker',
-  serviceVersion: process.env['npm_package_version'] ?? '0.0.0',
+  serviceVersion: BGE_VERSION,
   environment: env.provide('NODE_ENV', { defaultValue: 'development' }),
   actorContextProvider: getActorSnapshotFromCls,
 });

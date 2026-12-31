@@ -1,4 +1,4 @@
-import { AuditContextService } from '@bge/actor-context';
+import { AuditContextService, isAnonymousActor } from '@bge/actor-context';
 import { Controller, Get, Header } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Http } from '@status/codes';
@@ -12,9 +12,13 @@ import { ServerDiscoveryService } from './server-discovery.service';
  *
  * No policy check: what the server offers is a fact of the server that any
  * signed-in actor may read, as with `GET /users/me`, so there is no
- * permission to hold and nothing to hide from a narrower role. An anonymous
- * user gets the same answer as a registered one; #488 decides otherwise if a
- * difference is ever needed.
+ * permission to hold. An anonymous user gets the same answer as a registered
+ * one, except for the server version (#2018). They are meant to be someone
+ * invited to an event (#488), but until #489 closes anonymous sign-in to
+ * everyone else, anyone can become one. A version shown to them would be public,
+ * and it tells an attacker which known vulnerabilities to try. The rest of what
+ * an admin diagnoses a server by, such as its git SHA and its dependencies'
+ * versions, is in nobody's answer here: #79 keeps that to admins.
  *
  * `private, no-cache`, for the freshness reasoning of the bge-identity document
  * (#585): a plugin switched off must not stay listed in a cached copy, and an
@@ -44,6 +48,8 @@ export class DiscoveryController {
     description:
       'The fuller view of server discovery, for any signed-in user, anonymous users included. ' +
       '`discoverySchemaVersion` is bumped only on a breaking change to this document. ' +
+      '`serverVersion` is the version of Board Games Empire the server runs. The key is left out for an ' +
+      'anonymous user, and by a build from before the first release. ' +
       '`coreAreas` holds a key for each core area the server ships, `true` when the server offers it; the ' +
       'server works these out from its own state, and a client reads a missing key as not offered. ' +
       '`serverPlugins` lists the plugins running at server scope, ordered by slug, each with its plugin ' +
@@ -57,6 +63,9 @@ export class DiscoveryController {
   @ApiOkResponse({ type: ServerDiscoveryDto, description: 'What this server offers' })
   @ApiResponse({ status: Http.Unauthorized, description: 'The request is not signed in' })
   getServer(): Promise<ServerDiscoveryDto> {
-    return this.serverDiscovery.getServerDiscovery(this.auditContext.getLocale() ?? undefined);
+    return this.serverDiscovery.getServerDiscovery({
+      locale: this.auditContext.getLocale() ?? undefined,
+      seesServerVersion: !isAnonymousActor(this.auditContext.getActorOrThrow()),
+    });
   }
 }

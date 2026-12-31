@@ -8,6 +8,8 @@
     "bundle": {
       "executor": "nx:run-commands",
       "cache": true,
+      "// dependsOn": "The bundle reads generated code, such as the proto gateway's src/gen, which is gitignored: without this, a fresh checkout's bundle failed unless something else had generated it first (#2018).",
+      "dependsOn": ["^generate"],
       "inputs": [
         "{projectRoot}/manifest.json",
         "{projectRoot}/package.json",
@@ -32,7 +34,8 @@
       }
     },
     "test": {
-      "dependsOn": ["bundle", { "projects": ["plugin-toolkit"], "target": "build" }],
+      "// dependsOn": "^generate stamps the version the manifest spec checks bgeCompat against, and builds the Prisma client the specs load. Naming dependsOn here replaces the default that has it, and without it a version change was checked against the old stamp (#2018).",
+      "dependsOn": ["bundle", "^generate", { "projects": ["plugin-toolkit"], "target": "build" }],
       "// inputs": "The list @nx/jest infers, plus what the bundle and the CLI built: the specs read dist, dist-meta and the CLI's output, so a rebuilt bundle must re-run them rather than replay a cached pass (#1084). An explicit inputs list replaces the inferred one. See docs/NX_CACHING.md.",
       "inputs": [
         "default",

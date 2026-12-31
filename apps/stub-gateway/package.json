@@ -45,6 +45,25 @@
             "buildTarget": "@boardgamesempire/stub-gateway:build:production"
           }
         }
+      },
+      "test": {
+        "// inputs": "The list @nx/jest infers, plus the generated bge-version.ts (the last entry): a spec compares Ping's answer with the stamped version, so a version change must re-run it rather than replay a cached pass (#2018). An explicit inputs list replaces the inferred one, so re-derive it after an @nx/jest upgrade. See docs/NX_CACHING.md.",
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          {
+            "externalDependencies": [
+              "jest",
+              "@nx/jest",
+              "reflect-metadata",
+              "@swc/jest"
+            ]
+          },
+          {
+            "dependentTasksOutputFiles": "**/bge-version.ts"
+          }
+        ]
       }
     },
     "tags": [

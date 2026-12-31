@@ -1,4 +1,5 @@
 import { DeploymentRuntime } from '@bge/database';
+import { serverVersion } from '@bge/version';
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -15,6 +16,8 @@ import { existsSync, readFileSync } from 'node:fs';
 
 export interface DeploymentInfo {
   readonly runtime: DeploymentRuntime;
+
+  /** The server version, or null when the build comes from before the first release (#2018). */
   readonly version: string | null;
 }
 
@@ -61,7 +64,7 @@ export class DeploymentInfoService implements OnModuleInit {
   /** Exposed for tests; not part of the public surface. */
   detect(): DeploymentInfo {
     const runtime = this.detectRuntime();
-    const version = this.signals.env['BGE_VERSION'] ?? null;
+    const version = serverVersion() ?? null;
 
     return { runtime, version };
   }

@@ -88,6 +88,9 @@
       "path": "../../libs/common/env/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/common/version/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/common/server-logs/tsconfig.lib.json"
     }
   ]

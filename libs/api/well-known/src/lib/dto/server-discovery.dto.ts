@@ -95,6 +95,15 @@ export class ServerDiscoveryDto {
   @ApiProperty({ description: 'Schema version of this document', example: 1 })
   discoverySchemaVersion!: number;
 
+  @ApiPropertyOptional({
+    description:
+      'The version of Board Games Empire this server runs, for a client to show beside its own, so that a bug ' +
+      'report can quote both. Left out for an anonymous user, and by a build from before the first release, which ' +
+      'has no version to report.',
+    example: '0.4.1',
+  })
+  serverVersion?: string;
+
   @ApiProperty({
     type: ServerCoreAreasDto,
     description: 'The core areas this server offers. A client reads a missing key as not offered.',

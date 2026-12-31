@@ -37,6 +37,31 @@
           "generate",
           "^typecheck",
           "^generate"
+        ],
+        "// inputs": "The list @nx/js/typescript infers, plus the generated bge-version.ts (the last entry, which hashes generate's output). It is gitignored, so without the entry a changed stamp keeps this task's hash (#2018). An explicit inputs list replaces the inferred one, so re-derive it after an @nx/js upgrade. See docs/NX_CACHING.md.",
+        "inputs": [
+          "{projectRoot}/package.json",
+          "{workspaceRoot}/tsconfig.base.json",
+          "{projectRoot}/tsconfig.json",
+          "{projectRoot}/tsconfig.lib.json",
+          "{projectRoot}/tsconfig.spec.json",
+          "{projectRoot}/src/**/*.ts",
+          "{projectRoot}/jest.config.ts",
+          "{projectRoot}/jest.config.cts",
+          "{projectRoot}/src/**/*.test.ts",
+          "{projectRoot}/src/**/*.spec.ts",
+          "{projectRoot}/src/**/*.d.ts",
+          {
+            "dependentTasksOutputFiles": "**/*.{d.ts,d.cts,d.mts,tsbuildinfo}",
+            "transitive": true
+          },
+          {
+            "fileset": "{projectRoot}/**/*.{d.ts,d.cts,d.mts}",
+            "dependencies": true
+          },
+          {
+            "dependentTasksOutputFiles": "**/bge-version.ts"
+          }
         ]
       },
       "test": {
@@ -44,6 +69,23 @@
           "generate",
           "^build",
           "^generate"
+        ],
+        "// inputs": "The list @nx/jest infers, plus the generated bge-version.ts (the last entry): the spec compares it with the root package.json, so a version change must re-run it rather than replay a cached pass (#2018). See docs/NX_CACHING.md.",
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          {
+            "externalDependencies": [
+              "jest",
+              "@nx/jest",
+              "reflect-metadata",
+              "@swc/jest"
+            ]
+          },
+          {
+            "dependentTasksOutputFiles": "**/bge-version.ts"
+          }
         ]
       }
     }

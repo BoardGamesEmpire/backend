@@ -27,6 +27,9 @@
       "path": "../../common/services/tsconfig.lib.json"
     },
     {
+      "path": "../../common/version/tsconfig.lib.json"
+    },
+    {
       "path": "../../common/permissions/tsconfig.lib.json"
     },
     {

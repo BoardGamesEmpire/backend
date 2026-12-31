@@ -1,8 +1,8 @@
 import { AuthType } from '@bge/database';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
+import { BGE_VERSION } from '@bge/version';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
 import { z } from 'zod';
 
@@ -40,10 +40,7 @@ function refusalReasonOf(error: unknown): { refusalReason?: string } {
 export class CoordinatorService {
   private readonly logger = new Logger(CoordinatorService.name);
 
-  constructor(
-    private readonly configService: ConfigService,
-    private readonly registry: GatewayRegistryService,
-  ) {}
+  constructor(private readonly registry: GatewayRegistryService) {}
 
   async connectGateway(request: proto.ConnectGatewayRequest): Promise<proto.ConnectGatewayResponse> {
     const authType = Object.values(AuthType).find((each) => each === request.authType);
@@ -103,6 +100,8 @@ export class CoordinatorService {
 
   /**
    * Basic ping handler for quick connectivity verification from the main application.
+   * The answer needs a version whatever the build, so one from before the first
+   * release answers `0.0.0` (#2018).
    *
    * @todo ping gateways on a schedule and track their health status, so we can return more accurate
    * info here and proactively disconnect unhealthy gateways.
@@ -111,7 +110,7 @@ export class CoordinatorService {
     return {
       correlationId: request?.correlationId || crypto.randomUUID(),
       timestampMs: BigInt(Date.now()),
-      coordinatorVersion: this.configService.get<string>('coordinator.version', 'unknown'),
+      coordinatorVersion: BGE_VERSION,
     };
   }
 

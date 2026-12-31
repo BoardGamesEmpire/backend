@@ -3,10 +3,12 @@ import { ImportDispatcherService } from '@bge/game-import';
 import { GatewayRegistryService, GatewayRoutingRefusedError } from '@bge/gateway-registry';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { CoordinatorService } from './coordinator.service';
 import { GameImportEnqueuerService } from './services/game-import-enqueuer.service';
 import { ImportBatchStarterService } from './services/import-batch-starter.service';
+
+// Mocked, so these specs hold whatever version the workspace is at.
+jest.mock('@bge/version', () => ({ BGE_VERSION: '0.4.1' }));
 
 describe('CoordinatorService', () => {
   let service: CoordinatorService;
@@ -16,7 +18,6 @@ describe('CoordinatorService', () => {
     const { module } = await createTestingModuleWithDb({
       providers: [
         CoordinatorService,
-        ConfigService,
         {
           provide: GatewayRegistryService,
           useValue: {
@@ -48,6 +49,13 @@ describe('CoordinatorService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('answers Ping with the server version the build was stamped with (#2018)', () => {
+    expect(service.ping({ correlationId: 'c-1' })).toMatchObject({
+      correlationId: 'c-1',
+      coordinatorVersion: '0.4.1',
+    });
   });
 
   // #715: an admin asks for an interview now. The answer's error is for the

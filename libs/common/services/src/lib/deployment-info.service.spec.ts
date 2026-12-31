@@ -1,8 +1,12 @@
 import { DeploymentRuntime } from '@bge/database';
+import { serverVersion } from '@bge/version';
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import type { DeploymentSignals } from './deployment-info.service';
 import { DEPLOYMENT_SIGNALS, DeploymentInfoService } from './deployment-info.service';
+
+// Mocked, so these specs hold whatever version the workspace is at.
+jest.mock('@bge/version', () => ({ serverVersion: jest.fn() }));
 
 /**
  * Pure-signal detection — every test injects a deterministic `DeploymentSignals`
@@ -36,6 +40,10 @@ async function buildService(signals: DeploymentSignals): Promise<DeploymentInfoS
 }
 
 describe('DeploymentInfoService', () => {
+  beforeEach(() => {
+    jest.mocked(serverVersion).mockReset();
+  });
+
   describe('runtime detection', () => {
     it('detects Kubernetes via KUBERNETES_SERVICE_HOST', async () => {
       const service = await buildService(
@@ -97,13 +105,15 @@ describe('DeploymentInfoService', () => {
   });
 
   describe('version detection', () => {
-    it('reads BGE_VERSION from the environment when set', async () => {
-      const service = await buildService(makeSignals({ env: { BGE_VERSION: '0.4.1+abc123' } }));
+    it('reports the server version the build was stamped with, whatever the environment says (#2018)', async () => {
+      jest.mocked(serverVersion).mockReturnValue('0.4.1');
+      const service = await buildService(makeSignals({ env: { BGE_VERSION: '9.9.9' } }));
 
-      expect(service.getInfo().version).toBe('0.4.1+abc123');
+      expect(service.getInfo().version).toBe('0.4.1');
     });
 
-    it('reports null version when BGE_VERSION is unset', async () => {
+    it('reports null before the first release, when the build has no server version (#2018)', async () => {
+      jest.mocked(serverVersion).mockReturnValue(undefined);
       const service = await buildService(makeSignals());
 
       expect(service.getInfo().version).toBeNull();
