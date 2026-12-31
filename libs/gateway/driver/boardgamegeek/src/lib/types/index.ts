@@ -101,6 +101,9 @@ export interface BggStatistics {
  * `links` and `names` are absent when the answer has no such element.
  */
 export interface BggThing {
+  /** A magazine issue's publication date, `YYYY-MM-DD`: BGG gives it no year (#1576). */
+  datepublished?: string;
+
   description?: BggText;
   id: BggThingId;
   image?: string;
@@ -196,14 +199,28 @@ export interface BggSearchResult {
  */
 export interface BggVersion {
   depth: number;
+
+  /**
+   * What an RPG book's version says of itself, as `format`, `isbn10`,
+   * `isbn13`, `pagecount` and its pictures do. BGG sends an empty value, or a
+   * `0` page count, for what it doesn't know (#1576).
+   */
+  description?: BggText;
+
+  format?: BggText;
   id: BggVersionId;
+  image?: string;
+  isbn10?: string;
+  isbn13?: string;
   length: number;
   links: BggLink[];
   name: BggText;
+  pagecount?: number;
 
-  /** No mapper reads it yet. */
+  /** Empty when BGG knows none. */
   productcode: BggText;
 
+  thumbnail?: string;
   type: BggThingType | string;
   weight: number;
   width: number;

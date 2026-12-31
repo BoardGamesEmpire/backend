@@ -84,6 +84,9 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
       proto.Capability.CAPABILITY_LIST_CATEGORIES,
       proto.Capability.CAPABILITY_LIST_MECHANICS,
       proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+      proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+      proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+      proto.Capability.CAPABILITY_FETCH_PRODUCT,
     ],
     filterableAxes: [
       proto.SearchFilterAxis.SEARCH_FILTER_AXIS_CONTENT_TYPE,
@@ -98,6 +101,12 @@ describeOnSupportedNode('the BoardGameGeek plugin, loaded by the coordinator (#1
     searchQuery: "Tzolk'in",
     knownUsername: 'bgfan',
     unknownUsername: 'nobody-by-this-name',
+    // The Dungeon Crawler Carl RPG line and its books and accessories (#1576).
+    productSearchQuery: 'Dungeon Crawler Carl',
+    knownProductGameExternalId: 'family:118267',
+    knownProductExternalId: 'thing:472442',
+    knownProductVersionExternalId: 'version:804154',
+    unknownProductExternalId: 'thing:999999999',
   }));
 
   // The API key reaches the plugin's process and every request it makes, so

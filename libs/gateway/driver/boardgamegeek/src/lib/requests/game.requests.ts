@@ -6,6 +6,7 @@ import type { BggRequest } from '../client/bgg-client.interface';
 import type { BggSearchType } from '../constants';
 import { BGG_RPG_LINE_TYPE, BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
+import { PRODUCT_THING_TYPES } from '../mappers/product.mapper';
 import type {
   BggFamily,
   BggFamilyId,
@@ -97,6 +98,25 @@ export function searchGamesRequest(
     );
 }
 
+/**
+ * Every product a search for `query` finds within `publishYear`, in BGG's
+ * order and each once, unpaged: the caller reports their number as the list's
+ * total (#1576). A magazine issue has no year in search, so it counts as one
+ * with an unknown year.
+ */
+export function searchProductsRequest(query: string, publishYear?: proto.IntRange): BggRequest<BggThingSearchItem[]> {
+  const inYearRange = publishYearMatcher(publishYear);
+
+  return (client) =>
+    fromAbortable((signal) => client.search.query({ query, type: [...PRODUCT_THING_TYPES] }, signal)).pipe(
+      map((results) =>
+        collapseSearchItems(results.flatMap((result) => result.items ?? []))
+          .filter(isThingItem)
+          .filter(inYearRange),
+      ),
+    );
+}
+
 /** Items of `first` and `second` by turns, `first` leading, then what's left of the longer, each in its own order. */
 function alternate<A, B>(first: readonly A[], second: readonly B[]): (A | B)[] {
   return [...first.flatMap((item, index) => [item, ...second.slice(index, index + 1)]), ...second.slice(first.length)];
@@ -108,7 +128,9 @@ function alternate<A, B>(first: readonly A[], second: readonly B[]): (A | B)[] {
  * includes unknown ones. A range with no bound matches every item, as the
  * server reads it (#719).
  */
-function publishYearMatcher(range: proto.IntRange | undefined): (item: BggSearchItem) => boolean {
+export function publishYearMatcher(
+  range: proto.IntRange | undefined,
+): (item: Pick<BggSearchItem, 'yearpublished'>) => boolean {
   const min = range?.min ?? undefined;
   const max = range?.max ?? undefined;
 
@@ -188,6 +210,14 @@ export function fetchFamilyRequest(familyId: BggFamilyId): BggRequest<BggFamily 
  */
 export function fetchRpgLinesRequest(ids: readonly BggFamilyId[]): BggRequest<BggRpgLine[]> {
   return (client) => fromAbortable((signal) => client.rpgLine.query({ id: ids.map(bggNumberOf) }, signal));
+}
+
+/**
+ * The things an RPG line lists, or undefined when BGG has no such line. A large
+ * line answers with over a thousand, so callers cache them (#1576).
+ */
+export function fetchRpgLineItemIdsRequest(id: BggFamilyId): BggRequest<BggThingId[] | undefined> {
+  return (client) => fromAbortable((signal) => client.rpgLineItems.query({ id: bggNumberOf(id) }, signal));
 }
 
 /**

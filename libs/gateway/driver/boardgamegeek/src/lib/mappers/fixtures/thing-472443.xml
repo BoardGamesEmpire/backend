@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse"><item type="rpgitem" id="472443">
+         <thumbnail>https://cf.geekdo-images.com/WxpCNtAaAIAxLEmK0iyA8A__small/img/ccBtaj_oa4R0E19JJ_WyWW9I78M=/fit-in/200x150/filters:strip_icc()/pic9844037.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/WxpCNtAaAIAxLEmK0iyA8A__original/img/-kwFQUrCx4QwaoNmfb8Zt9-LsA0=/0x0/filters:format(jpeg)/pic9844037.jpg</image>
+				<name type="primary" sortindex="1" value="Dungeon Crawler Carl Role Playing Game Core Rulebook: World Dungeon Floors 3-5" />
+					<link type="rpg" id="118267" value="Dungeon Crawler Carl Role Playing Game" />
+			               													<description>Compete for fame (or just try to survive) as a dungeon crawler in the World Dungeon: a rpg-themed gameshow designed by an alien AI who is not your friend. This rulebook includes floors 3-5 of the World Dungeon.</description>
+										               				<yearpublished value="2026" />
+			               				<seriescode value="" />
+					<link type="rpgcategory" id="2083" value="Core Rules (min needed to play)" />
+					<link type="rpgpublisher" id="28072" value="Renegade Game Studios" />
+					<link type="rpgdesigner" id="774" value="Matt Hyra" />
+					<link type="rpgartist" id="89716" value="Luciano Fleitas" />
+	<versions><item type="rpgitemversion" id="804155">
+         <thumbnail>https://cf.geekdo-images.com/yGUZBUDMIgnY4hD9Um6igA__small/img/xA1ctVwVUd9126FWQz1ngncnuf4=/fit-in/200x150/filters:strip_icc()/pic9628164.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/yGUZBUDMIgnY4hD9Um6igA__original/img/XvluW1BoLB7WYz2pUGHAcB3Rmd4=/0x0/filters:format(jpeg)/pic9628164.jpg</image>
+				<name type="primary" sortindex="1" value="First Printing" />
+						               				<yearpublished value="2026" />
+						               				<format value="hardcover" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="RGS01186" />
+						               				<pagecount value="648" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="9781957311869" />
+						               				<width value="8.5" />
+						               				<height value="11" />
+						               				<weight value="0" />
+						               													<description></description>
+</item>
+<item type="rpgitemversion" id="813648">
+         <thumbnail>https://cf.geekdo-images.com/yGUZBUDMIgnY4hD9Um6igA__small/img/xA1ctVwVUd9126FWQz1ngncnuf4=/fit-in/200x150/filters:strip_icc()/pic9628164.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/yGUZBUDMIgnY4hD9Um6igA__original/img/XvluW1BoLB7WYz2pUGHAcB3Rmd4=/0x0/filters:format(jpeg)/pic9628164.jpg</image>
+				<name type="primary" sortindex="1" value="PDF Version" />
+						               				<yearpublished value="2026" />
+						               				<format value="electronic" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="RGS01186" />
+						               				<pagecount value="650" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="8.5" />
+						               				<height value="11" />
+						               				<weight value="0" />
+						               													<description>Welcome, again, Crawlers to the third floor! There are still a few stragglers working on their class and race choices, and that&amp;rsquo;s okay. The vast majority of you are out and about and just starting to learn about the wonders of the Over City."</description>
+</item>
+</versions>
+   		<statistics page="1">
+								<ratings >
+			<usersrated value="0" />
+			<average value="0" />
+			<bayesaverage value="0" />
+			<stddev value="0" />
+			<median value="0" />
+			<owned value="36" />
+			<trading value="0" />
+			<wanting value="0" />
+			<wishing value="1" />
+			<numcomments value="2" />
+			<numweights value="0" />
+			<averageweight value="0" />
+			</ratings>
+								</statistics>
+</item>
+</items>

@@ -1,5 +1,5 @@
 import type { Observable } from 'rxjs';
-import type { BggFamily, BggRpgLine, BggSearchResult, BggThing, BggUser } from '../types';
+import type { BggFamily, BggRpgLine, BggSearchResult, BggThing, BggThingId, BggUser } from '../types';
 
 /**
  * Parameters for the BGG `/thing` endpoint.
@@ -44,6 +44,11 @@ export interface BggRpgLineQueryParams {
   id: number[];
 }
 
+/** Parameters for one RPG line's list of things (#1576). */
+export interface BggRpgLineItemsQueryParams {
+  id: number;
+}
+
 /**
  * Parameters for the BGG `/user` endpoint: `name` is the username, which BGG
  * matches without regard to capitalisation (#1226).
@@ -73,6 +78,14 @@ export interface BggClientLike {
      * names none, a family of another type included (#1575).
      */
     query(params: BggRpgLineQueryParams, signal?: AbortSignal): Promise<BggRpgLine[]>;
+  };
+
+  rpgLineItems: {
+    /**
+     * The things the line lists, or undefined when BGG has no such line
+     * (#1576). It asks what `rpgLine` asks, and reads the other links.
+     */
+    query(params: BggRpgLineItemsQueryParams, signal?: AbortSignal): Promise<BggThingId[] | undefined>;
   };
 
   search: {

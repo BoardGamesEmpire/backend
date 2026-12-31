@@ -25,6 +25,7 @@ describe('BggCaller', () => {
       user: { query: jest.fn() },
       family: { query: jest.fn() },
       rpgLine: { query: jest.fn() },
+      rpgLineItems: { query: jest.fn() },
     };
     logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 

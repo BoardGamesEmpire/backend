@@ -77,7 +77,7 @@ describe('BoardGameGeekDriver', () => {
       expect((await describeOnce({})).correlationId).toEqual(expect.any(String));
     });
 
-    it('declares search, fetch, fetch games, fetch expansions, fetch family games, the lists of languages, platforms, categories and mechanics, and finding an upstream account', async () => {
+    it('declares search, fetch, fetch games, fetch expansions, fetch family games, the lists of languages, platforms, categories and mechanics, finding an upstream account, and the three product operations', async () => {
       expect(new Set((await describeOnce({})).capabilities)).toEqual(
         new Set([
           proto.Capability.CAPABILITY_SEARCH,
@@ -90,6 +90,9 @@ describe('BoardGameGeekDriver', () => {
           proto.Capability.CAPABILITY_LIST_CATEGORIES,
           proto.Capability.CAPABILITY_LIST_MECHANICS,
           proto.Capability.CAPABILITY_FIND_UPSTREAM_ACCOUNT,
+          proto.Capability.CAPABILITY_SEARCH_PRODUCTS,
+          proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME,
+          proto.Capability.CAPABILITY_FETCH_PRODUCT,
         ]),
       );
     });
@@ -443,37 +446,224 @@ describe('BoardGameGeekDriver', () => {
     });
   });
 
-  // Neither official driver declares a product capability yet, so the server
-  // never asks; a request that asks anyway is told UNIMPLEMENTED (#1572).
-  describe('products (#1572)', () => {
-    it.each([
-      ['SearchProducts', () => driver.searchProducts({ correlationId: 'c', query: 'dice', productKinds: [] })],
-      [
-        'FetchProductsForGame',
-        () =>
-          driver.fetchProductsForGame({
-            correlationId: 'c',
-            gameExternalId: '13',
-            limit: 20,
-            offset: 0,
-            productKinds: [],
-          }),
+  describe('products (#1576)', () => {
+    const { PRODUCT_KIND_ACCESSORY: ACCESSORY, PRODUCT_KIND_BOOK: BOOK, PRODUCT_KIND_OTHER: OTHER } = proto.ProductKind;
+    const {
+      RESULT_STATUS_ERROR: ERROR,
+      RESULT_STATUS_NOT_FOUND: NOT_FOUND,
+      RESULT_STATUS_RESULT: RESULT,
+      RESULT_STATUS_SOURCE_DONE: SOURCE_DONE,
+    } = proto.ResultStatus;
+
+    const productThing = (id: number, category: number): BggThing => ({
+      id: `thing:${id}`,
+      type: BggThingType.RpgItem,
+      names: [{ type: BggNameType.Primary, value: `Product ${id}` }],
+      links: [
+        { type: BggLinkType.Rpg, id: 118267, value: 'A line' },
+        { type: BggLinkType.RpgCategory, id: category, value: 'A category' },
       ],
-      ['FetchProduct', () => driver.fetchProduct({ correlationId: 'c', externalId: '13' })],
-    ])('answers %s UNIMPLEMENTED without asking BGG', async (operation, call: () => Observable<unknown>) => {
-      await expect(firstValueFrom(call())).rejects.toMatchObject({
-        code: 12,
-        message: `${operation} is not served by this DataGateway`,
-      });
-      expect(bggCaller.call).not.toHaveBeenCalled();
+    });
+    /** Odd ids are core rulebooks, even ones accessories. */
+    const thingFor = (id: number) => productThing(id, id % 2 === 1 ? 2083 : 2086);
+
+    const found = (id: number, extra: Partial<BggThingSearchItem> = {}): BggThingSearchItem => ({
+      id: `thing:${id}`,
+      type: BggThingType.RpgItem,
+      name: `Found ${id}`,
+      ...extra,
     });
 
-    it('does not declare them', async () => {
-      const { capabilities } = await firstValueFrom(driver.describe({}));
+    /** Stands in for BGG: every call the driver makes runs against these queries. */
+    const upstream = ({
+      items = [],
+      things = jest.fn(async ({ id }: { id: number | number[] }) => [id].flat().map(thingFor)),
+    }: { items?: BggThingSearchItem[]; things?: jest.Mock } = {}) => {
+      const search = jest.fn().mockResolvedValue([{ total: items.length, items }]);
 
-      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_SEARCH_PRODUCTS);
-      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_FETCH_PRODUCTS_FOR_GAME);
-      expect(capabilities).not.toContain(proto.Capability.CAPABILITY_FETCH_PRODUCT);
+      bggCaller.call.mockImplementation((bggRequest) =>
+        (bggRequest as BggRequest<unknown>)({ search: { query: search }, thing: { query: things } } as never),
+      );
+
+      return { search, things };
+    };
+
+    const search = (request: Partial<proto.SearchProductsRequest> = {}) =>
+      firstValueFrom(
+        driver.searchProducts({ correlationId: 'c', query: 'x', productKinds: [], ...request }).pipe(toArray()),
+      );
+
+    const filterOf = (filter: Partial<proto.SearchFilter>): proto.SearchFilter => ({
+      platformTypes: [],
+      contentTypes: [],
+      gameTypes: [],
+      excludedGameTypes: [],
+      ...filter,
+    });
+
+    const ids = (frames: proto.GatewayProductResult[]) =>
+      frames.filter((frame) => frame.status === RESULT).map((frame) => frame.product?.externalId);
+
+    describe('fetchProduct', () => {
+      const fetchProduct = (externalId: string) =>
+        firstValueFrom(driver.fetchProduct({ correlationId: 'c', externalId }));
+
+      it('asks BGG for the RPG item or issue with its versions and ratings', async () => {
+        const { things } = upstream();
+
+        const response = await fetchProduct('thing:3');
+
+        expect(response).toMatchObject({ correlationId: 'c', status: RESULT, product: { externalId: 'thing:3' } });
+        expect(things).toHaveBeenCalledWith(
+          { id: 3, type: ['rpgitem', 'rpgissue'], stats: 1, versions: 1 },
+          expect.any(AbortSignal),
+        );
+      });
+
+      // BGG answers a thing of another type, such as a board game, with nothing.
+      it('answers NOT_FOUND for a board game’s ID', async () => {
+        upstream({ things: jest.fn().mockResolvedValue([]) });
+
+        const response = await fetchProduct('thing:13');
+
+        expect(response.status).toBe(NOT_FOUND);
+        expect(response.product).toBeUndefined();
+      });
+
+      it.each(['family:118267', 'version:804154', '13', 'thing:0x10'])(
+        'finds nothing for a line’s own ID or another malformed one (%s), without asking BGG',
+        async (externalId) => {
+          upstream();
+
+          expect((await fetchProduct(externalId)).status).toBe(NOT_FOUND);
+          expect(bggCaller.call).not.toHaveBeenCalled();
+        },
+      );
+
+      it('answers an ERROR when BGG fails', async () => {
+        upstream({ things: jest.fn().mockRejectedValue(new Error('BGG is down')) });
+
+        await expect(fetchProduct('thing:3')).resolves.toMatchObject({ status: ERROR, message: 'BGG is down' });
+      });
+    });
+
+    describe('searchProducts', () => {
+      it('searches both product types and sends each result filled in from its thing, then the total', async () => {
+        const { search: query, things } = upstream({ items: [found(1), found(2)] });
+
+        const frames = await search({ limit: 10 });
+
+        expect(query).toHaveBeenCalledWith({ query: 'x', type: ['rpgitem', 'rpgissue'] }, expect.any(AbortSignal));
+        expect(things).toHaveBeenCalledWith(
+          { id: [1, 2], type: ['rpgitem', 'rpgissue'], stats: 1, versions: 0 },
+          expect.any(AbortSignal),
+        );
+        expect(frames.map(({ status }) => status)).toEqual([RESULT, RESULT, SOURCE_DONE]);
+        expect(frames[0].product).toMatchObject({ externalId: 'thing:1', title: 'Found 1', kind: BOOK });
+        expect(frames.at(-1)).toMatchObject({ total: 2 });
+      });
+
+      it('says nothing of filtering when no kinds were asked for', async () => {
+        upstream({ items: [found(1)] });
+
+        const frames = await search();
+
+        expect(frames.map(({ filteredAfterPaging }) => filteredAfterPaging)).toEqual([false, false]);
+      });
+
+      it('pages before kinds, keeps total and says it filtered after paging', async () => {
+        upstream({ items: [1, 2, 3, 4, 5].map((id) => found(id)) });
+
+        const frames = await search({ limit: 2, offset: 2, productKinds: [ACCESSORY] });
+
+        expect(ids(frames)).toEqual(['thing:4']);
+        expect(frames.at(-1)).toMatchObject({ status: SOURCE_DONE, total: 5, filteredAfterPaging: true });
+        expect(frames[0]).toMatchObject({ filteredAfterPaging: false });
+        expect(frames[0].total).toBeUndefined();
+      });
+
+      it('applies the publish year before paging, so an issue without one counts as unknown', async () => {
+        upstream({
+          items: [
+            found(1, { yearpublished: 2020 }),
+            found(2, { type: BggThingType.RpgIssue }),
+            found(3, { yearpublished: 2026 }),
+          ],
+        });
+
+        const range = filterOf({ publishYear: { min: 2025 } });
+        const without = await search({ filter: range, limit: 1 });
+        const withUnknown = await search({ filter: filterOf({ publishYear: { min: 2025, includeUnknown: true } }) });
+
+        expect(ids(without)).toEqual(['thing:3']);
+        expect(without.at(-1)).toMatchObject({ total: 1, filteredAfterPaging: false });
+        expect(ids(withUnknown)).toEqual(['thing:2', 'thing:3']);
+      });
+
+      it.each([
+        ['excluded', { excludedGameTypes: [proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME] }],
+        ['left out of the game types', { gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME] }],
+      ])('asks BGG nothing when tabletop RPGs are %s', async (_, filter) => {
+        upstream({ items: [found(1)] });
+
+        const frames = await search({ filter: filterOf(filter), productKinds: [BOOK] });
+
+        expect(frames).toEqual([{ correlationId: 'c', status: SOURCE_DONE, total: 0, filteredAfterPaging: false }]);
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      });
+
+      it('ignores content types, player count and play time', async () => {
+        upstream({ items: [found(1), found(2)] });
+
+        const frames = await search({
+          filter: filterOf({
+            contentTypes: [proto.ContentType.CONTENT_TYPE_EXPANSION],
+            playerCount: { min: 99 },
+            playTime: { max: 1 },
+          }),
+        });
+
+        expect(ids(frames)).toEqual(['thing:1', 'thing:2']);
+      });
+
+      it('sends results without details when BGG fails for them', async () => {
+        upstream({
+          items: [found(1), found(2, { type: BggThingType.RpgIssue })],
+          things: jest.fn().mockRejectedValue(new Error('BGG is down')),
+        });
+
+        const frames = await search();
+
+        expect(frames.flatMap(({ product }) => (product ? [[product.externalId, product.kind]] : []))).toEqual([
+          ['thing:1', OTHER],
+          ['thing:2', BOOK],
+        ]);
+        expect(frames.at(-1)).toMatchObject({ status: SOURCE_DONE, total: 2 });
+      });
+
+      it('drops an item with no details when kinds were asked for, since its kind is unknown', async () => {
+        upstream({
+          items: [found(1), found(2, { type: BggThingType.RpgIssue })],
+          things: jest.fn().mockRejectedValue(new Error('BGG is down')),
+        });
+
+        const frames = await search({ productKinds: [BOOK, OTHER] });
+
+        expect(ids(frames)).toEqual(['thing:2']);
+      });
+
+      it('answers an ERROR frame when the search fails, without the search text in the log', async () => {
+        // A failed call's message can quote the request's address, search text and all.
+        const message = 'request to /search?query=sekret-text failed';
+        bggCaller.call.mockReturnValue(throwError(() => new Error(message)));
+
+        const frames = await search({ query: 'sekret-text' });
+
+        expect(frames).toEqual([{ correlationId: 'c', status: ERROR, message, filteredAfterPaging: false }]);
+        expect([logger.info, logger.warn, logger.error].flatMap((l) => l.mock.calls.map(String)).join()).not.toContain(
+          'sekret',
+        );
+      });
     });
   });
 
@@ -507,7 +697,8 @@ describe('BoardGameGeekDriver', () => {
     // driver logs, and what someone searches for is theirs.
     it.each([
       ['answers', () => of([])],
-      ['fails', () => throwError(() => new Error('API down'))],
+      // A failed call's message can quote the request's address, search text and all.
+      ['fails', () => throwError(() => new Error('request to /search?query=sekret-text failed'))],
     ])('names a search that %s by its correlationId, without its text (#876)', async (_, answered) => {
       bggCaller.call.mockReturnValueOnce(answered());
 

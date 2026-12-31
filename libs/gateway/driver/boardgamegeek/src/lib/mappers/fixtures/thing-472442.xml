@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse"><item type="rpgitem" id="472442">
+         <thumbnail>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__small/img/RBkfHgfmHLUS4RBMZ1qebM1splo=/fit-in/200x150/filters:strip_icc()/pic9629120.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__original/img/ILA_uvy_mnmuMD3CObuS2yA_Nck=/0x0/filters:format(jpeg)/pic9629120.jpg</image>
+				<name type="primary" sortindex="1" value="Dungeon Crawler Carl Role Playing Game Starter Set: World Dungeon Floors 1-2" />
+					<link type="rpg" id="118267" value="Dungeon Crawler Carl Role Playing Game" />
+			               													<description>Compete for fame (or just try to survive) as a dungeon crawler in the World Dungeon: a rpg-themed gameshow designed by an alien AI who is not your friend. This starter set includes floors 1 and 2 of the World Dungeon (the first book in the novel series).</description>
+										               				<yearpublished value="2026" />
+			               				<seriescode value="" />
+					<link type="rpgcategory" id="2622" value="Quick Start / Fast Play Rules" />
+					<link type="rpgpublisher" id="28072" value="Renegade Game Studios" />
+					<link type="rpgdesigner" id="774" value="Matt Hyra" />
+					<link type="rpgartist" id="89716" value="Luciano Fleitas" />
+	<versions><item type="rpgitemversion" id="813647">
+         <thumbnail>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__small/img/RBkfHgfmHLUS4RBMZ1qebM1splo=/fit-in/200x150/filters:strip_icc()/pic9629120.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__original/img/ILA_uvy_mnmuMD3CObuS2yA_Nck=/0x0/filters:format(jpeg)/pic9629120.jpg</image>
+				<name type="primary" sortindex="1" value="PDF Version" />
+						               				<yearpublished value="2026" />
+						               				<format value="electronic" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="RGS02949" />
+						               				<pagecount value="354" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="8.5" />
+						               				<height value="11" />
+						               				<weight value="0" />
+						               													<description>THE APOCALYPSE WILL BE TELEVISED.</description>
+</item>
+<item type="rpgitemversion" id="804154">
+         <thumbnail>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__small/img/RBkfHgfmHLUS4RBMZ1qebM1splo=/fit-in/200x150/filters:strip_icc()/pic9629120.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/O2y_cbN1z8WSgFfymEkRMQ__original/img/ILA_uvy_mnmuMD3CObuS2yA_Nck=/0x0/filters:format(jpeg)/pic9629120.jpg</image>
+				<name type="primary" sortindex="1" value="Starter Set" />
+						               				<yearpublished value="2026" />
+						               				<format value="softcover" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="RGS02949" />
+						               				<pagecount value="300" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="8.5" />
+						               				<height value="11" />
+						               				<weight value="6" />
+						               													<description></description>
+</item>
+</versions>
+   		<statistics page="1">
+								<ratings >
+			<usersrated value="4" />
+			<average value="4.625" />
+			<bayesaverage value="0" />
+			<stddev value="3.1499" />
+			<median value="0" />
+			<owned value="44" />
+			<trading value="0" />
+			<wanting value="1" />
+			<wishing value="4" />
+			<numcomments value="3" />
+			<numweights value="0" />
+			<averageweight value="0" />
+			</ratings>
+								</statistics>
+</item>
+</items>

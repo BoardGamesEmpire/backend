@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?><items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse"><item type="rpgissue" id="361225">
+         <thumbnail>https://cf.geekdo-images.com/ejgMwVyZLGGnopHhIRWGYA__small/img/ucomPPK4uEG6iGZBrB6ozmIpXRU=/fit-in/200x150/filters:strip_icc()/pic7008414.png</thumbnail>
+      <image>https://cf.geekdo-images.com/ejgMwVyZLGGnopHhIRWGYA__original/img/NWAUXnm-Og0WIQwau8cRa9TbGZo=/0x0/filters:format(png)/pic7008414.png</image>
+				<name type="primary" sortindex="1" value="d12 Monthly (Issue 1 - May 2021)" />
+				<name type="alternate" sortindex="1" value="d8 Monthly (Issue 1 - May 2021)" />
+						               				<datepublished value="2021-04-30" />
+						               				<issueindex value="2" />
+					<link type="rpgissue" id="75654" value="d12 Monthly" inbound="true"/>
+					<link type="rpgdesigner" id="147366" value="YUM DM" />
+					<link type="rpgartist" id="126499" value="Carlos Castilho" />
+					<link type="rpgartist" id="30310" value="Dyson Logos" />
+					<link type="rpgartist" id="22712" value="Dean Spencer" />
+					<link type="rpgartist" id="93027" value="Daniel F. Walthall" />
+					<link type="rpgpublisher" id="51501" value="YUM DM" />
+			               													<description>From publisher blurb:</description>
+					<link type="rpg" id="17181" value="Dungeons &amp; Dragons (5th Edition)" />
+	<versions><item type="rpgissueversion" id="627314">
+         <thumbnail>https://cf.geekdo-images.com/ejgMwVyZLGGnopHhIRWGYA__small/img/ucomPPK4uEG6iGZBrB6ozmIpXRU=/fit-in/200x150/filters:strip_icc()/pic7008414.png</thumbnail>
+      <image>https://cf.geekdo-images.com/ejgMwVyZLGGnopHhIRWGYA__original/img/NWAUXnm-Og0WIQwau8cRa9TbGZo=/0x0/filters:format(png)/pic7008414.png</image>
+				<name type="primary" sortindex="1" value="d12 Monthly PDF" />
+						               				<yearpublished value="2021" />
+						               				<format value="electronic" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="" />
+						               				<pagecount value="12" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="5.8" />
+						               				<height value="8.3" />
+						               				<weight value="0" />
+						               													<description>From publisher blurb:</description>
+</item>
+<item type="rpgissueversion" id="609459">
+         <thumbnail>https://cf.geekdo-images.com/ReaXHTibHw2LvM6WqSBisw__small/img/hGGXNsb9rNvrzLbqawWi8-C8eRU=/fit-in/200x150/filters:strip_icc()/pic6819854.jpg</thumbnail>
+      <image>https://cf.geekdo-images.com/ReaXHTibHw2LvM6WqSBisw__original/img/hceDmDsAcjEu7C8sOhCrzMIOBNM=/0x0/filters:format(jpeg)/pic6819854.jpg</image>
+				<name type="primary" sortindex="1" value="d8 Monthly PDF" />
+						               				<yearpublished value="2021" />
+						               				<format value="electronic" />
+					<link type="language" id="2184" value="English" />
+			               				<productcode value="1" />
+						               				<pagecount value="12" />
+						               				<isbn10 value="" />
+						               				<isbn13 value="" />
+						               				<width value="5.8" />
+						               				<height value="8.3" />
+						               				<weight value="0" />
+						               													<description></description>
+</item>
+</versions>
+   		<statistics page="1">
+								<ratings >
+			<usersrated value="0" />
+			<average value="0" />
+			<bayesaverage value="0" />
+			<stddev value="0" />
+			<median value="0" />
+			<owned value="2" />
+			<trading value="0" />
+			<wanting value="0" />
+			<wishing value="0" />
+			<numcomments value="0" />
+			<numweights value="0" />
+			<averageweight value="0" />
+			</ratings>
+								</statistics>
+</item>
+</items>
