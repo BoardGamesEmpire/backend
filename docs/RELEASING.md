@@ -1,6 +1,14 @@
 # Releasing
 
-The root `package.json` holds the server version, and `package-lock.json` repeats it. A build stamps it into every process role, plugin compatibility checks and the images' labels (`libs/common/version`).
+The root `package.json` holds the last release's version, and `package-lock.json` repeats it. A build stamps the server version into every process role, plugin compatibility checks and the images' labels (`libs/common/version`).
+
+What a build reports, after `0.5.0`:
+
+| Build                                                          | Server version                                                |
+| -------------------------------------------------------------- | ------------------------------------------------------------- |
+| The release's own commit                                       | `0.5.0`                                                       |
+| A later commit on `master`, as `edge` holds                    | `0.5.1-edge.25`, where 25 counts the merges since the release |
+| Any other: a local image, a checkout, or CI's checks and tests | `0.5.1-dev`                                                   |
 
 **Nobody edits the version.** `.github/workflows/release.yml` does, once a night or when someone runs it (#601):
 
@@ -31,7 +39,18 @@ A change that releases nothing still reaches `edge` when it merges, and goes out
 3. That commit's own CI run builds and tests it like any other. Its `publish images` job then points `X.Y.Z` at the index it just tested, in all three packages. Nothing is built twice.
 4. The `GitHub release` job creates a pre-release, with notes from the pull requests merged since the last version that has one.
 
-`edge` doesn't wait for a release: it moves with every merge, and reports the version of the last release. Two `edge` builds can report the same version, and the image's `org.opencontainers.image.revision` label tells them apart.
+`edge` doesn't wait for a release: it moves with every merge. No two commits on `master` report the same version (#2076).
+
+An edge version ranks above the last release and below the next one, whether that turns out to be `0.5.1` or `0.6.0`. So a plugin made for `^0.5.0` runs on it. A plugin that asks for exactly `0.5.0` doesn't, and one that asks for `^0.6.0` waits for the release.
+
+To find the commit an edge version names, count along `master` from the release before it. For `0.5.1-edge.25`:
+
+```sh
+git fetch --tags origin
+git rev-list --first-parent --reverse v0.5.0..origin/master | sed -n '25p'
+```
+
+That commit's first seven characters give its images' tag, `sha-<short>`. The image's `org.opencontainers.image.revision` label names the commit too.
 
 An `X.Y.Z` tag never moves. A tag that isn't exactly `vX.Y.Z` is never published as a release, so a plugin's release tags and release candidates are ignored.
 
@@ -62,6 +81,8 @@ Each step can be repeated: what an earlier attempt wrote is left as it is.
 
 - **`tested commit` failed:** CI failed on master's newest commit. Fix master, or re-run that CI run if it was a flake, then run `release.yml` again.
 - **`tested commit` says the newest commit has no CI run:** its message probably holds a skip marker, such as `[skip ci]`, and GitHub starts no run for such a push. Merge something without one. That commit's CI run tests both, and the next release carries both.
+- **`Read the labels` or `Build the images` says it can't work the version out:** the build looks through `master`'s history for the commit that set the version in `package.json`, and needs all of it. The job's checkout has lost `fetch-depth: 0`, or git couldn't fetch a file. Re-run it if it was the second.
+- **`Read the labels` or `Build the images` says a commit set the version below the last release's:** someone reverted a release commit, or restored an earlier version than the last. No image is built until the version in `package.json` and `package-lock.json` is back at the last release's, because the builds would repeat version numbers already used. Restore it, and revert the change that was wrong instead of the release. The count then goes on from the release.
 - **`release` failed on the App's credentials:** the `release` environment lacks the variable or the secret.
 - **`release` failed to push, with `GH013` or "rule violations":** the App isn't on the ruleset's bypass list.
 - **`release` failed to push, with "fetch first" or as a non-fast-forward:** a merge landed meanwhile. Run it again, or leave it to the next night.

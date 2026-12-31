@@ -381,19 +381,25 @@ jobs:
       arm64: ${{ steps.digests.outputs.arm64 }}
 
     steps:
+      # The whole history, without file contents: the version counts the merges
+      # since the last release (#2076).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
+          fetch-depth: 0
           persist-credentials: false
 
-      # The labels the pull-request build passes: the commit, the version the
-      # build stamps, and the commit's date, in UTC.
+      # The same labels a pull request's build passes: the commit, the version,
+      # and the commit's date, in UTC. The build stamps the version it is passed, so
+      # what the server reports and its image's label are one value.
       - name: Read the labels
         id: labels
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p 'require("./package.json").version')"
+          version="$(node libs/scripts/src/bin/print-build-version.js)"
           created="$(TZ=UTC0 git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)"
+          echo "This build is $version, from $created."
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "created=$created" >> "$GITHUB_OUTPUT"
 
@@ -538,12 +544,26 @@ jobs:
       BGE_IGDB_GATEWAY_IMAGE: bge-igdb-gateway:smoke
 
     steps:
+      # The whole history, for the version a pull request's build works out, as
+      # build-push does. It walks the history by path, so the clone holds the
+      # trees and leaves out only file contents.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          filter: tree:0
+          filter: blob:none
           fetch-depth: 0
-          # Nothing after the checkout needs the token.
+          # Nothing after the checkout needs the token: the repository is public,
+          # so git fetches the few contents the version needs without one.
           persist-credentials: false
+
+      # Nothing else here reads compose.yaml's `build` sections: the images are
+      # built with `docker build`, below, and the suite runs them by name. So a
+      # target renamed in the Dockerfile and below would break only the next
+      # `docker compose build` (#675). This evaluates each service's build and
+      # builds nothing. It fails on BuildKit's Dockerfile warnings too. The answer
+      # is the same on every platform, and master's commits have had it already.
+      - name: Check compose.yaml's builds against the Dockerfile
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        run: docker compose --profile split build --check
 
       # On master, the images under test are the digests build-push pushed,
       # named as the suite expects. The login comes off again before the
@@ -577,14 +597,15 @@ jobs:
       # On a pull request, built by the runner's own Docker, so each image
       # lands where Compose finds it. The labels are those a published image
       # carries: the commit, the version the build stamps, and the commit's
-      # date, in UTC.
+      # date, in UTC. The commit is the pull request's merge, so the version is
+      # the edge one it would get if it merged now (#2076).
       - name: Build the images
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
           revision="$(git rev-parse HEAD)"
-          version="$(node -p 'require("./package.json").version')"
+          version="$(node libs/scripts/src/bin/print-build-version.js)"
           created="$(TZ=UTC0 git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)"
           labels=(--build-arg "REVISION=$revision" --build-arg "VERSION=$version" --build-arg "CREATED=$created")
           docker build --target bge "${labels[@]}" --tag "$BGE_IMAGE" .

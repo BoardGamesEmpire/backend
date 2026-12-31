@@ -19,7 +19,7 @@ Each image:
 - is `node:26-alpine`, pinned by digest, the Node major CI runs. Renovate moves the digest (#599).
 - runs as the `node` user (uid and gid 1000), with `NODE_ENV=production` on every channel: an `edge` image is a release channel, not a development build.
 - keeps the workspace's layout under `/app`: one production install of every workspace's dependencies, and each bundle at `apps/<app>/dist/main.js`. A bundle runs exactly as it does from a checkout. The three images share that install, so the gateway images are about as large as the BGE image, but pulling all three downloads it once.
-- carries the OCI labels `org.opencontainers.image.source`, `.revision`, `.version` and `.created`, from the build arguments `REVISION`, `VERSION` and `CREATED`. They are empty unless passed; CI passes all three (see [Published images](#published-images)).
+- carries the OCI labels `org.opencontainers.image.source`, `.revision`, `.version` and `.created`, from the build arguments `REVISION`, `VERSION` and `CREATED`. They are empty unless passed; CI passes all three (see [Published images](#published-images)). `VERSION` is also the server version the build reports. Without it, an image calls itself a dev build of the next patch, such as `0.5.1-dev` after `0.5.0` (#2076). To build a release from its source, pass the release: `--build-arg VERSION=0.5.0`, or `BGE_BUILD_VERSION=0.5.0` to Compose (see [The split profile](#the-split-profile)).
 
 Building needs network access:
 
@@ -63,7 +63,7 @@ CI publishes the three images to GitHub's container registry from each commit on
   - `sha-<short>`, the first seven characters of a commit, names that commit's images and never moves.
   - `X.Y.Z` names one release and never moves (#601). It holds the same images as that commit's `sha-<short>`. There is no `latest` or `stable` yet (#2067). [RELEASING.md](RELEASING.md) says when releases are made.
 - **Platforms:** each tag holds a `linux/amd64` and a `linux/arm64` image, and a pull takes the host's. Each was tested on a runner of its own platform, and a tag lists exactly the images that passed.
-- **Labels:** `org.opencontainers.image.revision` names the commit, `.version` the version the build stamps, and `.created` the commit's date. An `edge` image's version is the last release's, so tell two of them apart by the commit.
+- **Labels:** `org.opencontainers.image.revision` names the commit, `.version` the server version it reports, and `.created` the commit's date. An `edge` image's version counts the merges since the last release: `0.5.1-edge.25` is the 25th after `0.5.0`, and no two `edge` images share one (#2076). [RELEASING.md](RELEASING.md#how-one-is-made) says how to find its commit.
 
 GHCR creates a package private. Once an org owner has made these public, after their first publish, pulling them needs no credentials.
 
@@ -399,6 +399,7 @@ docker compose --profile split up --build
 ```
 
 - **Secrets** come from the shell, or from a `.env` file beside `compose.yaml`, which Compose reads for interpolation only. Set `BETTER_AUTH_SECRET` and `DATA_ENCRYPTION_KEY`, and the DataGateways' credentials for search. In a development checkout, that `.env` is the development one.
+- **A release built from its source** has to be told which one it is, because the build can't see git's tags. After checking out `v0.5.0`, run `BGE_BUILD_VERSION=0.5.0 docker compose --profile split up --build`. Otherwise it calls itself `0.5.1-dev`, and refuses a plugin made for exactly `0.5.0` (#2076). Set it on the command line and not in `.env`, where it would go on naming that release after the next checkout.
 - **The roles start together.** The api migrates and seeds an empty database while the others log that they are waiting, then they boot ([BOOTSTRAP.md](BOOTSTRAP.md)).
 - **The api** is on `http://localhost:33333`, and so is the web client: open that address in a browser. It is published on the host's loopback interface only: the first account to sign up becomes the owner, so a new deployment starts out unreachable from other machines. Once the owner has signed up, `BGE_BIND_ADDRESS` opens it, as `0.0.0.0` for every IPv4 interface or one interface's address. `BGE_PORT` changes the port. `BGE_PUBLIC_URL` sets the URL the api trusts for sign-in and the base of the media links it signs, which defaults to the one above; set it, without a trailing slash, whenever clients reach the api at another URL, including after changing `BGE_PORT`.
 - **Postgres and Redis** keep their data in the `postgres` and `redis` volumes, which `docker compose down` leaves in place and `down --volumes` deletes. Redis holds the job queues and the sign-in sessions, so it logs each write and flushes the log every second (append-only persistence), as BullMQ advises. It has no memory limit, and if you give it one, keep the eviction policy `noeviction`: the job queues share it, and BullMQ needs it. What bounds the cache is each entry's TTL: the one its write sets, or else `CACHE_TTL` milliseconds in the api (five minutes unless set).

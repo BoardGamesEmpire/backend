@@ -55,7 +55,7 @@ const { annotate, appendSummary, requiredEnv, setOutputs } = require('../image-t
 
 const WEB_IMAGE_LABEL = 'io.github.boardgamesempire.web.image';
 
-/** The root package.json, whose version the build stamped into the images and their labels. */
+/** The root package.json. On a release commit, its version is the one the images report and are labelled with (#2076). */
 const ROOT_MANIFEST = join(__dirname, '..', '..', '..', '..', 'package.json');
 
 const packageName = (image) => image.slice(image.lastIndexOf('/') + 1);
