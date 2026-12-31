@@ -185,16 +185,6 @@ describe('BoardGameGeekDriver.fetchProductsForGame (#1576)', () => {
     expect(asked('family')).toHaveLength(0);
   });
 
-  // A thing's products come with accessories (#1580).
-  it('has no products for a thing, without asking BGG', async () => {
-    const { asked, list } = driverOver();
-
-    const frames = await list({ gameExternalId: 'thing:13' });
-
-    expect(frames).toEqual([{ correlationId: 'c', status: DONE, total: 0, filteredAfterPaging: false }]);
-    expect(asked('family')).toHaveLength(0);
-  });
-
   it('has none for a line BGG doesn’t have, and asks again next time', async () => {
     const { asked, list } = driverOver({ line: '<items termsofuse="x"></items>' });
 
@@ -273,5 +263,132 @@ describe('BoardGameGeekDriver.fetchProductsForGame (#1576)', () => {
 
     expect((await list()).map(({ status }) => status)).toEqual([ERROR]);
     expect((await list()).at(-1)).toMatchObject({ status: DONE, total: 60 });
+  });
+});
+
+const GAME_XML = readFileSync(join(__dirname, 'mappers/fixtures/thing-266192-cut.xml'), 'utf8');
+const ACCESSORY_IDS = [...GAME_XML.matchAll(/<link type="boardgameaccessory" id="(\d+)"/g)].map(
+  ([, id]) => `thing:${id}`,
+);
+
+/** A driver over a stand-in BGG: asked for board games it answers `game`, and otherwise the asked accessories. */
+const accessoriesOver = (game: string = GAME_XML) => {
+  const fetch = createFakeFetch(({ url }) => {
+    if (url.searchParams.get('type') === 'boardgame,boardgameexpansion') {
+      return { body: game };
+    }
+
+    const items = (url.searchParams.get('id') ?? '')
+      .split(',')
+      .map(
+        (id) =>
+          `<item type="boardgameaccessory" id="${id}"><name type="primary" value="Accessory ${id}"/>` +
+          '<link type="boardgameaccessory" id="266192" value="Wingspan" inbound="true"/></item>',
+      );
+    const unasked = '<item type="boardgameaccessory" id="1"><name type="primary" value="Unasked"/></item>';
+
+    // Reversed, and with one thing nobody asked for.
+    return { body: `<items termsofuse="x">${[unasked, ...items.reverse()].join('')}</items>` };
+  });
+
+  const driver = new BoardGameGeekDriver({ fetch, apiKey: () => 'key', version: '0.0.0', logger: silent });
+  const askedTypes = () => fetch.requests.map(({ url }) => url.searchParams.get('type'));
+
+  const list = (request: Partial<proto.FetchProductsForGameRequest> = {}) =>
+    firstValueFrom(
+      driver
+        .fetchProductsForGame({
+          correlationId: 'c',
+          gameExternalId: 'thing:266192',
+          limit: 20,
+          offset: 0,
+          productKinds: [],
+          ...request,
+        })
+        .pipe(toArray()),
+    );
+
+  return { askedTypes, fetch, list };
+};
+
+describe('BoardGameGeekDriver.fetchProductsForGame for a board game (#1580)', () => {
+  it('lists a board game’s accessories one page at a time', async () => {
+    const { askedTypes, fetch, list } = accessoriesOver();
+
+    const first = await list();
+    const second = await list({ offset: 20 });
+
+    expect(ACCESSORY_IDS).toHaveLength(25);
+    expect(ids(first)).toEqual(ACCESSORY_IDS.slice(0, 20));
+    expect(ids(second)).toEqual(ACCESSORY_IDS.slice(20));
+    expect(first.at(-1)).toMatchObject({ status: DONE, total: 25, filteredAfterPaging: false });
+    expect(second.at(-1)).toMatchObject({ status: DONE, total: 25 });
+    // The game once, then a page of accessories each time.
+    expect(askedTypes()).toEqual(['boardgame,boardgameexpansion', 'boardgameaccessory', 'boardgameaccessory']);
+    expect(fetch.requests[0].url.searchParams.get('versions')).toBe('0');
+    expect(first[0].product).toMatchObject({
+      kind: ACCESSORY,
+      gameLinks: [{ gameExternalId: 'thing:266192', role: proto.ProductGameRole.PRODUCT_GAME_ROLE_SUPPORTS }],
+    });
+  });
+
+  it('says it filtered after paging when accessories were asked for by kind', async () => {
+    const { list } = accessoriesOver();
+
+    const frames = await list({ productKinds: [ACCESSORY] });
+
+    expect(ids(frames)).toHaveLength(20);
+    expect(frames.at(-1)).toMatchObject({ total: 25, filteredAfterPaging: true });
+  });
+
+  it.each([
+    ['board games are excluded', { filter: filterOf({ excludedGameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME] }) }],
+    [
+      'only tabletop RPGs are wanted',
+      { filter: filterOf({ gameTypes: [proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME] }) },
+    ],
+    ['the kinds asked for leave accessories out', { productKinds: [BOOK] }],
+  ])('asks BGG nothing when %s', async (_, request) => {
+    const { askedTypes, list } = accessoriesOver();
+
+    const frames = await list(request);
+
+    expect(frames).toEqual([{ correlationId: 'c', status: DONE, total: 0, filteredAfterPaging: false }]);
+    expect(askedTypes()).toEqual([]);
+  });
+
+  it('has none for a game BGG doesn’t have, and asks again next time', async () => {
+    const { askedTypes, list } = accessoriesOver('<items termsofuse="x"></items>');
+
+    const frames = await list();
+    await list();
+
+    expect(frames).toEqual([{ correlationId: 'c', status: DONE, total: 0, filteredAfterPaging: false }]);
+    expect(askedTypes()).toHaveLength(2);
+  });
+
+  it('answers a throttled game with a lone RATE_LIMITED frame, and asks again next time', async () => {
+    const fetch = createFakeFetch(() => ({
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: { 'retry-after': '120' },
+    }));
+    const driver = new BoardGameGeekDriver({ fetch, apiKey: () => 'key', version: '0.0.0', logger: silent });
+    const request = { correlationId: 'c', gameExternalId: 'thing:266192', limit: 20, offset: 0, productKinds: [] };
+    const list = () => firstValueFrom(driver.fetchProductsForGame(request).pipe(toArray()));
+
+    const frames = await list();
+    const asked = fetch.requests.length;
+    await list();
+
+    expect(frames).toEqual([
+      {
+        correlationId: 'c',
+        status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
+        retryAfterMs: 120_000,
+        filteredAfterPaging: false,
+      },
+    ]);
+    expect(fetch.requests.length).toBeGreaterThan(asked);
   });
 });

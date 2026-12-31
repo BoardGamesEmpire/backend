@@ -1,0 +1,61 @@
+{
+  "correlationId": "golden",
+  "status": "RESULT_STATUS_RESULT",
+  "product": {
+    "externalId": "thing:385692",
+    "title": "Wingspan (+Europa +Oceania +Asia): The GiftForge Insert",
+    "kind": "PRODUCT_KIND_ACCESSORY",
+    "gameType": "GAME_TYPE_BOARD_GAME",
+    "platform": {
+      "externalId": "bgg-tabletop",
+      "name": "Tabletop",
+      "abbreviation": "TT",
+      "platformType": "PLATFORM_TYPE_TABLETOP"
+    },
+    "yearPublished": 2023,
+    "thumbnailUrl": "https://cf.geekdo-images.com/Ou5HpGOwNvW9f720uZ3f1g__small/img/E_Wr29wcStK3EW9KJatN5IgYYz4=/fit-in/200x150/filters:strip_icc()/pic7471149.jpg",
+    "sourceUrl": "https://boardgamegeek.com/boardgameaccessory/385692",
+    "gameLinks": [
+      {
+        "gameExternalId": "thing:266192",
+        "gameTitle": "Wingspan",
+        "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+      },
+      {
+        "gameExternalId": "thing:366161",
+        "gameTitle": "Wingspan Asia",
+        "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+      },
+      {
+        "gameExternalId": "thing:290448",
+        "gameTitle": "Wingspan: European Expansion",
+        "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+      },
+      {
+        "gameExternalId": "thing:300580",
+        "gameTitle": "Wingspan: Oceania Expansion",
+        "role": "PRODUCT_GAME_ROLE_SUPPORTS"
+      }
+    ],
+    "versions": [
+      {
+        "externalId": "version:656946",
+        "title": "Wingspan (+Europa +Oceania +Asia): The GiftForge Insert",
+        "sourceUrl": "https://boardgamegeek.com/bgaccessoryversion/656946",
+        "languages": [],
+        "publishers": []
+      }
+    ],
+    "description": "Tested with premium sleeved cards.\nThis product does not require assembly.\nLid fit: approx 4,2 cm. The lid is supported with an additional frame that protects the content of the box. \nMaterial: birch wood.\n\nPlease note that the insert does not support the storage of the dice tower!\nWe provide 4 pcs of dividers for the bird card holder.\n\nInsert size: 28,2 cm x 28,3 cm x 10,8 cm.",
+    "imageUrl": "https://cf.geekdo-images.com/Ou5HpGOwNvW9f720uZ3f1g__original/img/qWR31Fzj6cFAUw6MNcQtCc0hyMU=/0x0/filters:format(jpeg)/pic7471149.jpg",
+    "designers": [],
+    "artists": [],
+    "publishers": [
+      {
+        "externalId": "49762",
+        "name": "The GiftForge"
+      }
+    ],
+    "ratingsCount": 0
+  }
+}

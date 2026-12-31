@@ -4,7 +4,8 @@ BoardGameGeek as an official plugin DataGateway (#1084). A server admin
 installs it from its plugin artifact, adds the BoardGameGeek API key, and the
 server searches BoardGameGeek and imports its board games and tabletop RPGs
 into the game catalog. An RPG is imported as its RPG line, a game. Its books,
-accessories and magazine issues are products, imported on their own.
+accessories and magazine issues are products, imported on their own, as board
+game accessories are.
 
 The plugin is a thin shell. `src/plugin.ts` builds the driver from
 `libs/gateway/driver/boardgamegeek`, the same code the remote BoardGameGeek

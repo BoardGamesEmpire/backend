@@ -43,6 +43,9 @@ export enum BggLinkType {
   BoardGameArtist = 'boardgameartist',
   BoardGamePublisher = 'boardgamepublisher',
   BoardGameVersion = 'boardgameversion',
+
+  /** A game names its accessories outbound, and an accessory names its games inbound (#1580). */
+  BoardGameAccessory = 'boardgameaccessory',
   Language = 'language',
   RpgMechanic = 'rpgmechanic',
 
@@ -71,9 +74,10 @@ export enum BggNameType {
 }
 
 /**
- * The thing types a search asks for: board games and their expansions, not
- * RPG items, video games or accessories, which BGE does not import via this
- * gateway. RPG lines are games too, but no thing type names them (#1575).
+ * The thing types a game search asks for: board games and their expansions.
+ * RPG items and accessories are products, and video games aren't imported
+ * through this gateway. RPG lines are games too, but no thing type names them
+ * (#1575).
  */
 export const DEFAULT_BGG_SEARCH_TYPES: readonly BggThingType[] = [
   BggThingType.BoardGame,

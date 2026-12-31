@@ -239,4 +239,28 @@ describe("BoardGameGeekDriver matches the BoardGameGeek remote DataGateway's rec
 
     expectGolden(golden('products-family-118267.json'), frames);
   });
+
+  // New with #1580, so their goldens are the driver's own, recorded from BGG's answers.
+  it('fetchProduct for a Wingspan insert', async () => {
+    expectGolden(
+      golden('fetch-product-385692.json'),
+      await firstValueFrom(driver.fetchProduct({ correlationId, externalId: 'thing:385692' })),
+    );
+  });
+
+  it("fetchProductsForGame for Wingspan's accessories", async () => {
+    const frames = await lastValueFrom(
+      driver
+        .fetchProductsForGame({
+          correlationId,
+          gameExternalId: 'thing:266192',
+          limit: 20,
+          offset: 0,
+          productKinds: [],
+        })
+        .pipe(toArray()),
+    );
+
+    expectGolden(golden('products-game-266192.json'), frames);
+  });
 });

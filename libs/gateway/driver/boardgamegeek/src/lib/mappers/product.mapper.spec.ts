@@ -6,6 +6,7 @@ import { BggLinkType, BggThingType } from '../constants';
 import type { BggLink, BggThing } from '../types';
 import { TABLETOP_PLATFORM } from './game.mapper';
 import {
+  getAccessoryIds,
   PRODUCT_THING_TYPES,
   searchItemToProductSearchData,
   thingToProductData,
@@ -36,8 +37,91 @@ const item = (links: BggLink[], rest: Partial<BggThing> = {}): BggThing => ({
 const roleOf = (data: proto.ProductData) => [data.kind, data.gameLinks.map((link) => link.role)];
 
 describe('the product mapper (#1576)', () => {
-  it('takes RPG items and magazine issues', () => {
-    expect(PRODUCT_THING_TYPES).toEqual([BggThingType.RpgItem, BggThingType.RpgIssue]);
+  it('takes RPG items, magazine issues and accessories', () => {
+    expect(PRODUCT_THING_TYPES).toEqual([BggThingType.RpgItem, BggThingType.RpgIssue, BggThingType.BoardGameAccessory]);
+  });
+
+  // The insert supports Wingspan and three of its relatives (#1580).
+  it('sends a Supports link for each game an accessory names', () => {
+    const accessory = thingToProductData(fixture('thing-385692'));
+
+    expect(accessory).toMatchObject({
+      externalId: 'thing:385692',
+      kind: ACCESSORY,
+      gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+      platform: TABLETOP_PLATFORM,
+      sourceUrl: 'https://boardgamegeek.com/boardgameaccessory/385692',
+      publishers: [{ externalId: expect.any(String), name: 'The GiftForge' }],
+    });
+    expect(accessory.gameLinks).toEqual(
+      [
+        ['thing:266192', 'Wingspan'],
+        ['thing:366161', 'Wingspan Asia'],
+        ['thing:290448', 'Wingspan: European Expansion'],
+        ['thing:300580', 'Wingspan: Oceania Expansion'],
+      ].map(([gameExternalId, gameTitle]) => ({ gameExternalId, gameTitle, role: SUPPORTS })),
+    );
+  });
+
+  // BGG names an accessory's version under `canonicalname` (#1580).
+  it('names an accessory’s version by what BGG calls it, on BGG’s page for it', () => {
+    // The recorded one repeats its product's title, which a version with no
+    // name takes anyway.
+    const xml = readFileSync(join(__dirname, 'fixtures', 'thing-385692.xml'), 'utf8').replace(
+      /(<canonicalname value=")[^"]*/,
+      '$1GiftForge Insert, birch',
+    );
+    const [version] = thingToProductData(parseThings(xml)[0]).versions;
+
+    expect(version).toMatchObject({
+      externalId: 'version:656946',
+      title: 'GiftForge Insert, birch',
+      sourceUrl: 'https://boardgamegeek.com/bgaccessoryversion/656946',
+    });
+  });
+
+  // A game names its accessories outbound, and an accessory its games inbound.
+  it('reads an accessory’s credits, its games from inbound links and a game’s accessories from outbound ones', () => {
+    const link = (type: BggLinkType, id: number, inbound?: string): BggLink => ({
+      type,
+      id,
+      value: `linked ${id}`,
+      inbound,
+    });
+    const thing: BggThing = {
+      id: 'thing:1',
+      type: BggThingType.BoardGameAccessory,
+      names: [{ type: 'primary', value: 'A tray' }],
+      links: [
+        link(BggLinkType.BoardGameDesigner, 2),
+        link(BggLinkType.BoardGameArtist, 3),
+        link(BggLinkType.BoardGameAccessory, 10, 'true'),
+        link(BggLinkType.BoardGameAccessory, 10, 'true'),
+        link(BggLinkType.BoardGameAccessory, 20),
+        link(BggLinkType.BoardGameAccessory, 20),
+      ],
+    };
+
+    const data = thingToProductData(thing);
+
+    expect(data.designers).toEqual([{ externalId: '2', name: 'linked 2' }]);
+    expect(data.artists).toEqual([{ externalId: '3', name: 'linked 3' }]);
+    expect(data.gameLinks).toEqual([{ gameExternalId: 'thing:10', gameTitle: 'linked 10', role: SUPPORTS }]);
+    expect(getAccessoryIds(thing)).toEqual(['thing:20']);
+  });
+
+  it('keeps an accessory search found without details as one', () => {
+    const found = searchItemToProductSearchData({
+      id: 'thing:385692',
+      type: BggThingType.BoardGameAccessory,
+      name: 'An insert',
+    });
+
+    expect(found).toMatchObject({
+      kind: ACCESSORY,
+      gameType: proto.GameType.GAME_TYPE_BOARD_GAME,
+      sourceUrl: 'https://boardgamegeek.com/boardgameaccessory/385692',
+    });
   });
 
   // By category id, since BGG's editors can rename a category.

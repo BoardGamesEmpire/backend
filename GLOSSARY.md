@@ -708,7 +708,7 @@ _Avoid_: side game
 ### Games
 
 **Game**:
-A title a group can pick when deciding what to play, with facts of its own about how it plays, such as its player count and play time. It stands apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions and bundles are games too, told apart by their content type. An accessory is planned to be a product, not a game: until #1580, the server still stores one as a game and links it as an add-on.
+A title a group can pick when deciding what to play, with facts of its own about how it plays, such as its player count and play time. It stands apart from any platform it is played on: Catan, not Catan on PlayStation 5. Expansions and bundles are games too, told apart by their content type. An accessory is a product, not a game.
 _Avoid_: game record, title (that is only its name)
 
 **Game catalog**:
@@ -802,7 +802,7 @@ The one game that stands for a whole tabletop RPG, such as the Dungeon Crawler C
 _Avoid_: RPG system (one system can run many lines), series, core rulebook (a product); line on its own
 
 **Content type**:
-What a game is in relation to other games, such as a base game, expansion, DLC or bundle. A platform game can have its own, which overrides the game's on that platform, since Jagged Earth is an expansion on tabletop and DLC on PC. The accessory content type goes away once accessories are stored as products (#1580).
+What a game is in relation to other games, such as a base game, expansion, DLC or bundle. A platform game can have its own, which overrides the game's on that platform, since Jagged Earth is an expansion on tabletop and DLC on PC.
 _Avoid_: expansion type; not to be confused with content format or game type
 
 **Override**:

@@ -124,7 +124,8 @@ const toVersion = (version: XmlElement): BggVersion | undefined => {
     type: attribute(version, 'type') ?? '',
     id,
     links: linksOf(version) ?? [],
-    name: primaryNameOf(version) ?? '',
+    // An accessory's version has no `<name>`, but a `<canonicalname>` (#1580).
+    name: primaryNameOf(version) ?? valueOf(version, 'canonicalname') ?? '',
     yearpublished: Number(valueOf(version, 'yearpublished')),
     productcode: valueOf(version, 'productcode') ?? '',
     width: Number(valueOf(version, 'width')),

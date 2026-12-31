@@ -194,16 +194,13 @@ describe('BaseGameLinkService', () => {
     expect(linkedPairs()).toEqual([['game-bundle', 'game-seafarers']]);
   });
 
-  it.each([ContentType.StandaloneExpansion, ContentType.Accessory])(
-    'counts a %s linked to its base game as an expansion',
-    async (contentType) => {
-      catalog = { '13': { gameId: 'game-catan' } };
+  it('counts a standalone expansion linked to its base game as an expansion', async () => {
+    catalog = { '13': { gameId: 'game-catan' } };
 
-      const result = await service.link(input({ contentType, baseExternalIds: ['13'] }));
+    const result = await service.link(input({ contentType: ContentType.StandaloneExpansion, baseExternalIds: ['13'] }));
 
-      expect(result).toEqual({ baseGameIds: ['game-catan'], isExpansion: true });
-    },
-  );
+    expect(result).toEqual({ baseGameIds: ['game-catan'], isExpansion: true });
+  });
 
   it('does not count an add-on as an expansion while it has no base game and adds none', async () => {
     const result = await service.link(input({ contentType: ContentType.StandaloneExpansion, baseExternalIds: ['13'] }));

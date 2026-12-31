@@ -64,11 +64,11 @@ export interface LinkBaseGamesResult {
 
 /**
  * The content types that are played with a base game, so an import of one
- * whose base game is missing adds it. A standalone expansion or accessory is
- * linked to a base game that is in the game catalog but never adds one. A
- * game that is not an add-on gets no add-on link at all, as `link()` says
- * (#971, #1391). Only an add-on adds a base game, so a content type here that
- * is not in `ADD_ON_CONTENT_TYPES` adds nothing.
+ * whose base game is missing adds it. A standalone expansion is linked to a
+ * base game that is in the game catalog but never adds one. A game that is not
+ * an add-on gets no add-on link at all, as `link()` says (#971, #1391). Only an
+ * add-on adds a base game, so a content type here that is not in
+ * `ADD_ON_CONTENT_TYPES` adds nothing.
  */
 const NEEDS_BASE_GAME: ReadonlySet<ContentType> = new Set([ContentType.Expansion, ContentType.DLC, ContentType.Mod]);
 

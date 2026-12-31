@@ -508,14 +508,14 @@ describe('BoardGameGeekDriver', () => {
       const fetchProduct = (externalId: string) =>
         firstValueFrom(driver.fetchProduct({ correlationId: 'c', externalId }));
 
-      it('asks BGG for the RPG item or issue with its versions and ratings', async () => {
+      it('asks BGG for the RPG item, issue or accessory with its versions and ratings', async () => {
         const { things } = upstream();
 
         const response = await fetchProduct('thing:3');
 
         expect(response).toMatchObject({ correlationId: 'c', status: RESULT, product: { externalId: 'thing:3' } });
         expect(things).toHaveBeenCalledWith(
-          { id: 3, type: ['rpgitem', 'rpgissue'], stats: 1, versions: 1 },
+          { id: 3, type: ['rpgitem', 'rpgissue', 'boardgameaccessory'], stats: 1, versions: 1 },
           expect.any(AbortSignal),
         );
       });
@@ -548,16 +548,15 @@ describe('BoardGameGeekDriver', () => {
     });
 
     describe('searchProducts', () => {
-      it('searches both product types and sends each result filled in from its thing, then the total', async () => {
+      it('searches every product type and sends each result filled in from its thing, then the total', async () => {
         const { search: query, things } = upstream({ items: [found(1), found(2)] });
 
         const frames = await search({ limit: 10 });
 
-        expect(query).toHaveBeenCalledWith({ query: 'x', type: ['rpgitem', 'rpgissue'] }, expect.any(AbortSignal));
-        expect(things).toHaveBeenCalledWith(
-          { id: [1, 2], type: ['rpgitem', 'rpgissue'], stats: 1, versions: 0 },
-          expect.any(AbortSignal),
-        );
+        const type = ['rpgitem', 'rpgissue', 'boardgameaccessory'];
+
+        expect(query).toHaveBeenCalledWith({ query: 'x', type }, expect.any(AbortSignal));
+        expect(things).toHaveBeenCalledWith({ id: [1, 2], type, stats: 1, versions: 0 }, expect.any(AbortSignal));
         expect(frames.map(({ status }) => status)).toEqual([RESULT, RESULT, SOURCE_DONE]);
         expect(frames[0].product).toMatchObject({ externalId: 'thing:1', title: 'Found 1', kind: BOOK });
         expect(frames.at(-1)).toMatchObject({ total: 2 });
@@ -600,10 +599,89 @@ describe('BoardGameGeekDriver', () => {
         expect(ids(withUnknown)).toEqual(['thing:2', 'thing:3']);
       });
 
+      const accessory = (id: number) => found(id, { type: BggThingType.BoardGameAccessory });
+
+      // As games and RPG lines alternate, the board game side leads (#1580).
+      it('finds accessories in a default search, by turns with RPG items', async () => {
+        upstream({ items: [found(1), found(2), found(3), accessory(4), accessory(5)] });
+
+        const frames = await search();
+
+        expect(ids(frames)).toEqual(['thing:4', 'thing:1', 'thing:5', 'thing:2', 'thing:3']);
+        expect(frames.at(-1)).toMatchObject({ total: 5 });
+      });
+
+      // The total counts the products before their kinds, so these are asked
+      // for. They go last, so only the end of the list comes up short.
+      it('counts accessories in the total when only books are wanted', async () => {
+        const { search: query } = upstream({ items: [accessory(2), found(1)] });
+
+        const frames = await search({ productKinds: [BOOK] });
+
+        expect(query).toHaveBeenCalledWith(
+          { query: 'x', type: ['rpgitem', 'rpgissue', 'boardgameaccessory'] },
+          expect.any(AbortSignal),
+        );
+        expect(ids(frames)).toEqual(['thing:1']);
+        expect(frames.at(-1)).toMatchObject({ total: 2, filteredAfterPaging: true });
+      });
+
+      it('puts accessories after RPG items when the kinds leave them out, and asks for no details of theirs', async () => {
+        const items = [accessory(4), found(1), accessory(5), found(3)];
+        const { things } = upstream({ items });
+
+        const first = await search({ productKinds: [BOOK], limit: 2 });
+        const tail = await search({ productKinds: [BOOK], limit: 2, offset: 2 });
+
+        expect(ids(first)).toEqual(['thing:1', 'thing:3']);
+        expect(tail).toEqual([{ correlationId: 'c', status: SOURCE_DONE, total: 4, filteredAfterPaging: true }]);
+        expect(things).toHaveBeenCalledTimes(1);
+        expect(things).toHaveBeenCalledWith(expect.objectContaining({ id: [1, 3] }), expect.any(AbortSignal));
+      });
+
+      it('asks BGG nothing when the kinds rule out all that the filter leaves', async () => {
+        upstream({ items: [accessory(1)] });
+
+        const frames = await search({
+          filter: filterOf({ excludedGameTypes: [proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME] }),
+          productKinds: [BOOK],
+        });
+
+        expect(frames).toEqual([{ correlationId: 'c', status: SOURCE_DONE, total: 0, filteredAfterPaging: false }]);
+        expect(bggCaller.call).not.toHaveBeenCalled();
+      });
+
       it.each([
-        ['excluded', { excludedGameTypes: [proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME] }],
-        ['left out of the game types', { gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME] }],
-      ])('asks BGG nothing when tabletop RPGs are %s', async (_, filter) => {
+        ['board games', { gameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME] }, ['boardgameaccessory']],
+        ['board games excluded', { excludedGameTypes: [proto.GameType.GAME_TYPE_BOARD_GAME] }, ['rpgitem', 'rpgissue']],
+      ])('asks for the types a filter for %s leaves', async (_, filter, type) => {
+        const { search: query } = upstream();
+
+        await search({ filter: filterOf(filter) });
+
+        expect(query).toHaveBeenCalledWith({ query: 'x', type }, expect.any(AbortSignal));
+      });
+
+      it('keeps an accessory with no details when accessories were asked for', async () => {
+        upstream({ items: [accessory(1)], things: jest.fn().mockRejectedValue(new Error('BGG is down')) });
+
+        const frames = await search({ productKinds: [ACCESSORY] });
+
+        expect(ids(frames)).toEqual(['thing:1']);
+      });
+
+      it.each([
+        ['left out of the game types', { gameTypes: [proto.GameType.GAME_TYPE_TRADING_CARD_GAME] }],
+        [
+          'both excluded',
+          {
+            excludedGameTypes: [
+              proto.GameType.GAME_TYPE_BOARD_GAME,
+              proto.GameType.GAME_TYPE_TABLETOP_ROLE_PLAYING_GAME,
+            ],
+          },
+        ],
+      ])('asks BGG nothing when board games and tabletop RPGs are %s', async (_, filter) => {
         upstream({ items: [found(1)] });
 
         const frames = await search({ filter: filterOf(filter), productKinds: [BOOK] });

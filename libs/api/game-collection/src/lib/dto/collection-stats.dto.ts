@@ -14,7 +14,7 @@ export class CollectionStatsDto implements CollectionStats {
     type: 'integer',
     minimum: 0,
     description:
-      'Every other game, standalone expansions, mods and accessories included, each counted once however many ' +
+      'Every other game, standalone expansions and mods included, each counted once however many ' +
       'platforms or mediums it is owned on',
   })
   games!: number;

@@ -38,11 +38,16 @@ import {
 } from './mappers/game.mapper';
 import { toGatewayLanguageEntries } from './mappers/language.mapper';
 import {
-  keepsProducts,
+  asksForAccessories,
+  getAccessoryIds,
+  keepsAccessories,
+  keepsRpgProducts,
   PRODUCT_THING_TYPES,
+  RPG_PRODUCT_THING_TYPES,
   searchItemToProductSearchData,
   thingToProductData,
   thingToProductSearchData,
+  toProductThingTypes,
 } from './mappers/product.mapper';
 import { toCategoryList, toMechanicList } from './mappers/taxonomy.mapper';
 import { ProductIdsCache } from './product-ids.cache';
@@ -72,12 +77,13 @@ type FetchGamesAnswer = Omit<proto.FetchGamesResponse, 'correlationId'>;
 const SEARCH_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: FETCH_GAME_TYPES };
 
 /** What a product list asks `/thing` for to fill a page's results in: ratings, and no versions (#1576). */
-const PRODUCT_LIST_THING_OPTIONS: ThingFetchOptions = { stats: 1, versions: 0, types: PRODUCT_THING_TYPES };
+const productListOptions = (types: readonly BggThingType[]): ThingFetchOptions => ({ stats: 1, versions: 0, types });
 
-/** A search result as a product, and whether its kind is known: BGG names an issue's in search, but no item's (#1576). */
+/** A search result as a product, and whether its kind is known: search's type says it for all but an RPG item (#1576). */
 const toProductResult = (item: BggThingSearchItem, thing?: BggThing) => ({
   product: searchItemToProductSearchData(item, thing),
-  kindKnown: thing !== undefined || item.type === BggThingType.RpgIssue,
+  kindKnown:
+    thing !== undefined || item.type === BggThingType.RpgIssue || item.type === BggThingType.BoardGameAccessory,
 });
 
 /** A product as a list frame. `filteredAfterPaging` is only ever set on SOURCE_DONE (#1576). */
@@ -665,33 +671,46 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /**
-   * One page of the RPG books, accessories and magazine issues BGG finds for a
-   * query (#1576). The publish year applies before paging; the kinds asked for
-   * apply to the page already cut, since only a product's details say its kind,
-   * so SOURCE_DONE counts the products before them and says so. A result whose
-   * details BGG didn't answer is sent as found, or left out when kinds were
-   * asked for and its kind is unknown.
+   * One page of the products BGG finds for a query: RPG books, accessories and
+   * magazine issues (#1576), and board game accessories (#1580). The publish
+   * year applies before paging; the kinds asked for apply to the page already
+   * cut, since only a product's details say its kind, so SOURCE_DONE counts the
+   * products before them and says so. Search does say which are board game
+   * accessories: kinds that leave those out put them last, and their details
+   * aren't asked for. A result whose details BGG didn't answer is sent as
+   * found, or left out when kinds were asked for and its kind is unknown.
    */
   searchProducts(request: proto.SearchProductsRequest): Observable<proto.GatewayProductResult> {
     const { correlationId } = request;
     const filter = request.filter ?? undefined;
 
-    if (!keepsProducts(filter)) {
+    const kinds = request.productKinds ?? [];
+    const types = toProductThingTypes(filter, kinds);
+
+    if (types.length === 0) {
       return of(productsDone(correlationId, 0, false));
     }
 
-    const kinds = request.productKinds ?? [];
     const offset = Math.max(0, request.offset ?? 0);
     const limit = Math.max(0, request.limit ?? DEFAULT_SEARCH_LIMIT);
     const detailsDeadline = new Date(Date.now() + this.searchThingsDeadlineMs);
+    const dropsAccessories = !asksForAccessories(kinds);
+    const search = searchProductsRequest(request.query, types, filter?.publishYear, dropsAccessories);
+    const canBeSent = (item: BggThingSearchItem) => !dropsAccessories || item.type !== BggThingType.BoardGameAccessory;
 
-    return this.caller.call(searchProductsRequest(request.query, filter?.publishYear)).pipe(
+    return this.caller.call(search).pipe(
       tap((items) =>
         this.logger.info(`searchProducts found ${items.length} results for correlationId=${correlationId}`),
       ),
 
       mergeMap((items) =>
-        this.productDetails(items.slice(offset, offset + limit), correlationId, detailsDeadline, kinds).pipe(
+        this.productDetails(
+          items.slice(offset, offset + limit).filter(canBeSent),
+          types,
+          correlationId,
+          detailsDeadline,
+          kinds,
+        ).pipe(
           mergeMap((products) =>
             from([
               ...products.map((product) => productFrame(correlationId, product)),
@@ -732,13 +751,14 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   /** A page's products in search order, filled in from their things, of the kinds asked for (#1576). */
   private productDetails(
     items: readonly BggThingSearchItem[],
+    types: readonly BggThingType[],
     correlationId: string,
     deadline: Date,
     kinds: readonly proto.ProductKind[],
   ): Observable<proto.ProductSearchData[]> {
     return this.detailsById<BggThing>(
       items.map((item) => item.id),
-      (batch) => fetchThingsRequest(batch, PRODUCT_LIST_THING_OPTIONS),
+      (batch) => fetchThingsRequest(batch, productListOptions(types)),
       correlationId,
       deadline,
       'searchProducts',
@@ -760,28 +780,42 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
   }
 
   /**
-   * One page of an RPG line's books, accessories and issues, then SOURCE_DONE
-   * with the number of things the line lists as `total` (#1576). The line's
-   * list is read once and cached, and BGG is asked for the page's things only,
-   * in the line's own order. Neither the list nor the ids say a thing's kind or
+   * One page of a game's products, then SOURCE_DONE with the number of things
+   * the game lists as `total`: an RPG line's books, accessories and issues
+   * (#1576), or a board game's accessories (#1580). The game's list is read
+   * once and cached, and BGG is asked for the page's things only, in the list's
+   * own order. Neither the list nor the ids say a thing's kind or
    * year, so both narrow the page already cut; so does anything BGG left out,
    * such as a board game, and the list goes on until `offset + limit >= total`.
-   * A game that is a thing has no products listed here. The page is sent whole
-   * or not at all, and a throttled one is a lone RATE_LIMITED frame.
+   * The page is sent whole or not at all, and a throttled one is a lone
+   * RATE_LIMITED frame.
    */
   fetchProductsForGame(request: proto.FetchProductsForGameRequest): Observable<proto.GatewayProductResult> {
     const { correlationId, gameExternalId } = request;
 
     return defer(() => {
       const gameId = parseBggGameId(gameExternalId);
+      const filter = request.filter ?? undefined;
 
-      if (!isBggId('family', gameId) || !keepsProducts(request.filter ?? undefined)) {
-        return of([productsDone(correlationId, 0, false)]);
+      if (isBggId('family', gameId)) {
+        return keepsRpgProducts(filter)
+          ? this.productIds
+              .get(gameId, () => this.caller.call(fetchRpgLineItemIdsRequest(gameId)))
+              .pipe(
+                mergeMap((ids) =>
+                  this.productPageFrames(request, ids, RPG_PRODUCT_THING_TYPES, (thing) => linksToLine(thing, gameId)),
+                ),
+              )
+          : of([productsDone(correlationId, 0, false)]);
       }
 
-      return this.productIds
-        .get(gameId, () => this.caller.call(fetchRpgLineItemIdsRequest(gameId)))
-        .pipe(mergeMap((ids) => this.linePageFrames(request, gameId, ids)));
+      return keepsAccessories(filter, request.productKinds ?? [])
+        ? this.productIds
+            .get(gameId, () => this.accessoryIds(gameId))
+            .pipe(
+              mergeMap((ids) => this.productPageFrames(request, ids, [BggThingType.BoardGameAccessory], () => true)),
+            )
+        : of([productsDone(correlationId, 0, false)]);
     }).pipe(
       mergeMap((frames) => from(frames)),
 
@@ -810,17 +844,29 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     );
   }
 
-  /** The frames of one page of a line's products, given the ids the line lists (#1576). */
-  private linePageFrames(
+  /** A board game's accessories, or undefined when BGG has no such game (#1580). */
+  private accessoryIds(gameId: BggThingId): Observable<BggThingId[] | undefined> {
+    return this.caller
+      .call(fetchThingRequest(gameId, { types: FETCH_GAME_TYPES, versions: 0 }))
+      .pipe(map((game) => game && getAccessoryIds(game)));
+  }
+
+  /**
+   * The frames of one page of a game's products, given the ids the game lists.
+   * BGG is asked for the page's ids as `types`, and `belongs` drops an answer
+   * that isn't the game's (#1576).
+   */
+  private productPageFrames(
     request: proto.FetchProductsForGameRequest,
-    lineId: BggFamilyId,
     ids: readonly BggThingId[] | undefined,
+    types: readonly BggThingType[],
+    belongs: (thing: BggThing) => boolean,
   ): Observable<proto.GatewayProductResult[]> {
     const { correlationId } = request;
     const kinds = request.productKinds ?? [];
 
     if (!ids) {
-      this.logger.info(`fetchProductsForGame found no line for gameExternalId '${request.gameExternalId}'`);
+      this.logger.info(`fetchProductsForGame found no game for gameExternalId '${request.gameExternalId}'`);
       return of([productsDone(correlationId, 0, kinds.length > 0)]);
     }
 
@@ -840,14 +886,14 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
     const inYearRange = publishYearMatcher(request.filter?.publishYear);
 
     return from(chunk(pageIds, MAX_THINGS_PER_BATCH)).pipe(
-      concatMap((batch) => this.caller.call(fetchThingsRequest(batch, PRODUCT_LIST_THING_OPTIONS))),
+      concatMap((batch) => this.caller.call(fetchThingsRequest(batch, productListOptions(types)))),
       toArray(),
       map((batches) => {
         const things = batches
           .flat()
-          // By the line's order, whatever order BGG answers a batch in, and
+          // By the list's order, whatever order BGG answers a batch in, and
           // nothing the page didn't ask for.
-          .filter((thing) => position.has(thing.id) && linksToLine(thing, lineId))
+          .filter((thing) => position.has(thing.id) && belongs(thing))
           .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
 
         this.logger.debug(
@@ -868,8 +914,8 @@ export class BoardGameGeekDriver implements DataGatewayDriver {
 
   /**
    * One product, from `/thing`, with every version BGG knows (#1576). Only an
-   * RPG item's or issue's own ID finds one: BGG answers a thing of another
-   * type with nothing, and a line's or a version's ID isn't asked about.
+   * RPG item's, issue's or accessory's own ID finds one: BGG answers a thing of
+   * another type with nothing, and a line's or a version's ID isn't asked about.
    */
   fetchProduct(request: proto.FetchProductRequest): Observable<proto.FetchProductResponse> {
     const { correlationId, externalId } = request;

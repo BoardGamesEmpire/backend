@@ -6,7 +6,6 @@ import type { BggRequest } from '../client/bgg-client.interface';
 import type { BggSearchType } from '../constants';
 import { BGG_RPG_LINE_TYPE, BggThingType, DEFAULT_BGG_SEARCH_TYPES, DEFAULT_SEARCH_LIMIT } from '../constants';
 import { toPublishYear } from '../mappers/game.mapper';
-import { PRODUCT_THING_TYPES } from '../mappers/product.mapper';
 import type {
   BggFamily,
   BggFamilyId,
@@ -99,21 +98,33 @@ export function searchGamesRequest(
 }
 
 /**
- * Every product a search for `query` finds within `publishYear`, in BGG's
- * order and each once, unpaged: the caller reports their number as the list's
- * total (#1576). A magazine issue has no year in search, so it counts as one
- * with an unknown year.
+ * Every product a search for `query` finds among `types` within `publishYear`,
+ * each once, unpaged: the caller reports their number as the list's total
+ * (#1576). Accessories and RPG items take turns, as games and RPG lines do, or
+ * with `accessoriesLast` follow them (#1580). A magazine issue has no year in
+ * search, so it counts as one with an unknown year.
  */
-export function searchProductsRequest(query: string, publishYear?: proto.IntRange): BggRequest<BggThingSearchItem[]> {
+export function searchProductsRequest(
+  query: string,
+  types: readonly BggThingType[],
+  publishYear?: proto.IntRange,
+  accessoriesLast = false,
+): BggRequest<BggThingSearchItem[]> {
   const inYearRange = publishYearMatcher(publishYear);
+  const isAccessory = ({ type }: BggThingSearchItem) => type === BggThingType.BoardGameAccessory;
 
   return (client) =>
-    fromAbortable((signal) => client.search.query({ query, type: [...PRODUCT_THING_TYPES] }, signal)).pipe(
-      map((results) =>
-        collapseSearchItems(results.flatMap((result) => result.items ?? []))
+    fromAbortable((signal) => client.search.query({ query, type: [...types] }, signal)).pipe(
+      map((results) => {
+        const products = collapseSearchItems(results.flatMap((result) => result.items ?? []))
           .filter(isThingItem)
-          .filter(inYearRange),
-      ),
+          .filter(inYearRange);
+
+        const accessories = products.filter(isAccessory);
+        const others = products.filter((item) => !isAccessory(item));
+
+        return accessoriesLast ? [...others, ...accessories] : alternate(accessories, others);
+      }),
     );
 }
 

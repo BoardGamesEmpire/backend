@@ -289,7 +289,7 @@ describe('reading a product (#1571)', () => {
         createdById: gameOwner.user.id,
         reach: Reach.Private,
         title: 'B',
-        contentType: ContentType.Accessory,
+        contentType: ContentType.Expansion,
       });
       await link(productId, publicGameId);
       await link(productId, privateGameId, ProductGameRole.Supports);

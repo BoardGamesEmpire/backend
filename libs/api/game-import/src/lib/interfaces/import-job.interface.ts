@@ -204,10 +204,10 @@ export interface ImportJobResult {
   gameId: string;
 
   /**
-   * True when the game is an add-on (an expansion, DLC, mod, standalone
-   * expansion or accessory) with a base game: linked to one, missing the one
-   * it needs and adding it to the batch (#971), or chosen with a requested game
-   * that is still to be stored (#122).
+   * True when the game is an add-on (an expansion, DLC, mod or standalone
+   * expansion) with a base game: linked to one, missing the one it needs and
+   * adding it to the batch (#971), or chosen with a requested game that is still
+   * to be stored (#122).
    */
   isExpansion: boolean;
 
