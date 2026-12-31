@@ -1,13 +1,20 @@
 /**
- * Denormalized read-optimized table for the public imports feed.
- * Written by the import processor when a Game row is created for the first
- * time (created = true). Never written on re-imports or enrichment updates.
+ * Denormalized read-optimized table for import activity, the public list of
+ * what a server recently imported. ImportActivityListener writes an entry when
+ * an import adds a game or a product to the game catalog, and none for a
+ * re-import. A product brought back after its deletion gets another (#2062).
+ * An entry names a game or a product, never both and never neither: the check
+ * constraint `import_activities_one_target`, in the migration, holds it to that.
+ * A deleted product keeps its entries, so whoever reads them must leave it out.
  */
 model ImportActivity {
   id String @id @default(cuid(2))
 
-  game   Game   @relation(fields: [gameId], references: [id], onDelete: Cascade)
-  gameId String @map("game_id")
+  game   Game?   @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  gameId String? @map("game_id")
+
+  product   Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String?  @map("product_id")
 
   importedBy   User?   @relation(fields: [importedById], references: [id], onDelete: SetNull)
   importedById String? @map("imported_by_id")
@@ -20,7 +27,7 @@ model ImportActivity {
   /**
    * Denormalized for feed rendering without joins
    */
-  gameTitle String  @map("game_title")
+  title     String
   thumbnail String? @map("thumbnail")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

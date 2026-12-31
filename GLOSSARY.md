@@ -1162,7 +1162,7 @@ Fetching a game or a product again from the DataGateway it came from.
 _Avoid_: sync, re-sync, enrichment update
 
 **Import activity**:
-The public list of games a server has recently imported.
+The public list of games and products a server has recently added to its game catalog by import.
 _Avoid_: imports feed
 
 **Sync**:

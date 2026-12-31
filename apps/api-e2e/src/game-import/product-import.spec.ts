@@ -284,6 +284,56 @@ describe('importing a product (#1576)', () => {
     ).toBe(1);
   });
 
+  /** Import activity's entries from this test's DataGateway, once there are `count` or more. */
+  const activity = (count: number) =>
+    pollUntil(
+      async () => {
+        const entries = await db.client.importActivity.findMany({
+          where: { gatewayId },
+          select: { gameId: true, importedById: true, productId: true, title: true },
+        });
+
+        return entries.length >= count ? entries : undefined;
+      },
+      { description: `${count} import activity entries` },
+    );
+
+  it('lists the product and the game it added as two entries of import activity (#2062)', async () => {
+    const importer = await actors.user();
+    const data = product('thing:listed', 'family:5');
+
+    await importProduct(importer, data, 2);
+
+    const { id: productId } = await productBySource(data.externalId);
+    const { gameId } = await db.client.gameSource.findUniqueOrThrow({
+      where: { gatewayId_externalId: { gatewayId, externalId: 'family:5' } },
+      select: { gameId: true },
+    });
+    const entries = await activity(2);
+    expect(entries).toHaveLength(2);
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        { gameId: null, importedById: importer.user.id, productId, title: data.title },
+        { gameId, importedById: importer.user.id, productId: null, title: 'e2e line family:5' },
+      ]),
+    );
+  });
+
+  // The product belongs to the server, so deleting it takes an admin.
+  it('lists a deleted product again when an import brings it back (#2062)', async () => {
+    const [importer, admin] = [await actors.user(), await actors.admin()];
+    const data = product('thing:returning', 'family:6');
+    await importProduct(importer, data, 2);
+    await activity(2);
+    const { id: productId } = await productBySource(data.externalId);
+    await request(baseUrl).delete(`/api/products/${productId}`).set(admin.headers).expect(200);
+
+    await importProduct(importer, data, 1);
+
+    const entries = await activity(3);
+    expect(entries.map((entry) => entry.productId).sort()).toEqual([null, productId, productId].sort());
+  });
+
   // The product stays, without that link.
   it('keeps the product when a game it adds fails, and the batch is PartiallyCompleted', async () => {
     const importer = await actors.user();
