@@ -8,7 +8,7 @@
     "bundle": {
       "executor": "nx:run-commands",
       "cache": true,
-      "// dependsOn": "The bundle reads generated code, such as the proto gateway's src/gen, which is gitignored: without this, a fresh checkout's bundle failed unless something else had generated it first.",
+      "// dependsOn": "The bundle reads generated code, such as the proto gateway's src/gen, which is gitignored: without this, a fresh checkout's bundle failed unless something else had generated it first (#2018).",
       "dependsOn": ["^generate"],
       "inputs": [
         "{projectRoot}/manifest.json",
