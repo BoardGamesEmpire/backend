@@ -8,7 +8,7 @@ import {
 import { SHOWN_NAME_SELECT, shownName } from '@bge/household';
 import type { InviteAcceptedEvent, InviteCreatedEvent, InviteDeclinedEvent, InviteSnapshot } from '@bge/invites';
 import { InviteEvents } from '@bge/invites';
-import { logFailure } from '@bge/logger';
+import { LogsFailure } from '@bge/logger';
 import type { CreateNotificationInput } from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
@@ -56,44 +56,41 @@ export class EventNotificationListener {
   ) {}
 
   @OnEvent(EventEvents.EventCreated, { async: true })
+  @LogsFailure(({ subjectId }: EventCreatedEvent) => `Failed to notify on EventCreated eventId=${subjectId}`)
   async onEventCreated(event: EventCreatedEvent): Promise<void> {
     const { id: eventId, title, householdId, createdById } = event.after;
 
-    try {
-      // The creator's invitees are told by their invites' own `invite.created`
-      // (#742), so the household's fan-out leaves them out rather than tell
-      // them twice.
-      const notificationInputs: CreateNotificationInput[] = [];
+    // The creator's invitees are told by their invites' own `invite.created`
+    // (#742), so the household's fan-out leaves them out rather than tell
+    // them twice.
+    const notificationInputs: CreateNotificationInput[] = [];
 
-      if (householdId) {
-        const members = await this.db.householdMember.findMany({
-          where: {
-            householdId,
-            userId: { notIn: [createdById, ...event.invitedUserIds] },
+    if (householdId) {
+      const members = await this.db.householdMember.findMany({
+        where: {
+          householdId,
+          userId: { notIn: [createdById, ...event.invitedUserIds] },
+        },
+        select: { userId: true },
+      });
+
+      for (const member of members) {
+        notificationInputs.push({
+          userId: member.userId,
+          type: NotificationType.EventCreated,
+          payload: {
+            eventId,
+            eventTitle: title,
           },
-          select: { userId: true },
         });
-
-        for (const member of members) {
-          notificationInputs.push({
-            userId: member.userId,
-            type: NotificationType.EventCreated,
-            payload: {
-              eventId,
-              eventTitle: title,
-            },
-          });
-        }
       }
-
-      if (notificationInputs.length > 0) {
-        await this.notifications.createMany(notificationInputs);
-      }
-
-      this.logger.debug(`EventCreated notifications: ${notificationInputs.length} sent for event ${eventId}`);
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on EventCreated eventId=${event.subjectId}`, err);
     }
+
+    if (notificationInputs.length > 0) {
+      await this.notifications.createMany(notificationInputs);
+    }
+
+    this.logger.debug(`EventCreated notifications: ${notificationInputs.length} sent for event ${eventId}`);
   }
 
   /**
@@ -105,6 +102,7 @@ export class EventNotificationListener {
    * listener's.
    */
   @OnEvent(InviteEvents.Created, { async: true })
+  @LogsFailure(({ after }: InviteCreatedEvent) => `Failed to notify on InviteCreated inviteId=${after.id}`)
   async onInviteCreated(event: InviteCreatedEvent): Promise<void> {
     const invite = event.after;
 
@@ -112,33 +110,29 @@ export class EventNotificationListener {
       return;
     }
 
-    try {
-      const inviteeId = invite.inviteeId;
-      const listed = await this.db.invite.count({
-        where: { id: invite.id, AND: [receivedEventInviteWhere(inviteeId, new Date())] },
-      });
+    const inviteeId = invite.inviteeId;
+    const listed = await this.db.invite.count({
+      where: { id: invite.id, AND: [receivedEventInviteWhere(inviteeId, new Date())] },
+    });
 
-      if (listed !== 1) {
-        return this.logger.debug(`Inbox lists no invite, skipping EventInviteReceived inviteId=${invite.id}`);
-      }
-
-      const [eventRecord, inviterName] = await Promise.all([
-        this.db.event.findUnique({ where: { id: invite.eventId }, select: { title: true } }),
-        this.nameOf(invite.inviterId),
-      ]);
-
-      if (!eventRecord || inviterName === null) {
-        return this.logger.debug(`Event or inviter gone, skipping EventInviteReceived inviteId=${invite.id}`);
-      }
-
-      await this.notifications.create({
-        userId: inviteeId,
-        type: NotificationType.EventInviteReceived,
-        payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviterName },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on InviteCreated inviteId=${invite.id}`, err);
+    if (listed !== 1) {
+      return this.logger.debug(`Inbox lists no invite, skipping EventInviteReceived inviteId=${invite.id}`);
     }
+
+    const [eventRecord, inviterName] = await Promise.all([
+      this.db.event.findUnique({ where: { id: invite.eventId }, select: { title: true } }),
+      this.nameOf(invite.inviterId),
+    ]);
+
+    if (!eventRecord || inviterName === null) {
+      return this.logger.debug(`Event or inviter gone, skipping EventInviteReceived inviteId=${invite.id}`);
+    }
+
+    await this.notifications.create({
+      userId: inviteeId,
+      type: NotificationType.EventInviteReceived,
+      payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviterName },
+    });
   }
 
   /** The invitee accepted and attends now (#742): the inviter is told who. */
@@ -163,6 +157,9 @@ export class EventNotificationListener {
    * invites, and an inviter holding only the household variant attends
    * nothing, so a check on a live attendee row would wrongly silence them.
    */
+  @LogsFailure(
+    (invite: InviteSnapshot, type: NotificationType) => `Failed to notify the inviter on ${type} inviteId=${invite.id}`,
+  )
   private async notifyInviterOfAnswer(
     invite: InviteSnapshot,
     type: typeof NotificationType.EventInviteAccepted | typeof NotificationType.EventInviteDeclined,
@@ -171,27 +168,26 @@ export class EventNotificationListener {
       return;
     }
 
-    try {
-      const [eventRecord, inviteeName] = await Promise.all([
-        this.db.event.findUnique({ where: { id: invite.eventId }, select: { title: true } }),
-        this.nameOf(invite.inviteeId),
-      ]);
+    const [eventRecord, inviteeName] = await Promise.all([
+      this.db.event.findUnique({ where: { id: invite.eventId }, select: { title: true } }),
+      this.nameOf(invite.inviteeId),
+    ]);
 
-      if (!eventRecord || inviteeName === null) {
-        return this.logger.debug(`Event or invitee gone, skipping ${type} inviteId=${invite.id}`);
-      }
-
-      await this.notifications.create({
-        userId: invite.inviterId,
-        type,
-        payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviteeName },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify the inviter on ${type} inviteId=${invite.id}`, err);
+    if (!eventRecord || inviteeName === null) {
+      return this.logger.debug(`Event or invitee gone, skipping ${type} inviteId=${invite.id}`);
     }
+
+    await this.notifications.create({
+      userId: invite.inviterId,
+      type,
+      payload: { eventId: invite.eventId, eventTitle: eventRecord.title, inviteId: invite.id, inviteeName },
+    });
   }
 
   @OnEvent(AttendeeEvents.AttendeeStatusUpdated, { async: true })
+  @LogsFailure(
+    ({ after }: AttendeeStatusUpdatedEvent) => `Failed to notify on AttendeeStatusUpdated eventId=${after.eventId}`,
+  )
   async onAttendeeRsvp(event: AttendeeStatusUpdatedEvent): Promise<void> {
     const { eventId, userId, status } = event.after;
     const { actingUserId } = event;
@@ -203,63 +199,57 @@ export class EventNotificationListener {
       return this.logger.debug(`RSVP unchanged for AttendeeStatusUpdated eventId=${eventId}, userId=${userId}`);
     }
 
-    try {
-      // Someone else changed this attendee's RSVP, so they are told (#802).
-      // An attendee without an account has nobody to tell, and a person is
-      // not told of their own answer.
-      const rsvpChangedFor = userId !== null && userId !== actingUserId ? userId : null;
+    // Someone else changed this attendee's RSVP, so they are told (#802).
+    // An attendee without an account has nobody to tell, and a person is
+    // not told of their own answer.
+    const rsvpChangedFor = userId !== null && userId !== actingUserId ? userId : null;
 
-      const [hostIds, eventRecord] = await Promise.all([
-        hostUserIds(this.db, eventId),
-        this.db.event.findUnique({ where: { id: eventId }, select: { title: true } }),
-      ]);
+    const [hostIds, eventRecord] = await Promise.all([
+      hostUserIds(this.db, eventId),
+      this.db.event.findUnique({ where: { id: eventId }, select: { title: true } }),
+    ]);
 
-      if (!eventRecord) {
-        return this.logger.warn(`Event not found for AttendeeStatusUpdated notification, eventId=${eventId}`);
-      }
-
-      // The hosts hear of an RSVP, not the creator (#802), and not the host
-      // who answered or changed it themselves. A host whose own RSVP someone
-      // else changed hears once, as the attendee.
-      const hosts = withoutActor(hostIds, actingUserId).filter((hostId) => hostId !== rsvpChangedFor);
-
-      if (hosts.length === 0 && rsvpChangedFor === null) {
-        return this.logger.debug(
-          `No notification needed for AttendeeStatusUpdated eventId=${eventId}, userId=${userId}`,
-        );
-      }
-
-      const [attendeeName, changedByName] = await Promise.all([
-        userId === null ? null : this.nameOf(userId),
-        rsvpChangedFor === null || actingUserId === null ? null : this.nameOf(actingUserId),
-      ]);
-
-      // Every user has a username, so a missing name is a user deleted since
-      // the RSVP. There is nobody to name to the hosts, and nobody to tell.
-      if (userId !== null && attendeeName === null) {
-        return this.logger.debug(`Attendee's user is gone for AttendeeStatusUpdated eventId=${eventId}`);
-      }
-
-      const inputs: CreateNotificationInput[] = hosts.map((hostId) => ({
-        userId: hostId,
-        type: NotificationType.EventRsvpReceived,
-        // `null` is an attendee without an account, which the message words (#1608).
-        payload: { eventId, eventTitle: eventRecord.title, attendeeName },
-      }));
-
-      if (rsvpChangedFor !== null) {
-        // `changedByName` is `null` for a plugin or the system; the message then names nobody (#1608).
-        inputs.push({
-          userId: rsvpChangedFor,
-          type: NotificationType.EventRsvpChanged,
-          payload: { eventId, eventTitle: eventRecord.title, status, changedByName },
-        });
-      }
-
-      await this.notifications.createMany(inputs);
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on AttendeeStatusUpdated eventId=${eventId}`, err);
+    if (!eventRecord) {
+      return this.logger.warn(`Event not found for AttendeeStatusUpdated notification, eventId=${eventId}`);
     }
+
+    // The hosts hear of an RSVP, not the creator (#802), and not the host
+    // who answered or changed it themselves. A host whose own RSVP someone
+    // else changed hears once, as the attendee.
+    const hosts = withoutActor(hostIds, actingUserId).filter((hostId) => hostId !== rsvpChangedFor);
+
+    if (hosts.length === 0 && rsvpChangedFor === null) {
+      return this.logger.debug(`No notification needed for AttendeeStatusUpdated eventId=${eventId}, userId=${userId}`);
+    }
+
+    const [attendeeName, changedByName] = await Promise.all([
+      userId === null ? null : this.nameOf(userId),
+      rsvpChangedFor === null || actingUserId === null ? null : this.nameOf(actingUserId),
+    ]);
+
+    // Every user has a username, so a missing name is a user deleted since
+    // the RSVP. There is nobody to name to the hosts, and nobody to tell.
+    if (userId !== null && attendeeName === null) {
+      return this.logger.debug(`Attendee's user is gone for AttendeeStatusUpdated eventId=${eventId}`);
+    }
+
+    const inputs: CreateNotificationInput[] = hosts.map((hostId) => ({
+      userId: hostId,
+      type: NotificationType.EventRsvpReceived,
+      // `null` is an attendee without an account, which the message words (#1608).
+      payload: { eventId, eventTitle: eventRecord.title, attendeeName },
+    }));
+
+    if (rsvpChangedFor !== null) {
+      // `changedByName` is `null` for a plugin or the system; the message then names nobody (#1608).
+      inputs.push({
+        userId: rsvpChangedFor,
+        type: NotificationType.EventRsvpChanged,
+        payload: { eventId, eventTitle: eventRecord.title, status, changedByName },
+      });
+    }
+
+    await this.notifications.createMany(inputs);
   }
 
   /**
@@ -267,6 +257,7 @@ export class EventNotificationListener {
    * attendee without an account has nobody to tell.
    */
   @OnEvent(AttendeeEvents.AttendeeRemoved, { async: true })
+  @LogsFailure(({ after }: AttendeeRemovedEvent) => `Failed to notify on AttendeeRemoved eventId=${after.eventId}`)
   async onAttendeeRemoved(event: AttendeeRemovedEvent): Promise<void> {
     const { eventId, userId } = event.after;
 
@@ -274,24 +265,20 @@ export class EventNotificationListener {
       return this.logger.debug(`No notification needed for AttendeeRemoved eventId=${eventId}`);
     }
 
-    try {
-      const eventRecord = await this.db.event.findUnique({
-        where: { id: eventId },
-        select: { title: true },
-      });
+    const eventRecord = await this.db.event.findUnique({
+      where: { id: eventId },
+      select: { title: true },
+    });
 
-      if (!eventRecord) {
-        return this.logger.warn(`Event not found for AttendeeRemoved notification, eventId=${eventId}`);
-      }
-
-      await this.notifications.create({
-        userId,
-        type: NotificationType.EventAttendeeRemoved,
-        payload: { eventId, eventTitle: eventRecord.title },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on AttendeeRemoved eventId=${eventId}`, err);
+    if (!eventRecord) {
+      return this.logger.warn(`Event not found for AttendeeRemoved notification, eventId=${eventId}`);
     }
+
+    await this.notifications.create({
+      userId,
+      type: NotificationType.EventAttendeeRemoved,
+      payload: { eventId, eventTitle: eventRecord.title },
+    });
   }
 
   /**
@@ -299,6 +286,9 @@ export class EventNotificationListener {
    * who changed their own knows, and one without an account has nobody to tell.
    */
   @OnEvent(AttendeeEvents.AttendeeRoleChanged, { async: true })
+  @LogsFailure(
+    ({ after }: AttendeeRoleChangedEvent) => `Failed to notify on AttendeeRoleChanged eventId=${after.eventId}`,
+  )
   async onAttendeeRoleChanged(event: AttendeeRoleChangedEvent): Promise<void> {
     const { eventId, role, userId } = event.after;
 
@@ -306,24 +296,20 @@ export class EventNotificationListener {
       return this.logger.debug(`No notification needed for AttendeeRoleChanged eventId=${eventId}`);
     }
 
-    try {
-      const [eventRecord, changedByName] = await Promise.all([
-        this.db.event.findUnique({ where: { id: eventId }, select: { title: true } }),
-        this.nameOf(event.actingUserId),
-      ]);
+    const [eventRecord, changedByName] = await Promise.all([
+      this.db.event.findUnique({ where: { id: eventId }, select: { title: true } }),
+      this.nameOf(event.actingUserId),
+    ]);
 
-      if (!eventRecord) {
-        return this.logger.warn(`Event not found for AttendeeRoleChanged notification, eventId=${eventId}`);
-      }
-
-      await this.notifications.create({
-        userId,
-        type: NotificationType.EventRoleChanged,
-        payload: { eventId, eventTitle: eventRecord.title, role, changedByName },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on AttendeeRoleChanged eventId=${eventId}`, err);
+    if (!eventRecord) {
+      return this.logger.warn(`Event not found for AttendeeRoleChanged notification, eventId=${eventId}`);
     }
+
+    await this.notifications.create({
+      userId,
+      type: NotificationType.EventRoleChanged,
+      payload: { eventId, eventTitle: eventRecord.title, role, changedByName },
+    });
   }
 
   /**
@@ -343,128 +329,124 @@ export class EventNotificationListener {
    * lineup's additions and removals (#1783).
    */
   @OnEvent(NominationEvent.NominationCreated, { async: true })
+  @LogsFailure(({ after }: NominationCreatedEvent) => `Failed to notify on NominationCreated nominationId=${after.id}`)
   async onNominationCreated(event: NominationCreatedEvent): Promise<void> {
     const { actingUserId } = event;
     const { id: nominationId, eventId, platformGameId } = event.after;
 
-    try {
-      const [eventRecord, platformGame] = await Promise.all([
-        this.db.event.findUnique({
-          where: { id: eventId },
-          select: { title: true },
-        }),
-        this.db.platformGame.findUnique({
-          where: { id: platformGameId },
-          select: { id: true, game: { select: { title: true, subtitle: true } } },
-        }),
-      ]);
+    const [eventRecord, platformGame] = await Promise.all([
+      this.db.event.findUnique({
+        where: { id: eventId },
+        select: { title: true },
+      }),
+      this.db.platformGame.findUnique({
+        where: { id: platformGameId },
+        select: { id: true, game: { select: { title: true, subtitle: true } } },
+      }),
+    ]);
 
-      if (!eventRecord || !platformGame) {
-        return this.logger.warn(
-          `Event or game not found for NominationCreated notification, eventId=${eventId}, platformGameId=${platformGameId}`,
-        );
-      }
+    if (!eventRecord || !platformGame) {
+      return this.logger.warn(
+        `Event or game not found for NominationCreated notification, eventId=${eventId}, platformGameId=${platformGameId}`,
+      );
+    }
 
-      const recipients = withoutActor(await usersStillComing(this.db, eventId), actingUserId);
+    const recipients = withoutActor(await usersStillComing(this.db, eventId), actingUserId);
 
-      if (recipients.length > 0) {
-        await this.notifications.createMany(
-          recipients.map((userId) => ({
-            userId,
-            type: NotificationType.GameNominated,
-            payload: {
-              eventId,
-              eventTitle: eventRecord.title,
-              nominationId,
-              nominatedGameSubtitle: platformGame.game.subtitle,
-              nominatedGameTitle: platformGame.game.title,
-            },
-          })),
-        );
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on NominationCreated nominationId=${nominationId}`, err);
+    if (recipients.length > 0) {
+      await this.notifications.createMany(
+        recipients.map((userId) => ({
+          userId,
+          type: NotificationType.GameNominated,
+          payload: {
+            eventId,
+            eventTitle: eventRecord.title,
+            nominationId,
+            nominatedGameSubtitle: platformGame.game.subtitle,
+            nominatedGameTitle: platformGame.game.title,
+          },
+        })),
+      );
     }
   }
 
   @OnEvent(NominationEvent.NominationResolved, { async: true })
+  @LogsFailure(
+    ({ after }: NominationResolvedEvent) => `Failed to notify on NominationResolved nominationId=${after.id}`,
+  )
   async onNominationResolved(event: NominationResolvedEvent): Promise<void> {
     const { id: nominationId, eventId, status } = event.after;
 
-    try {
-      const nomination = await this.db.eventGameNomination.findUnique({
-        where: { id: nominationId },
-        select: {
-          nominatedById: true,
-          nominatedBy: { select: { userId: true, removedAt: true, status: true } },
-          platformGame: {
-            select: {
-              id: true,
+    const nomination = await this.db.eventGameNomination.findUnique({
+      where: { id: nominationId },
+      select: {
+        nominatedById: true,
+        nominatedBy: { select: { userId: true, removedAt: true, status: true } },
+        platformGame: {
+          select: {
+            id: true,
 
-              game: { select: { title: true, subtitle: true } },
-            },
+            game: { select: { title: true, subtitle: true } },
           },
         },
-      });
+      },
+    });
 
-      if (!nomination?.nominatedBy?.userId) {
-        return this.logger.warn(
-          `Nominator user not found for NominationResolved notification, nominationId=${nominationId}`,
-        );
-      }
-
-      // The nomination outlives its nominator's removal (#551); they hear
-      // nothing more from the event, as the other notifications here skip them.
-      if (nomination.nominatedBy.removedAt !== null) {
-        return this.logger.debug(
-          `Nominator was removed, skipping NominationResolved notification, nominationId=${nominationId}`,
-        );
-      }
-
-      // A nominator who has since answered not attending likely no longer
-      // cares how their nomination ended (#1783).
-      if (nomination.nominatedBy.status === EventParticipationStatus.NotAttending) {
-        return this.logger.debug(
-          `Nominator is not attending, skipping NominationResolved notification, nominationId=${nominationId}`,
-        );
-      }
-
-      // Map resolution status to notification type
-      let notificationType: NotificationType;
-      switch (status) {
-        case NominationStatus.Approved:
-          notificationType = NotificationType.GameNominationApproved;
-          break;
-        case NominationStatus.Rejected:
-          notificationType = NotificationType.GameNominationRejected;
-          break;
-        case NominationStatus.Passed:
-          notificationType = NotificationType.GameNominationPassed;
-          break;
-        case NominationStatus.Failed:
-          notificationType = NotificationType.GameNominationFailed;
-          break;
-        // Not Failed: everyone who voted may have voted For (#798).
-        case NominationStatus.QuorumNotMet:
-          notificationType = NotificationType.GameNominationQuorumNotMet;
-          break;
-        default:
-          return; // Withdrawn etc. — no notification
-      }
-
-      await this.notifications.create({
-        userId: nomination.nominatedBy.userId,
-        type: notificationType,
-        payload: {
-          eventId,
-          nominationId,
-          nominatedGameSubtitle: nomination.platformGame.game.subtitle,
-          nominatedGameTitle: nomination.platformGame.game.title,
-        },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on NominationResolved nominationId=${nominationId}`, err);
+    if (!nomination?.nominatedBy?.userId) {
+      return this.logger.warn(
+        `Nominator user not found for NominationResolved notification, nominationId=${nominationId}`,
+      );
     }
+
+    // The nomination outlives its nominator's removal (#551); they hear
+    // nothing more from the event, as the other notifications here skip them.
+    if (nomination.nominatedBy.removedAt !== null) {
+      return this.logger.debug(
+        `Nominator was removed, skipping NominationResolved notification, nominationId=${nominationId}`,
+      );
+    }
+
+    // A nominator who has since answered not attending likely no longer
+    // cares how their nomination ended (#1783).
+    if (nomination.nominatedBy.status === EventParticipationStatus.NotAttending) {
+      return this.logger.debug(
+        `Nominator is not attending, skipping NominationResolved notification, nominationId=${nominationId}`,
+      );
+    }
+
+    // Map resolution status to notification type
+    let notificationType: NotificationType;
+    switch (status) {
+      case NominationStatus.Approved:
+        notificationType = NotificationType.GameNominationApproved;
+        break;
+      case NominationStatus.Rejected:
+        notificationType = NotificationType.GameNominationRejected;
+        break;
+      case NominationStatus.Passed:
+        notificationType = NotificationType.GameNominationPassed;
+        break;
+      case NominationStatus.Failed:
+        notificationType = NotificationType.GameNominationFailed;
+        break;
+      // Not Failed: everyone who voted may have voted For (#798).
+      case NominationStatus.QuorumNotMet:
+        notificationType = NotificationType.GameNominationQuorumNotMet;
+        break;
+      default:
+        return; // Withdrawn etc. — no notification
+    }
+
+    await this.notifications.create({
+      userId: nomination.nominatedBy.userId,
+      type: notificationType,
+      payload: {
+        eventId,
+        nominationId,
+        nominatedGameSubtitle: nomination.platformGame.game.subtitle,
+        nominatedGameTitle: nomination.platformGame.game.title,
+      },
+    });
   }
 
   /**
@@ -475,41 +457,38 @@ export class EventNotificationListener {
    * the same person.
    */
   @OnEvent(NominationEvent.GameAddedToEvent, { async: true })
+  @LogsFailure(({ eventId }: GameAddedToEventEvent) => `Failed to notify on GameAddedToEvent eventId=${eventId}`)
   async onGameAdded(event: GameAddedToEventEvent): Promise<void> {
     // The row's own eventId is null for occurrence-scoped games — use the
     // context field, which always carries the parent event id.
     const { eventId, actingUserId } = event;
     const { platformGameId, nominationId } = event.after;
 
-    try {
-      const titles = await this.lineupGameTitles('GameAddedToEvent', eventId, platformGameId);
+    const titles = await this.lineupGameTitles('GameAddedToEvent', eventId, platformGameId);
 
-      if (!titles) {
-        return;
-      }
+    if (!titles) {
+      return;
+    }
 
-      const [stillComing, nominatorUserId] = await Promise.all([
-        usersStillComing(this.db, eventId),
-        this.nominatorUserId(nominationId),
-      ]);
-      const recipients = withoutActor(stillComing, actingUserId).filter((userId) => userId !== nominatorUserId);
+    const [stillComing, nominatorUserId] = await Promise.all([
+      usersStillComing(this.db, eventId),
+      this.nominatorUserId(nominationId),
+    ]);
+    const recipients = withoutActor(stillComing, actingUserId).filter((userId) => userId !== nominatorUserId);
 
-      if (recipients.length > 0) {
-        await this.notifications.createMany(
-          recipients.map((userId) => ({
-            userId,
-            type: NotificationType.GameAddedToEvent,
-            payload: {
-              eventId,
-              eventTitle: titles.eventTitle,
-              nominatedGameTitle: titles.gameTitle,
-              nominatedGameSubtitle: titles.gameSubtitle,
-            },
-          })),
-        );
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on GameAddedToEvent eventId=${eventId}`, err);
+    if (recipients.length > 0) {
+      await this.notifications.createMany(
+        recipients.map((userId) => ({
+          userId,
+          type: NotificationType.GameAddedToEvent,
+          payload: {
+            eventId,
+            eventTitle: titles.eventTitle,
+            nominatedGameTitle: titles.gameTitle,
+            nominatedGameSubtitle: titles.gameSubtitle,
+          },
+        })),
+      );
     }
   }
 
@@ -536,41 +515,37 @@ export class EventNotificationListener {
    * message says why; that is worked out when it is read (#1608).
    */
   @OnEvent(NominationEvent.GameRemovedFromEvent, { async: true })
+  @LogsFailure(
+    ({ before, eventId }: GameRemovedFromEventEvent) =>
+      `Failed to notify on GameRemovedFromEvent eventId=${eventId} lineupGameId=${before.id}`,
+  )
   async onGameRemoved(event: GameRemovedFromEventEvent): Promise<void> {
     const { eventId, reason, actingUserId } = event;
     const { id: lineupGameId, occurrenceId, platformGameId } = event.before;
 
-    try {
-      const titles = await this.lineupGameTitles('GameRemovedFromEvent', eventId, platformGameId);
+    const titles = await this.lineupGameTitles('GameRemovedFromEvent', eventId, platformGameId);
 
-      if (!titles) {
-        return;
-      }
+    if (!titles) {
+      return;
+    }
 
-      const recipients = withoutActor(await usersStillComing(this.db, eventId), actingUserId);
+    const recipients = withoutActor(await usersStillComing(this.db, eventId), actingUserId);
 
-      if (recipients.length > 0) {
-        await this.notifications.createMany(
-          recipients.map((userId) => ({
-            userId,
-            type: NotificationType.GameRemovedFromEvent,
-            payload: {
-              eventId,
-              eventTitle: titles.eventTitle,
-              lineupGameId,
-              occurrenceId,
-              gameTitle: titles.gameTitle,
-              gameSubtitle: titles.gameSubtitle,
-              reason,
-            },
-          })),
-        );
-      }
-    } catch (err) {
-      logFailure(
-        this.logger,
-        `Failed to notify on GameRemovedFromEvent eventId=${eventId} lineupGameId=${lineupGameId}`,
-        err,
+    if (recipients.length > 0) {
+      await this.notifications.createMany(
+        recipients.map((userId) => ({
+          userId,
+          type: NotificationType.GameRemovedFromEvent,
+          payload: {
+            eventId,
+            eventTitle: titles.eventTitle,
+            lineupGameId,
+            occurrenceId,
+            gameTitle: titles.gameTitle,
+            gameSubtitle: titles.gameSubtitle,
+            reason,
+          },
+        })),
       );
     }
   }
@@ -658,19 +633,16 @@ export class EventNotificationListener {
    * whatever their RSVP, Invited and Declined included, except the person
    * acting (#795). Each user once.
    */
+  @LogsFailure((eventId: string) => `Failed to notify the attendees of event ${eventId}`)
   private async notifyAttendeesOfEvent(
     eventId: string,
     actingUserId: string | null,
     notificationFor: (userId: string) => CreateNotificationInput,
   ): Promise<void> {
-    try {
-      const recipients = withoutActor(await usersNotRemoved(this.db, eventId), actingUserId);
+    const recipients = withoutActor(await usersNotRemoved(this.db, eventId), actingUserId);
 
-      if (recipients.length > 0) {
-        await this.notifications.createMany(recipients.map(notificationFor));
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify the attendees of event ${eventId}`, err);
+    if (recipients.length > 0) {
+      await this.notifications.createMany(recipients.map(notificationFor));
     }
   }
 
@@ -711,6 +683,10 @@ export class EventNotificationListener {
    * the domain event, so a date deleted right after its cancel still gets its
    * notification (#677).
    */
+  @LogsFailure(
+    ({ after }: OccurrenceStatusChangedEvent | OccurrenceLiveChangedEvent, type: NotificationType) =>
+      `Failed to notify ${type} occurrenceId=${after.id}`,
+  )
   private async notifyAttendeesOfOccurrenceChange(
     event: OccurrenceStatusChangedEvent | OccurrenceLiveChangedEvent,
     type: NotificationType,
@@ -718,36 +694,32 @@ export class EventNotificationListener {
   ): Promise<void> {
     const { id: occurrenceId, eventId } = event.after;
 
-    try {
-      const eventRecord = await this.db.event.findUnique({
-        where: { id: eventId },
-        select: { title: true },
-      });
+    const eventRecord = await this.db.event.findUnique({
+      where: { id: eventId },
+      select: { title: true },
+    });
 
-      if (!eventRecord) {
-        return this.logger.warn(
-          `Event not found for ${type} notification, eventId=${eventId}, occurrenceId=${occurrenceId}`,
-        );
-      }
+    if (!eventRecord) {
+      return this.logger.warn(
+        `Event not found for ${type} notification, eventId=${eventId}, occurrenceId=${occurrenceId}`,
+      );
+    }
 
-      const recipients = withoutActor(await audience(this.db, eventId), event.actingUserId);
+    const recipients = withoutActor(await audience(this.db, eventId), event.actingUserId);
 
-      if (recipients.length > 0) {
-        await this.notifications.createMany(
-          recipients.map((userId) => ({
-            userId,
-            type,
-            payload: {
-              eventId,
-              eventTitle: eventRecord.title,
-              occurrenceId,
-              occurrenceLabel: event.occurrenceLabel,
-            },
-          })),
-        );
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify ${type} occurrenceId=${occurrenceId}`, err);
+    if (recipients.length > 0) {
+      await this.notifications.createMany(
+        recipients.map((userId) => ({
+          userId,
+          type,
+          payload: {
+            eventId,
+            eventTitle: eventRecord.title,
+            occurrenceId,
+            occurrenceLabel: event.occurrenceLabel,
+          },
+        })),
+      );
     }
   }
 }

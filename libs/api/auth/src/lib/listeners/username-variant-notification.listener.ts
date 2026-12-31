@@ -1,7 +1,7 @@
 import { DatabaseService, NotificationType } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { LogsFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { UserCreatedEvent } from '../events/auth.events';
 
@@ -16,14 +16,13 @@ import { UserCreatedEvent } from '../events/auth.events';
  */
 @Injectable()
 export class UsernameVariantNotificationListener {
-  private readonly logger = new Logger(UsernameVariantNotificationListener.name);
-
   constructor(
     private readonly db: DatabaseService,
     private readonly notifications: NotificationsService,
   ) {}
 
   @OnEvent(UserCreatedEvent.eventName)
+  @LogsFailure(({ subjectId }: UserCreatedEvent) => `Failed to notify on UsernameVariantAssigned userId=${subjectId}`)
   async handle(event: UserCreatedEvent): Promise<void> {
     const { requestedUsername } = event;
 
@@ -31,27 +30,23 @@ export class UsernameVariantNotificationListener {
       return;
     }
 
-    try {
-      // Read now, not at sign-in: the message, worked out when it is read
-      // (#1608), goes by what the server allowed when the notification was sent.
-      const settings = await this.db.systemSetting.findUnique({
-        where: { singleton: true },
-        select: { allowUsernameChange: true },
-      });
+    // Read now, not at sign-in: the message, worked out when it is read
+    // (#1608), goes by what the server allowed when the notification was sent.
+    const settings = await this.db.systemSetting.findUnique({
+      where: { singleton: true },
+      select: { allowUsernameChange: true },
+    });
 
-      await this.notifications.create({
-        userId: event.subjectId,
-        type: NotificationType.UsernameVariantAssigned,
-        payload: {
-          username: event.after.username,
-          requestedUsername,
-          // The username-change gate's own rule: without a settings row it
-          // refuses a change, so the notification must not offer one.
-          usernameChangeAllowed: settings?.allowUsernameChange === true,
-        },
-      });
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on UsernameVariantAssigned userId=${event.subjectId}`, err);
-    }
+    await this.notifications.create({
+      userId: event.subjectId,
+      type: NotificationType.UsernameVariantAssigned,
+      payload: {
+        username: event.after.username,
+        requestedUsername,
+        // The username-change gate's own rule: without a settings row it
+        // refuses a change, so the notification must not offer one.
+        usernameChangeAllowed: settings?.allowUsernameChange === true,
+      },
+    });
   }
 }

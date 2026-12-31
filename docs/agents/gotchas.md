@@ -28,7 +28,7 @@ Traps in this repo that the code doesn't announce. Each one has produced a wrong
 
 ## Logging
 
-- **nestjs-pino drops most arguments after the message.** A second argument to `logger.error` becomes the record's `err` only when it is a stack string (`/\n\s*at /`). An `Error` object there, or any second argument at `warn`, `log` or `debug`, is a printf argument that pino drops, message and stack alike. Log a caught failure at error level with `logFailure` from `@bge/logger`, and at other levels put `describeThrown(error)` in the line itself (#1426). The lint rule `bge/no-dropped-log-error` catches a caught error passed after the message, but not one stored in another variable or wrapped in an object.
+- **nestjs-pino drops most arguments after the message.** A second argument to `logger.error` becomes the record's `err` only when it is a stack string (`/\n\s*at /`). An `Error` object there, or any second argument at `warn`, `log` or `debug`, is a printf argument that pino drops, message and stack alike. Log a caught failure at error level with `logFailure` from `@bge/logger`, and at other levels put `describeThrown(error)` in the line itself (#1426). A method that only has to log its failure and carry on, such as a notification listener's handler, takes the `@LogsFailure` decorator instead of its own `try`/`catch` (#2081). The lint rule `bge/no-dropped-log-error` catches a caught error passed after the message, but not one stored in another variable or wrapped in an object.
 
 ## Build, lint and test
 
@@ -36,4 +36,4 @@ Traps in this repo that the code doesn't announce. Each one has produced a wrong
 - **The proto gateway's `build` cache goes stale.** Its generated sources are gitignored, so a `.proto`-only change can restore an old `libs/proto/gateway/dist` (symptom: `UNIMPLEMENTED` or a missing method in a gateway spec or e2e). Delete `libs/proto/gateway/dist` and rerun with `--skip-nx-cache`.
 - **Worktrees need `NX_WORKSPACE_ROOT_PATH`.** If the shell exports it pointing at the main checkout, Nx in a worktree runs the main checkout's files. Prefix each Nx command with `NX_WORKSPACE_ROOT_PATH=<absolute worktree path>`.
 - **Jest filters by a relative path.** Pass spec paths relative to the repo root (`-- role-permission.catalog`). An absolute path matches nothing and exits 1 with "No tests found".
-- **`@OnEvent` listeners never throw into `emit()`.** Nest wraps and logs them. Only raw `emitter.on` / `onAny` listeners can throw, and the two in the repo catch their own errors.
+- **`@OnEvent` listeners never throw into `emit()`.** Nest wraps and logs them. Only raw `emitter.on` / `onAny` listeners can throw, so every raw listener catches its own errors, and a new one must too.

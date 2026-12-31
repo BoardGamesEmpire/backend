@@ -3,6 +3,7 @@
   "compilerOptions": {
     "outDir": "./out-tsc/jest",
     "types": ["jest", "node"],
+    "experimentalDecorators": true,
     "forceConsistentCasingInFileNames": true,
     "rootDir": "."
   },
