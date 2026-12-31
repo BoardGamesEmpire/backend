@@ -70,10 +70,10 @@ runs:
     # reach the 224 nested node_modules inside the root tree and double-archive
     # them.
     #
-    # The key carries the resolved Node version (24.19.0), not the `24` pinned
+    # The key carries the resolved Node version (26.13.0), not the `26` pinned
     # above, so a runner-image patch bump cannot serve native modules built
     # against a different ABI. Cost of that strictness is one full `npm ci` on
-    # the first run after each 24.x bump.
+    # the first run after each 26.x bump.
     #
     # Cross-job: `main`, each `e2e` shard and image smoke's amd64 leg compute
     # the same key, and none of them waits for another, so on a cold key each

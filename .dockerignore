@@ -58,3 +58,5 @@ docs
 Dockerfile
 .dockerignore
 compose.yaml
+.releaserc.json
+tool

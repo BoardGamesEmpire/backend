@@ -1,0 +1,27 @@
+{
+  "branches": ["master"],
+  "tagFormat": "v${version}",
+  "repositoryUrl": "https://github.com/BoardGamesEmpire/backend.git",
+  "plugins": [
+    [
+      "@semantic-release/commit-analyzer",
+      {
+        "preset": "conventionalcommits",
+        "releaseRules": [{ "breaking": true, "release": "minor" }]
+      }
+    ],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "npm version ${nextRelease.version} --no-git-tag-version --workspaces-update=false --ignore-scripts"
+      }
+    ],
+    [
+      "@semantic-release/git",
+      {
+        "assets": ["package.json", "package-lock.json"],
+        "message": "chore(release): ${nextRelease.version}"
+      }
+    ]
+  ]
+}

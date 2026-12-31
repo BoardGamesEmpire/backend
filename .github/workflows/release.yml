@@ -1,0 +1,202 @@
+name: Release
+
+# Cuts a release of master every night, or when someone runs it (#601):
+#
+#   gh workflow run release.yml
+#
+# It only makes the release commit and its tag. Pushing that commit starts
+# ci.yml, which builds, tests and publishes the release. docs/RELEASING.md has
+# the rules, the first release and what to do when one fails.
+#
+# The time is one when little is merged, and off the hour, when GitHub delays or
+# drops scheduled runs most. A night that is dropped costs nothing: the next run
+# releases everything since the last tag.
+on:
+  schedule:
+    - cron: '47 3 * * *'
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+
+# One at a time. A run that waits its turn finds nothing left to release.
+concurrency:
+  group: bge-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Finds master's newest commit and waits until its own ci.yml run has
+  # succeeded, so a release is cut from a tested commit without testing it
+  # again. If a merge lands meanwhile, it waits for that commit instead:
+  # semantic-release only releases the branch's tip.
+  #
+  # It asks for the whole run, not for the gates by name: that covers publish
+  # too, and any gate added later. CodeQL and redis-compat are workflows of their
+  # own, and hold back neither a merge nor a publish, so they don't hold a
+  # release either.
+  #
+  # It fails, rather than skip, when the run failed or never finished: GitHub
+  # notifies about a failed run, and a skipped one looks like a night with
+  # nothing to release.
+  tested:
+    name: tested commit
+    if: github.ref == 'refs/heads/master' && github.repository == 'BoardGamesEmpire/backend'
+    # Longer than the wait below, so the wait's own error is what the log says.
+    timeout-minutes: 95
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.wait.outputs.sha }}
+
+    steps:
+      - name: Wait for the CI run on master's newest commit to succeed
+        id: wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 5400))
+          while :; do
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
+            # A push's run can take a moment to appear, which reads as still running.
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=master" \
+              --jq '.workflow_runs[0] | "\(.status // "none") \(.conclusion // "none") \(.html_url // "")"')"
+            read -r status conclusion url <<< "$run"
+            if [ "$status" = completed ] && [ "$conclusion" = success ]; then
+              echo "$sha passed CI. $url"
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$status" = completed ]; then
+              echo "::error::CI on master's newest commit, $sha, ended in $conclusion, so nothing is released. $url"
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::CI on master's newest commit, $sha, had not finished after an hour and a half, so nothing is released. $url"
+              exit 1
+            fi
+            echo "$sha is still being tested (its CI run: $status). Looking again in 30 seconds."
+            sleep 30
+          done
+
+  # Runs semantic-release, so merged `feat`s, `fix`es and `perf`s are released
+  # without anyone editing a version. When the commits since the last `vX.Y.Z` tag
+  # call for a release, it sets the version in package.json and
+  # package-lock.json, commits `chore(release): X.Y.Z` straight to master and tags
+  # `vX.Y.Z`. When none does, it does nothing, however it was started.
+  #
+  # It pushes with a GitHub App's token, not GITHUB_TOKEN: a push made with
+  # GITHUB_TOKEN starts no workflow, and the release commit's own CI run is what
+  # publishes the release. The App's id and key live in the `release` environment,
+  # which only master may deploy to.
+  #
+  # A merge that lands while this job runs makes its push fail, as a
+  # non-fast-forward, and leaves the run red; the next run releases it all.
+  release:
+    name: release
+    needs: tested
+    environment: release
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+
+    steps:
+      # Full history and tags: semantic-release reads them. The App's token does
+      # the pushing, so the checkout keeps no credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that this is the tested commit
+        shell: bash
+        env:
+          TESTED: ${{ needs.tested.outputs.sha }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$TESTED" ]; then
+            echo "::error::A merge landed just now: master is at $head, and the commit that passed CI is $TESTED. Run this workflow again, or leave it to the next night."
+            exit 1
+          fi
+
+      # Counted as semantic-release counts them: an exact `vX.Y.Z` in this
+      # commit's history. With none, semantic-release would find no release and
+      # cut its default first one, 1.0.0. A plugin's tag, a release candidate's,
+      # or a `v0.1.0` on a commit master never merged doesn't count. The pattern
+      # is RELEASE_TAG's (libs/scripts/src/image-tags/rules.js).
+      - name: Look for a first release
+        id: first
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags="$(git tag --merged HEAD)"
+          if grep -qE '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' <<< "$tags"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No vX.Y.Z tag yet, so nothing is released. The first release, v0.1.0, is tagged by hand (docs/RELEASING.md)."
+          fi
+
+      - name: Check the App's credentials
+        if: steps.first.outputs.found == 'true'
+        shell: bash
+        env:
+          APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_CLIENT_ID" ] || [ -z "$APP_PRIVATE_KEY" ]; then
+            echo "::error::The release environment's RELEASE_APP_CLIENT_ID variable or RELEASE_APP_PRIVATE_KEY secret is empty or unset, so this job can't push the release commit (docs/RELEASING.md)."
+            exit 1
+          fi
+
+      # semantic-release 26 refuses to start below Node 26.13. `check-latest`
+      # takes the newest 26.x, where the runner's cached one can be older. A
+      # range would say it more directly, but Renovate rewrites one to `<29` at
+      # the next major, which any older Node satisfies. It moves the major here
+      # with the other places that name it (.github/renovate.json).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.first.outputs.found == 'true'
+        with:
+          node-version: 26
+          check-latest: true
+
+      # Before the App's token exists, so nothing the install runs can read it.
+      # `npm ci` takes every version, direct and transitive, from
+      # tool/release/package-lock.json, and runs no package's install script.
+      - name: Install semantic-release
+        if: steps.first.outputs.found == 'true'
+        working-directory: tool/release
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Create the App's token
+        id: app-token
+        if: steps.first.outputs.found == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # Run from the repository's root, where .releaserc.json and the version
+      # files are. The commit's author is the App's bot user, whose id the noreply
+      # address needs.
+      - name: Release with semantic-release
+        if: steps.first.outputs.found == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          id="$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)"
+          export GIT_AUTHOR_NAME="${SLUG}[bot]"
+          export GIT_COMMITTER_NAME="${SLUG}[bot]"
+          export GIT_AUTHOR_EMAIL="${id}+${SLUG}[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="${id}+${SLUG}[bot]@users.noreply.github.com"
+          tool/release/node_modules/.bin/semantic-release
