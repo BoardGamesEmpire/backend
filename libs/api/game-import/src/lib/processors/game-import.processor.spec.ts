@@ -659,27 +659,30 @@ describe('GameImportProcessor', () => {
       );
     });
 
-    it('asks nothing of the earlier links of a game announced before (#2069)', async () => {
+    it('leaves the earlier links out of the re-import of a game announced before (#2069)', async () => {
       db.gameSource.updateMany.mockResolvedValue({ count: 0 });
       gameUpsert.upsert.mockResolvedValue(linkedTo([]));
+      baseGameLinks.baseGamesOf.mockResolvedValue(['g-13']);
 
       await processor.process(makeJob(JobNames.GameImport, basePayload));
 
-      expect(baseGameLinks.baseGamesOf).not.toHaveBeenCalled();
+      expect(completedEvent()).toMatchObject({ addedToCatalog: false, baseGameIds: [] });
     });
 
-    // The announcement is claimed by then, so a throw would lose it for good.
-    it('still announces a game when reading its earlier links fails (#2069)', async () => {
-      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
-      gameUpsert.upsert.mockResolvedValue(linkedTo(['g-13']));
+    // Announced without them, an expansion only the earlier import linked would
+    // go out as no expansion, and no later import could put that right. So the
+    // import fails with the announcement unclaimed, and the next one makes it.
+    it('leaves the announcement to a later import when reading the earlier links fails (#2069)', async () => {
+      gameUpsert.upsert.mockResolvedValue(linkedTo([]));
       baseGameLinks.baseGamesOf.mockRejectedValue(new Error('connection reset'));
 
-      await processor.process(makeJob(JobNames.GameImport, basePayload));
+      await expect(processor.process(makeJob(JobNames.GameImport, basePayload))).rejects.toThrow('connection reset');
 
-      expect(completedEvent()).toMatchObject({ isExpansion: true, baseGameIds: ['g-13'] });
-      expect(batchCompletion.checkAndEmit).toHaveBeenCalledWith('batch-1');
-      expect(error).toHaveBeenCalledTimes(1);
-      error.mockRestore();
+      expect(db.gameSource.updateMany).not.toHaveBeenCalled();
+      expect(db.job.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: JobStatus.Completed }) }),
+      );
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     it('carries the origin on the failed event and webhook, with no isExpansion', async () => {

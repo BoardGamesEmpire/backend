@@ -150,6 +150,11 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
       thumbnail: gameData.thumbnailUrl ?? null,
       platformGames: upserted.platformGames,
     };
+    // An earlier import can have linked the game to base games that this batch
+    // and the DataGateway don't name, then failed before it told anyone. Read
+    // before the announcement is claimed: if this throws, the import fails and
+    // a later one still announces the game, with them (#2069).
+    const linkedBefore = await this.baseGameLinks.baseGamesOf(upserted.gameId);
     const { addedToCatalog, completed } = await completeImportJob(this.db, jobId, summary, {
       gatewayId,
       externalId: gameData.externalId,
@@ -158,13 +163,12 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
     // Base games found only now are part of the answer too, so the events
     // name every one the game is linked to when they go out (#122).
     const foundSince = chosenWith.length > 0 ? await this.linkToGamesThatChose(job.data, chosenWith) : [];
-    // So are those an earlier import linked it to, when that one failed before
-    // it told anyone: this batch and the DataGateway may name neither (#2069).
-    const linkedBefore = addedToCatalog ? await this.baseGamesLinkedTo(jobId, upserted.gameId) : [];
+    // Only an announcement needs the earlier links: a re-import tells nobody.
+    const announcedWith = addedToCatalog ? linkedBefore : [];
     const result: ImportJobResult = {
       ...upserted,
-      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince, ...linkedBefore])],
-      isExpansion: upserted.isExpansion || linkedBefore.length > 0,
+      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince, ...announcedWith])],
+      isExpansion: upserted.isExpansion || announcedWith.length > 0,
     };
 
     if (!completed) {
@@ -250,21 +254,6 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
       return links.map(({ baseGameId }) => baseGameId);
     } catch (error) {
       logFailure(this.logger, `Could not link jobId=${jobId} to the games it was chosen with`, error);
-
-      return [];
-    }
-  }
-
-  /**
-   * The base games the game catalog links the game to, whichever import linked
-   * them. Never throws, as for `linkToGamesThatChose`: this import has claimed
-   * the announcement, so no other would make it (#2069).
-   */
-  private async baseGamesLinkedTo(jobId: string, gameId: string): Promise<string[]> {
-    try {
-      return await this.baseGameLinks.baseGamesOf(gameId);
-    } catch (error) {
-      logFailure(this.logger, `Could not read the base games of gameId=${gameId} for jobId=${jobId}`, error);
 
       return [];
     }
