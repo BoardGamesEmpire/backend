@@ -1,48 +1,19 @@
-import { readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { Client } from 'pg';
-import { readShippedSource } from '../support/shipped-sql';
-import { requireDatabaseUrl } from '../support/test-db';
-
-const MIGRATION = '20270102000000_drop_accessory_content_type';
-const DATABASE = 'bge_drop_accessory';
-const MIGRATIONS = resolve(__dirname, '../../../../prisma/migrations');
+import type { MigrationDatabase } from '../support/migration-database';
+import { createMigrationDatabase } from '../support/migration-database';
 
 /**
  * The migration that drops the content type `Accessory`, run over a database
- * that still holds accessory games (#1580). The harness database is already
- * past it, so this builds one of its own, migrated as far as the migration
- * before it.
+ * that still holds accessory games (#1580).
  */
 describe('dropping the accessory content type (#1580)', () => {
-  let admin: Client;
-  let db: Client;
+  let database: MigrationDatabase;
 
-  const migrate = (name: string) => db.query(readShippedSource(`prisma/migrations/${name}/migration.sql`));
-
-  const column = async (sql: string) => (await db.query<{ value: unknown }>(sql)).rows.map(({ value }) => value);
+  const column = (sql: string) => database.column(sql);
 
   beforeAll(async () => {
-    admin = new Client({ connectionString: requireDatabaseUrl() });
-    await admin.connect();
-    await admin.query(`DROP DATABASE IF EXISTS "${DATABASE}" WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE "${DATABASE}"`);
+    database = await createMigrationDatabase('bge_drop_accessory', '20270102000000_drop_accessory_content_type');
 
-    const url = new URL(requireDatabaseUrl());
-    url.pathname = `/${DATABASE}`;
-    db = new Client({ connectionString: url.toString() });
-    await db.connect();
-
-    const earlier = readdirSync(MIGRATIONS, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name < MIGRATION)
-      .map(({ name }) => name)
-      .sort();
-
-    for (const name of earlier) {
-      await migrate(name);
-    }
-
-    await db.query(`
+    await database.db.query(`
       INSERT INTO games (id, title, content_type, updated_at) VALUES
         ('base', 'Base', 'BaseGame', now()),
         ('expansion', 'Expansion', 'Expansion', now()),
@@ -62,13 +33,11 @@ describe('dropping the accessory content type (#1580)', () => {
         VALUES ('gateway', 'gateway-1580', 'localhost', 50099, 'None', '{BaseGame,Accessory,Expansion}', now());
     `);
 
-    await migrate(MIGRATION);
+    await database.migrate();
   }, 120_000);
 
   afterAll(async () => {
-    await db?.end();
-    await admin?.query(`DROP DATABASE IF EXISTS "${DATABASE}" WITH (FORCE)`);
-    await admin?.end();
+    await database?.drop();
   });
 
   it('makes an accessory game and its platform game Unknown', async () => {
@@ -106,8 +75,8 @@ describe('dropping the accessory content type (#1580)', () => {
       'Port',
     ]);
 
-    await db.query(`INSERT INTO games (id, title, updated_at) VALUES ('new', 'New', now())`);
-    await db.query(`
+    await database.db.query(`INSERT INTO games (id, title, updated_at) VALUES ('new', 'New', now())`);
+    await database.db.query(`
       INSERT INTO data_gateways (id, name, connection_url, connection_port, auth_type, updated_at)
         VALUES ('new', 'new-1580', 'localhost', 50099, 'None', now())
     `);
