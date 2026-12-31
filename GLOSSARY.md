@@ -124,7 +124,7 @@ _Avoid_: onboarding on its own
 The permanent, unique identifier a server gives itself when it is first set up, so that clients can tell servers apart.
 
 **Server discovery**:
-What a server tells a client about itself. Before anyone signs in: its identity, its name and the ways to sign in. Once signed in, a fuller view adds the server version, which core areas the server offers, such as households and events, and the plugins running on it.
+What a server tells a client about itself. Before anyone signs in: its identity, its name and the ways to sign in. Once signed in, a fuller view adds which core areas the server offers, such as households and events, and the plugins running on it. Registered users also see the server version there, and anonymous users don't.
 _Avoid_: tier 1 and tier 2 discovery
 
 **Privacy policy**:
@@ -403,7 +403,7 @@ Recording which actor caused a change. A change recorded with no actor is unattr
 _Avoid_: anonymous change, system change
 
 **Ceiling**:
-The largest set of records an actor's permissions let it see or change for one resource type. A list read's own intrinsic scope is narrowed to fit under it. A read may skip the ceiling only on purpose, and must say why where it is made, as server discovery does to tell every signed-in user the same facts about the server.
+The largest set of records an actor's permissions let it see or change for one resource type. A list read's own intrinsic scope is narrowed to fit under it. A read may skip the ceiling only on purpose, and must say why where it is made, as server discovery does to list the plugins running on the server to anyone signed in.
 _Avoid_: ability conditions, authorization filter; ceiling for a quota's limit
 
 **Intrinsic scope**:

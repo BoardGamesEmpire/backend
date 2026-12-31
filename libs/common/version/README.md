@@ -7,7 +7,7 @@ The server version, stamped into the build from the root `package.json`'s `versi
   - The BoardGameGeek, IGDB and stub DataGateways report it on Ping, and the server re-interviews a DataGateway when the version it reports changes (#712).
   - The coordinator reports it on its own Ping, and every process role in its telemetry (#2018).
 - `serverVersion()` is the stamp to show or record, and undefined at `0.0.0`, which means "unknown" (#2018).
-  - Signed-in server discovery leaves its `serverVersion` key out then, and a feedback report stores `null`.
+  - Signed-in server discovery leaves its `serverVersion` key out then, and always for an anonymous user. A feedback report stores `null`.
 
 Nothing reads the version from the environment, so it can't disagree with the build that is running.
 

@@ -113,14 +113,16 @@ export class BgeDiscoveryDto {
 
   /**
    * Where signed-in server discovery is served (#78), relative path. It needs
-   * a signed-in actor, and adds the server version, which this public document
-   * never carries (#2018), the core areas the server offers, such as households
-   * and events, and the plugins running on it.
+   * a signed-in actor, and adds the core areas the server offers, such as
+   * households and events, and the plugins running on it. It also gives a
+   * registered user the server version, which this public document never
+   * carries (#2018).
    */
   @ApiProperty({
     description:
       'Signed-in server discovery endpoint, relative path. Needs a signed-in user or an API key; ' +
-      'gives the server version, the core areas this server offers and the plugins running on it. (bge_ extension)',
+      'lists the core areas this server offers and the plugins running on it, and gives a registered user the ' +
+      'server version. (bge_ extension)',
     example: '/api/discovery/server',
   })
   bgeServerDiscoveryEndpoint!: string;

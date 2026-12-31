@@ -98,7 +98,8 @@ export class ServerDiscoveryDto {
   @ApiPropertyOptional({
     description:
       'The version of Board Games Empire this server runs, for a client to show beside its own, so that a bug ' +
-      'report can quote both. Left out by a build from before the first release, which has no version to report.',
+      'report can quote both. Left out for an anonymous user, and by a build from before the first release, which ' +
+      'has no version to report.',
     example: '0.4.1',
   })
   serverVersion?: string;

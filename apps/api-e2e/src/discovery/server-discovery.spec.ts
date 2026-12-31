@@ -90,7 +90,7 @@ describe('signed-in server discovery (#78)', () => {
     expect(Array.isArray(body.serverPlugins)).toBe(true);
   });
 
-  it('answers an anonymous user the same way, server version (#2018) and plugins included', async () => {
+  it('answers an anonymous user the same way, plugins included, but without the server version (#2018)', async () => {
     const anonymousUser = await actors.anonymous();
     // An anonymous user holds no plugin read, so this fails if the read is
     // ever composed under the actor's ceiling.
@@ -98,7 +98,8 @@ describe('signed-in server discovery (#78)', () => {
 
     const { body } = await readAs(anonymousUser.headers);
 
-    expect(body).toMatchObject(EXPECTED_VERSION);
+    // Only a build with a release to name can fail this one: at 0.0.0 nobody gets a version.
+    expect(body).not.toHaveProperty('serverVersion');
     expect(body.coreAreas).toEqual({ households: true, events: true, friendships: true });
     expect(entryFor(body, plugin.slug)).toEqual({
       slug: plugin.slug,
@@ -224,9 +225,7 @@ describe('signed-in server discovery (#78)', () => {
       .expect(304);
   });
 
-  // That document answers with no session at all, so a version there would reach a
-  // scanner that never signs in. One that signs in anonymously reads the version from
-  // signed-in discovery, which #2018 accepts.
+  // Anyone can read that document, so a version there would reach every scanner (#2018).
   it('keeps the server version out of the public bge-identity document', async () => {
     const { body } = await request(baseUrl).get('/.well-known/bge-identity').expect(200);
 
