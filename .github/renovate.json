@@ -169,16 +169,16 @@
       ]
     },
     {
-      "description": "A Node major moves the base image, the version CI runs (setup-workspace's node-version) and @types/node in one PR (#599, #613). The Dockerfile's comment on its node stage says the first two must move together, and the types would otherwise run ahead of the runtime. The PR opens only once three updates are found, so a lookup that fails on one side can't open it with the others alone. minimumGroupSize counts updates, not packages, so that holds only while each of the three appears once: in the Dockerfile's node stage, setup-workspace and the root package.json. Naming Node's major in a fourth place means raising it. Until then the Dependency Dashboard lists the group. Unlike other npm majors it needs no approval there, which would hold back the group's third member.",
+      "description": "A Node major moves the base image, the version CI runs (setup-workspace's node-version), the one release.yml runs semantic-release on and @types/node in one PR (#599, #613, #601). The Dockerfile's comment on its node stage says the first two must move together, and the types would otherwise run ahead of the runtime. The PR opens only once four updates are found, so a lookup that fails on one side can't open it with the others alone. minimumGroupSize counts updates, not packages, so that holds only while each of the four appears once: in the Dockerfile's node stage, setup-workspace, release.yml and the root package.json. Naming Node's major in a fifth place means raising it. Until then the Dependency Dashboard lists the group. Unlike other npm majors it needs no approval there, which would hold back the group's npm member.",
       "matchManagers": ["dockerfile", "github-actions", "npm"],
       "matchDepNames": ["node", "@types/node"],
       "matchUpdateTypes": ["major"],
       "groupName": "Node.js",
-      "minimumGroupSize": 3,
+      "minimumGroupSize": 4,
       "semanticCommitType": "build",
       "dependencyDashboardApproval": false,
       "prBodyNotes": [
-        "Before merging, update the Node major named in prose: the comment on the `node` stage in `Dockerfile`, the base-image line in `docs/DEPLOYMENT.md`, and the cache-key note in `.github/actions/setup-workspace/action.yml`."
+        "Before merging, update the Node major named in prose: the comment on the `node` stage in `Dockerfile`, the base-image line in `docs/DEPLOYMENT.md`, the cache-key note in `.github/actions/setup-workspace/action.yml`, and the `setup-node` comment in `.github/workflows/release.yml`."
       ]
     },
     {
@@ -209,6 +209,17 @@
       "prBodyNotes": [
         "**This release's tag was moved to a different image.** BuildKit's release tags don't normally move, and this image holds the token that writes the packages. Find out why, from moby/buildkit's releases or advisories, before merging."
       ]
+    },
+    {
+      "description": "semantic-release and its plugins, which release.yml installs from tool/release (#601), move together and apart from the workspace's packages: they change only how releases are made, and the job that runs them can push to master. They keep npm's five-day wait, the weekly window and, for a major, the approval on the Dependency Dashboard. npm stays below 12 here: semantic-release depends on npm, whose bundled packages npm 12 refuses to fetch when it writes the lockfile, until npm/cli#9819 is fixed. separateMajorMinor is off for the reason it is off for better-auth's group.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["tool/release/**"],
+      "groupName": "semantic-release",
+      "separateMajorMinor": false,
+      "semanticCommitType": "ci",
+      "constraints": {
+        "npm": ">=11.10.0 <12"
+      }
     }
   ]
 }

@@ -15,6 +15,9 @@
  *   - `edge` follows master: it moves forward to each commit published, and
  *     never back. The BGE image's `edge` decides for all three packages, and
  *     moves first.
+ *   - `X.Y.Z` names one release and never moves (#601). Only a commit that
+ *     carries the tag `vX.Y.Z` gets one, and it names the same index as that
+ *     commit's `sha-<short>`: a release is never built again.
  *
  * The writes aren't atomic. A publish that fails partway leaves the tags it
  * hadn't written yet as they were: `edge` can then trail a commit that has its
@@ -27,6 +30,15 @@
  */
 
 const REVISION_LABEL = 'org.opencontainers.image.revision';
+const VERSION_LABEL = 'org.opencontainers.image.version';
+
+/**
+ * A release's git tag, and nothing else that may start with `v`. A plugin's
+ * release tag (`plugin-boardgamegeek-v1.0.0`, #1085) and a release candidate's
+ * (`v1.0.0-rc.1`, #2067) are never published as a release. release.yml looks
+ * for a first release with the same pattern.
+ */
+const RELEASE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
@@ -285,6 +297,77 @@ function publishProblems({ commit, manifest, tested, labels }) {
 }
 
 /**
+ * The version a commit releases, from the tags on it, or null when it releases
+ * none (#601). Its images carry one version, the one the build stamped from
+ * package.json, so two release tags on one commit stop the publish, and so does
+ * a tag that names another version.
+ *
+ * @param {{ tags: string[], packageVersion: string }} facts `tags` are the tags
+ *   on the commit; those that aren't exactly `vX.Y.Z` don't count
+ * @returns {string | null} `X.Y.Z`
+ */
+function releaseVersion({ tags, packageVersion }) {
+  const releases = tags.filter((tag) => RELEASE_TAG.test(tag));
+  if (releases.length === 0) {
+    return null;
+  }
+
+  if (releases.length > 1) {
+    throw new Error(`this commit carries ${releases.length} release tags, ${releases.join(' and ')}, not one`);
+  }
+
+  const [tag] = releases;
+  const version = tag.slice(1);
+  if (version !== packageVersion) {
+    throw new Error(`this commit is tagged ${tag}, but its package.json says ${packageVersion}`);
+  }
+
+  return version;
+}
+
+/**
+ * What publish does about one image's `X.Y.Z` tag (#601). Every platform's image
+ * must be labelled with the release's version, so a tag never names an image that
+ * reports another one. A tag that already names the tested index is an earlier
+ * attempt's and counts as done. One that names anything else stops the job.
+ *
+ * @param {{
+ *   image: string,
+ *   version: string,
+ *   digest: string,
+ *   named: string | null,
+ *   tested: Record<string, string>,
+ *   labels: Record<string, Record<string, string>>,
+ * }} facts `digest` is the tested index's, `named` what `X.Y.Z` points at now, or
+ *   null when it doesn't exist; `tested` and `labels` are as for `publishProblems`
+ * @returns {{ action: 'write' } | { action: 'done' } | { action: 'stop', reason: string }}
+ */
+function versionTagDecision({ image, version, digest, named, tested, labels }) {
+  for (const [platform, testedDigest] of Object.entries(tested)) {
+    const labelled = labels[testedDigest][VERSION_LABEL];
+    if (labelled !== version) {
+      return {
+        action: 'stop',
+        reason: `${image}'s ${platform} image is labelled ${labelled || 'no version'}, not ${version}`,
+      };
+    }
+  }
+
+  if (named === null) {
+    return { action: 'write' };
+  }
+
+  if (named === digest) {
+    return { action: 'done' };
+  }
+
+  return {
+    action: 'stop',
+    reason: `${image}:${version} names ${named}, not ${digest}, and a version tag never moves`,
+  };
+}
+
+/**
  * Why `docker buildx imagetools inspect <ref>` failed, from what it printed:
  *
  *   - 'not-found': the tag doesn't exist.
@@ -383,13 +466,16 @@ function testedDigests(outputs, { images, platforms }) {
 }
 
 module.exports = {
+  RELEASE_TAG,
   REVISION_LABEL,
   edgeDecision,
   inspectFailure,
   listedImages,
   namedCommit,
   publishProblems,
+  releaseVersion,
   reuseDecision,
   shaTag,
   testedDigests,
+  versionTagDecision,
 };

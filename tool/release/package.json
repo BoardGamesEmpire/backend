@@ -1,0 +1,12 @@
+{
+  "name": "bge-release",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What release.yml installs to run semantic-release (#601). Not a package, and not an npm workspace: it holds only the pins and, in package-lock.json, every transitive version.",
+  "dependencies": {
+    "@semantic-release/exec": "8.0.1",
+    "@semantic-release/git": "12.0.0",
+    "conventional-changelog-conventionalcommits": "10.4.3",
+    "semantic-release": "26.0.3"
+  }
+}

@@ -45,8 +45,14 @@ concurrency:
 # Any other app's PR stays off for the same reason, the bug agent's (#1192)
 # included: matched on the author being a bot account, so a new automation
 # needs no edit here.
+#
+# A release commit's run stays off too (#601). release.yml pushes one most
+# nights, and at 500 credits each they would take about 15,000 of the plan's
+# 50,000 a month. Matched on the message semantic-release gives the commit
+# (.releaserc.json). Anyone may write that message, and all it does here is run
+# the tasks on the runner.
 env:
-  NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'renovate/') || github.event.pull_request.user.login == 'renovate[bot]' || github.event.pull_request.user.type == 'Bot') }}
+  NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'renovate/') || github.event.pull_request.user.login == 'renovate[bot]' || github.event.pull_request.user.type == 'Bot') || github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release):') }}
   # Where the images publish (#600): `bge`, `bge-boardgamegeek-gateway` and
   # `bge-igdb-gateway` under it, Compose's local names for the three images.
   IMAGE_NAMESPACE: ghcr.io/boardgamesempire
@@ -620,6 +626,12 @@ jobs:
   # records each tag as it is written, and its summary what was published and
   # the tested digests each index lists.
   #
+  # On a commit tagged `vX.Y.Z` it also tags the three packages `X.Y.Z` (#601).
+  # semantic-release pushes a release's commit and then its tag, seconds apart,
+  # so the tag is there long before this job runs. When a tag arrives later, as
+  # the first release's does, re-run this job: it leaves what it wrote before as
+  # it is, and github-release runs after it.
+  #
   # GHCR creates a package private. An org owner makes the three public after
   # their first publish, which can't be undone.
   publish:
@@ -640,6 +652,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # The release's tag, `vX.Y.Z`, or empty on a commit that releases nothing.
+    outputs:
+      release: ${{ steps.tags.outputs.release }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -655,9 +670,35 @@ jobs:
       # TESTED is build-push's digests: each image smoke job pulled exactly
       # its platform's, and this job runs only once both have passed.
       - name: Tag the tested images, and move edge if it should
+        id: tags
         env:
           TESTED: ${{ toJSON(needs.build-push.outputs) }}
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           node libs/scripts/src/bin/publish-images.js --platform linux/amd64 --platform linux/arm64
           "$IMAGE_NAMESPACE/bge" "$IMAGE_NAMESPACE/bge-boardgamegeek-gateway" "$IMAGE_NAMESPACE/bge-igdb-gateway"
+
+  # Creates a release's GitHub Release once publish has tagged its images (#601),
+  # as a pre-release. It runs apart from publish, so that only this job can write
+  # the repository's contents, and it runs only this commit's own script and the
+  # runner's `gh`. A Release that already exists is left as it is, so a re-run
+  # creates only one that an earlier attempt missed.
+  github-release:
+    name: GitHub release
+    needs: publish
+    if: needs.publish.outputs.release != ''
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create the release's GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.publish.outputs.release }}
+        run: node libs/scripts/src/bin/create-github-release.js "$TAG"

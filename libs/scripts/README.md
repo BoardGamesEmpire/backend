@@ -15,6 +15,7 @@ Nothing imports this library. Its entrypoints are invoked by path, from Nx targe
 | `src/bin/check-bundle-externals.js`  | the root `Dockerfile`, after its production-only install             |
 | `src/bin/find-published-images.js`   | `ci.yml`'s `build-push` job, on `master`                             |
 | `src/bin/publish-images.js`          | `ci.yml`'s `publish` job, on `master`                                |
+| `src/bin/create-github-release.js`   | `ci.yml`'s `github-release` job, on a release commit                 |
 | `src/bin/bundle-plugin.mjs`          | each in-tree plugin's `bundle` target (#1084)                        |
 
 Because the call sites are command strings rather than imports, Nx cannot infer
@@ -22,8 +23,9 @@ the dependency. Each consuming target declares these files in its own `inputs`.
 The CI steps need no inputs, because they run uncached. The image build mounts
 `src/` from its build context, so Docker's own layer cache tracks the file.
 
-The two image entrypoints run on the runner's own Node, with no install, in jobs
-that hold a token that writes the images' packages. So they use nothing but
+The two image entrypoints and `create-github-release.js` run on the runner's own
+Node, with no install, in jobs that hold a token that writes the images' packages
+or the repository's contents. So they use nothing but
 Node's own modules, and nothing Node 20 lacks: the arm64 runner ships Node 20,
 and the amd64 runner Node 22 (#600).
 
@@ -114,12 +116,20 @@ known gap, a ceiling that reaches the include through a variable or a call.
 
 `src/image-tags/rules.spec.js` covers the rules the image jobs publish by
 (#600): whether build-push builds an image or tests an earlier attempt's again,
-whether `edge` moves, and whether an index lists exactly the digests the smoke
-suite tested. It drives them with the registry's answers as data, and with a
+whether `edge` moves, whether an index lists exactly the digests the smoke
+suite tested, which version a commit releases, and whether that version's tag is
+written, already there or refused (#601). It drives them with the registry's answers as data, and with a
 stand-in for GitHub's compare over a line of commits, so a comparison asked the
 wrong way round, which would move `edge` back, fails a test. The calls that
-fetch those answers, in `registry.js` and `github.js`, have no unit tests. The
-header of `src/image-tags/rules.js` explains the rules.
+fetch those answers, in `registry.js` and `github.js`, have no unit tests, apart
+from the release tag lookup: `github.spec.js` covers it over a stand-in for
+GitHub's answers, annotated tags included. The header of
+`src/image-tags/rules.js` explains the rules.
+
+`src/release/rules.spec.js` covers where a release's notes start (#601): the
+newest earlier version that has a GitHub Release, by version and never at a
+plugin's release, a release candidate or a draft. `docs/RELEASING.md` explains how
+releases are made.
 
 `src/bgg` and `src/igdb` are **not** part of this library; those ad-hoc scripts
 still live in the top-level `scripts/` directory and are covered by no target

@@ -16,7 +16,7 @@ The BGE image is the default target. The DataGateways stay out of it: a deployme
 
 Each image:
 
-- is `node:24-alpine`, pinned by digest, the Node major CI runs. Renovate moves the digest (#599).
+- is `node:26-alpine`, pinned by digest, the Node major CI runs. Renovate moves the digest (#599).
 - runs as the `node` user (uid and gid 1000), with `NODE_ENV=production` on every channel: an `edge` image is a release channel, not a development build.
 - keeps the workspace's layout under `/app`: one production install of every workspace's dependencies, and each bundle at `apps/<app>/dist/main.js`. A bundle runs exactly as it does from a checkout. The three images share that install, so the gateway images are about as large as the BGE image, but pulling all three downloads it once.
 - carries the OCI labels `org.opencontainers.image.source`, `.revision`, `.version` and `.created`, from the build arguments `REVISION`, `VERSION` and `CREATED`. They are empty unless passed; CI passes all three (see [Published images](#published-images)).
@@ -61,11 +61,35 @@ CI publishes the three images to GitHub's container registry from each commit on
 - **Tags:**
   - `edge` follows `master`: each publish moves it forward to its commit, and never back. The three packages' `edge` move in the same run, the BGE image's first. A run that fails partway leaves the rest where they were until it is re-run or a newer commit publishes, so for images that were tested together, pull one `sha-<short>`.
   - `sha-<short>`, the first seven characters of a commit, names that commit's images and never moves.
-  - Version tags come with releases (#601).
+  - `X.Y.Z` names one release and never moves (#601). It holds the same images as that commit's `sha-<short>`. There is no `latest` or `stable` yet (#2067). [RELEASING.md](RELEASING.md) says when releases are made.
 - **Platforms:** each tag holds a `linux/amd64` and a `linux/arm64` image, and a pull takes the host's. Each was tested on a runner of its own platform, and a tag lists exactly the images that passed.
-- **Labels:** `org.opencontainers.image.revision` names the commit, `.version` the version the build stamps, and `.created` the commit's date.
+- **Labels:** `org.opencontainers.image.revision` names the commit, `.version` the version the build stamps, and `.created` the commit's date. An `edge` image's version is the last release's, so tell two of them apart by the commit.
 
 GHCR creates a package private. Once an org owner has made these public, after their first publish, pulling them needs no credentials.
+
+### Following releases with Renovate
+
+If a repository of yours names these images and Renovate updates it, three of Renovate's defaults matter:
+
+- **Versioning:** set `versioning` to `semver`. By default, Renovate reads the suffix of a container tag, such as `-rc.1`, as a variant of the image and not as a pre-release.
+- **Release age:** GitHub's container registry doesn't say when a tag was published. If you set `minimumReleaseAge`, Renovate holds these updates for good, unless `minimumReleaseAgeBehaviour` is `timestamp-optional`. With that setting it proposes them at once, so the wait doesn't protect you here.
+- **Automerge:** while the version is `0.x`, a minor release can hold a breaking change, so don't automerge minor updates without reading the notes. A rule for minor and patch updates doesn't cover `digest` updates, which is how a moved `edge` arrives if you pin it by digest.
+
+```json
+{
+  "packageRules": [
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/boardgamesempire/bge", "ghcr.io/boardgamesempire/bge-*"],
+      "versioning": "semver",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "groupName": "Board Games Empire"
+    }
+  ]
+}
+```
+
+The group puts the BGE image and its DataGateways in one pull request, but Renovate doesn't check that their versions match. If a release was only partly published, some of them stay at the older version. Before you merge, check that they all move to the same one, as they were tested.
 
 ## Roles
 
