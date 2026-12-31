@@ -555,6 +555,16 @@ jobs:
           # so git fetches the few contents the version needs without one.
           persist-credentials: false
 
+      # Nothing else here reads compose.yaml's `build` sections: the images are
+      # built with `docker build`, below, and the suite runs them by name. So a
+      # target renamed in the Dockerfile and below would break only the next
+      # `docker compose build` (#675). This evaluates each service's build and
+      # builds nothing. It fails on BuildKit's Dockerfile warnings too. The answer
+      # is the same on every platform, and master's commits have had it already.
+      - name: Check compose.yaml's builds against the Dockerfile
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        run: docker compose --profile split build --check
+
       # On master, the images under test are the digests build-push pushed,
       # named as the suite expects. The login comes off again before the
       # install, so no token sits on disk while npm and the suite run.
