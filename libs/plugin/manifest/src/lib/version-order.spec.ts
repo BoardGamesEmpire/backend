@@ -79,6 +79,24 @@ describe('satisfiesBgeCompat (#1099)', () => {
     expect(satisfiesBgeCompat('0.2.0-beta.1', '>=0.1.0')).toBe(true);
   });
 
+  // The builds that follow a release are prereleases of its next patch, so they
+  // run what the next patch would (#2076).
+  it.each(['^0.5.0', '~0.5.0', '>=0.5.0', '0.5.x'])(
+    'accepts an edge or dev build after 0.5.0 for %s, which takes later patches (#2076)',
+    (range) => {
+      expect(satisfiesBgeCompat('0.5.1-edge.25', range)).toBe(true);
+      expect(satisfiesBgeCompat('0.5.1-dev', range)).toBe(true);
+    },
+  );
+
+  it.each(['0.5.0', '<=0.5.0', '0.4.0 - 0.5.0', '^0.6.0'])(
+    'refuses one for %s, which 0.5.1 is outside too (#2076)',
+    (range) => {
+      expect(satisfiesBgeCompat('0.5.1-edge.25', range)).toBe(false);
+      expect(satisfiesBgeCompat('0.5.1', range)).toBe(false);
+    },
+  );
+
   it('refuses a version outside the range (#1099)', () => {
     expect(satisfiesBgeCompat('0.2.0', '>=1.0.0')).toBe(false);
   });

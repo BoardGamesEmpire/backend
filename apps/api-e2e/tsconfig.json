@@ -61,6 +61,9 @@
       "path": "../../libs/common/services"
     },
     {
+      "path": "../../libs/common/version"
+    },
+    {
       "path": "../../libs/api/vocabulary"
     },
     {

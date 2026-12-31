@@ -9,6 +9,7 @@ Nothing imports this library. Its entrypoints are invoked by path, from Nx targe
 | `src/bin/prisma-generate.js`         | `@bge/database:generate`                                             |
 | `src/bin/buf-export.js`              | `@boardgamesempire/proto-gateway:buf-export`                         |
 | `src/bin/generate-bge-version.js`    | `@board-games-empire/version:generate`, `plugin-toolkit:generate`    |
+| `src/bin/print-build-version.js`     | `ci.yml`'s `build-push` and `image-smoke` jobs (#2076)               |
 | `src/bin/check-spec-swcrc.js`        | the "Check spec swcrc source maps" step in `ci.yml`'s `main` job     |
 | `src/bin/check-migrations.js`        | `npm run db:migrate:check`, which `ci.yml`'s `main` job runs         |
 | `src/bin/check-migration-history.js` | `npm run db:migrate:check-history`, which `ci.yml`'s `main` job runs |
@@ -23,9 +24,9 @@ the dependency. Each consuming target declares these files in its own `inputs`.
 The CI steps need no inputs, because they run uncached. The image build mounts
 `src/` from its build context, so Docker's own layer cache tracks the file.
 
-The two image entrypoints and `create-github-release.js` run on the runner's own
-Node, with no install, in jobs that hold a token that writes the images' packages
-or the repository's contents. So they use nothing but
+The two image entrypoints, `print-build-version.js` and `create-github-release.js`
+run on the runner's own Node, with no install, in jobs that hold a token that
+writes the images' packages or the repository's contents. So they use nothing but
 Node's own modules, and nothing Node 20 lacks: the arm64 runner ships Node 20,
 and the amd64 runner Node 22 (#600).
 
@@ -125,6 +126,18 @@ fetch those answers, in `registry.js` and `github.js`, have no unit tests, apart
 from the release tag lookup: `github.spec.js` covers it over a stand-in for
 GitHub's answers, annotated tags included. The header of
 `src/image-tags/rules.js` explains the rules.
+
+`src/server-version/history.spec.js` works out the server version of commits in
+throwaway git repositories (#2076): a release, a release that arrived by a merge,
+a merged branch and a squash after one, and the next release. It covers changes
+to `package.json` that aren't a release, a dependency's and its layout, and a
+clone without file contents, as CI's is. It also covers what has to fail rather
+than guess, because a wrong guess calls an edge build a release: a shallow clone,
+a file git can't fetch, a version that isn't a plain `X.Y.Z`, and one that a
+reverted release commit lowered.
+`src/server-version/stamp.spec.js` covers what `generate-bge-version.js` then
+stamps: the version a build is given, a dev build's when it is given none, and
+the plain version the plugin author CLI holds. `docs/RELEASING.md` has the scheme.
 
 `src/release/rules.spec.js` covers where a release's notes start (#601): the
 newest earlier version that has a GitHub Release, by version and never at a

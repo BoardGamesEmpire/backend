@@ -8,6 +8,7 @@ import {
   awaitImport,
   currentUser,
   readGame,
+  readServerVersion,
   registerGateway,
   searchGateway,
   searchGatewayOverSocket,
@@ -42,6 +43,9 @@ const TEARDOWN_TIMEOUT_MS = 5 * 60_000;
 
 /** The label in which the BGE image names the web client it carries (#598). */
 const WEB_CLIENT_LABEL = 'io.github.boardgamesempire.web.image';
+
+/** The label that holds the server version the image was built as (#2076). */
+const VERSION_LABEL = 'org.opencontainers.image.version';
 
 /** The events by which a search over Socket.IO reports that a source, the frame or the session failed. */
 const SOCKET_FAILURES = new Set([
@@ -117,6 +121,22 @@ describe('the BGE images, run as the split profile', () => {
       session = await signIn(stack.baseUrl, email, password);
 
       await expect(currentUser(stack.baseUrl, session)).resolves.toMatchObject({ id: userId, email });
+    });
+
+    // The label and the stamp come from one build argument. An image built
+    // without it, as `docker compose build` does, has an empty label and calls
+    // itself a dev build. CI always passes it, so there an empty label means
+    // the workflow lost it, and the image would ship as a dev build.
+    it("reports the version its image is labelled with, or a dev build's when it has no label (#2076)", async () => {
+      const label = await stack.imageLabel('api', VERSION_LABEL);
+      const version = await readServerVersion(stack.baseUrl, required(session, 'session'));
+      console.log(`[smoke] the server reports ${version}, and its image is labelled ${label || 'with no version'}`);
+
+      if (process.env['CI'] && !label) {
+        throw new Error('CI built this image without its VERSION argument');
+      }
+
+      expect(version).toEqual(label || expect.stringMatching(/^\d+\.\d+\.\d+-dev$/));
     });
   });
 

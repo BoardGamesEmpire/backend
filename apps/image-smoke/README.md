@@ -5,6 +5,7 @@ Tests the images, not a checkout (#600). It runs the BGE image and both DataGate
 - a first boot on an empty database, with every role up;
 - both gateway images healthy, without real credentials;
 - a sign-up and a sign-in;
+- a server version that matches the image's label;
 - a search and an import through a stub gateway (`apps/stub-gateway`), over HTTP and Socket.IO;
 - the bundled web client in headless Chromium;
 - a shutdown in which every role and gateway exits 0, with no error logged on the way.

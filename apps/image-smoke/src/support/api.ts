@@ -58,6 +58,14 @@ export async function currentUser(baseUrl: string, session: Session): Promise<Se
   return body?.user;
 }
 
+/** The server version signed-in server discovery reports, or undefined when it leaves the key out. */
+export async function readServerVersion(baseUrl: string, session: Session): Promise<string | undefined> {
+  const response = await fetch(`${baseUrl}/api/discovery/server`, { headers: bearer(session) });
+  const body = await expectOk<{ serverVersion?: string }>(response, 'Reading signed-in server discovery');
+
+  return body.serverVersion;
+}
+
 export interface GatewayRegistration {
   readonly connection_attempt: boolean;
   readonly connection_response: { readonly message?: string; readonly success: boolean } | null;

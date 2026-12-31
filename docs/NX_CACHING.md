@@ -263,8 +263,10 @@ upgrade.
 
 ## A server version change re-runs what bundles or checks it
 
-`@bge/version`'s `generate` stamps the root `package.json`'s version into the
-gitignored `src/lib/generated/bge-version.ts`, which every app bundles. A target
+`@bge/version`'s `generate` stamps the server version into the gitignored
+`src/lib/generated/bge-version.ts`, which every app bundles. The version comes
+from `BGE_BUILD_VERSION`, or else from the root `package.json`, and both are
+among `generate`'s inputs, with the scripts it runs (#2076). A target
 that bundles or checks the version has to hash that file, or a release restores
 the build before it (#2018):
 
@@ -289,8 +291,12 @@ A spec that only passes the version along mocks `@bge/version` instead, and then
 needs no entry.
 
 To check it, build an app twice, so that the second run is a cache hit, then
-change the root `package.json`'s version and build again: it should execute, and
+build again with `BGE_BUILD_VERSION=9.9.9` set: it should execute, and
 `dist/main.js` should carry the new version.
+
+Only the image build sets `BGE_BUILD_VERSION`, and it runs without Nx's cache.
+CI's typecheck, test and build tasks leave it unset. An edge build's version
+changes with every merge, so with it set, no merge could reuse an app build.
 
 ## `@bge/database:test` hashes the TypeScript that names a permission
 

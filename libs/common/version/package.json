@@ -23,7 +23,12 @@
         "cache": true,
         "inputs": [
           "{workspaceRoot}/package.json",
-          "{workspaceRoot}/libs/scripts/src/bin/generate-bge-version.js"
+          "{workspaceRoot}/libs/scripts/src/bin/generate-bge-version.js",
+          "{workspaceRoot}/libs/scripts/src/server-version/next-patch.js",
+          "{workspaceRoot}/libs/scripts/src/server-version/stamp.js",
+          {
+            "env": "BGE_BUILD_VERSION"
+          }
         ],
         "outputs": [
           "{projectRoot}/src/lib/generated/bge-version.ts"
@@ -70,7 +75,7 @@
           "^build",
           "^generate"
         ],
-        "// inputs": "The list @nx/jest infers, plus the generated bge-version.ts (the last entry): the spec compares it with the root package.json, so a version change must re-run it rather than replay a cached pass (#2018). See docs/NX_CACHING.md.",
+        "// inputs": "The list @nx/jest infers, plus the generated bge-version.ts (the last entry): the spec compares it with BGE_BUILD_VERSION or the root package.json, so a version change must re-run it rather than replay a cached pass (#2018). See docs/NX_CACHING.md.",
         "inputs": [
           "default",
           "^production",

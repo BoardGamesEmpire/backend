@@ -7,6 +7,14 @@
 #   docker build --target boardgamegeek-gateway -t bge-boardgamegeek-gateway .
 #   docker build --target igdb-gateway -t bge-igdb-gateway .
 #
+# Each takes VERSION, the server version it reports and is labelled with (#2076).
+# CI passes it. Without it, the build reports a dev version, such as `0.5.1-dev`
+# after `0.5.0`, and the label is empty. To build a release from its source:
+#
+#   docker build --build-arg VERSION=0.5.0 -t bge .
+#
+# compose.yaml passes it from BGE_BUILD_VERSION.
+#
 # The BGE image runs one role per container, chosen by BGE_ROLES. How to run
 # it, and what each role needs, is in docs/DEPLOYMENT.md. It also carries the
 # web client's build, which the api serves (#598).
@@ -52,6 +60,8 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --no-audit --no-fund
 
 # The full install, and the builds. `.env` comes from `.env.example`, as in CI.
+# VERSION is declared after the install, so that a new version doesn't run the
+# install again: an argument is part of every later RUN's cache key.
 FROM node AS build
 WORKDIR /app
 ENV NX_DAEMON=false \
@@ -61,8 +71,9 @@ RUN --mount=type=cache,target=/root/.npm \
     --mount=type=cache,target=/root/.cache/prisma \
     npm ci --no-audit --no-fund
 COPY . .
+ARG VERSION
 RUN cp .env.example .env \
- && npx nx run-many -t build --skipSync -p \
+ && BGE_BUILD_VERSION="${VERSION}" npx nx run-many -t build --skipSync -p \
       @boardgamesempire/launcher \
       @boardgamesempire/api \
       @boardgamesempire/worker \

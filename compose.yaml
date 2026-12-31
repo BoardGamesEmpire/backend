@@ -4,6 +4,10 @@
 #
 #   docker compose --profile split up --build
 #
+# To build a release from its source, name it, or it calls itself a dev build:
+#
+#   BGE_BUILD_VERSION=0.5.0 docker compose --profile split up --build
+#
 # Without `--profile split`, only Postgres and Redis start. docs/DEPLOYMENT.md
 # covers the settings, what "ready" means for each role, and the first boot.
 #
@@ -13,11 +17,17 @@
 
 name: bge
 
+# The server version the built images report and are labelled with. Left out,
+# they call themselves a dev build (#2076).
+x-build-args: &build-args
+  VERSION: ${BGE_BUILD_VERSION:-}
+
 x-bge: &bge
   image: ${BGE_IMAGE:-bge:local}
   build:
     context: .
     target: bge
+    args: *build-args
   profiles: [split]
   restart: unless-stopped
   # Node runs as PID 1 otherwise, and PID 1 ignores SIGTERM until a handler
@@ -184,6 +194,7 @@ services:
     build:
       context: .
       target: boardgamegeek-gateway
+      args: *build-args
     profiles: [split]
     restart: unless-stopped
     init: true
@@ -206,6 +217,7 @@ services:
     build:
       context: .
       target: igdb-gateway
+      args: *build-args
     profiles: [split]
     restart: unless-stopped
     init: true

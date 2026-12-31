@@ -9,7 +9,12 @@
     "generate": {
       "executor": "nx:run-commands",
       "cache": true,
-      "inputs": ["{workspaceRoot}/package.json", "{workspaceRoot}/libs/scripts/src/bin/generate-bge-version.js"],
+      "inputs": [
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/libs/scripts/src/bin/generate-bge-version.js",
+        "{workspaceRoot}/libs/scripts/src/server-version/next-patch.js",
+        "{workspaceRoot}/libs/scripts/src/server-version/stamp.js"
+      ],
       "outputs": ["{projectRoot}/src/lib/generated/bge-version.ts"],
       "options": {
         "command": "node libs/scripts/src/bin/generate-bge-version.js libs/plugin/toolkit/src/lib/generated/bge-version.ts"

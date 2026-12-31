@@ -2,8 +2,7 @@ import type { Plugin } from '@bge/database';
 import { PluginCategory, PluginScope } from '@bge/database';
 import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { serverVersion } from '@bge/version';
 import request from 'supertest';
 import { arrangeInventoryPlugin, arrangePluginLoad } from '../plugin/inventory-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
@@ -11,14 +10,11 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 
 /**
- * The version the api under test was stamped with, from the root package.json.
- * At 0.0.0, before the first release, the api has no server version to report
- * (#2018). Worked out here, so a release doesn't break this suite.
+ * The version the api under test was stamped with (#2018), read from the stamp
+ * its build bundled: a build that is given no version makes one up (#2076).
+ * What the stamp holds is `@bge/version`'s own spec's to check.
  */
-const { version: STAMPED_VERSION } = JSON.parse(
-  readFileSync(join(__dirname, '..', '..', '..', '..', 'package.json'), 'utf8'),
-) as { version: string };
-const EXPECTED_VERSION = STAMPED_VERSION === '0.0.0' ? {} : { serverVersion: STAMPED_VERSION };
+const EXPECTED_VERSION = { serverVersion: serverVersion() };
 
 /**
  * Signed-in server discovery on the wire (#78): who may read it, its shape,
@@ -98,7 +94,6 @@ describe('signed-in server discovery (#78)', () => {
 
     const { body } = await readAs(anonymousUser.headers);
 
-    // Only a build with a release to name can fail this one: at 0.0.0 nobody gets a version.
     expect(body).not.toHaveProperty('serverVersion');
     expect(body.coreAreas).toEqual({ households: true, events: true, friendships: true });
     expect(entryFor(body, plugin.slug)).toEqual({
