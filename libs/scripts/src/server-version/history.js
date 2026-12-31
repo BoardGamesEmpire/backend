@@ -63,14 +63,14 @@ function versionBefore(cwd, commit) {
 }
 
 /**
- * The commit that set the version HEAD carries: the newest one, along the first
+ * The commit that set the version `head` carries: the newest one, along the first
  * parents, whose package.json has another version than the commit before it.
  * The versions are compared, not the text, since most changes to package.json
  * are a dependency's. Following first parents counts a merged branch as the one
  * merge it was.
  */
-function releaseCommit(cwd) {
-  const changed = git(cwd, ['log', '--first-parent', '--format=%H', 'HEAD', '--', 'package.json'], 'the history');
+function releaseCommit(cwd, head) {
+  const changed = git(cwd, ['log', '--first-parent', '--format=%H', head, '--', 'package.json'], 'the history');
   const release = changed.split('\n').find((commit) => {
     return commit !== '' && versionAt(cwd, commit) !== versionBefore(cwd, commit);
   });
@@ -82,17 +82,31 @@ function releaseCommit(cwd) {
 }
 
 /**
- * Where the count starts: the commit that set the version, or the release's tag
- * when that is older. It is older only after someone lowered the version and
- * then restored it. Counting from the restoring commit would call it the release
- * a second time, and give the merges after it numbers already used.
+ * Where the count starts: the commit that set the version, or, when the
+ * release's tag is older than that, the commit that had set it by the tag. The
+ * tag is older only after someone lowered the version and then restored it.
+ * Counting from the restoring commit would call it the release a second time,
+ * and give the merges after it numbers already used. So would counting from the
+ * tag itself, when it was put on a later commit than the release.
  */
 function countedFrom(cwd, release, version) {
   const tag = `refs/tags/v${version}`;
+  const merged = git(cwd, ['for-each-ref', '--format=%(refname)', `--merged=${release}`, tag], `the tag v${version}`);
 
-  return (
-    git(cwd, ['for-each-ref', '--format=%(refname)', `--merged=${release}`, tag], `the tag v${version}`) || release
-  );
+  return merged === '' ? release : releaseCommit(cwd, merged);
+}
+
+/**
+ * The highest version released by HEAD, or HEAD's own when nothing released is
+ * above it. The version before the newest change counts as released too, since
+ * a release's tag can be missing. Only the tags show a release further back,
+ * when a lowered version was raised again but not all the way.
+ */
+function lastRelease(cwd, release, version) {
+  const tags = git(cwd, ['for-each-ref', '--format=%(refname:lstrip=2)', '--merged=HEAD', 'refs/tags/v*'], 'the tags');
+  const released = [versionBefore(cwd, release), ...tags.split('\n').map((tag) => tag.slice(1))];
+
+  return released.reduce((highest, each) => (isLower(highest, each) ? each : highest), version);
 }
 
 /**
@@ -103,8 +117,8 @@ function countedFrom(cwd, release, version) {
  * is what the commit that set the version can look like, so an edge build
  * would call itself a release.
  *
- * A lowered version is refused too, as a revert of a release commit leaves it:
- * the later code would call itself the older release.
+ * A version below the last release's is refused too, as a revert of a release
+ * commit leaves it: the later code would call itself the older release.
  *
  * @param {{ cwd: string }} options the repository's root
  * @returns {string} `X.Y.Z` or `X.Y.(Z+1)-edge.<n>`
@@ -114,13 +128,13 @@ function versionAtHead({ cwd }) {
     throw new Error('this is a shallow clone, which cannot say what the last release was. Fetch the whole history');
   }
 
-  const release = releaseCommit(cwd);
+  const release = releaseCommit(cwd, 'HEAD');
   const version = versionAt(cwd, 'HEAD');
   const edge = `${nextPatch(version)}-edge`;
-  const before = versionBefore(cwd, release);
-  if (isLower(version, before)) {
+  const last = lastRelease(cwd, release, version);
+  if (last !== version) {
     throw new Error(
-      `commit ${release} lowered the version in package.json from ${before} to ${version}. Restore ${before}`,
+      `commit ${release} set the version in package.json to ${version}, below the last release's, ${last}. Restore ${last}`,
     );
   }
 

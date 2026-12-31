@@ -136,10 +136,10 @@ describe('versionAtHead (#2076)', () => {
     commit('first', manifest(lowered));
     commit(`chore(release): ${released}`, manifest(released));
     commit('Revert the release', manifest(lowered));
-    expect(() => versionAtHead({ cwd: repo })).toThrow(`from ${released} to ${lowered}`);
+    expect(() => versionAtHead({ cwd: repo })).toThrow(`to ${lowered}, below the last release's, ${released}`);
 
     commit('later', { later: '' });
-    expect(() => versionAtHead({ cwd: repo })).toThrow(`from ${released} to ${lowered}`);
+    expect(() => versionAtHead({ cwd: repo })).toThrow(`to ${lowered}, below the last release's, ${released}`);
   });
 
   it('counts on from the release once a lowered version is restored, so that no number is used twice', () => {
@@ -155,6 +155,52 @@ describe('versionAtHead (#2076)', () => {
 
     commit('chore(release): 0.5.2', manifest('0.5.2'));
     expect(versionAtHead({ cwd: repo })).toBe('0.5.2');
+  });
+
+  it('counts a restored version from the commit that first set it, when its tag sits on a later one', () => {
+    commit('first', manifest('0.4.0'));
+    commit('chore(release): 0.5.0', manifest('0.5.0'));
+    commit('later', { later: '' });
+    git(repo, 'tag', 'v0.5.0');
+    commit('fix', { fix: '' });
+    expect(versionAtHead({ cwd: repo })).toBe('0.5.1-edge.2');
+
+    commit('Revert the release', manifest('0.4.0'));
+    commit('restore the version', manifest('0.5.0'));
+    expect(versionAtHead({ cwd: repo })).toBe('0.5.1-edge.4');
+  });
+
+  // Each step up looks like a release on its own, so only the tag shows that a
+  // later version was released (#2076).
+  it('refuses a version raised again, but not all the way to the last release', () => {
+    for (const version of ['0.5.0', '0.5.1', '0.5.2', '0.5.10']) {
+      commit(`chore(release): ${version}`, manifest(version));
+      git(repo, 'tag', '-a', '-m', `v${version}`, `v${version}`);
+    }
+
+    commit('Revert the releases', manifest('0.5.0'));
+    expect(() => versionAtHead({ cwd: repo })).toThrow('Restore 0.5.10');
+
+    commit('restore too little', manifest('0.5.2'));
+    expect(() => versionAtHead({ cwd: repo })).toThrow('Restore 0.5.10');
+
+    commit('later', { later: '' });
+    expect(() => versionAtHead({ cwd: repo })).toThrow('Restore 0.5.10');
+
+    commit('restore the version', manifest('0.5.10'));
+    expect(versionAtHead({ cwd: repo })).toBe('0.5.11-edge.4');
+  });
+
+  it("doesn't take a tag for the last release when it is a release candidate's, or on another branch", () => {
+    commit('first', manifest('0.5.0'));
+    git(repo, 'tag', 'v1.0.0-rc.1');
+    git(repo, 'checkout', '-q', '-b', 'other');
+    commit('elsewhere', manifest('2.0.0'));
+    git(repo, 'tag', 'v2.0.0');
+    git(repo, 'checkout', '-q', 'master');
+    commit('later', { later: '' });
+
+    expect(versionAtHead({ cwd: repo })).toBe('0.5.1-edge.1');
   });
 
   it('goes by the commit that set the version when the tag sits on a later one', () => {

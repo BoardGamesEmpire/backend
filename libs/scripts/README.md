@@ -133,8 +133,8 @@ a merged branch and a squash after one, and the next release. It covers changes
 to `package.json` that aren't a release, a dependency's and its layout, and a
 clone without file contents, as CI's is. It also covers what has to fail rather
 than guess, because a wrong guess calls an edge build a release: a shallow clone,
-a file git can't fetch, a version that isn't a plain `X.Y.Z`, and one that a
-reverted release commit lowered.
+a file git can't fetch, a version that isn't a plain `X.Y.Z`, and one below the
+last release's, as a reverted release commit leaves it.
 `src/server-version/stamp.spec.js` covers what `generate-bge-version.js` then
 stamps: the version a build is given, a dev build's when it is given none, and
 the plain version the plugin author CLI holds. `docs/RELEASING.md` has the scheme.
