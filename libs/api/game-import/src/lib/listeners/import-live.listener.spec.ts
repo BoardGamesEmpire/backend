@@ -59,11 +59,10 @@ describe('ImportLiveListener (#1541)', () => {
       {
         ...CONTEXT,
         baseGameIds: ['base-1'],
-        gameCreated: true,
         gameTitle: 'Catan',
         isExpansion: false,
         platformGames: [],
-        sourceCreated: true,
+        addedToCatalog: true,
         thumbnail: 'http://x/y.png',
       },
       new Date(),

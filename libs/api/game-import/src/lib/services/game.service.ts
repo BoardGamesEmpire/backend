@@ -31,9 +31,7 @@ interface UpsertedGame {
    */
   contentType: ContentType;
 
-  gameCreated: boolean;
   gameId: string;
-  sourceCreated: boolean;
 }
 
 @Injectable()
@@ -68,7 +66,7 @@ export class GameUpsertService {
     choices: ImportChoices = {},
   ): Promise<ImportJobResult> {
     const gameData = inMarkdown(fetched, contentFormat);
-    const { contentType, gameId, gameCreated, sourceCreated } = await this.upsertGameRecord(gameData, gatewayId);
+    const { contentType, gameId } = await this.upsertGameRecord(gameData, gatewayId);
 
     const platformGames = await this.upsertRelations(gameId, gameData, gatewayId);
 
@@ -87,7 +85,7 @@ export class GameUpsertService {
     // this game if this look misses it (#1576).
     await this.productGameLinks.linkGame({ externalId: gameData.externalId, gameId, gatewayId });
 
-    return { gameId, gameCreated, sourceCreated, platformGames, baseGameIds, baseGameToAdd, isExpansion };
+    return { gameId, platformGames, baseGameIds, baseGameToAdd, isExpansion };
   }
 
   private async upsertGameRecord(gameData: GameData, gatewayId: string): Promise<UpsertedGame> {
@@ -122,12 +120,7 @@ export class GameUpsertService {
       });
 
       this.logger.debug(`Created game id=${game.id} externalId=${gameData.externalId}`);
-      return {
-        contentType: toDbContentType(gameData.contentType),
-        gameId: game.id,
-        gameCreated: true,
-        sourceCreated: true,
-      };
+      return { contentType: toDbContentType(gameData.contentType), gameId: game.id };
     } catch (error) {
       // A concurrent duplicate import can win the race between our findUnique
       // and this create, tripping the GameSource(gatewayId, externalId) unique
@@ -188,7 +181,7 @@ export class GameUpsertService {
 
     if (game.frozenAt) {
       this.logger.debug(`Skipped update for frozen game id=${game.id}`);
-      return { contentType: game.contentType, gameId: game.id, gameCreated: false, sourceCreated: false };
+      return { contentType: game.contentType, gameId: game.id };
     }
 
     await this.db.game.update({
@@ -200,12 +193,7 @@ export class GameUpsertService {
       },
     });
 
-    return {
-      contentType: toDbContentType(gameData.contentType),
-      gameId: game.id,
-      gameCreated: false,
-      sourceCreated: false,
-    };
+    return { contentType: toDbContentType(gameData.contentType), gameId: game.id };
   }
 
   /**

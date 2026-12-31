@@ -21,8 +21,7 @@ const makeCompleted = (ctx: Partial<ImportJobCompletedContext> = {}) =>
       origin: ImportJobOrigin.Requested,
       gameTitle: 'Catan',
       thumbnail: 'http://x/y.png',
-      gameCreated: true,
-      sourceCreated: true,
+      addedToCatalog: true,
       platformGames: [],
       baseGameIds: [],
       isExpansion: false,
@@ -72,8 +71,8 @@ describe('ImportActivityListener', () => {
     );
   });
 
-  it('skips re-imports (no new source)', async () => {
-    await listener.handle(makeCompleted({ sourceCreated: false }));
+  it('skips a game an import announced before (#2069)', async () => {
+    await listener.handle(makeCompleted({ addedToCatalog: false }));
     expect(db.importActivity.create).not.toHaveBeenCalled();
   });
 

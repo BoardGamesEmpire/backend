@@ -82,11 +82,15 @@ export class ImportJobStartedEvent extends MutationEvent<Job> {
 type ImportJobCompletedSnapshot = Readonly<Pick<Job, 'id' | 'status'> & { gameId: string }>;
 
 export interface ImportJobCompletedContext extends Omit<ImportJobEventContext, 'entity'> {
-  /** The base games the import linked the game to, in the order its DataGateway named them (#971). */
-  baseGameIds: string[];
+  /** True when the game is new to the game catalog, and no import has announced it (#2069). */
+  addedToCatalog: boolean;
 
-  /** True when the Game row was created for the first time (not a re-import). */
-  gameCreated: boolean;
+  /**
+   * The base games the game is linked to: those this import linked, in the order
+   * its DataGateway named them (#971), then, when it is the one to announce the
+   * game, those an earlier import linked (#2069).
+   */
+  baseGameIds: string[];
 
   gameTitle: string;
 
@@ -98,10 +102,6 @@ export interface ImportJobCompletedContext extends Omit<ImportJobEventContext, '
   isExpansion: boolean;
 
   platformGames: PlatformGameRef[];
-
-  /** True when this specific gatewayId+externalId GameSource was new. */
-  sourceCreated: boolean;
-
   thumbnail: string | null;
 }
 
@@ -123,8 +123,7 @@ export class ImportJobCompletedEvent extends MutationEvent<Job> {
 
   readonly gameTitle: string;
   readonly thumbnail: string | null;
-  readonly gameCreated: boolean;
-  readonly sourceCreated: boolean;
+  readonly addedToCatalog: boolean;
   readonly platformGames: PlatformGameRef[];
   readonly baseGameIds: string[];
 
@@ -143,8 +142,7 @@ export class ImportJobCompletedEvent extends MutationEvent<Job> {
     this.isExpansion = context.isExpansion;
     this.gameTitle = context.gameTitle;
     this.thumbnail = context.thumbnail;
-    this.gameCreated = context.gameCreated;
-    this.sourceCreated = context.sourceCreated;
+    this.addedToCatalog = context.addedToCatalog;
     this.platformGames = context.platformGames;
     this.baseGameIds = context.baseGameIds;
   }

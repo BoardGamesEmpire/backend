@@ -15,8 +15,8 @@ export class ImportActivityListener {
   ) {}
 
   /**
-   * Creates an ImportActivity record for every completed import job where a new game or
-   * expansion was created in the system. This allows us to show a feed of
+   * Creates an ImportActivity record for every completed import job that added a
+   * game, an expansion included, to the game catalog (#2069). This allows us to show a feed of
    * recent imports on the frontend and power related features like the "New
    * Expansions" section on game pages.
    */
@@ -24,10 +24,10 @@ export class ImportActivityListener {
   async handle(event: ImportJobCompletedEvent): Promise<void> {
     const { gameId } = event.after;
 
-    if (!event.sourceCreated) {
+    if (!event.addedToCatalog) {
       return this.logger.debug(
         `ImportActivityListener skipping jobId=${event.subjectId} gameId=${gameId} ` +
-          `created=${event.sourceCreated} isExpansion=${event.isExpansion}`,
+          `addedToCatalog=${event.addedToCatalog} isExpansion=${event.isExpansion}`,
       );
     }
 

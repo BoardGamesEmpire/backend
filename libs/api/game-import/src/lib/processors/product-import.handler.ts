@@ -1,10 +1,9 @@
-import { DatabaseService, JobStatus, Prisma } from '@bge/database';
+import { DatabaseService, JobStatus } from '@bge/database';
 import { extractJobMeta } from '@bge/queue-actor-context';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Job } from 'bullmq';
-import { PRODUCT_TRANSACTION_TIMEOUT_MS } from '../constants/product-transaction.constants';
 import { ProductImportJobCompletedEvent } from '../events/import.events';
 import type { PersistedProductJobResult, ProductImportJobPayload } from '../interfaces/import-job.interface';
 import { ImportBatchCompletionService } from '../services/batch-completion.service';
@@ -12,7 +11,7 @@ import { ExpansionSpawnerService } from '../services/expansion-spawner.service';
 import { ProductGameLinkService } from '../services/product-game-link.service';
 import { importedGameLinks, ProductUpsertService } from '../services/product-upsert.service';
 import { extractProductDataFromChildren } from '../utils/extract-game-data';
-import { contentFormatOf, markImportRunning } from '../utils/import-job-row';
+import { completeImportJob, contentFormatOf, markImportRunning } from '../utils/import-job-row';
 
 /**
  * Persists a product of an import batch, in apps/worker, from the ProductData
@@ -66,7 +65,7 @@ export class ProductImportHandler {
       productTitle: fetched.title,
       thumbnail: fetched.thumbnailUrl ?? null,
     };
-    const { completed, addedToCatalog } = await this.complete(jobId, result, {
+    const { completed, addedToCatalog } = await completeImportJob(this.db, jobId, result, {
       gatewayId,
       externalId: fetched.externalId,
     });
@@ -99,49 +98,10 @@ export class ProductImportHandler {
   }
 
   /**
-   * Marks the job Completed, unless its row is already terminal, and says
-   * whether the product is new to the game catalog, or back in it, with nobody
-   * told yet. The product's DataGateway link holds that, not this run: a run
-   * that stored the product and then failed told nobody, and a later one finds
-   * the product already there. One import claims it, and only by completing.
-   */
-  private complete(
-    jobId: string,
-    result: PersistedProductJobResult,
-    source: { externalId: string; gatewayId: string },
-  ): Promise<{ addedToCatalog: boolean; completed: boolean }> {
-    return this.db.$transaction(
-      async (tx) => {
-        const { count } = await tx.job.updateMany({
-          where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
-          data: {
-            status: JobStatus.Completed,
-            completedAt: new Date(),
-            // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue needs an index signature, which an interface lacks, so the types aren't comparable and the cast goes through unknown (#1321)
-            result: result as unknown as Prisma.InputJsonValue,
-            productId: result.productId,
-          },
-        });
-        if (count === 0) {
-          return { addedToCatalog: false, completed: false };
-        }
-
-        const announced = await tx.productSource.updateMany({
-          where: { ...source, announcedAt: null },
-          data: { announcedAt: new Date() },
-        });
-
-        return { addedToCatalog: announced.count > 0, completed: true };
-      },
-      { timeout: PRODUCT_TRANSACTION_TIMEOUT_MS },
-    );
-  }
-
-  /**
    * Emits the in-process completion event and, for a product new to the game
    * catalog or brought back to it, the `product.product.imported.v1` webhook,
-   * as a game's import does for a new source. The occurrence is the job, so a
-   * repeated emit is delivered once.
+   * as a game's import does for a game new to it. The occurrence is the job, so
+   * a repeated emit is delivered once.
    */
   private emitCompleted(event: ProductImportJobCompletedEvent): void {
     this.events.emit(ProductImportJobCompletedEvent.eventName, event);

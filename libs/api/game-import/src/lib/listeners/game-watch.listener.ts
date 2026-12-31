@@ -9,11 +9,11 @@ import { ImportJobCompletedEvent } from '../events/import.events';
 
 /**
  * Notifies users who are watching a base game when one of its expansions
- * is imported for the first time. An expansion is an add-on with a base game,
+ * is added to the game catalog. An expansion is an add-on with a base game,
  * whatever brought it into its import batch (#971).
  *
  * Skipped when:
- *   - created = false (re-import)
+ *   - an import announced the expansion before (a re-import, #2069)
  *   - the game is not an expansion
  *   - none of its base games is in the game catalog yet (its batch is adding it)
  */
@@ -31,9 +31,9 @@ export class GameWatchListener {
   async handle(event: ImportJobCompletedEvent): Promise<void> {
     const { gameId } = event.after;
 
-    if (!event.sourceCreated) {
+    if (!event.addedToCatalog) {
       return this.logger.debug(
-        `GameWatchListener skipping: re-import, no new source for jobId=${event.subjectId} gameId=${gameId}`,
+        `GameWatchListener skipping: re-import, already announced, for jobId=${event.subjectId} gameId=${gameId}`,
       );
     }
 

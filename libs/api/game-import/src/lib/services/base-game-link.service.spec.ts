@@ -324,6 +324,23 @@ describe('BaseGameLinkService', () => {
     expect(result).toEqual({ baseGameIds: [], isExpansion: false });
   });
 
+  // A game moved off the add-on content types can keep a link its DataGateway
+  // doesn't name (#1391), and is no expansion for it.
+  it('answers the base games an add-on is linked to, whichever import linked them (#2069)', async () => {
+    db.gameExpansion.findMany.mockResolvedValue([{ baseGameId: 'game-catan' }, { baseGameId: 'game-tribes' }] as never);
+
+    await expect(service.baseGamesOf('game-expansion')).resolves.toEqual(['game-catan', 'game-tribes']);
+
+    expect(db.gameExpansion.findMany).toHaveBeenCalledWith({
+      where: {
+        expansionGameId: 'game-expansion',
+        expansionGame: { is: { contentType: { in: [...ADD_ON_CONTENT_TYPES] } } },
+      },
+      select: { baseGameId: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
   it('never links a game to itself, though its DataGateway lists it as its own base game', async () => {
     catalog = { '926': { gameId: 'game-expansion' } };
     addOns = [{ gameId: 'game-expansion', baseExternalIds: ['926'], contentType: ContentType.Expansion }];

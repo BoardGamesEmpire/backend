@@ -6,7 +6,7 @@ import { createTestingModuleWithDb } from '@bge/testing';
 import type { ProductData } from '@boardgamesempire/proto-gateway';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
-import { PRODUCT_TRANSACTION_TIMEOUT_MS } from '../constants/product-transaction.constants';
+import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 import { PersonUpsertService } from './person.service';
 import { PlatformUpsertService } from './platform.service';
 import { importedGameLinks, ProductUpsertService } from './product-upsert.service';
@@ -139,7 +139,7 @@ describe('ProductUpsertService (#1576)', () => {
     });
     // The product and its version name one publisher, resolved once.
     expect(persons.upsertPublisher).toHaveBeenCalledTimes(1);
-    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: PRODUCT_TRANSACTION_TIMEOUT_MS });
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), IMPORT_TRANSACTION_OPTIONS);
   });
 
   it('drops a link with an unknown role, and keeps the first link of a game named twice', () => {

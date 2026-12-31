@@ -25,7 +25,7 @@ import { GameUpsertService } from '../services/game.service';
 import { emitJobFailedEvents } from '../utils/emit-job-failed';
 import { extractGameDataFromChildren } from '../utils/extract-game-data';
 import { ImportJobGoneError } from '../utils/import-job-gone.error';
-import { contentFormatOf, markImportRunning } from '../utils/import-job-row';
+import { completeImportJob, contentFormatOf, markImportRunning } from '../utils/import-job-row';
 import { isFinalFailure } from '../utils/is-final-failure';
 import { ImportErrorCode, importErrorMessage, sanitizeImportError } from '../utils/sanitize-import-error';
 import { ProductImportHandler } from './product-import.handler';
@@ -141,22 +141,33 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
       await this.spawnBaseGame(job, upserted.baseGameToAdd);
     }
 
-    const completed = await this.markCompleted(jobId, {
+    // The durable summary the REST status endpoint (GET /games/import/:batchId)
+    // serves, platformGames included, since collections key on PlatformGame.id
+    // rather than Game.id.
+    const summary: PersistedJobResult = {
       gameId: upserted.gameId,
       gameTitle: gameData.title,
       thumbnail: gameData.thumbnailUrl ?? null,
       platformGames: upserted.platformGames,
+    };
+    const { addedToCatalog, completed } = await completeImportJob(this.db, jobId, summary, {
+      gatewayId,
+      externalId: gameData.externalId,
     });
 
     // Base games found only now are part of the answer too, so the events
     // name every one the game is linked to when they go out (#122).
     const foundSince = chosenWith.length > 0 ? await this.linkToGamesThatChose(job.data, chosenWith) : [];
+    // So are those an earlier import linked it to, when that one failed before
+    // it told anyone: this batch and the DataGateway may name neither (#2069).
+    const linkedBefore = addedToCatalog ? await this.baseGamesLinkedTo(jobId, upserted.gameId) : [];
     const result: ImportJobResult = {
       ...upserted,
-      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince])],
+      baseGameIds: [...new Set([...upserted.baseGameIds, ...foundSince, ...linkedBefore])],
+      isExpansion: upserted.isExpansion || linkedBefore.length > 0,
     };
 
-    if (completed.count === 0) {
+    if (!completed) {
       // The row was already terminal — e.g. cancelled by its base's failure
       // sweep while this expansion's flow was in flight. The upsert above is
       // idempotent, so the data is still persisted; but the terminal write that
@@ -179,8 +190,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
           origin,
           gameTitle: gameData.title,
           thumbnail: gameData.thumbnailUrl ?? null,
-          gameCreated: result.gameCreated,
-          sourceCreated: result.sourceCreated,
+          addedToCatalog,
           platformGames: result.platformGames,
           baseGameIds: result.baseGameIds,
           isExpansion: result.isExpansion,
@@ -240,6 +250,21 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
       return links.map(({ baseGameId }) => baseGameId);
     } catch (error) {
       logFailure(this.logger, `Could not link jobId=${jobId} to the games it was chosen with`, error);
+
+      return [];
+    }
+  }
+
+  /**
+   * The base games the game catalog links the game to, whichever import linked
+   * them. Never throws, as for `linkToGamesThatChose`: this import has claimed
+   * the announcement, so no other would make it (#2069).
+   */
+  private async baseGamesLinkedTo(jobId: string, gameId: string): Promise<string[]> {
+    try {
+      return await this.baseGameLinks.baseGamesOf(gameId);
+    } catch (error) {
+      logFailure(this.logger, `Could not read the base games of gameId=${gameId} for jobId=${jobId}`, error);
 
       return [];
     }
@@ -380,9 +405,9 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
         //
         // Deliberately scoped to Pending only: a child already Running when
         // this sweep fires is left alone and proceeds to its own guarded
-        // markRunning/markCompleted normally — it was never a cancellation
-        // target, not "healing" from one. Conversely, a Pending row this sweep
-        // does cancel is safe from resurrection: markRunning/markCompleted only
+        // markImportRunning/completeImportJob normally — it was never a
+        // cancellation target, not "healing" from one. Conversely, a Pending
+        // row this sweep does cancel is safe from resurrection: those two only
         // transition rows still in [Pending, Running], so they silently no-op
         // against an already-Cancelled row instead of overwriting it.
         const cancellation: PersistedJobFailure = {
@@ -408,10 +433,10 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   }
 
   /**
-   * Emits the in-process completion event plus, for imports that added new
-   * content, the webhook-eligible `game.game.imported.v1` envelope. Re-imports
-   * (sourceCreated=false) skip the webhook to match the in-process listeners'
-   * semantics — subscribers hear "imported" only when a source is new; batch
+   * Emits the in-process completion event plus, for a game new to the game
+   * catalog, the webhook-eligible `game.game.imported.v1` envelope. Re-imports
+   * (addedToCatalog=false) skip the webhook to match the in-process listeners'
+   * semantics — subscribers hear "imported" once for each game; batch
    * completion and REST polling still cover re-import job status. The
    * occurrenceId is the Job row id — stable across re-emits of the same
    * logical completion, so duplicate deliveries dedup at the webhook queue.
@@ -419,7 +444,7 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
   private emitCompleted(event: ImportJobCompletedEvent): void {
     this.events.emit(ImportJobCompletedEvent.eventName, event);
 
-    if (!event.sourceCreated) {
+    if (!event.addedToCatalog) {
       return;
     }
 
@@ -434,8 +459,6 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
           gameId: event.after.gameId,
           gameTitle: event.gameTitle,
           thumbnail: event.thumbnail,
-          gameCreated: event.gameCreated,
-          sourceCreated: event.sourceCreated,
           platformGames: event.platformGames,
           origin: event.origin,
           isExpansion: event.isExpansion,
@@ -445,28 +468,5 @@ export class GameImportProcessor extends ActorAwareWorkerHost<
         },
       }),
     );
-  }
-
-  /**
-   * Persists the durable completion summary the REST status endpoint
-   * (GET /games/import/:batchId) serves — notably platformGames, since
-   * collections key on PlatformGame.id rather than Game.id.
-   *
-   * Guarded: only a non-terminal row transitions to Completed. Returns the
-   * affected-row count so the caller can skip emitting a completion for a row
-   * that was already terminal (e.g. cancelled after its base failed), which
-   * would otherwise resurrect it and double-fire batch completion.
-   */
-  private markCompleted(jobId: string, result: PersistedJobResult) {
-    return this.db.job.updateMany({
-      where: { id: jobId, status: { in: [JobStatus.Pending, JobStatus.Running] } },
-      data: {
-        status: JobStatus.Completed,
-        completedAt: new Date(),
-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- Prisma's InputJsonValue needs an index signature, which an interface lacks, so the types aren't comparable and the cast goes through unknown (#1321)
-        result: result as unknown as Prisma.InputJsonValue,
-        gameId: result.gameId,
-      },
-    });
   }
 }

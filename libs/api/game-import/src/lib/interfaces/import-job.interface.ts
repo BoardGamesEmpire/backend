@@ -185,7 +185,8 @@ export interface ImportJobResult {
    * The base games the game is linked to, in the order its DataGateway named
    * them. Empty for a game linked to none (#971). A requested game that chose
    * it is one of them only once stored, and makes the link itself when it is
-   * stored later (#122).
+   * stored later (#122). Those an earlier import linked follow, when this one
+   * announces the game (#2069).
    */
   baseGameIds: string[];
 
@@ -195,11 +196,6 @@ export interface ImportJobResult {
    * game catalog (#971).
    */
   baseGameToAdd?: string;
-
-  /**
-   * True when the Game row was created for the first time (not a re-import)
-   */
-  gameCreated: boolean;
 
   gameId: string;
 
@@ -212,11 +208,6 @@ export interface ImportJobResult {
   isExpansion: boolean;
 
   platformGames: PlatformGameRef[];
-
-  /**
-   * True when this specific gatewayId+externalId GameSource was new
-   */
-  sourceCreated: boolean;
 }
 
 /**

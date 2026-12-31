@@ -2,7 +2,7 @@ import { DatabaseService, ProductGameRole, retryOnConflict } from '@bge/database
 import type { ImportedGameLink, ProductLinkInput } from '@bge/product';
 import { addMissingProductGameLinks } from '@bge/product';
 import { Injectable } from '@nestjs/common';
-import { PRODUCT_TRANSACTION_TIMEOUT_MS } from '../constants/product-transaction.constants';
+import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 
 /**
  * Links imported products and games, whichever of the two is stored second
@@ -121,9 +121,7 @@ export class ProductGameLinkService {
 
   private async addLinks(productId: string, links: readonly ProductLinkInput[]): Promise<void> {
     await retryOnConflict(() =>
-      this.db.$transaction((tx) => addMissingProductGameLinks(tx, productId, links), {
-        timeout: PRODUCT_TRANSACTION_TIMEOUT_MS,
-      }),
+      this.db.$transaction((tx) => addMissingProductGameLinks(tx, productId, links), IMPORT_TRANSACTION_OPTIONS),
     );
   }
 }
