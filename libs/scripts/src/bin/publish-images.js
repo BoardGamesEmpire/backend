@@ -2,7 +2,8 @@
 'use strict';
 /**
  * Entrypoint for publish in ci.yml (#600): tags the images the image smoke
- * suite tested, and moves `edge` if it should. Pass the platforms the smoke ran
+ * suite tested, moves `edge` if it should, and tags a release commit's images
+ * with their version (#601). Pass the platforms the smoke ran
  * on, then the images, the BGE image first:
  *
  *   node publish-images.js --platform linux/amd64 --platform linux/arm64 \
@@ -25,19 +26,37 @@
  * behind it until a re-run, but never get ahead of it, where an older commit's
  * run could move it back.
  *
+ * Last, on a commit tagged `vX.Y.Z`, it points each image's `X.Y.Z` at that same
+ * `sha-<short>` index. All of them are checked before the first is written, and
+ * one an earlier attempt wrote is left as it is, so a re-run finishes a partial
+ * publish. It then sets the step's `release` output to the tag, which the GitHub
+ * release job runs on. `edge` goes first, so a release that can't be tagged
+ * doesn't hold it back.
+ *
  * The log records each tag as it is written, so a run that fails partway says
  * what it changed. The step summary records what was published, and which
  * tested digests each index lists. Deliberately thin: the rules are in
  * `image-tags/rules.js`.
  */
+const { join } = require('node:path');
 const { parseArgs } = require('node:util');
 
-const { branchTip, compare } = require('../image-tags/github');
+const { branchTip, compare, releaseTagsOn } = require('../image-tags/github');
 const { planIndex, readDigest, readIndex, readLabels, readTag, writeTag } = require('../image-tags/registry');
-const { edgeDecision, publishProblems, shaTag, testedDigests } = require('../image-tags/rules');
-const { annotate, appendSummary, requiredEnv } = require('../image-tags/workflow');
+const {
+  edgeDecision,
+  publishProblems,
+  releaseVersion,
+  shaTag,
+  testedDigests,
+  versionTagDecision,
+} = require('../image-tags/rules');
+const { annotate, appendSummary, requiredEnv, setOutputs } = require('../image-tags/workflow');
 
 const WEB_IMAGE_LABEL = 'io.github.boardgamesempire.web.image';
+
+/** The root package.json, whose version the build stamped into the images and their labels. */
+const ROOT_MANIFEST = join(__dirname, '..', '..', '..', '..', 'package.json');
 
 const packageName = (image) => image.slice(image.lastIndexOf('/') + 1);
 
@@ -109,6 +128,54 @@ function moveEdge({ published, was }) {
   }
 
   return { image: published.image, digest: published.digest, was };
+}
+
+/**
+ * Points every image's `X.Y.Z` at its `sha-<short>`'s index (#601), after checking
+ * them all, and checks the registry agrees. Answers which it wrote and which an
+ * earlier attempt had.
+ */
+function tagRelease({ version, published }) {
+  const plans = published.map((image) => ({
+    ...image,
+    decision: versionTagDecision({ ...image, version, named: readDigest(image.image, version) }),
+  }));
+  const problems = plans.filter(({ decision }) => decision.action === 'stop').map(({ decision }) => decision.reason);
+  if (problems.length > 0) {
+    throw new Error(`${version} can't be published: ${problems.join('; ')}.`);
+  }
+
+  return plans.map(({ image, digest, decision }) => {
+    if (decision.action === 'done') {
+      console.log(`${image}:${version} already names ${digest}, so it stays as it is.`);
+      return { image, digest, written: false };
+    }
+
+    writeTag(`${image}:${version}`, [`${image}@${digest}`]);
+
+    const now = readDigest(image, version);
+    if (now !== digest) {
+      throw new Error(`${image}:${version} points at ${now}, not ${digest}.`);
+    }
+
+    console.log(`Wrote ${image}:${version} as ${digest}.`);
+    return { image, digest, written: true };
+  });
+}
+
+function releaseSummary({ version, tagged }) {
+  return [
+    '',
+    `## Released \`${version}\``,
+    '',
+    '| Image | Digest |',
+    '| --- | --- |',
+    ...tagged.map(
+      ({ image, digest, written }) =>
+        `| \`${image}:${version}\` | \`${digest}\` (${written ? 'written' : 'already there'}) |`,
+    ),
+    '',
+  ].join('\n');
 }
 
 function shaSummary({ commit, tag, platforms, published }) {
@@ -214,6 +281,21 @@ async function main() {
     `edge ${edgeOutcome({ decision, moved })}: ${decision.reason.replace(/`/g, '')}`,
   );
   appendSummary(edgeSummary({ decision, moved }));
+
+  // Then the version, on a release commit.
+  const version = releaseVersion({
+    tags: await releaseTagsOn(github, commit),
+    packageVersion: require(ROOT_MANIFEST).version,
+  });
+  if (version === null) {
+    console.log('This commit has no vX.Y.Z tag, so it releases no version.');
+    return;
+  }
+
+  const tagged = tagRelease({ version, published });
+  annotate('notice', `released ${version}`);
+  appendSummary(releaseSummary({ version, tagged }));
+  setOutputs({ release: `v${version}` });
 }
 
 main().catch((error) => {

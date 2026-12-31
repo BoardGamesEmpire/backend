@@ -4,9 +4,11 @@ const {
   inspectFailure,
   namedCommit,
   publishProblems,
+  releaseVersion,
   reuseDecision,
   shaTag,
   testedDigests,
+  versionTagDecision,
 } = require('./rules');
 
 const COMMIT = '3e573550b1d7f0c2a9e4d6b8c0a2e4f6a8b0c2d4';
@@ -506,5 +508,88 @@ describe('testedDigests', () => {
     expect(() => testedDigests(handedOn, { images, platforms })).toThrow(
       'build-push handed on digests for linux/riscv64, which this publish does not name',
     );
+  });
+});
+
+describe('releaseVersion (#601)', () => {
+  it('is null for a commit with no tag, which is most of them', () => {
+    expect(releaseVersion({ tags: [], packageVersion: '0.4.1' })).toBeNull();
+  });
+
+  it("is the version of the commit's one release tag", () => {
+    expect(releaseVersion({ tags: ['v0.4.1'], packageVersion: '0.4.1' })).toBe('0.4.1');
+  });
+
+  it.each([
+    ["a plugin's release", 'plugin-boardgamegeek-v1.0.0'],
+    ['a release candidate', 'v0.4.1-rc.1'],
+    ['a version with build metadata', 'v0.4.1+build.5'],
+    ['a version with no v', '0.4.1'],
+    ['a short version', 'v0.4'],
+    ['a version with a leading zero', 'v0.04.1'],
+    ['a version with more after it', 'v0.4.1x'],
+    ['a tag that only starts with v', 'vnext'],
+  ])('ignores %s: %s', (_what, tag) => {
+    expect(releaseVersion({ tags: [tag], packageVersion: '0.4.1' })).toBeNull();
+    expect(releaseVersion({ tags: [tag, 'v0.4.1'], packageVersion: '0.4.1' })).toBe('0.4.1');
+  });
+
+  it('refuses two release tags on one commit, since its images carry one version', () => {
+    expect(() => releaseVersion({ tags: ['v0.4.1', 'v0.5.0'], packageVersion: '0.5.0' })).toThrow(
+      'this commit carries 2 release tags, v0.4.1 and v0.5.0',
+    );
+  });
+
+  it("refuses a tag that isn't the version the build stamped", () => {
+    expect(() => releaseVersion({ tags: ['v0.5.0'], packageVersion: '0.4.1' })).toThrow(
+      'this commit is tagged v0.5.0, but its package.json says 0.4.1',
+    );
+  });
+});
+
+describe('versionTagDecision (#601)', () => {
+  const VERSION = 'org.opencontainers.image.version';
+  const facts = (overrides) => ({
+    image: 'ghcr.io/boardgamesempire/bge',
+    version: '0.4.1',
+    digest: INDEX,
+    named: null,
+    tested: { 'linux/amd64': AMD64, 'linux/arm64': ARM64 },
+    labels: { [AMD64]: { [VERSION]: '0.4.1' }, [ARM64]: { [VERSION]: '0.4.1' } },
+    ...overrides,
+  });
+
+  it("writes the version tag when it doesn't exist", () => {
+    expect(versionTagDecision(facts())).toEqual({ action: 'write' });
+  });
+
+  it('counts one that already names the tested index as done, so a re-run finishes a partial publish', () => {
+    expect(versionTagDecision(facts({ named: INDEX }))).toEqual({ action: 'done' });
+  });
+
+  it('stops at one that names another index, since a version tag never moves', () => {
+    expect(versionTagDecision(facts({ named: UNTESTED }))).toEqual({
+      action: 'stop',
+      reason: `ghcr.io/boardgamesempire/bge:0.4.1 names ${UNTESTED}, not ${INDEX}, and a version tag never moves`,
+    });
+  });
+
+  it.each([
+    ['another version', { [VERSION]: '0.4.0' }, '0.4.0'],
+    ['no version', {}, 'no version'],
+    ['an empty version', { [VERSION]: '' }, 'no version'],
+  ])("stops when one platform's image is labelled with %s", (_what, armLabels, says) => {
+    const labelled = facts({ labels: { [AMD64]: { [VERSION]: '0.4.1' }, [ARM64]: armLabels } });
+
+    expect(versionTagDecision(labelled)).toEqual({
+      action: 'stop',
+      reason: `ghcr.io/boardgamesempire/bge's linux/arm64 image is labelled ${says}, not 0.4.1`,
+    });
+  });
+
+  it('checks the labels even when the tag already names the tested index', () => {
+    const labelled = facts({ named: INDEX, labels: { [AMD64]: {}, [ARM64]: { [VERSION]: '0.4.1' } } });
+
+    expect(versionTagDecision(labelled)).toMatchObject({ action: 'stop' });
   });
 });
