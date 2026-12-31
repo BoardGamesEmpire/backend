@@ -261,6 +261,37 @@ version, and the specs that compare against the stamped version replayed a
 cached pass. Re-derive the lists the same way after an `@nx/js` or `@nx/jest`
 upgrade.
 
+## A server version change re-runs what bundles or checks it
+
+`@bge/version`'s `generate` stamps the root `package.json`'s version into the
+gitignored `src/lib/generated/bge-version.ts`, which every app bundles. A target
+that bundles or checks the version has to hash that file, or a release restores
+the build before it (#2018):
+
+- **App builds.** `@nx/webpack/plugin` infers
+  `{"dependentTasksOutputFiles": "**/*", "transitive": true}`, which covers every
+  `generate` a build depends on, so six of the seven need nothing. The
+  coordinator's `build` names its `inputs`, which replaces the inferred list, so
+  it has to repeat that entry. While it didn't, a version change restored a
+  coordinator that still reported the old version, and so would a change to any
+  other generated source, such as the Prisma client.
+- **`@bge/version`'s `typecheck` and `test`, and the stub DataGateway's `test`.**
+  Each is the list its plugin infers, plus
+  `{"dependentTasksOutputFiles": "**/bge-version.ts"}`. Re-derive them after an
+  `@nx/js` or `@nx/jest` upgrade, as above.
+- **The official plugins' `test`.** Their inputs already hash everything the
+  tasks they depend on write. They name `^generate` in `dependsOn`, because a
+  project-level `dependsOn` replaces the default that has it. While they didn't,
+  a version change re-ran them against whatever stamp was already on disk.
+- **The api's and coordinator's `e2e`** are never cached.
+
+A spec that only passes the version along mocks `@bge/version` instead, and then
+needs no entry.
+
+To check it, build an app twice, so that the second run is a cache hit, then
+change the root `package.json`'s version and build again: it should execute, and
+`dist/main.js` should carry the new version.
+
 ## `@bge/database:test` hashes the TypeScript that names a permission
 
 The same `inputs` list ends with a `runtime` entry:

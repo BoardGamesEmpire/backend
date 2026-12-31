@@ -40,7 +40,7 @@ describe('StubGatewayDriver', () => {
       expect((await firstValueFrom(driver.ping({}))).correlationId).toEqual(expect.any(String));
     });
 
-    it('reports the product version it was built at', async () => {
+    it('reports the server version it was built at', async () => {
       expect((await firstValueFrom(driver.ping({}))).gatewayVersion).toBe(BGE_VERSION);
     });
   });

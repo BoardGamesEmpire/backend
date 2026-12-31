@@ -32,7 +32,8 @@
       }
     },
     "test": {
-      "dependsOn": ["bundle", { "projects": ["plugin-toolkit"], "target": "build" }],
+      "// dependsOn": "^generate stamps the version the manifest spec checks bgeCompat against, and builds the Prisma client the specs load. Naming dependsOn here replaces the default that has it, and without it a version change was checked against the old stamp (#2018).",
+      "dependsOn": ["bundle", "^generate", { "projects": ["plugin-toolkit"], "target": "build" }],
       "// inputs": "The list @nx/jest infers, plus what the bundle and the CLI built: the specs read dist, dist-meta and the CLI's output, so a rebuilt bundle must re-run them rather than replay a cached pass (#1084). An explicit inputs list replaces the inferred one. See docs/NX_CACHING.md.",
       "inputs": [
         "default",
