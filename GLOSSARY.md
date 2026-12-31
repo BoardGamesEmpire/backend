@@ -25,6 +25,14 @@ _Avoid_: profile on its own (a user's profile), topology, combined deployment
 **BGE image**:
 The one container image that every process role runs from, with each remote DataGateway shipping as an image of its own.
 
+**Server version**:
+The version of Board Games Empire a server runs, fixed when its BGE image is built. Every process role reports the same one, and plugins say which server versions they work with.
+_Avoid_: product version (one printing of a product), deployment version, app version
+
+**Core area**:
+A core part of the server, such as households, events or friendships, that signed-in server discovery reports as offered or not. The server decides from its own state, and no admin switches one on or off.
+_Avoid_: feature, feature flag, module
+
 **Bootstrap**:
 The work a process does at start, before it serves anything, such as applying migrations and seeding reference data. Connecting to DataGateways at start is not part of it.
 _Avoid_: boot sequence, init
@@ -116,7 +124,7 @@ _Avoid_: onboarding on its own
 The permanent, unique identifier a server gives itself when it is first set up, so that clients can tell servers apart.
 
 **Server discovery**:
-What a server tells a client about itself. Before anyone signs in: its identity, its name and the ways to sign in. Once signed in, a fuller view adds which core areas the server offers, such as households and events, and the plugins running on it.
+What a server tells a client about itself. Before anyone signs in: its identity, its name and the ways to sign in. Once signed in, a fuller view adds the server version, which core areas the server offers, such as households and events, and the plugins running on it.
 _Avoid_: tier 1 and tier 2 discovery
 
 **Privacy policy**:
@@ -395,7 +403,7 @@ Recording which actor caused a change. A change recorded with no actor is unattr
 _Avoid_: anonymous change, system change
 
 **Ceiling**:
-The largest set of records an actor's permissions let it see or change for one resource type. A list read's own intrinsic scope is always narrowed to fit under it.
+The largest set of records an actor's permissions let it see or change for one resource type. A list read's own intrinsic scope is narrowed to fit under it. A read may skip the ceiling only on purpose, and must say why where it is made, as server discovery does to tell every signed-in user the same facts about the server.
 _Avoid_: ability conditions, authorization filter; ceiling for a quota's limit
 
 **Intrinsic scope**:
@@ -403,7 +411,7 @@ The set of things a list read is about, such as "my households", set by that lis
 _Avoid_: list scope, membership scope
 
 **Unscoped read**:
-A list read that deliberately has no intrinsic scope because its contents are the same for everyone. It must say why, and the actor's ceiling still limits it.
+A list read that deliberately has no intrinsic scope because its contents are the same for everyone. It must say why. The actor's ceiling still limits it, unless the read skips the ceiling on purpose too.
 _Avoid_: global list, unfiltered read
 
 **API key**:
