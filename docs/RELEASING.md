@@ -40,7 +40,9 @@ There is no `stable` or `latest` yet, and no release candidates (#2067).
 ## Setting it up, once
 
 1. Install the `bge-release` GitHub App, which the web client's releases use too, on this repository. It needs write access to contents.
-2. Create an environment named `release`, limited to the `master` branch. Give it the App's client id as the variable `RELEASE_APP_CLIENT_ID`, and a key as the secret `RELEASE_APP_PRIVATE_KEY`.
+2. Create an environment named `release`, limited to the `master` branch. Give it two values from the App's settings page (the organization's Settings, Developer settings, GitHub Apps, `bge-release`):
+   - The variable `RELEASE_APP_CLIENT_ID` is the Client ID shown there. It isn't secret, and it's the same one the web client's `release` environment has.
+   - The secret `RELEASE_APP_PRIVATE_KEY` is the whole `.pem` file that "Generate a private key" downloads. GitHub shows a key only once, so generate one for this repository. The web client's key goes on working.
 3. Add the App to the bypass list of the "Passing Tests" ruleset. The release commit goes straight to `master`, which the ruleset otherwise refuses.
 
 ## The first release
