@@ -1,6 +1,6 @@
 import type { DataGateway } from '@bge/database';
 import { DatabaseService, NotificationType } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { LogsFailure } from '@bge/logger';
 import { findServerAdminIds, NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -66,45 +66,45 @@ export class GatewayNotificationListener {
    * until a server admin switches it back on.
    */
   @OnEvent(GatewayDisabledEvent.eventName, { async: true })
+  @LogsFailure(
+    ({ after }: GatewayDisabledEvent) =>
+      `Failed to tell the server admins that DataGateway ${after.id} was auto-disabled`,
+  )
   async onGatewayDisabled(event: GatewayDisabledEvent): Promise<void> {
     const gatewayId = event.after.id;
 
-    try {
-      const gateway = await this.liveGateway(gatewayId);
+    const gateway = await this.liveGateway(gatewayId);
 
-      if (!gateway) {
-        return;
-      }
-
-      const adminIds = await findServerAdminIds(this.db);
-
-      if (adminIds.length === 0) {
-        this.logger.warn(`No server admins to tell that DataGateway ${gatewayId} was auto-disabled`);
-        return;
-      }
-
-      const { reason, consecutiveFailures, firstFailureAt, lastFailureAt, lastError } = event.failure;
-
-      await this.notifications.createMany(
-        adminIds.map((userId) => ({
-          userId,
-          type: NotificationType.DataGatewayAutoDisabled,
-          payload: {
-            gatewayId,
-            gatewayName: gateway.name,
-            reason,
-            consecutiveFailures,
-            firstFailureAt: firstFailureAt.toISOString(),
-            lastFailureAt: lastFailureAt.toISOString(),
-            lastError: storableError(lastError),
-          },
-        })),
-      );
-
-      this.logger.log(`Told ${adminIds.length} server admin(s) that DataGateway ${gatewayId} was auto-disabled`);
-    } catch (err) {
-      logFailure(this.logger, `Failed to tell the server admins that DataGateway ${gatewayId} was auto-disabled`, err);
+    if (!gateway) {
+      return;
     }
+
+    const adminIds = await findServerAdminIds(this.db);
+
+    if (adminIds.length === 0) {
+      this.logger.warn(`No server admins to tell that DataGateway ${gatewayId} was auto-disabled`);
+      return;
+    }
+
+    const { reason, consecutiveFailures, firstFailureAt, lastFailureAt, lastError } = event.failure;
+
+    await this.notifications.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        type: NotificationType.DataGatewayAutoDisabled,
+        payload: {
+          gatewayId,
+          gatewayName: gateway.name,
+          reason,
+          consecutiveFailures,
+          firstFailureAt: firstFailureAt.toISOString(),
+          lastFailureAt: lastFailureAt.toISOString(),
+          lastError: storableError(lastError),
+        },
+      })),
+    );
+
+    this.logger.log(`Told ${adminIds.length} server admin(s) that DataGateway ${gatewayId} was auto-disabled`);
   }
 
   /**
@@ -124,6 +124,10 @@ export class GatewayNotificationListener {
    * coming back and going again within one handler's few queries.
    */
   @OnEvent(GatewayCapabilitiesChangedEvent.eventName, { async: true })
+  @LogsFailure(
+    ({ after }: GatewayCapabilitiesChangedEvent) =>
+      `Failed to tell the server admins that DataGateway ${after.id} lost capabilities`,
+  )
   async onCapabilitiesChanged(event: GatewayCapabilitiesChangedEvent): Promise<void> {
     const gatewayId = event.after.id;
     const remaining = event.after.capabilities;
@@ -133,60 +137,56 @@ export class GatewayNotificationListener {
       return;
     }
 
-    try {
-      const gateway = await this.liveGateway(gatewayId);
+    const gateway = await this.liveGateway(gatewayId);
 
-      if (!gateway) {
-        return;
-      }
-
-      const lost = gone.filter((capability) => !gateway.disabledCapabilities.includes(capability));
-
-      if (lost.length === 0) {
-        return;
-      }
-
-      const adminIds = await findServerAdminIds(this.db);
-
-      if (adminIds.length === 0) {
-        this.logger.warn(`No server admins to tell that DataGateway ${gatewayId} lost [${lost.join(', ')}]`);
-        return;
-      }
-
-      // Scoped to the server admins' ids so the query enters through the
-      // leading column of the (userId, read, createdAt) index instead of
-      // scanning the whole notifications table for the JSON payload match.
-      const pending = await this.db.notification.findMany({
-        where: {
-          userId: { in: adminIds },
-          read: false,
-          type: NotificationType.DataGatewayCapabilitiesLost,
-          AND: [
-            { payload: { path: ['gatewayId'], equals: gatewayId } },
-            { payload: { path: ['lostCapabilities'], array_contains: lost } },
-          ],
-        },
-        select: { userId: true },
-      });
-      const alreadyTold = new Set(pending.map((notification) => notification.userId));
-      const toTell = adminIds.filter((userId) => !alreadyTold.has(userId));
-
-      if (toTell.length === 0) {
-        return;
-      }
-
-      await this.notifications.createMany(
-        toTell.map((userId) => ({
-          userId,
-          type: NotificationType.DataGatewayCapabilitiesLost,
-          payload: { gatewayId, gatewayName: gateway.name, lostCapabilities: lost },
-        })),
-      );
-
-      this.logger.log(`Told ${toTell.length} server admin(s) that DataGateway ${gatewayId} lost [${lost.join(', ')}]`);
-    } catch (err) {
-      logFailure(this.logger, `Failed to tell the server admins that DataGateway ${gatewayId} lost capabilities`, err);
+    if (!gateway) {
+      return;
     }
+
+    const lost = gone.filter((capability) => !gateway.disabledCapabilities.includes(capability));
+
+    if (lost.length === 0) {
+      return;
+    }
+
+    const adminIds = await findServerAdminIds(this.db);
+
+    if (adminIds.length === 0) {
+      this.logger.warn(`No server admins to tell that DataGateway ${gatewayId} lost [${lost.join(', ')}]`);
+      return;
+    }
+
+    // Scoped to the server admins' ids so the query enters through the
+    // leading column of the (userId, read, createdAt) index instead of
+    // scanning the whole notifications table for the JSON payload match.
+    const pending = await this.db.notification.findMany({
+      where: {
+        userId: { in: adminIds },
+        read: false,
+        type: NotificationType.DataGatewayCapabilitiesLost,
+        AND: [
+          { payload: { path: ['gatewayId'], equals: gatewayId } },
+          { payload: { path: ['lostCapabilities'], array_contains: lost } },
+        ],
+      },
+      select: { userId: true },
+    });
+    const alreadyTold = new Set(pending.map((notification) => notification.userId));
+    const toTell = adminIds.filter((userId) => !alreadyTold.has(userId));
+
+    if (toTell.length === 0) {
+      return;
+    }
+
+    await this.notifications.createMany(
+      toTell.map((userId) => ({
+        userId,
+        type: NotificationType.DataGatewayCapabilitiesLost,
+        payload: { gatewayId, gatewayName: gateway.name, lostCapabilities: lost },
+      })),
+    );
+
+    this.logger.log(`Told ${toTell.length} server admin(s) that DataGateway ${gatewayId} lost [${lost.join(', ')}]`);
   }
 
   /** Its name and switched-off capabilities, or null once it's gone: absent or soft-deleted. */

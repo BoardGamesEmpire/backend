@@ -1,6 +1,6 @@
 import type { GameShareSnapshot } from '@bge/database';
 import { DatabaseService, NotificationType, Prisma, SystemRole } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { LogsFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -80,17 +80,14 @@ export class GameShareNotificationListener {
    * is the household's to find, and tells no one.
    */
   @OnEvent(GameShareEvents.Created, { async: true })
+  @LogsFailure(({ after }: GameShareCreatedEvent) => `Failed to notify on GameShareCreated shareId=${after.id}`)
   async onShareCreated(event: GameShareCreatedEvent): Promise<void> {
     const share = event.after;
 
-    try {
-      if (share.userId !== null) {
-        await this.notifyRecipient(share, share.userId);
-      } else if (share.householdId !== null && share.approvedAt === null) {
-        await this.notifyApprovers(share, share.householdId);
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on GameShareCreated shareId=${share.id}`, err);
+    if (share.userId !== null) {
+      await this.notifyRecipient(share, share.userId);
+    } else if (share.householdId !== null && share.approvedAt === null) {
+      await this.notifyApprovers(share, share.householdId);
     }
   }
 

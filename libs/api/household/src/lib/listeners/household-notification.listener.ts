@@ -7,7 +7,7 @@ import type {
   InviteSnapshot,
 } from '@bge/invites';
 import { InviteEvents } from '@bge/invites';
-import { logFailure } from '@bge/logger';
+import { logFailure, LogsFailure } from '@bge/logger';
 import type { HouseholdRefPayload } from '@bge/notifications-service';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
@@ -60,6 +60,7 @@ export class HouseholdNotificationListener {
    * are told that it is waiting for them instead.
    */
   @OnEvent(InviteEvents.Created, { async: true })
+  @LogsFailure(({ after }: InviteCreatedEvent) => `Failed to notify on InviteCreated inviteId=${after.id}`)
   async onInviteCreated(event: InviteCreatedEvent): Promise<void> {
     const invite = event.after;
 
@@ -67,14 +68,10 @@ export class HouseholdNotificationListener {
       return;
     }
 
-    try {
-      if (invite.status === InviteStatus.Pending) {
-        await this.notifyInvitee(invite);
-      } else if (invite.status === InviteStatus.AwaitingApproval) {
-        await this.notifyApprovers(invite);
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on InviteCreated inviteId=${invite.id}`, err);
+    if (invite.status === InviteStatus.Pending) {
+      await this.notifyInvitee(invite);
+    } else if (invite.status === InviteStatus.AwaitingApproval) {
+      await this.notifyApprovers(invite);
     }
   }
 
@@ -101,6 +98,7 @@ export class HouseholdNotificationListener {
 
   /** An invite that waited is approved (#166): it is now the household's offer, and its invitee hears of it. */
   @OnEvent(InviteEvents.Approved, { async: true })
+  @LogsFailure(({ after }: InviteApprovedEvent) => `Failed to notify on InviteApproved inviteId=${after.id}`)
   async onInviteApproved(event: InviteApprovedEvent): Promise<void> {
     const invite = event.after;
 
@@ -108,11 +106,7 @@ export class HouseholdNotificationListener {
       return;
     }
 
-    try {
-      await this.notifyInvitee(invite);
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on InviteApproved inviteId=${invite.id}`, err);
-    }
+    await this.notifyInvitee(invite);
   }
 
   /**
@@ -123,6 +117,7 @@ export class HouseholdNotificationListener {
    * one is named.
    */
   @OnEvent(InviteEvents.Accepted, { async: true })
+  @LogsFailure(({ after }: InviteAcceptedEvent) => `Failed to notify on InviteAccepted inviteId=${after.id}`)
   async onInviteAccepted(event: InviteAcceptedEvent): Promise<void> {
     const invite = event.after;
 
@@ -130,11 +125,7 @@ export class HouseholdNotificationListener {
       return;
     }
 
-    try {
-      await this.notifyMembers(invite);
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on InviteAccepted inviteId=${invite.id}`, err);
-    }
+    await this.notifyMembers(invite);
   }
 
   /**
@@ -143,6 +134,7 @@ export class HouseholdNotificationListener {
    * becomes a member. Each hears once, and the one declining never does.
    */
   @OnEvent(InviteEvents.Declined, { async: true })
+  @LogsFailure(({ after }: InviteDeclinedEvent) => `Failed to notify on InviteDeclined inviteId=${after.id}`)
   async onInviteDeclined(event: InviteDeclinedEvent): Promise<void> {
     const invite = event.after;
 
@@ -150,11 +142,7 @@ export class HouseholdNotificationListener {
       return;
     }
 
-    try {
-      await this.notifyDeclined(invite, event.before);
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on InviteDeclined inviteId=${invite.id}`, err);
-    }
+    await this.notifyDeclined(invite, event.before);
   }
 
   /**
@@ -164,18 +152,14 @@ export class HouseholdNotificationListener {
    * made the transfer and know.
    */
   @OnEvent(HouseholdEvents.OwnershipTransferred, { async: true })
+  @LogsFailure(
+    ({ after }: HouseholdOwnershipTransferredEvent) =>
+      `Failed to notify on HouseholdOwnershipTransferred householdId=${after.householdId}`,
+  )
   async onOwnershipTransferred(event: HouseholdOwnershipTransferredEvent): Promise<void> {
     const { before, after } = event;
 
-    try {
-      await this.notifyNewOwner(before, after);
-    } catch (err) {
-      logFailure(
-        this.logger,
-        `Failed to notify on HouseholdOwnershipTransferred householdId=${after.householdId}`,
-        err,
-      );
-    }
+    await this.notifyNewOwner(before, after);
   }
 
   /**

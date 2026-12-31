@@ -1,5 +1,5 @@
 import { DatabaseService, FriendshipStatus, NotificationType, Prisma } from '@bge/database';
-import { logFailure } from '@bge/logger';
+import { LogsFailure } from '@bge/logger';
 import { NotificationsService } from '@bge/notifications-service';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -98,14 +98,9 @@ export class FriendshipNotificationListener {
    * hold an unread notification of it.
    */
   @OnEvent(FriendshipEvents.Requested, { async: true })
+  @LogsFailure(({ after }: FriendRequestedEvent) => `Failed to notify on FriendRequested friendshipId=${after.id}`)
   async onRequested(event: FriendRequestedEvent): Promise<void> {
-    const request = event.after;
-
-    try {
-      await this.db.$transaction((tx) => this.notifyRequested(tx, event));
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on FriendRequested friendshipId=${request.id}`, err);
-    }
+    await this.db.$transaction((tx) => this.notifyRequested(tx, event));
   }
 
   /**
@@ -120,6 +115,9 @@ export class FriendshipNotificationListener {
    * is its requester.
    */
   @OnEvent(FriendshipEvents.Responded, { async: true })
+  @LogsFailure(
+    ({ before }: FriendshipRespondedEvent) => `Failed to notify on FriendshipResponded friendshipId=${before.id}`,
+  )
   async onResponded(event: FriendshipRespondedEvent): Promise<void> {
     const { before, after } = event;
 
@@ -127,21 +125,20 @@ export class FriendshipNotificationListener {
       return;
     }
 
-    try {
-      switch (after.status) {
-        case FriendshipStatus.Accepted:
-          return await this.notifyAccepted(before);
-        case FriendshipStatus.Withdrawn:
-        case FriendshipStatus.Blocked:
-          return await this.db.$transaction((tx) => this.clearUnread(tx, before));
-      }
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on FriendshipResponded friendshipId=${before.id}`, err);
+    switch (after.status) {
+      case FriendshipStatus.Accepted:
+        return await this.notifyAccepted(before);
+      case FriendshipStatus.Withdrawn:
+      case FriendshipStatus.Blocked:
+        return await this.db.$transaction((tx) => this.clearUnread(tx, before));
     }
   }
 
   /** A Pending request deleted ends unanswered, so it clears the addressee's unread notification. */
   @OnEvent(FriendshipEvents.Removed, { async: true })
+  @LogsFailure(
+    ({ before }: FriendshipRemovedEvent) => `Failed to notify on FriendshipRemoved friendshipId=${before.id}`,
+  )
   async onRemoved(event: FriendshipRemovedEvent): Promise<void> {
     const { before } = event;
 
@@ -149,11 +146,7 @@ export class FriendshipNotificationListener {
       return;
     }
 
-    try {
-      await this.db.$transaction((tx) => this.clearUnread(tx, before));
-    } catch (err) {
-      logFailure(this.logger, `Failed to notify on FriendshipRemoved friendshipId=${before.id}`, err);
-    }
+    await this.db.$transaction((tx) => this.clearUnread(tx, before));
   }
 
   /**

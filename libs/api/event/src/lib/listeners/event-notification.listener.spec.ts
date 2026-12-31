@@ -301,6 +301,20 @@ describe('EventNotificationListener', () => {
 
         expect(notifications.create).not.toHaveBeenCalled();
       });
+
+      it('logs a failed write rather than throwing it (#2081)', async () => {
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+        const failure = new Error('db down');
+        notifications.create.mockRejectedValue(failure);
+
+        await expect(listener.onInviteAccepted(accepted())).resolves.toBeUndefined();
+        await expect(listener.onInviteDeclined(declined())).resolves.toBeUndefined();
+
+        expect(error.mock.calls).toEqual([
+          ['Failed to notify the inviter on EventInviteAccepted inviteId=invite-1: db down', failure.stack],
+          ['Failed to notify the inviter on EventInviteDeclined inviteId=invite-1: db down', failure.stack],
+        ]);
+      });
     });
   });
 
@@ -323,6 +337,19 @@ describe('EventNotificationListener', () => {
 
     beforeEach(() => {
       db.event.findUnique.mockResolvedValue(makeEvent({ title: 'Game Night', createdById: 'user-host', id: 'ev-1' }));
+    });
+
+    it('logs a failed read rather than throwing it (#2081)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      db.platformGame.findUnique.mockRejectedValue(failure);
+
+      await expect(listener.onNominationCreated(nominationOf('user-a'))).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(
+        'Failed to notify on NominationCreated nominationId=nom-1: db down',
+        failure.stack,
+      );
     });
 
     // An attendee who answered not attending hears of nominations no more
@@ -412,6 +439,21 @@ describe('EventNotificationListener', () => {
         }),
         platformGameId: 'plat-game-1',
       });
+    });
+
+    it('logs a failed write rather than throwing it (#2081)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      notifications.create.mockRejectedValue(failure);
+
+      await expect(
+        listener.onNominationResolved(makeResolvedEvent(NominationStatus.Approved)),
+      ).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(
+        'Failed to notify on NominationResolved nominationId=nom-1: db down',
+        failure.stack,
+      );
     });
 
     it('notifies the nominator on Approved', async () => {
@@ -561,6 +603,20 @@ describe('EventNotificationListener', () => {
     beforeEach(() => {
       db.event.findUnique.mockResolvedValue(makeEvent({ id: 'ev-1', title: 'Game Night', createdById: 'u-creator' }));
       db.user.findUnique.mockResolvedValue({ username: 'ada', profile: { displayName: 'Ada' } } as never);
+    });
+
+    it('logs a failed write rather than throwing it (#2081)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'u-host' }] as never);
+      notifications.createMany.mockRejectedValue(failure);
+
+      await expect(listener.onAttendeeRsvp(rsvp('u-invitee', 'u-invitee'))).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(
+        'Failed to notify on AttendeeStatusUpdated eventId=ev-1: db down',
+        failure.stack,
+      );
     });
 
     it('tells the hosts and co-hosts, not the creator (#802)', async () => {
@@ -765,6 +821,19 @@ describe('EventNotificationListener', () => {
 
     beforeEach(() => {
       db.event.findUnique.mockResolvedValue(makeEvent({ id: 'ev-1', title: 'Game Night', createdById: 'u-creator' }));
+    });
+
+    it('logs a failed read rather than throwing it (#2081)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      db.eventAttendee.findMany.mockRejectedValue(failure);
+
+      await expect(listener.onOccurrenceConfirmed(change('user-host'))).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledWith(
+        'Failed to notify EventOccurrenceConfirmed occurrenceId=occ-1: db down',
+        failure.stack,
+      );
     });
 
     it('tells the attendees still coming, whether or not they voted (#802)', async () => {
@@ -1052,6 +1121,16 @@ describe('EventNotificationListener', () => {
       expect(notifications.createMany).not.toHaveBeenCalled();
     });
 
+    it("logs the event whose attendees weren't told, with the stack (#2081)", async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      db.eventAttendee.findMany.mockRejectedValue(failure);
+
+      await run('user-host');
+
+      expect(error).toHaveBeenCalledWith('Failed to notify the attendees of event ev-1: db down', failure.stack);
+    });
+
     it('logs a failed read rather than throwing it (#795)', async () => {
       db.eventAttendee.findMany.mockRejectedValue(new Error('db down'));
 
@@ -1155,6 +1234,19 @@ describe('EventNotificationListener', () => {
       expect(notifications.create).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalled();
       warn.mockRestore();
+    });
+
+    it('names the event in the line it logs of a failed write (#2081)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const failure = new Error('db down');
+      notifications.create.mockRejectedValue(failure);
+
+      await listener.onAttendeeRoleChanged(change('u-a', 'u-host'));
+
+      expect(error).toHaveBeenCalledWith(
+        'Failed to notify on AttendeeRoleChanged eventId=ev-1: db down',
+        failure.stack,
+      );
     });
 
     it('logs a failed write rather than throwing it (#1171)', async () => {
