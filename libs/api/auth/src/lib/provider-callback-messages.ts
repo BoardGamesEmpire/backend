@@ -79,12 +79,52 @@ const MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
   temporarily_unavailable: 'errors.auth.sign_in_provider_unavailable',
 };
 
-/** Where a link reads a code differently from a sign-in. */
+/**
+ * A link's own table, in the same groups as a sign-in's (#2121). The person
+ * linking is already signed in, so no message a link comes back with speaks
+ * of a sign-in: a link never reads `MESSAGES`, and a code missing here,
+ * including the sign-in's own such as `account_not_linked`, gets the link's
+ * fallback.
+ */
 const LINK_MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
+  state_mismatch: 'errors.auth.provider_link_flow_expired',
+  state_not_found: 'errors.auth.provider_link_flow_expired',
+  state_invalid: 'errors.auth.provider_link_flow_expired',
+  invalid_callback_request: 'errors.auth.provider_link_flow_expired',
+  no_code: 'errors.auth.provider_link_flow_expired',
+  no_callback_url: 'errors.auth.provider_link_flow_expired',
+
+  invalid_code: 'errors.auth.provider_link_retry',
+
+  issuer_missing: 'errors.auth.provider_link_answer_unusable',
+  issuer_mismatch: 'errors.auth.provider_link_answer_unusable',
+  nonce_binding_missing: 'errors.auth.provider_link_answer_unusable',
+  unable_to_get_user_info: 'errors.auth.provider_link_answer_unusable',
+  email_not_found: 'errors.auth.provider_link_answer_unusable',
+  oauth_provider_not_found: 'errors.auth.provider_link_answer_unusable',
+  invalid_request: 'errors.auth.provider_link_answer_unusable',
+  unauthorized_client: 'errors.auth.provider_link_answer_unusable',
+  unsupported_response_type: 'errors.auth.provider_link_answer_unusable',
+  invalid_scope: 'errors.auth.provider_link_answer_unusable',
+
+  access_denied: 'errors.auth.provider_link_cancelled',
+
+  account_already_linked_to_different_user: 'errors.auth.provider_link_taken',
+
   // A link whose session ended, the provider's email unconfirmed at an
   // untrusted provider, or the account not saved (#913).
   unable_to_link_account: 'errors.auth.provider_link_failed',
+
+  validation_failed: 'errors.auth.provider_link_unavailable',
+  validation_source_missing: 'errors.auth.provider_link_unavailable',
+  unable_to_update_account: 'errors.auth.provider_link_unavailable',
+  internal_server_error: 'errors.auth.provider_link_unavailable',
+  server_error: 'errors.auth.provider_link_unavailable',
+  temporarily_unavailable: 'errors.auth.provider_link_unavailable',
 };
+
+/** Any code a link's table doesn't know (#2121). */
+const LINK_FALLBACK: I18nPath = 'errors.auth.provider_link_failed';
 
 /**
  * The codes whose `error_description` this server wrote, when the callback
@@ -112,7 +152,7 @@ export type ProviderFlow = 'link' | 'sign-in';
 
 /** The catalog key for a refusal's `code`, the fallback for one the table doesn't know. */
 export function providerRefusalMessage(code: string, flow: ProviderFlow = 'sign-in'): I18nPath {
-  return (flow === 'link' ? ownValue(LINK_MESSAGES, code) : undefined) ?? ownValue(MESSAGES, code) ?? FALLBACK;
+  return flow === 'link' ? (ownValue(LINK_MESSAGES, code) ?? LINK_FALLBACK) : (ownValue(MESSAGES, code) ?? FALLBACK);
 }
 
 /** `table[code]`, own keys only: `toString` and its kin are no codes. */

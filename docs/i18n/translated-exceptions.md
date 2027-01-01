@@ -136,7 +136,9 @@ catalog. A provider's own description is replaced, and logged; better-auth's
 and its plugins' fixed English (`BANNED_USER`, for one) is replaced too. The
 client's own query on its error address is kept as written. A code the table
 doesn't list gets
-`errors.auth.sign_in_provider_failed`. Like every message under `/api/auth`,
+`errors.auth.sign_in_provider_failed`. A link has a table of its own, worded
+for someone already signed in, and its fallback is
+`errors.auth.provider_link_failed` (#2121). Like every message under `/api/auth`,
 these render in the fallback locale (#1817).
 
 ### What the framework writes (#527)
