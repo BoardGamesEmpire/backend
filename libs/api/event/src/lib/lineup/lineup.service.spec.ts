@@ -206,7 +206,12 @@ describe('LineupService (#799)', () => {
   describe('removeLineupGame (#769)', () => {
     beforeEach(() => {
       // The event as first read, and as the live read under its lock finds it.
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1', cancelledAt: null } as never);
+      db.event.findUnique.mockResolvedValue({
+        id: 'event-1',
+        archivedAt: null,
+        cancelledAt: null,
+        householdId: 'hh-1',
+      } as never);
     });
 
     /** What the read of the game finds, then the read under the event's lock. */
@@ -383,8 +388,9 @@ describe('LineupService (#799)', () => {
       reads({ ...lineupRow('eg-1', 'att-1'), occurrenceId });
       db.event.findUnique.mockResolvedValue({
         id: 'event-1',
-        householdId: 'hh-1',
+        archivedAt: null,
         cancelledAt: new Date('2026-11-01T00:00:00Z'),
+        householdId: 'hh-1',
       } as never);
       db.eventGame.count.mockResolvedValue(1);
 
@@ -393,6 +399,28 @@ describe('LineupService (#799)', () => {
         response: { code: 'LINEUP_STARTED', message: t('errors.lineup.event_cancelled') },
       });
       expect(db.eventGame.findFirst).toHaveBeenCalledTimes(1);
+      expect(db.eventGame.deleteMany).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    // Before the lineup is judged, so the host is told to unarchive the event
+    // rather than that its lineup has started, cancelled as well or not.
+    it.each([
+      ['archived', null],
+      ['archived and cancelled', new Date('2026-11-01T00:00:00Z')],
+    ])('answers 400 EVENT_ARCHIVED on an event that is %s, and removes nothing (#956)', async (_state, cancelledAt) => {
+      reads(lineupRow('eg-1', 'att-1'), snapshotRow('eg-1', 'att-1'));
+      db.event.findUnique.mockResolvedValue({
+        id: 'event-1',
+        archivedAt: new Date('2026-11-02T00:00:00Z'),
+        cancelledAt,
+        householdId: 'hh-1',
+      } as never);
+
+      await expect(service.removeLineupGame('event-1', 'eg-1')).rejects.toMatchObject({
+        status: 400,
+        code: 'EVENT_ARCHIVED',
+      });
       expect(db.eventGame.deleteMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });

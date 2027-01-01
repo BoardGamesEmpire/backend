@@ -19,6 +19,7 @@ import assert from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
 import { assertChatPostWithinRead } from '../chat/chat-policy';
 import { eventWebhookIds } from '../event.service';
+import { assertNotArchived } from '../lifecycle/event-lifecycle.helpers';
 import { lockLiveEvent } from '../utils/lock-live-event.util';
 import type { UpdateEventPolicyDto } from './dto/update-event-policy.dto';
 import type { UpdateOccurrencePolicyDto } from './dto/update-occurrence-policy.dto';
@@ -100,6 +101,10 @@ export class EventPolicyService {
    * event's value. It may not leave the event chat's post access wider than
    * its read access (#1544).
    *
+   * An archived event refuses the patch, once the grant is checked. A cancelled
+   * one takes it, since its host may be putting it right before reopening it
+   * (#956).
+   *
    * Each date's own restrictions are judged against the override scope and
    * the restrictions the patch leaves (#796). A patch that would leave a date
    * past them, by tightening the scope or narrowing a restriction a
@@ -127,6 +132,7 @@ export class EventPolicyService {
       const { event, existing, updated, columns, policy, lists } = await this.db.$transaction(async (tx) => {
         const event = await lockLiveEvent(tx, eventId);
         const { updateCeiling, policy: existing } = await this.readPolicyToUpdate(tx, eventId, Object.keys(dto));
+        assertNotArchived(event);
 
         const { columns, lists } = splitPolicyPatch(existing, dto);
 
@@ -240,7 +246,11 @@ export class EventPolicyService {
    * write do. The grant is checked right after it, by reading the event's
    * policy under the update ceiling, before the date is looked up, so a caller
    * without it can't learn which dates are the event's: a date of another
-   * event answers 404 only to a caller who holds it.
+   * event answers 404 only to a caller who holds it. An archived event refuses
+   * the write next. A cancelled one takes it, called-off dates included, though
+   * it takes no other change to its dates: {@link updatePolicy} can refuse a
+   * change until a date's policy is put right, and a cancelled event takes
+   * that one (#956).
    *
    * The patch is judged as the date's policy it leaves: the stored row, or
    * nothing of the date's own before its first write, with the patch over it.
@@ -270,6 +280,7 @@ export class EventPolicyService {
         async (tx) => {
           const event = await lockLiveEvent(tx, eventId);
           const { policy: eventPolicy } = await this.readPolicyToUpdate(tx, eventId, Object.keys(dto));
+          assertNotArchived(event);
 
           const occurrence = await tx.eventOccurrence.findUnique({
             where: { id: occurrenceId, eventId },

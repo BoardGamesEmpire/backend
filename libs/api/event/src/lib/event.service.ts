@@ -61,6 +61,7 @@ import type { UpdateEventDto } from './dto/update-event.dto';
 import { EventCreatedEvent, EventDeletedEvent, EventUpdatedEvent } from './events/event.events';
 import type { EventInviteCreation } from './invite/event-invite.service';
 import { EventInviteService } from './invite/event-invite.service';
+import { assertNotArchived } from './lifecycle/event-lifecycle.helpers';
 import { EVENT_DATE_LIMIT } from './occurrence/constants';
 import { countDatesInPlay } from './occurrence/dates-in-play.util';
 import type { LiveFields } from './occurrence/live-state';
@@ -936,6 +937,10 @@ export class EventService {
         const updateCeiling = this.patchCeiling(dto);
         const entitled = (await tx.event.count({ where: { id, AND: updateCeiling } })) > 0;
         assert(entitled, new ForbiddenException(t('common.forbidden.update')));
+
+        // A cancelled event can still be edited: its host may be putting it
+        // right before reopening it (#956).
+        assertNotArchived(existing);
 
         // Fixed holds one date. The count is read under the same lock a new
         // date takes, so a date added beside this switch is counted or waits
