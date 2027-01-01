@@ -24,6 +24,7 @@ import type { AssignableAttendeeRole } from '../attendee/dto/add-attendee.dto';
 import { assertInvitable } from '../attendee/invitable';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
 import { assertEventExists } from '../event-access.helpers';
+import { assertEventTakesPlanning } from '../lifecycle/event-lifecycle.helpers';
 import { lockLiveEvent, shareLiveEvent } from '../utils/lock-live-event.util';
 import { CreateEventInviteDto } from './dto/create-event-invite.dto';
 import { ListEventInvitesQueryDto } from './dto/list-event-invites-query.dto';
@@ -109,7 +110,9 @@ export class EventInviteService {
    *    of their grants as they stand now, as an accept asks
    *    ({@link senderCouldStillSend}): the grants the request loaded can be
    *    from before a role change this waited for.
-   * 5. {@link inviteWithin}: whom they may invite, the event invite
+   * 5. A cancelled or archived event takes no new invite (#956), asked once
+   *    the authority is settled and before anything about the invitee.
+   * 6. {@link inviteWithin}: whom they may invite, the event invite
    *    quota, the insert.
    *
    * The domain events go out after commit, then any soft quota the invite went
@@ -135,6 +138,8 @@ export class EventInviteService {
       if (!(await senderCouldStillSend(this.abilityService, tx, authority, { inviterId, role }))) {
         throw new ForbiddenException(t('common.forbidden.action'));
       }
+
+      await assertEventTakesPlanning(tx, eventId);
 
       return this.inviteWithin(tx, { eventId, inviterId, userId: dto.userId, role, message: dto.message ?? null });
     });
