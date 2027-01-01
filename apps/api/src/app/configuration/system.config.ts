@@ -51,9 +51,23 @@ export default registerAs('system', () =>
  * the key accept `''`, which `@bge/env` reads as unset.
  */
 export const systemConfigValidationSchema = {
-  PORT: Joi.number().port().allow(''),
-  DATA_ENCRYPTION_KEY: Joi.string().min(10).allow(''),
+  PORT: Joi.number()
+    .port()
+    .allow('')
+    .description('The port the api serves clients on. Compose sets it itself: change BGE_PORT there instead.')
+    .meta({ group: 'server' }),
+  DATA_ENCRYPTION_KEY: Joi.string()
+    .min(10)
+    .allow('')
+    .description(
+      "What the server encrypts the secrets it stores with, such as webhook signing secrets, plugin secrets and the mail password. Use a long random string, and the same one for the api, the worker and the coordinator. Secrets stored under an old key can't be read after a change, and must be entered again.",
+    )
+    .meta({ group: 'server', secret: true }),
   NODE_ENV: Joi.string()
     .valid(...environments)
-    .default('development'),
+    .default('development')
+    .description(
+      'The environment the server runs in, which decides the defaults of other variables. The container images set it to production, so leave it out there.',
+    )
+    .meta({ group: 'server' }),
 };

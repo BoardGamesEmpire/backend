@@ -16,5 +16,10 @@ export default registerAs('boardgamegeek', () =>
 );
 
 export const boardGameGeekConfigValidationSchema = {
-  BOARDGAMEGEEK_API_KEY: Joi.string().required(),
+  BOARDGAMEGEEK_API_KEY: Joi.string()
+    .required()
+    .description(
+      'The API key the BoardGameGeek DataGateway sends to BoardGameGeek with each request. BoardGameGeek issues it.',
+    )
+    .meta({ group: 'game-data', secret: true }),
 };

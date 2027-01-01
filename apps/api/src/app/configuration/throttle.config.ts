@@ -65,15 +65,15 @@ export const throttleConfigValidationSchema = {
   THROTTLE_TTL_MS: Joi.number()
     .integer()
     .min(seconds(1))
-    .description(
-      'Rate-limit window in MILLISECONDS. 60000 is one minute. Values under 1000 are rejected as a unit mistake.',
-    ),
+    .description('How long, in milliseconds, the window lasts that rate limits count requests in.')
+    .meta({ group: 'network' }),
   THROTTLE_LIMIT: Joi.number()
     .integer()
     .min(1)
     .description(
-      'Requests allowed per route and IP over HTTP, and per gateway handler and user over WebSocket, within one THROTTLE_TTL_MS window. Must be at least 1: the guard reads 0 as "reject everything".',
-    ),
+      'How many requests one IP address may make to each route of the API in one window. Over a WebSocket, how many messages of each kind one user may send. A few routes have limits of their own.',
+    )
+    .meta({ group: 'network' }),
   // Every hop configured here is one `X-Forwarded-For` entry the app agrees to
   // believe, so an over-count reads client-written text as infrastructure and
   // reopens #340. `.min(0)` rather than `.positive()`: zero is the default and
@@ -82,6 +82,7 @@ export const throttleConfigValidationSchema = {
     .integer()
     .min(0)
     .description(
-      'How many trusted proxies sit in front of this app. 0 (default) keys rate limits on the peer address and ignores X-Forwarded-For. Set it to the real hop count — a larger number trusts entries the client can write.',
-    ),
+      "How many reverse proxies sit in front of the api, so that rate limits and sessions see the client's address and not a proxy's. 0 ignores the X-Forwarded-For header. Set the real number: a higher one lets clients make up their address.",
+    )
+    .meta({ group: 'network' }),
 };

@@ -135,22 +135,70 @@ export const mediaConfig = registerAs('media', () =>
 );
 
 export const mediaConfigValidationSchema = {
-  MEDIA_STORAGE_DRIVER: Joi.string().valid('localdisk').default('localdisk'),
+  MEDIA_STORAGE_DRIVER: Joi.string()
+    .valid('localdisk')
+    .default('localdisk')
+    .description('Where media is stored. A directory on disk, localdisk, is the only choice for now.')
+    .meta({ group: 'media' }),
   // `''` is accepted, since `@bge/env` reads it as unset.
-  MEDIA_LOCAL_DISK_ROOT: Joi.string().allow(''),
-  MEDIA_SIGNED_URL_TTL_SECONDS: Joi.number().integer().positive().default(DEFAULT_MEDIA_TTL_SECONDS),
+  MEDIA_LOCAL_DISK_ROOT: Joi.string()
+    .allow('')
+    .description(
+      'The directory media is stored in, which must exist before the server starts and keep its files across restarts. The api and the worker must share it. Staging has no default and must set it.',
+    )
+    .meta({ group: 'media' }),
+  MEDIA_SIGNED_URL_TTL_SECONDS: Joi.number()
+    .integer()
+    .positive()
+    .default(DEFAULT_MEDIA_TTL_SECONDS)
+    .description(
+      'How long, in seconds, a media link works after the api signs it. Keep it short, since anyone who has the link can open it until then.',
+    )
+    .meta({ group: 'media' }),
   // No default: a schema's default is written into the environment and beats
   // the config's (#625). `''` is accepted, since `@bge/env` reads it as unset.
-  MEDIA_BASE_URL: Joi.string().uri().allow(''),
-  MEDIA_STREAM_PATH: Joi.string().default('/media-stream'),
-  MEDIA_LOCAL_DISK_MOUNT_CHECK: Joi.string().valid('auto', 'st_dev', 'sentinel', 'off').default('auto'),
+  MEDIA_BASE_URL: Joi.string()
+    .uri()
+    .allow('')
+    .description(
+      "The api's public URL followed by /api, which the media links it signs start with. The default works only for clients on the api's own machine. Under Compose, set BGE_PUBLIC_URL instead.",
+    )
+    .meta({ group: 'media' }),
+  MEDIA_STREAM_PATH: Joi.string()
+    .default('/media-stream')
+    .description(
+      'The path that signed media links carry after MEDIA_BASE_URL. The api serves media at the default path only, so leave it unless a reverse proxy sends another path there.',
+    )
+    .meta({ group: 'media' }),
+  MEDIA_LOCAL_DISK_MOUNT_CHECK: Joi.string()
+    .valid('auto', 'st_dev', 'sentinel', 'off')
+    .default('auto')
+    .description(
+      "How the server notices that the media directory's volume is no longer mounted, so that it writes nothing to the empty directory left behind. st_dev compares the volume's device with the one at startup, sentinel looks for a marker file, and off doesn't check. auto uses st_dev when the directory is a volume of its own, but network storage needs sentinel.",
+    )
+    .meta({ group: 'media' }),
   MEDIA_LOCAL_DISK_SENTINEL_FILE: Joi.string()
     .pattern(/^[^/\\]+$/, 'bare filename (no path separators)')
     .invalid('.', '..')
-    .default(DEFAULT_SENTINEL_FILE),
-  MEDIA_LOCAL_DISK_PROBE_TIMEOUT_MS: Joi.number().integer().positive().default(DEFAULT_PROBE_TIMEOUT_MS),
+    .default(DEFAULT_SENTINEL_FILE)
+    .description(
+      'The name of the marker file in the media directory that the sentinel mount check looks for. Create it yourself once the volume is mounted, since the server never does.',
+    )
+    .meta({ group: 'media' }),
+  MEDIA_LOCAL_DISK_PROBE_TIMEOUT_MS: Joi.number()
+    .integer()
+    .positive()
+    .default(DEFAULT_PROBE_TIMEOUT_MS)
+    .description(
+      'How long, in milliseconds, a check that the media directory can be reached may take before it counts as failed.',
+    )
+    .meta({ group: 'media' }),
   MEDIA_LOCAL_DISK_PROBE_TIMEOUT_FATAL_THRESHOLD: Joi.number()
     .integer()
     .min(0)
-    .default(DEFAULT_PROBE_TIMEOUT_FATAL_THRESHOLD),
+    .default(DEFAULT_PROBE_TIMEOUT_FATAL_THRESHOLD)
+    .description(
+      'How many checks of the media directory in a row may run out of time before the process exits, so that whatever runs it can restart it. 0 means it never exits for this.',
+    )
+    .meta({ group: 'media' }),
 };

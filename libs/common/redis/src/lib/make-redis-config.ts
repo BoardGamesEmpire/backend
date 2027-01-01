@@ -3,6 +3,13 @@ import { registerAs } from '@nestjs/config';
 import Joi from 'joi';
 import type { BgeRedisConnectionConfig } from './redis-connection.config';
 
+/** What each Redis connection is for, as the environment variable list words it (#2092). */
+export const REDIS_PURPOSES = {
+  REDIS_: 'the cache and sign-in sessions',
+  REDIS_BULLMQ_: 'the job queues',
+  REDIS_WEBSOCKET_: 'live updates',
+} as const;
+
 /**
  * Options for {@link makeRedisConfig}.
  *
@@ -19,11 +26,10 @@ export interface MakeRedisConfigOptions {
   database?: number;
 
   /**
-   * Environment-variable prefix for this connection, e.g. `'REDIS_'`,
-   * `'REDIS_BULLMQ_'`, `'REDIS_WEBSOCKET_'`. The full set of keys is derived
-   * from it (`${prefix}HOST`, `${prefix}PORT`, `${prefix}DATABASE`, …).
+   * Environment-variable prefix for this connection. The full set of keys is
+   * derived from it (`${prefix}HOST`, `${prefix}PORT`, `${prefix}DATABASE`, …).
    */
-  envPrefix: string;
+  envPrefix: keyof typeof REDIS_PURPOSES;
 
   /**
    * `ConfigService` namespace the connection registers under, e.g.
@@ -93,17 +99,71 @@ export function makeRedisConfig({ namespace, envPrefix, database = 0 }: MakeRedi
     ),
   );
 
+  const purpose = REDIS_PURPOSES[envPrefix];
+  const meta = { group: 'redis' };
+
   const validationSchema: Record<string, Joi.Schema> = {
-    [key('HOST')]: Joi.string().default('localhost'),
-    [key('PORT')]: Joi.number().default(6379),
-    [key('DATABASE')]: Joi.number().default(database),
-    [key('USERNAME')]: Joi.string().optional().allow('').default(''),
-    [key('PASSWORD')]: Joi.string().optional().allow('').default(''),
-    [key('TLS_ENABLED')]: Joi.boolean().default(false),
-    [key('REJECT_UNAUTHORIZED')]: Joi.boolean().default(true),
-    [key('TLS_CA')]: Joi.string().optional().allow('').default(''),
-    [key('TLS_KEY')]: Joi.string().optional().allow('').default(''),
-    [key('TLS_CERT')]: Joi.string().optional().allow('').default(''),
+    [key('HOST')]: Joi.string()
+      .default('localhost')
+      .description(
+        `The host of the Redis server for ${purpose}. Every process role must use the same server and database.`,
+      )
+      .meta(meta),
+    [key('PORT')]: Joi.number().default(6379).description(`The port of the Redis server for ${purpose}.`).meta(meta),
+    [key('DATABASE')]: Joi.number()
+      .default(database)
+      .description(
+        `The number of the Redis database for ${purpose}. Give the cache, the job queues and live updates a database each when they share a server.`,
+      )
+      .meta(meta),
+    [key('USERNAME')]: Joi.string()
+      .optional()
+      .allow('')
+      .default('')
+      .description(`The user name to connect to the Redis server for ${purpose} with, if it needs one.`)
+      .meta(meta),
+    [key('PASSWORD')]: Joi.string()
+      .optional()
+      .allow('')
+      .default('')
+      .description(`The password to connect to the Redis server for ${purpose} with, if it needs one.`)
+      .meta({ ...meta, secret: true }),
+    [key('TLS_ENABLED')]: Joi.boolean()
+      .default(false)
+      .description(
+        `Whether to connect to the Redis server for ${purpose} over TLS. The connection's other TLS variables do nothing without it.`,
+      )
+      .meta(meta),
+    [key('REJECT_UNAUTHORIZED')]: Joi.boolean()
+      .default(true)
+      .description(
+        `Whether to refuse the Redis server for ${purpose} when its TLS certificate can't be verified. Turn it off only on a network you trust.`,
+      )
+      .meta(meta),
+    [key('TLS_CA')]: Joi.string()
+      .optional()
+      .allow('')
+      .default('')
+      .description(
+        `The certificate authority to verify the Redis server for ${purpose} against, as PEM text and not a path. Left unset, the public authorities Node.js trusts are used.`,
+      )
+      .meta(meta),
+    [key('TLS_KEY')]: Joi.string()
+      .optional()
+      .allow('')
+      .default('')
+      .description(
+        `The private key of the client certificate in ${key('TLS_CERT')}, for the Redis server for ${purpose}, as PEM text and not a path.`,
+      )
+      .meta({ ...meta, secret: true }),
+    [key('TLS_CERT')]: Joi.string()
+      .optional()
+      .allow('')
+      .default('')
+      .description(
+        `The client certificate to present to the Redis server for ${purpose}, if it asks for one, as PEM text and not a path.`,
+      )
+      .meta(meta),
   };
 
   return { config, validationSchema };

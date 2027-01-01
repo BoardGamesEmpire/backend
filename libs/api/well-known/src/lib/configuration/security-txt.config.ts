@@ -98,13 +98,52 @@ export default registerAs('security', () =>
 );
 
 export const securityTxtConfigValidationSchema = {
-  SECURITY_CONTACT: Joi.string().optional().allow(''),
-  SECURITY_EXPIRES: Joi.string().isoDate().optional().allow(''),
-  SECURITY_POLICY_URL: Joi.string().uri().optional().allow(''),
-  SECURITY_ENCRYPTION_URL: Joi.string().uri().optional().allow(''),
-  SECURITY_ACKNOWLEDGMENTS_URL: Joi.string().uri().optional().allow(''),
+  SECURITY_CONTACT: Joi.string()
+    .optional()
+    .allow('')
+    .description(
+      'Where people can report a security problem with this server, as comma-separated mailto:, https: or tel: addresses. Left unset, the server has no /.well-known/security.txt, and the other security contact variables do nothing.',
+    )
+    .meta({ group: 'security-contact' }),
+  SECURITY_EXPIRES: Joi.string()
+    .isoDate()
+    .optional()
+    .allow('')
+    .description(
+      'When the details in security.txt stop being valid. Use a date in the future. Left unset, it is always a year ahead.',
+    )
+    .meta({ group: 'security-contact' }),
+  SECURITY_POLICY_URL: Joi.string()
+    .uri()
+    .optional()
+    .allow('')
+    .description('The URL of a page that says how to report security problems and what you do with the reports.')
+    .meta({ group: 'security-contact' }),
+  SECURITY_ENCRYPTION_URL: Joi.string()
+    .uri()
+    .optional()
+    .allow('')
+    .description('The URL of a PGP public key that people can encrypt their security reports with.')
+    .meta({ group: 'security-contact' }),
+  SECURITY_ACKNOWLEDGMENTS_URL: Joi.string()
+    .uri()
+    .optional()
+    .allow('')
+    .description('The URL of a page that thanks the people who have reported security problems.')
+    .meta({ group: 'security-contact' }),
   // No default: a schema's default is written into the environment and beats
   // the config's (#626).
-  SECURITY_PREFERRED_LANGUAGES: Joi.string().optional().allow(''),
-  SECURITY_HIRING_URL: Joi.string().uri().optional().allow(''),
+  SECURITY_PREFERRED_LANGUAGES: Joi.string()
+    .optional()
+    .allow('')
+    .description(
+      'The languages you can read security reports in, as comma-separated language tags such as en or pt-BR.',
+    )
+    .meta({ group: 'security-contact' }),
+  SECURITY_HIRING_URL: Joi.string()
+    .uri()
+    .optional()
+    .allow('')
+    .description('The URL of a page with security job openings.')
+    .meta({ group: 'security-contact' }),
 };

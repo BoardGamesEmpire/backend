@@ -25,5 +25,10 @@ export default registerAs('health', () =>
  * unset.
  */
 export const healthConfigValidationSchema = {
-  HTTP_HEALTH_CHECK_URLS: Joi.string().allow(''),
+  HTTP_HEALTH_CHECK_URLS: Joi.string()
+    .allow('')
+    .description(
+      "Other services that /health, on the operational port, checks over HTTP, as comma-separated name|url pairs. A pair that isn't written that way is skipped. A service at a private address is checked only if the outbound HTTP policy allows that address.",
+    )
+    .meta({ group: 'monitoring' }),
 };

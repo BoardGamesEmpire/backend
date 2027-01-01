@@ -80,10 +80,44 @@ export default registerAs('auth', (): AuthConfig => {
  * Each accepts `''`, which `@bge/env` reads as unset.
  */
 export const authConfigValidationSchema = {
-  BETTER_AUTH_SECRET: Joi.string().min(10).allow(''),
-  BETTER_AUTH_URL: Joi.string().uri().allow(''),
-  OIDC_PROVIDERS: Joi.string().optional().allow(''),
-  TRUSTED_ORIGINS: Joi.string().optional().allow(''),
-  DISABLE_ORIGIN_CHECK: Joi.boolean().optional().allow(''),
-  USE_EMAIL_PASSWORD_AUTH: Joi.boolean().optional().allow(''),
+  BETTER_AUTH_SECRET: Joi.string()
+    .min(10)
+    .allow('')
+    .description(
+      'What the api signs sign-in sessions with. Use a random string of 32 characters or more: a shorter one works, with a warning in the server log.',
+    )
+    .meta({ group: 'sign-in', secret: true }),
+  BETTER_AUTH_URL: Joi.string()
+    .uri()
+    .allow('')
+    .description(
+      'The URL clients reach the api at, without a trailing slash. Web pages on its origin may use the api, and sign-in providers send people back to it. Under Compose, set BGE_PUBLIC_URL instead.',
+    )
+    .meta({ group: 'sign-in' }),
+  OIDC_PROVIDERS: Joi.string()
+    .optional()
+    .allow('')
+    .description(
+      "The sign-in providers registered users can sign in through, as comma-separated ids of your choice. An id holds lowercase letters, digits and hyphens, and is part of the names of that provider's own variables. Left unset, there are none.",
+    )
+    .meta({ group: 'sign-in' }),
+  TRUSTED_ORIGINS: Joi.string()
+    .optional()
+    .allow('')
+    .description(
+      "More origins whose web pages may sign in and use the api, separated by commas. The origin of BETTER_AUTH_URL never needs listing. The api also answers at the host names listed here, and {PORT} at the end of an origin stands for the api's port.",
+    )
+    .meta({ group: 'sign-in' }),
+  DISABLE_ORIGIN_CHECK: Joi.boolean()
+    .optional()
+    .allow('')
+    .description(
+      'Whether to turn off the check that sign-in requests come from a trusted origin. It is for development only: production ignores it.',
+    )
+    .meta({ group: 'sign-in' }),
+  USE_EMAIL_PASSWORD_AUTH: Joi.boolean()
+    .optional()
+    .allow('')
+    .description('Whether people can sign up and sign in with an email address and a password.')
+    .meta({ group: 'sign-in' }),
 };

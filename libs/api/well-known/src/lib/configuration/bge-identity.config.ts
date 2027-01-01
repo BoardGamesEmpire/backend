@@ -50,9 +50,17 @@ export default registerAs('bgeIdentity', () =>
 // `.trim()` normalizes whitespace-only values to '' (which `.allow('')` permits
 // as "no bound"); any non-empty value must be semver, so misconfigurations like
 // `latest` or `v1` fail fast at boot rather than reaching the discovery document.
-const clientVersionBound = Joi.string().trim().pattern(SEMVER_PATTERN).allow('').optional();
+const clientVersionBound = Joi.string().trim().pattern(SEMVER_PATTERN, 'a version such as 1.2.3').allow('').optional();
 
 export const bgeIdentityConfigValidationSchema = {
-  BGE_MIN_CLIENT_VERSION: clientVersionBound,
-  BGE_MAX_CLIENT_VERSION: clientVersionBound,
+  BGE_MIN_CLIENT_VERSION: clientVersionBound
+    .description(
+      'The oldest client version this server accepts. The server announces it, and an older client refuses to go on. Left unset, no client is too old.',
+    )
+    .meta({ group: 'server' }),
+  BGE_MAX_CLIENT_VERSION: clientVersionBound
+    .description(
+      'The newest client version this server accepts. The server announces it, and a newer client refuses to go on. Left unset, no client is too new.',
+    )
+    .meta({ group: 'server' }),
 };
