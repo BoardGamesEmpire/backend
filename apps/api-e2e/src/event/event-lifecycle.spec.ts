@@ -12,8 +12,8 @@ import { inviteAndAccept } from './event-join';
 import { createEventClient, EVENTS_PATH } from './event-request';
 import { eventEnvelope, listEventsEnvelope, occurrenceEnvelope } from './event-wire';
 
-const CANCELLED = 'This event is cancelled. Reopen it first.';
-const ARCHIVED = 'This event is archived. Unarchive it first.';
+const CANCELLED = "This event is cancelled. This can't be done until it's reopened.";
+const ARCHIVED = "This event is archived. This can't be done until it's unarchived.";
 const NOT_ARCHIVABLE = 'Only a cancelled event, or one whose dates have all passed, can be archived.';
 
 /**

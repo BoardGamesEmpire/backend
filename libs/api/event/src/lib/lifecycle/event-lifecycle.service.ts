@@ -8,11 +8,12 @@ import {
   Prisma,
   ResourceType,
 } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { AbilityService } from '@bge/permissions';
 import { webhookEnvelope, WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Http } from '@status/codes';
 import assert from 'node:assert';
 import { eventWebhookIds } from '../event.service';
 import type { LiveClock } from '../occurrence/live-state';
@@ -21,6 +22,7 @@ import type { EventStatusDate, EventWithStatus } from '../utils/event-status.uti
 import { deriveEventStatus, EVENT_STATUS_DATE_SELECT, withEventStatus } from '../utils/event-status.util';
 import { lockLiveEvent } from '../utils/lock-live-event.util';
 import type { CancelEventDto } from './dto/cancel-event.dto';
+import { assertNotArchived } from './event-lifecycle.helpers';
 import {
   EventArchivedEvent,
   EventCancelledEvent,
@@ -227,7 +229,7 @@ export class EventLifecycleService {
         // the date ends (#1747).
         assert(
           ARCHIVABLE.includes(deriveEventStatus(existing, dates, clock)),
-          new BadRequestException(t('errors.event.not_archivable')),
+          new CodedHttpException(Http.BadRequest, 'EVENT_NOT_ARCHIVABLE', t('errors.event.not_archivable')),
         );
 
         return tx.event.update({
@@ -350,14 +352,6 @@ export class EventLifecycleService {
       throw error;
     }
   }
-}
-
-/**
- * Refuses a cancel or reopen of an archived event: unarchive it first (#795).
- * Other writes to an archived event are #956's.
- */
-function assertNotArchived(event: Event): void {
-  assert(event.archivedAt === null, new BadRequestException(t('errors.event.archived')));
 }
 
 /** The archive column. */

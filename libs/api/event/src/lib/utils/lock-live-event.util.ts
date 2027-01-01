@@ -239,9 +239,11 @@ export async function lockLiveEventDates(tx: Prisma.TransactionClient, eventId: 
 
 /**
  * Whether the event takes writes beneath it, read under the caller's lock on
- * its row: it is live (#992, #1065). The one check both locks above run, so a
- * condition a write must also meet, such as an event not cancelled or
- * archived (#956), is added here once.
+ * its row: it is live (#992, #1065). The one check both locks above run, so
+ * only a condition every such write must meet belongs here. Whether a
+ * cancelled or archived event takes a write is that write's own check
+ * (`assertEventTakesPlanning`, #956), made after its permission check, because
+ * some writes that take these locks still go through.
  */
 async function assertTakesWrites(tx: Prisma.TransactionClient, eventId: string): Promise<void> {
   await assertEventExists(tx, eventId);

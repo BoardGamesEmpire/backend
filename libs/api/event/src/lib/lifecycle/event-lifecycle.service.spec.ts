@@ -12,8 +12,9 @@ import {
   rawQueryText,
 } from '@bge/testing';
 import { WebhookEventType } from '@bge/webhooks';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Http } from '@status/codes';
 import { EventEvents } from '../constants/event-events.constant';
 import { EVENT_STATUS_DATE_SELECT } from '../utils/event-status.util';
 import { EventLifecycleService } from './event-lifecycle.service';
@@ -318,8 +319,11 @@ describe('EventLifecycleService', () => {
 
       const rejection: unknown = await service.cancelEvent(EVENT_ID, {}).catch((error: unknown) => error);
 
-      expect(rejection).toBeInstanceOf(BadRequestException);
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.archived'));
+      expect(rejection).toMatchObject({
+        status: Http.BadRequest,
+        code: 'EVENT_ARCHIVED',
+        response: { message: t('errors.event.archived') },
+      });
       expect(tx.event.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -430,8 +434,11 @@ describe('EventLifecycleService', () => {
 
       const rejection: unknown = await service.reopenEvent(EVENT_ID).catch((error: unknown) => error);
 
-      expect(rejection).toBeInstanceOf(BadRequestException);
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.archived'));
+      expect(rejection).toMatchObject({
+        status: Http.BadRequest,
+        code: 'EVENT_ARCHIVED',
+        response: { message: t('errors.event.archived') },
+      });
       expect(tx.event.update).not.toHaveBeenCalled();
     });
   });
@@ -552,8 +559,11 @@ describe('EventLifecycleService', () => {
 
       const rejection: unknown = await service.archiveEvent(EVENT_ID).catch((error: unknown) => error);
 
-      expect(rejection).toBeInstanceOf(BadRequestException);
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.not_archivable'));
+      expect(rejection).toMatchObject({
+        status: Http.BadRequest,
+        code: 'EVENT_NOT_ARCHIVABLE',
+        response: { message: t('errors.event.not_archivable') },
+      });
       expect(tx.event.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
