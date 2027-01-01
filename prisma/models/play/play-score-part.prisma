@@ -1,0 +1,57 @@
+/**
+ * One piece of a side's score or time: a round's, a category's, one player's
+ * share, or several of these at once (#2009). A side's parts are totalled on
+ * every read and the total is never stored, so correcting a part corrects it.
+ * A part always belongs to a side, and may also name the player who scored it.
+ * A player can change sides during a play, and what they scored stays with the
+ * side it was scored for, so a part may name a player who is now on another
+ * side.
+ */
+model PlayScorePart {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // Every key below carries the play, so all four are on the part's own play.
+  //
+  // A side with parts can't be deleted: move them first.
+  side   PlaySide @relation(fields: [playId, sideId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  sideId String   @map("side_id")
+
+  // Deleting a player, a round or a category deletes its parts.
+  player   PlayPlayer? @relation(fields: [playId, playerId], references: [playId, id], onDelete: Cascade)
+  playerId String?     @map("player_id")
+
+  round   PlayRound? @relation(fields: [playId, roundId], references: [playId, id], onDelete: Cascade)
+  roundId String?    @map("round_id")
+
+  category   PlayScoreCategory? @relation(fields: [playId, categoryId], references: [playId, id], onDelete: Cascade)
+  categoryId String?            @map("category_id")
+
+  measure PlayScoreMeasure @default(Score)
+  // A time is in seconds and may have a fraction. CHECKs in the migration
+  // refuse a negative time, and a value that isn't a finite number.
+  value   Float
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // One value for each side, player, round, category and measure. The migration
+  // makes the index count a missing player, round or category as a value, so a
+  // side has one part for the whole play, and not one for each time it is
+  // written.
+  @@unique([sideId, playerId, roundId, categoryId, measure], map: "play_score_parts_cell_key")
+  @@index([playId])
+  @@map("play_score_parts")
+}
+
+/**
+ * What a score part counts. Scores and times are totalled apart.
+ */
+enum PlayScoreMeasure {
+  Score
+  Time
+
+  @@map("play_score_measures")
+}

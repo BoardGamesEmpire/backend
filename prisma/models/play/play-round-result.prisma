@@ -1,0 +1,29 @@
+/**
+ * How one round ended for one side, when someone stated it (#2009). A score
+ * can't say who won a round, because the lowest score wins some of them. It
+ * never decides who won the play.
+ */
+model PlayRoundResult {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // Both keys carry the play, so the round and the side are on the same one.
+  round   PlayRound @relation(fields: [playId, roundId], references: [playId, id], onDelete: Cascade)
+  roundId String    @map("round_id")
+
+  // A side with a round result can't be deleted: move or remove the result
+  // first.
+  side   PlaySide @relation(fields: [playId, sideId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  sideId String   @map("side_id")
+
+  outcome PlayOutcome
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([roundId, sideId])
+  @@index([playId])
+  @@map("play_round_results")
+}

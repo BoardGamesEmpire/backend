@@ -40,6 +40,9 @@ model PlayPlayer {
 
   presence PlayPresence[]
 
+  // The score parts that name them, whichever side each was scored for.
+  scoreParts PlayScorePart[]
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

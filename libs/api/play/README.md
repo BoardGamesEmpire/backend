@@ -10,6 +10,7 @@ A play's result belongs to its **sides**, and a game paused and finished another
 - **`resolveSideOutcomes`** gives each side's outcome, and says whether someone stated it.
 - **`resolvePlayerOutcome`** gives one player's outcome.
 - **`playDuration`** totals the recorded lengths of a play's sittings, in minutes.
+- **`scoreTotals`** totals each side's score parts, and says whether the total is the side's final score.
 
 ## How an outcome is read
 
@@ -19,6 +20,20 @@ A play's result belongs to its **sides**, and a game paused and finished another
 4. Otherwise `NotRecorded`. The database stores null, and the API names it.
 
 An outcome that is worked out is never stored, so correcting a placement corrects the winner. The scores never decide one, because the lowest score wins some games.
+
+## Scores by round and category
+
+A side's score can be recorded in **score parts**: what it scored in a **round**, for a **score category**, through one player, or several of these at once (#2009). A time, in seconds, is recorded the same way. The models are `PlayRound`, `PlayRoundResult`, `PlayScoreCategory` and `PlayScorePart`.
+
+- **Each part counts once.** `scoreTotals` adds up every part of a side, whatever it names, and totals scores and times apart. A play recorded both by round and by category is counted twice, and that shows as a total that doesn't agree. It is answered, never refused.
+- **Whether the total agrees has three answers:** yes, no, or null when the side has no score parts or no final score. Scores can have fractions, so both are rounded first, to six decimals, or fewer for a score of 100 million or more.
+- **A part keeps its side when its player moves.** A part always belongs to a side and may also name the player who scored it. A player who changes sides leaves what they scored with the side it was scored for, so a part can name a player who is now on another side.
+- **There is one value for each side, player, round, category and measure.** Merging two sides can put two parts in one cell, which the database refuses, so whoever writes the merge adds them together.
+- **A side with parts or round results can't be deleted.** Move them first, as with its players. Deleting a round, a category or a player deletes its parts, and deleting the play deletes everything.
+- **A round's result never decides the play.** Each side can be recorded as having won, lost or drawn a round, because the lowest score wins some rounds and a score can't say who did. A play's outcome is still read as above.
+- **Rounds belong to the play.** A paused play carries on at the next number in its next sitting. A round names the sitting it began in, and that sitting can't be deleted while it does.
+
+Parts, rounds, round results and categories are part of the shared record, with no permission of their own. Check a change to one as an update of its play that names an edit field, as for its players and sides.
 
 ## Who can see and edit a play
 
@@ -38,4 +53,4 @@ Deleting a household or an event keeps its row, so a play still names it. A play
 
 ## Tests
 
-`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`. Who can see and edit one is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`.
+`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, and their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`. Who can see and edit one is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`.
