@@ -644,6 +644,78 @@ describe('/api/events/:eventId/lineup (#799, #769)', () => {
       );
     });
 
+    // The date's games are deleted with it by the database, so this proves
+    // each one is still reported: a notification to whoever is coming, and an
+    // audit row (#1310).
+    it('tells whoever is coming which games went with a removed date (#1310)', async () => {
+      const host = await actors.user();
+      const coming = await actors.user();
+      const notComing = await actors.user();
+      // A poll's dates are Proposed; a Confirmed one can't be removed.
+      const {
+        eventId,
+        dateIds: [saturday, sunday],
+      } = await createdWithDates(host, ['Saturday', 'Sunday'], { schedulingMode: EventSchedulingMode.Poll });
+      await inviteAndAccept(baseUrl, host, coming, eventId);
+      const { attendeeId } = await inviteAndAccept(baseUrl, host, notComing, eventId);
+      await request(baseUrl)
+        .patch(`${attendeesPath(eventId)}/${attendeeId}/status`)
+        .set(notComing.headers)
+        .send({ status: EventParticipationStatus.NotAttending })
+        .expect(200);
+
+      const cancelledDatesGame = await directAddedGameId(host, eventId, saturday);
+      const wentWithSunday = [
+        await directAddedGameId(host, eventId, sunday),
+        await directAddedGameId(host, eventId, sunday),
+      ];
+      const datePath = (dateId: string) => `${EVENTS_PATH}/${eventId}/occurrences/${dateId}`;
+
+      // A cancelled date's games were off already, so nobody is told, but
+      // each still gets its audit row. It is removed first, so by the time
+      // Sunday's notifications land, one wrongly sent for it has had longer to.
+      for (const step of ['confirm', 'cancel']) {
+        await request(baseUrl)
+          .post(`${datePath(saturday)}/${step}`)
+          .set(host.headers)
+          .expect(201);
+      }
+
+      await request(baseUrl).delete(datePath(saturday)).set(host.headers).expect(200);
+      await request(baseUrl).delete(datePath(sunday)).set(host.headers).expect(200);
+
+      const told = await removalNotifications(eventId, 2);
+
+      expect(told).toHaveLength(2);
+      expect(told).toEqual(
+        expect.arrayContaining(
+          wentWithSunday.map((lineupGameId) => ({
+            userId: coming.user.id,
+            payload: expect.objectContaining({
+              eventId,
+              lineupGameId,
+              occurrenceId: sunday,
+              reason: LineupRemovalReason.DateRemoved,
+            } satisfies Partial<GameRemovedFromEventPayload>),
+          })),
+        ),
+      );
+
+      const deletedGames = [cancelledDatesGame, ...wentWithSunday];
+      const audited = await pollUntil(
+        async () => {
+          const rows = await db.client.auditLog.findMany({
+            where: { event: 'event.game.removed', subjectId: { in: deletedGames } },
+            select: { subjectId: true },
+          });
+
+          return rows.length >= deletedGames.length ? rows : undefined;
+        },
+        { description: `an audit row for each game that went with a removed date of event ${eventId}` },
+      );
+      expect(audited.map(({ subjectId }) => subjectId).sort()).toEqual([...deletedGames].sort());
+    });
+
     it('the nomination stays Passed, with elevatedTo null (#769)', async () => {
       const host = await actors.user();
       const eventId = await createdEventId(host, { policy: { gameAdditionMode: GameAdditionMode.Direct } });

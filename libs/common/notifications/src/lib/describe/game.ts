@@ -8,6 +8,7 @@ import { describeAs, present } from './notification-description';
 
 /** The title says it all for a game someone took out. */
 const REMOVAL_BODIES: Readonly<Partial<Record<LineupRemovalReason, I18nPath>>> = {
+  [LineupRemovalReason.DateRemoved]: 'notifications.game_removed_from_event.body_date_removed',
   [LineupRemovalReason.NobodyBringing]: 'notifications.game_removed_from_event.body_nobody_bringing',
   [LineupRemovalReason.RemovedFromCollection]: 'notifications.game_removed_from_event.body_removed_from_collection',
   [LineupRemovalReason.SupplierLeft]: 'notifications.game_removed_from_event.body_supplier_left',
@@ -70,6 +71,8 @@ export const GAME_DESCRIBERS = {
     const args = { game: gameName(gameTitle, gameSubtitle), eventTitle };
     // Own keys only: a stored reason may be one this version doesn't know (#1608).
     const bodyKey = Object.hasOwn(REMOVAL_BODIES, reason) ? REMOVAL_BODIES[reason] : undefined;
+    // A removed date has nothing left to open, so the link names the event alone (#1310).
+    const openDate = occurrenceId && reason !== LineupRemovalReason.DateRemoved;
 
     return describeAs(
       reason === LineupRemovalReason.TakenOut
@@ -77,7 +80,7 @@ export const GAME_DESCRIBERS = {
         : t('notifications.game_removed_from_event.title', args),
       {
         body: bodyKey && t(bodyKey),
-        target: { kind: 'event', eventId, ...(occurrenceId && { occurrenceId }) },
+        target: { kind: 'event', eventId, ...(openDate && { occurrenceId }) },
       },
     );
   },

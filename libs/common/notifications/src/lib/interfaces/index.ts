@@ -254,6 +254,8 @@ export const LineupRemovalReason = {
   NobodyBringing: 'NobodyBringing',
   /** The attendee supplying it removed the game from their collection (#1221). */
   RemovedFromCollection: 'RemovedFromCollection',
+  /** The date it was planned for was removed from the event (#1310). */
+  DateRemoved: 'DateRemoved',
 } as const;
 
 export type LineupRemovalReason = (typeof LineupRemovalReason)[keyof typeof LineupRemovalReason];
