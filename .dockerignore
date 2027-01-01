@@ -59,4 +59,5 @@ Dockerfile
 .dockerignore
 compose.yaml
 .releaserc.json
+site
 tool

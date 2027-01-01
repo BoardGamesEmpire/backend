@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "composite": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": ["node"]
+  },
+  // `tsx` applies the decorator options only to files included here, and the
+  // script loads decorated classes from apps/ and libs/, so neither can go (#2092).
+  "include": ["*.ts", "../../apps/**/*.ts", "../../libs/**/*.ts"]
+}
