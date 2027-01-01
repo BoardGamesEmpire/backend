@@ -13,7 +13,7 @@ import type { I18nService } from 'nestjs-i18n';
  */
 export type SettingSwitches = Pick<
   SystemSetting,
-  'allowUserRegistration' | 'allowPasswordResets' | 'allowUsernameChange'
+  'allowUserRegistration' | 'allowEmailRegistration' | 'allowPasswordResets' | 'allowUsernameChange'
 >;
 
 export interface SettingGateDeps {
@@ -42,6 +42,13 @@ const REGISTRATION: Gate = {
   message: 'errors.auth.registration_disabled',
 };
 
+/** Closes email sign-up alone. {@link REGISTRATION} closes every way to register, this one included (#2083). */
+const EMAIL_REGISTRATION: Gate = {
+  switch: 'allowEmailRegistration',
+  code: 'EMAIL_REGISTRATION_DISABLED',
+  message: 'errors.auth.email_registration_disabled',
+};
+
 const PASSWORD_RESET: Gate = {
   switch: 'allowPasswordResets',
   code: 'PASSWORD_RESET_DISABLED',
@@ -55,22 +62,26 @@ const USERNAME_CHANGE: Gate = {
 };
 
 /**
- * Routes refused before their handler runs, by better-auth endpoint path.
+ * Routes refused before their handler runs, by better-auth endpoint path. A
+ * route with several gates needs all of them open, and is refused by the first
+ * that is closed.
  *
  * Email sign-up is here as well as behind {@link SettingGates.beforeUserCreate}
  * because its handler looks the email up before it creates anything, and
  * answers `USER_ALREADY_EXISTS` for a registered one. Left to the create hook
  * alone, a closed server would tell a caller which emails hold accounts, at no
- * cost and with nothing written.
+ * cost and with nothing written. It is the one way to register with an email
+ * and a password, so its own switch is checked here and not in the create hook
+ * (#2083), and a server closed to everyone says so first.
  *
  * Both halves of a password reset are refused, so a link sent before resets
  * were switched off cannot finish one after. Neither `/change-password` nor
  * an admin's `/admin/set-user-password` is a reset, and neither is here.
  */
-const ROUTE_GATES: ReadonlyMap<string, Gate> = new Map([
-  ['/sign-up/email', REGISTRATION],
-  ['/request-password-reset', PASSWORD_RESET],
-  ['/reset-password', PASSWORD_RESET],
+const ROUTE_GATES: ReadonlyMap<string, readonly Gate[]> = new Map([
+  ['/sign-up/email', [REGISTRATION, EMAIL_REGISTRATION]],
+  ['/request-password-reset', [PASSWORD_RESET]],
+  ['/reset-password', [PASSWORD_RESET]],
 ]);
 
 /** The one account creation a closed server still allows: an admin's, which is how it adds people. */
@@ -139,9 +150,11 @@ export function createSettingGates(deps: SettingGateDeps): SettingGates {
   const refusal = (gate: Gate): APIError =>
     new APIError('FORBIDDEN', { code: gate.code, message: deps.render(gate.message) });
 
-  const refuseUnlessAllowed = async (gate: Gate): Promise<void> => {
-    if (!(await allows(gate))) {
-      throw refusal(gate);
+  const refuseUnlessAllowed = async (gates: readonly Gate[]): Promise<void> => {
+    const switches = await deps.readSwitches();
+    const closed = gates.find((gate) => switches?.[gate.switch] !== true);
+    if (closed) {
+      throw refusal(closed);
     }
   };
 
@@ -151,7 +164,7 @@ export function createSettingGates(deps: SettingGateDeps): SettingGates {
         return;
       }
 
-      await refuseUnlessAllowed(REGISTRATION);
+      await refuseUnlessAllowed([REGISTRATION]);
     },
 
     async beforeUserUpdate(data, context) {
@@ -173,9 +186,9 @@ export function createSettingGates(deps: SettingGateDeps): SettingGates {
     },
 
     async beforeRoute(context) {
-      const gate = context.path === undefined ? undefined : ROUTE_GATES.get(context.path);
-      if (gate) {
-        await refuseUnlessAllowed(gate);
+      const gates = context.path === undefined ? undefined : ROUTE_GATES.get(context.path);
+      if (gates) {
+        await refuseUnlessAllowed(gates);
       }
     },
   };
@@ -193,7 +206,12 @@ export function settingGateDeps(prisma: PrismaClient, i18n?: I18nService<I18nTra
     readSwitches: () =>
       prisma.systemSetting.findUnique({
         where: { singleton: true },
-        select: { allowUserRegistration: true, allowPasswordResets: true, allowUsernameChange: true },
+        select: {
+          allowUserRegistration: true,
+          allowEmailRegistration: true,
+          allowPasswordResets: true,
+          allowUsernameChange: true,
+        },
       }),
 
     // Read from the table rather than the session, whose copy of the user can

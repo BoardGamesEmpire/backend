@@ -34,6 +34,7 @@ describe('system settings read shape', () => {
         'name',
         'allowPasswordResets',
         'allowUserRegistration',
+        'allowEmailRegistration',
         'allowUsernameChange',
         'providerLinkingPolicy',
         'feedbackReportRetentionDays',

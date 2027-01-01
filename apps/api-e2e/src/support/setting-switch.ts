@@ -4,7 +4,7 @@ import type { TestDatabase } from './test-db';
 /** The settings row's switches that better-auth's routes obey (#585). */
 export type SettingSwitch = keyof Pick<
   SystemSetting,
-  'allowUserRegistration' | 'allowPasswordResets' | 'allowUsernameChange'
+  'allowUserRegistration' | 'allowEmailRegistration' | 'allowPasswordResets' | 'allowUsernameChange'
 >;
 
 /**

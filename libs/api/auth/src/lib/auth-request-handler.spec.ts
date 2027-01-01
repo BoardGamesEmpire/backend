@@ -259,7 +259,12 @@ describe('createAuthRequestHandler', () => {
 
     /** The system settings row, with sign-up and password resets on, so the setting gates let the request through. */
     const settingsOn: ModelFake = {
-      findUnique: async () => ({ allowUserRegistration: true, allowPasswordResets: true, allowUsernameChange: true }),
+      findUnique: async () => ({
+        allowUserRegistration: true,
+        allowEmailRegistration: true,
+        allowPasswordResets: true,
+        allowUsernameChange: true,
+      }),
     };
 
     const aUser = {

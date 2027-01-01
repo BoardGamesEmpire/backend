@@ -367,6 +367,21 @@ describe('signing in through a sign-in provider', () => {
     });
   });
 
+  describe('while only email registration is closed', () => {
+    const setEmailRegistration = useSettingSwitch(() => db, 'allowEmailRegistration');
+
+    it('still creates a user on a first sign-in (#2083)', async () => {
+      await setEmailRegistration(false);
+      const { sub, email } = freshIdentity();
+
+      const result = await signInThroughProvider(baseUrl, { sub, email, email_verified: true });
+
+      expect(result.location.href).toBe(new URL('/', baseUrl).href);
+      const created = await userByEmail(email);
+      await expect(sessionUserId(result.cookie)).resolves.toBe(created.id);
+    });
+  });
+
   // The main fake's discovery omits `id_token_signing_alg_values_supported`, so
   // every other sign-in here fails if the server stops keying the Account row on
   // `sub`. An `id` claim is no stand-in, since it could name another user.

@@ -9,6 +9,7 @@ import { createSettingGates, fallbackLocaleRenderer, settingGateDeps } from './s
 
 const ALL_OPEN: SettingSwitches = {
   allowUserRegistration: true,
+  allowEmailRegistration: true,
   allowPasswordResets: true,
   allowUsernameChange: true,
 };
@@ -63,6 +64,17 @@ describe('createSettingGates', () => {
           code: 'REGISTRATION_DISABLED',
           message: 'rendered:errors.auth.registration_disabled',
         });
+      },
+    );
+
+    // A provider's first sign-in and an anonymous one create users by other
+    // means, which the email switch says nothing about (#2083).
+    it.each(['/sign-in/anonymous', '/callback/:id', '/one-tap/callback'])(
+      'lets %s create an account while only email registration is closed (#2083)',
+      async (path) => {
+        switches = { ...ALL_OPEN, allowEmailRegistration: false };
+
+        await expect(gates().beforeUserCreate({}, { path })).resolves.toBeUndefined();
       },
     );
 
@@ -216,6 +228,33 @@ describe('createSettingGates', () => {
       });
     });
 
+    it('refuses email sign-up with a code of its own while only email registration is closed (#2083)', async () => {
+      switches = { ...ALL_OPEN, allowEmailRegistration: false };
+
+      await expect(refusalOf(gates().beforeRoute({ path: '/sign-up/email' }))).resolves.toEqual({
+        status: 403,
+        code: 'EMAIL_REGISTRATION_DISABLED',
+        message: 'rendered:errors.auth.email_registration_disabled',
+      });
+    });
+
+    it.each([
+      ['both switches are off', { ...ALL_OPEN, allowUserRegistration: false, allowEmailRegistration: false }],
+      ['the settings row is missing', null],
+    ])('refuses email sign-up with REGISTRATION_DISABLED while %s (#2083)', async (_state, row) => {
+      switches = row;
+
+      await expect(refusalOf(gates().beforeRoute({ path: '/sign-up/email' }))).resolves.toMatchObject({
+        code: 'REGISTRATION_DISABLED',
+      });
+    });
+
+    it('reads the row once for email sign-up, so both switches come from the same moment (#2083)', async () => {
+      await gates().beforeRoute({ path: '/sign-up/email' });
+
+      expect(deps.readSwitches).toHaveBeenCalledTimes(1);
+    });
+
     it('lets email sign-up through while registration is open', async () => {
       await expect(gates().beforeRoute({ path: '/sign-up/email' })).resolves.toBeUndefined();
     });
@@ -261,7 +300,12 @@ describe('settingGateDeps', () => {
     await expect(depsOver(prisma).readSwitches()).resolves.toEqual(ALL_OPEN);
     expect(prisma.systemSetting.findUnique).toHaveBeenCalledWith({
       where: { singleton: true },
-      select: { allowUserRegistration: true, allowPasswordResets: true, allowUsernameChange: true },
+      select: {
+        allowUserRegistration: true,
+        allowEmailRegistration: true,
+        allowPasswordResets: true,
+        allowUsernameChange: true,
+      },
     });
   });
 
