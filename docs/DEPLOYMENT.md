@@ -151,6 +151,13 @@ The `api` can let registered users sign in through identity servers you choose, 
   - `allowUserRegistration` is the master switch. While it is off, a first sign-in through a provider is refused as well.
   - The server accepts the change with no provider listed. Nobody new can register themselves then.
   - Anonymous sign-in stays open to anyone (#489). Only `allowUserRegistration` closes it.
+- Before you remove a provider from `OIDC_PROVIDERS`, make sure the people who use it can still sign in (#1020). Removing it leaves their link to it in place, but the link no longer signs them in.
+  - **The Owner first.** Nobody else can recover the Owner, so check that the Owner has a password, or another listed provider, that works.
+  - Someone who registered through a provider has no password. While signed in, they can add one with `POST /api/auth/set-password`, from a session signed in within the last day. It sends no mail. It needs password sign-in on (`USE_EMAIL_PASSWORD_AUTH`). After the provider is removed, someone whose last sign-in is older than that must stay signed in and ask the Owner for a password, because they can't sign in again.
+  - A user can't unlink their last working sign-in method. A password counts while password sign-in is on, and a provider counts while it is listed. Passkeys don't count.
+  - At startup, the api logs each provider that users are still linked to and that is no longer listed, with how many of them can't sign in with a password or a listed provider. The line is a warning when there are any. It names no one.
+  - For someone already left without a way in, the Owner sets a password with `POST /api/auth/admin/set-user-password` and passes it on. Only the Owner can, until admins can be appointed (#422). The password works only while password sign-in is on.
+  - Some providers send an email address that password sign-in doesn't take, such as `akadmin@localhost` or one with letters outside ASCII. A password alone doesn't help that person, and the startup line counts them even if they have one. The Owner changes the address first, with `POST /api/auth/admin/update-user` (`{"userId": "…", "data": {"email": "…"}}`), then sets the password.
 - A variable of that shape whose id is not listed is ignored and logged as a warning at startup, which catches a typo in an id.
 - The client secret can come from a variable of its own, such as a Kubernetes `secretKeyRef`, like any other setting.
 - `compose.yaml` passes the api only the variables it names, so put the `OIDC_*` variables under the api service in a `compose.override.yaml`.

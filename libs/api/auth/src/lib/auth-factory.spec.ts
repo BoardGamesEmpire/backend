@@ -201,10 +201,11 @@ describe('the password routes authFactory serves', () => {
     expect(outcomes).toEqual({
       '/request-password-reset': 'PASSWORD_RESET_DISABLED',
       '/reset-password': 'PASSWORD_RESET_DISABLED',
-      // Not resets: a signed-in change, an admin's set, a check of the current
+      // Not resets: a signed-in change, a signed-in user's first password, an admin's set, a check of the current
       // password, and the GET a reset mail links to, which only redirects to
       // the client with the token.
       '/change-password': 'allowed',
+      '/set-password': 'allowed',
       '/admin/set-user-password': 'allowed',
       '/verify-password': 'allowed',
       '/reset-password/:token': 'allowed',

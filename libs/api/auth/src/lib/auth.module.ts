@@ -23,6 +23,7 @@ import { UsernameVariantNotificationListener } from './listeners/username-varian
 import { UserProvisioningListener } from './provisioning/user-provisioning.listener';
 import { UserProvisioningService } from './provisioning/user-provisioning.service';
 import { fallbackLocaleRenderer } from './setting-gates';
+import { StrandedUserWarning } from './stranded-user-warning';
 
 @Module({
   imports: [
@@ -113,6 +114,7 @@ import { fallbackLocaleRenderer } from './setting-gates';
       inject: [AUTH_INSTANCE, I18nService],
     },
     AuthService,
+    StrandedUserWarning,
     UserProvisioningService,
     UserProvisioningListener,
     UsernameVariantNotificationListener,
