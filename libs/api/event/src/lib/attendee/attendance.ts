@@ -352,7 +352,11 @@ export async function writeEventDates<T>(
   return { written, removedGames };
 }
 
-/** Emits a domain event for each lineup game taken off. Call it after the transaction commits. */
+/**
+ * Emits a domain event for each lineup game taken off. Call it after the
+ * transaction commits. `wereAhead` is `false` when their lineup was no longer
+ * ahead, so the removal is audited and nobody is told (#1310).
+ */
 export function emitRemovedGames(
   emitter: EventEmitter2,
   eventId: string,
@@ -360,11 +364,12 @@ export function emitRemovedGames(
   reason: LineupRemovalReason,
   actingUserId: string | null,
   initiatedAt: Date,
+  wereAhead = true,
 ): void {
   for (const game of games) {
     emitter.emit(
       GameRemovedFromEventEvent.eventName,
-      new GameRemovedFromEventEvent(game, eventId, reason, actingUserId, initiatedAt),
+      new GameRemovedFromEventEvent(game, eventId, reason, actingUserId, initiatedAt, wereAhead),
     );
   }
 }

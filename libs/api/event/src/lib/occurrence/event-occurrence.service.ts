@@ -13,6 +13,7 @@ import {
   ResourceType,
 } from '@bge/database';
 import { CodedHttpException, t } from '@bge/i18n';
+import { LineupRemovalReason } from '@bge/notifications-service';
 import { AbilityService, resolveActingUserIdOrNull, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, PaginationQueryDto } from '@bge/shared';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -20,7 +21,13 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import assert from 'node:assert';
 import { isDeepStrictEqual } from 'node:util';
-import { emitGamesNobodyBrings, writeEventDates } from '../attendee/attendance';
+import {
+  emitGamesNobodyBrings,
+  emitRemovedGames,
+  LINEUP_GAME_SNAPSHOT_SELECT,
+  lineupStillAhead,
+  writeEventDates,
+} from '../attendee/attendance';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
@@ -408,12 +415,12 @@ export class EventOccurrenceService {
     // the delete is removed without being listed. Closing that gap would take
     // a lock on the date's row, held in an interactive transaction across both
     // reads and the delete, and this answer is all it would protect: the
-    // domain event below carries the date's own columns, not that list (#677).
+    // domain events below come from reads under the event's lock (#677).
     const [{ availabilityVotes, games }] = await withVotesAndGames(this.db, this.scopeComposer, [existing]);
 
     try {
       const {
-        written: { removed, canReadPolicy, clock },
+        written: { removed, canReadPolicy, clock, gamesWithDate, wereAhead },
         removedGames,
       } = await this.db.$transaction((tx) =>
         writeEventDates(tx, eventId, initiatedAt, async () => {
@@ -448,13 +455,25 @@ export class EventOccurrenceService {
           // Under the lock, as updateOccurrence reads it (#1211).
           const canReadPolicy = await canReadEventPolicy(tx, this.abilityService, eventId);
 
+          // The delete takes the date's lineup games with it, so they are read
+          // first, to audit each one. Whether they were still ahead is a fact
+          // of their date, so it holds for all of them: nobody is told of the
+          // games of a date that was off or had started (#1310).
+          const gamesWithDate = await tx.eventGame.findMany({
+            where: { occurrenceId },
+            select: LINEUP_GAME_SNAPSHOT_SELECT,
+            orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+          });
+          const wereAhead =
+            (await tx.eventGame.count({ where: { occurrenceId, ...lineupStillAhead(initiatedAt) } })) > 0;
+
           const removed = await tx.eventOccurrence.delete({
             where: { id: occurrenceId, AND: deleteConditions },
             include: { policy: { include: POLICY_VIEW_INCLUDE } },
           });
 
           // The date as it was when it went, live state included (#1747).
-          return { removed, canReadPolicy, clock: await readLiveClock(tx, initiatedAt) };
+          return { removed, canReadPolicy, clock: await readLiveClock(tx, initiatedAt), gamesWithDate, wereAhead };
         }),
       );
       // Date first, then its games, so the audit order reads the way it happened.
@@ -471,6 +490,15 @@ export class EventOccurrenceService {
           },
           initiatedAt,
         ),
+      );
+      emitRemovedGames(
+        this.eventEmitter,
+        eventId,
+        gamesWithDate,
+        LineupRemovalReason.DateRemoved,
+        actingUserId,
+        initiatedAt,
+        wereAhead,
       );
       emitGamesNobodyBrings(this.eventEmitter, eventId, removedGames, actingUserId, initiatedAt);
 

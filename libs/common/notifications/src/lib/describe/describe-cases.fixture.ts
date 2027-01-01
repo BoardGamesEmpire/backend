@@ -1000,6 +1000,23 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
   },
   {
     type: NotificationType.GameRemovedFromEvent,
+    // The date is gone, so the link opens the event (#1310).
+    name: 'with its date, which was removed from the event',
+    payload: { ...LINEUP_GAME, occurrenceId: 'occurrence-1', reason: LineupRemovalReason.DateRemoved },
+    expected: {
+      message: {
+        title: t('notifications.game_removed_from_event.title', { game: NAMED_GAME, eventTitle: 'Game night' }),
+        body: t('notifications.game_removed_from_event.body_date_removed'),
+      },
+      target: { kind: 'event', eventId: 'event-1' },
+    },
+    text: {
+      title: 'Root: Second Edition left the lineup for Game night',
+      body: 'The date it was planned for was removed',
+    },
+  },
+  {
+    type: NotificationType.GameRemovedFromEvent,
     name: 'for a reason this build has no words for',
     payload: { ...LINEUP_GAME, occurrenceId: null, reason: 'Retired' as LineupRemovalReason },
     expected: {

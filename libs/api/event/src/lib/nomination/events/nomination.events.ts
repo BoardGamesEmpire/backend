@@ -183,11 +183,11 @@ export class GameAddedToEventEvent extends MutationEvent<EventGame> {
 }
 
 /**
- * A game left the lineup: an EventGame row was deleted, for one of four
+ * A game left the lineup: an EventGame row was deleted, for one of five
  * reasons (#769): a host removed it, the attendee supplying it left the event
- * (#551), a date write found nobody bringing it, or the attendee supplying it
- * removed the game from their collection (#1221). Its own name, apart from
- * {@link GameAddedToEventEvent}.
+ * (#551), a date write found nobody bringing it, the attendee supplying it
+ * removed the game from their collection (#1221), or its date was removed
+ * from the event (#1310). Its own name, apart from {@link GameAddedToEventEvent}.
  */
 export class GameRemovedFromEventEvent extends MutationEvent<EventGame> {
   static readonly eventName = NominationEvent.GameRemovedFromEvent;
@@ -204,12 +204,19 @@ export class GameRemovedFromEventEvent extends MutationEvent<EventGame> {
     public readonly reason: LineupRemovalReason,
     /**
      * The user who acted: the host who removed it, or whoever answered the
-     * RSVP, removed the attendee, wrote the date or removed the game from
-     * their collection (#1221). `null` when the actor is not a user. Context
-     * for listeners, not audited (#769).
+     * RSVP, removed the attendee, wrote or removed the date, or removed the
+     * game from their collection (#1221). `null` when the actor is not a user.
+     * Context for listeners, not audited (#769).
      */
     public readonly actingUserId: string | null,
     initiatedAt: Date,
+    /**
+     * Whether its lineup was still ahead (`lineupStillAhead`). `false` only
+     * for a game deleted with a date that was off or had started: it is
+     * audited as any other, but nobody is told (#1310). Context for listeners,
+     * not audited.
+     */
+    public readonly wasAhead = true,
   ) {
     super(before, null, initiatedAt);
     this.subjectId = before.id;

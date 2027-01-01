@@ -510,9 +510,13 @@ export class EventNotificationListener {
    * #769. Every removal tells the attendees still coming, whatever the reason
    * (a host's removal, the supplier leaving, a date write that found nobody
    * bringing it, the supplier removing the game from their collection,
-   * #1221), except the person acting. A supplier who left is out of
-   * that audience already. The reason rides on the notification, whose
-   * message says why; that is worked out when it is read (#1608).
+   * #1221, or its date being removed, #1310), except the person acting. A
+   * supplier who left is out of that audience already. The reason rides on
+   * the notification, whose message says why; that is worked out when it is
+   * read (#1608).
+   *
+   * Nobody is told of a game deleted with a date that was off or had started:
+   * that domain event is for the audit log (#1310).
    */
   @OnEvent(NominationEvent.GameRemovedFromEvent, { async: true })
   @LogsFailure(
@@ -520,8 +524,12 @@ export class EventNotificationListener {
       `Failed to notify on GameRemovedFromEvent eventId=${eventId} lineupGameId=${before.id}`,
   )
   async onGameRemoved(event: GameRemovedFromEventEvent): Promise<void> {
-    const { eventId, reason, actingUserId } = event;
+    const { eventId, reason, actingUserId, wasAhead } = event;
     const { id: lineupGameId, occurrenceId, platformGameId } = event.before;
+
+    if (!wasAhead) {
+      return;
+    }
 
     const titles = await this.lineupGameTitles('GameRemovedFromEvent', eventId, platformGameId);
 

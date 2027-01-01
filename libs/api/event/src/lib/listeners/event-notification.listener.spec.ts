@@ -1357,6 +1357,7 @@ describe('EventNotificationListener', () => {
       [LineupRemovalReason.SupplierLeft, 'user-supplier', null],
       [LineupRemovalReason.NobodyBringing, 'user-host', 'occ-1'],
       [LineupRemovalReason.RemovedFromCollection, 'user-supplier', null],
+      [LineupRemovalReason.DateRemoved, 'user-host', 'occ-1'],
     ] as const)(
       'tells the attendees still coming, minus whoever acted, that a game left the lineup, with its reason: %s (#769)',
       async (reason, actingUserId, occurrenceId) => {
@@ -1405,6 +1406,25 @@ describe('EventNotificationListener', () => {
         expect.objectContaining({ userId: 'user-a' }),
         expect.objectContaining({ userId: 'user-b' }),
       ]);
+    });
+
+    // It is emitted for the audit log: the night was off, or had started.
+    it('tells nobody of a game whose lineup was no longer ahead (#1310)', async () => {
+      db.eventAttendee.findMany.mockResolvedValue([{ userId: 'user-a' }] as never);
+      const { before, eventId, initiatedAt } = removal(LineupRemovalReason.DateRemoved, 'user-host', 'occ-1');
+
+      await listener.onGameRemoved(
+        new GameRemovedFromEventEvent(
+          before,
+          eventId,
+          LineupRemovalReason.DateRemoved,
+          'user-host',
+          initiatedAt,
+          false,
+        ),
+      );
+
+      expect(notifications.createMany).not.toHaveBeenCalled();
     });
 
     it("tells nobody when the event or the game can't be found, and logs it (#769)", async () => {

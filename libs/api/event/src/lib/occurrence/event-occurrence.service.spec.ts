@@ -37,7 +37,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Http } from '@status/codes';
 import { isDeepStrictEqual } from 'node:util';
-import { lineupStillAhead } from '../attendee/attendance';
+import { LINEUP_GAME_SNAPSHOT_SELECT, lineupStillAhead } from '../attendee/attendance';
 import { LINEUP_GAME_SELECT } from '../lineup/lineup-game';
 import { GameRemovedFromEventEvent } from '../nomination/events/nomination.events';
 import { POLICY_VIEW_INCLUDE } from '../policy/policy-view';
@@ -1443,6 +1443,132 @@ describe('EventOccurrenceService', () => {
         'Error removing occurrence occ-1 from event event-1: db down',
         failure.stack,
       );
+    });
+  });
+
+  /**
+   * Deleting a date deletes its lineup games with it, in the database, so the
+   * removal reads them first and reports each one (#1310).
+   */
+  describe('the lineup games that go with a removed date (#1310)', () => {
+    const wentWithDate = (id: string) => ({
+      id,
+      eventId: null,
+      occurrenceId: 'occ-1',
+      platformGameId: `pg-${id}`,
+      suppliedById: `gl-${id}`,
+      nominationId: null,
+      addedById: null,
+      role: ScheduledGameRole.Primary,
+    });
+
+    /** The read of the date's own games under the lock, told apart from the read for the answer by its one date. */
+    const isDateRead = ({ where }: { where: object }) => 'occurrenceId' in where && where.occurrenceId === 'occ-1';
+
+    const gameEvents = () =>
+      emitter.emit.mock.calls
+        .filter(([name]) => name === GameRemovedFromEventEvent.eventName)
+        .map(([, event]) => event);
+
+    beforeEach(() => {
+      const row = makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', status: OccurrenceStatus.Proposed });
+      db.eventOccurrence.findUnique.mockResolvedValue(row);
+      db.eventOccurrence.delete.mockResolvedValue(row);
+      db.eventGame.findMany.mockImplementation(((args: { where: object }) =>
+        Promise.resolve(isDateRead(args) ? [wentWithDate('eg-1'), wentWithDate('eg-2')] : [])) as never);
+      db.eventGame.count.mockResolvedValue(2);
+    });
+
+    it('emits each lineup game that went with the date, after the date (#1310)', async () => {
+      await service.removeOccurrence('event-1', 'occ-1');
+
+      expect(emitter.emit.mock.calls.map(([name]) => name)).toEqual([
+        OccurrenceEvents.OccurrenceRemoved,
+        GameRemovedFromEventEvent.eventName,
+        GameRemovedFromEventEvent.eventName,
+      ]);
+      expect(gameEvents()).toEqual([
+        expect.objectContaining({
+          actingUserId: MOCK_ACTING_USER_ID,
+          before: wentWithDate('eg-1'),
+          eventId: 'event-1',
+          reason: LineupRemovalReason.DateRemoved,
+          wasAhead: true,
+        }),
+        expect.objectContaining({
+          before: wentWithDate('eg-2'),
+          reason: LineupRemovalReason.DateRemoved,
+          wasAhead: true,
+        }),
+      ]);
+    });
+
+    // A cancelled, declined or started date's games are deleted all the same,
+    // so each is still audited; `wasAhead` is what keeps the attendees from
+    // being told.
+    it('emits the games of a date no longer ahead, marked as not ahead (#1310)', async () => {
+      db.eventGame.count.mockResolvedValue(0);
+
+      await service.removeOccurrence('event-1', 'occ-1');
+
+      expect(gameEvents().map(({ subjectId, wasAhead }) => [subjectId, wasAhead])).toEqual([
+        ['eg-1', false],
+        ['eg-2', false],
+      ]);
+    });
+
+    // Removing the last date can put the event's own lineup ahead again, whose
+    // games nobody is bringing leave for a reason of their own.
+    it("keeps the reason of a game the removal takes off the event's own lineup (#1310)", async () => {
+      const ownGame = { ...wentWithDate('eg-own'), eventId: 'event-1', occurrenceId: null };
+      db.eventGame.findMany.mockImplementation(((args: { where: object }) => {
+        if (isDateRead(args)) {
+          return Promise.resolve([wentWithDate('eg-1')]);
+        }
+
+        return Promise.resolve('suppliedBy' in args.where ? [ownGame] : []);
+      }) as never);
+
+      await service.removeOccurrence('event-1', 'occ-1');
+
+      expect(gameEvents().map(({ reason, subjectId }) => [subjectId, reason])).toEqual([
+        ['eg-1', LineupRemovalReason.DateRemoved],
+        ['eg-own', LineupRemovalReason.NobodyBringing],
+      ]);
+    });
+
+    it('reads the games under the lock, before the delete (#1310)', async () => {
+      await service.removeOccurrence('event-1', 'occ-1');
+
+      const read = db.eventGame.findMany.mock.calls.findIndex(([args]) => isDateRead(args as { where: object }));
+      expect(db.eventGame.findMany.mock.calls[read]).toEqual([
+        {
+          where: { occurrenceId: 'occ-1' },
+          select: LINEUP_GAME_SNAPSHOT_SELECT,
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+        },
+      ]);
+      expect(db.eventGame.count.mock.calls).toEqual([
+        [{ where: { occurrenceId: 'occ-1', ...lineupStillAhead(expect.any(Date)) } }],
+      ]);
+
+      for (const readAt of [
+        db.eventGame.findMany.mock.invocationCallOrder[read],
+        db.eventGame.count.mock.invocationCallOrder[0],
+      ]) {
+        expect(readAt).toBeGreaterThan(db.$queryRaw.mock.invocationCallOrder[0]);
+        expect(readAt).toBeLessThan(db.eventOccurrence.delete.mock.invocationCallOrder[0]);
+      }
+    });
+
+    it('emits none for a refused removal (#1310)', async () => {
+      db.eventOccurrence.findUnique.mockResolvedValue(
+        makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', status: OccurrenceStatus.Confirmed }),
+      );
+
+      await expect(service.removeOccurrence('event-1', 'occ-1')).rejects.toThrow(BadRequestException);
+
+      expect(emitter.emit).not.toHaveBeenCalled();
     });
   });
 
