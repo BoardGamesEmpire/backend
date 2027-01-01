@@ -55,9 +55,10 @@ export function otelTraceMixin(): Record<string, string> {
  * - When `env['OTEL_EXPORTER_OTLP_ENDPOINT']` is set,
  *   `pino-opentelemetry-transport` is appended as a second target.
  *   Logs are forwarded to the OTel Logs SDK and exported via the
- *   OTLP collector alongside spans. `env['OTEL_RESOURCE_ATTRIBUTES']`
- *   is forwarded so log records share the same Resource as their
- *   associated spans.
+ *   OTLP collector alongside spans. The transport reads
+ *   `OTEL_RESOURCE_ATTRIBUTES` through its own environment resource
+ *   detector, so log records and spans share those attributes, and
+ *   `OTEL_NODE_RESOURCE_DETECTORS` governs both alike.
  *
  * Every env-derived value is read from the `env` parameter (default:
  * `process.env`). Mirrors the contract on {@link buildBasePinoOptions}
@@ -92,12 +93,11 @@ export function buildOtelPinoOptions(
   const transportTargets: TransportTargetOptions[] = [...existingTargets];
 
   if (env['OTEL_EXPORTER_OTLP_ENDPOINT']) {
+    // No `resourceAttributes`: the transport spreads it as an object, so
+    // passing the raw env string made one attribute per character (#2108).
     transportTargets.push({
       target: 'pino-opentelemetry-transport',
       level,
-      options: {
-        resourceAttributes: env['OTEL_RESOURCE_ATTRIBUTES'],
-      },
     });
   }
 

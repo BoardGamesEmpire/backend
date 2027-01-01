@@ -161,7 +161,10 @@ describe('buildOtelPinoOptions', () => {
       expect(targets[1].target).toBe('pino-opentelemetry-transport');
     });
 
-    it('forwards OTEL_RESOURCE_ATTRIBUTES into the transport options', () => {
+    // The transport spreads `resourceAttributes` as an object, so the raw
+    // string became one attribute per character. Its env resource detector
+    // already reads OTEL_RESOURCE_ATTRIBUTES, as the span side does (#2108).
+    it('leaves OTEL_RESOURCE_ATTRIBUTES to the transport env detector, not resourceAttributes (#2108)', () => {
       const targets = getTargets(
         buildOtelPinoOptions(
           {
@@ -174,8 +177,7 @@ describe('buildOtelPinoOptions', () => {
 
       const otelTransport = targets.find((t) => t.target === 'pino-opentelemetry-transport');
       expect(otelTransport).toBeDefined();
-      const transportOptions = otelTransport?.options as { resourceAttributes?: string };
-      expect(transportOptions.resourceAttributes).toBe('service.name=bge-api,service.version=1.0.0');
+      expect(otelTransport).not.toHaveProperty('options.resourceAttributes');
     });
 
     it('applies the resolved level to the OTLP transport target', () => {
