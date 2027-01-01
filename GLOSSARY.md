@@ -1002,7 +1002,7 @@ Planned: what a score part was scored for, such as birds or eggs. Each play name
 _Avoid_: category on its own (a game's)
 
 **Play log**:
-Planned: the shared, ordered account of what happened in a play, such as an elimination or a hard round. It explains a result and never decides it.
+Planned: the shared, ordered account of what happened in a play, such as an elimination or a hard round. Two things that happen have a kind of their own: a player was eliminated, and a player changed sides. Everything else is text. Whoever can edit the play writes it. It explains a result and never decides it.
 _Avoid_: audit log (what happened on the server), play notes
 
 **Play note**:

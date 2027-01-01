@@ -106,6 +106,7 @@ export type SubjectWhereInput = ForEverySubject<{
   Platform: Prisma.PlatformWhereInput;
   PlatformGame: Prisma.PlatformGameWhereInput;
   Play: Prisma.PlayWhereInput;
+  PlayLogEntry: Prisma.PlayLogEntryWhereInput;
   PlayPlayer: Prisma.PlayPlayerWhereInput;
 
   // Plugin
@@ -197,6 +198,7 @@ export type SubjectScalarField = ForEverySubject<{
   Platform: Prisma.PlatformScalarFieldEnum;
   PlatformGame: Prisma.PlatformGameScalarFieldEnum;
   Play: Prisma.PlayScalarFieldEnum;
+  PlayLogEntry: Prisma.PlayLogEntryScalarFieldEnum;
   PlayPlayer: Prisma.PlayPlayerScalarFieldEnum;
 
   // Plugin

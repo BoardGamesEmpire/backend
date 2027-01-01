@@ -5,6 +5,7 @@
   "delete:household:administer": "Delete any household, as server staff.",
   "update:household:restore:administer": "Restore any deleted household, as server staff.",
   "delete:play:moderate": "Delete any play, as a moderator.",
+  "delete:play_log_entry:moderate": "Remove an entry from any play's log, as a moderator.",
   "read:user:profile:own": "View your own profile.",
   "read:user:profile:friends": "View the profile of a friend, if they let friends see it.",
   "read:user:profile:friends-of-friends": "View the profile of a friend of a friend, if they let friends of friends see it.",

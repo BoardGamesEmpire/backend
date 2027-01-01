@@ -21,6 +21,7 @@ model PlaySide {
 
   roundResults PlayRoundResult[]
   scoreParts   PlayScorePart[]
+  logEntries   PlayLogEntry[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

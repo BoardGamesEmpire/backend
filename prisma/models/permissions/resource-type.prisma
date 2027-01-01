@@ -52,6 +52,7 @@ enum ResourceType {
   Platform
   PlatformGame
   Play
+  PlayLogEntry
   PlayPlayer
   Product
   RuleVariant

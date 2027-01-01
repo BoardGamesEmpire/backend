@@ -35,6 +35,18 @@ A side's score can be recorded in **score parts**: what it scored in a **round**
 
 Parts, rounds, round results and categories are part of the shared record, with no permission of their own. Check a change to one as an update of its play that names an edit field, as for its players and sides.
 
+## Play log
+
+A play's log is the shared, ordered account of what happened in it (#2010). The model is `PlayLogEntry`.
+
+- **An entry has a kind, text or both.** The two kinds are an elimination and a side change, which a client can translate and show on a timeline. Both name a player, and a side change names a side too.
+- **The log never decides a result.** Logging an elimination doesn't set the player's `eliminated`. That stays a fact on the player.
+- **Its order is a stored position,** counted from 0, so an entry that was forgotten can go where it happened. Read it by position, then by id. A position isn't unique: to put an entry in the middle, move the later ones up in one update, then write it.
+- **A round, side or player named by an entry can't be deleted.** Change or delete the entry first. An entry of text can stop naming it. An entry with a kind has to name a player, and a side change a side, so point it at another one, turn it into text by clearing its kind as well, or delete it. Deleting the play deletes its entries.
+- **An entry outlives its author's account.** It keeps its text and loses the author.
+
+Whoever can edit the play writes its log and removes entries from it, as part of the shared record. Staff can delete a play and can't edit one, so Admin and Moderator hold `delete:play_log_entry:moderate` to remove an entry from any play's log.
+
 ## Who can see and edit a play
 
 `GLOSSARY.md` defines the **play audience** and the **editing level**. The rules are permission conditions in `libs/database/src/lib/catalog/permission.catalog.ts`, under Plays (#2008). Code that checks a play has to do five things:
@@ -53,4 +65,4 @@ Deleting a household or an event keeps its row, so a play still names it. A play
 
 ## Tests
 
-`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, and their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`. Who can see and edit one is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`.
+`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`, and the log by `play-log-schema.spec.ts`. Who can see and edit one is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`.

@@ -125,10 +125,10 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   // that are not install-wide subjects: a household HAS a scope coordinate, and
   // these grants deliberately ignore it so staff can act on a household they
   // are not a member of. That is the whole authority the retired wildcard used
-  // to confer by accident, now four slugs wide instead of every slug wide, and
-  // named where a reviewer can see it. All four are writes — staff reads come
+  // to confer by accident, now five slugs wide instead of every slug wide, and
+  // named where a reviewer can see it. All five are writes — staff reads come
   // from `read:public_content` above, so a read variant here would grant
-  // nothing. A fifth, `update:household_role:transfer-ownership:administer`,
+  // nothing. Another, `update:household_role:transfer-ownership:administer`,
   // was declared here and then removed: no route performs an ownership
   // transfer for a non-member, so the ledger was vouching for a capability
   // that did not exist.
@@ -143,6 +143,8 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['update:household:restore:administer', SystemRole.Admin, Action.update, ResourceType.Household],
   ['delete:play:moderate', SystemRole.Admin, Action.delete, ResourceType.Play],
   ['delete:play:moderate', SystemRole.Moderator, Action.delete, ResourceType.Play],
+  ['delete:play_log_entry:moderate', SystemRole.Admin, Action.delete, ResourceType.PlayLogEntry],
+  ['delete:play_log_entry:moderate', SystemRole.Moderator, Action.delete, ResourceType.PlayLogEntry],
 
   // Server-wide reference data: platforms, the stores digital copies are
   // bought from (#933), the games catalog and the gateways games are
