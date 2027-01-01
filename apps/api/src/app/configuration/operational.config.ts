@@ -53,7 +53,13 @@ export default registerAs('operational', () =>
  * `/8x` and `/2 4` are refused here, not read as /8 and /2 (#1511).
  */
 export const operationalConfigValidationSchema = {
-  OPERATIONAL_PORT: Joi.number().port().allow(''),
+  OPERATIONAL_PORT: Joi.number()
+    .port()
+    .allow('')
+    .description(
+      "The api's second port, for your own tools, which serves the full health report, the metrics and the API document. It must differ from PORT.",
+    )
+    .meta({ group: 'network' }),
   OPERATIONAL_SOURCES: Joi.string()
     .custom((value: string, helpers) => {
       const unreadable = splitList(value).filter((entry) => parseCidr(entry) === null);
@@ -69,5 +75,9 @@ export const operationalConfigValidationSchema = {
             { entries: unreadable.map((entry) => `"${entry}"`).join(', ') },
           );
     })
-    .allow(''),
+    .allow('')
+    .description(
+      "The networks that may reach the operational port, as comma-separated CIDR ranges such as 10.0.0.0/8. Naming any replaces the whole default list. Only the connection's own address counts, never the X-Forwarded-For header.",
+    )
+    .meta({ group: 'network' }),
 };

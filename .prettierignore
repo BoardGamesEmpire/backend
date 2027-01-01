@@ -26,3 +26,6 @@
 # would fail `nx format:check --all` until someone reformatted it.
 **/src/testing/fixtures
 **/src/testing/golden
+
+# The project site, which formats itself (#2092).
+/site

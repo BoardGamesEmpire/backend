@@ -74,10 +74,20 @@ export const pluginsConfig = registerAs('plugins', () =>
  * reads the key, so the two must agree.
  */
 export const pluginsConfigValidationSchema = {
-  PLUGINS_ROOT: Joi.string().optional().allow(''),
+  PLUGINS_ROOT: Joi.string()
+    .optional()
+    .allow('')
+    .description(
+      'The directory installed plugins are kept in. The api installs them there and the coordinator loads plugin DataGateways from it, so both need the same one. It must keep its files across restarts: a plugin whose files are gone is switched off at the next start.',
+    )
+    .meta({ group: 'plugins' }),
   PLUGIN_PROCESS_MAX_OLD_SPACE_MB: Joi.number()
     .integer()
     .min(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_MIN)
     .empty('')
-    .default(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT),
+    .default(PLUGIN_PROCESS_MAX_OLD_SPACE_MB_DEFAULT)
+    .description(
+      "The most memory, in MiB, that the heap of a plugin's separate process may take. A plugin that outgrows it ends its own process, not the server.",
+    )
+    .meta({ group: 'plugins' }),
 };

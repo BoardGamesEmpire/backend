@@ -209,6 +209,6 @@ describe('throttle configuration', () => {
       flags?: { description?: string };
     };
 
-    expect(flags?.description).toMatch(/MILLISECONDS/);
+    expect(flags?.description).toMatch(/in milliseconds/);
   });
 });

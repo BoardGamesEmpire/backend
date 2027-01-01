@@ -1,0 +1,2084 @@
+{
+  "groups": [
+    {
+      "id": "server",
+      "title": "Server"
+    },
+    {
+      "id": "compose",
+      "title": "Docker Compose"
+    },
+    {
+      "id": "sign-in",
+      "title": "Sign-in"
+    },
+    {
+      "id": "database",
+      "title": "Database"
+    },
+    {
+      "id": "redis",
+      "title": "Redis"
+    },
+    {
+      "id": "media",
+      "title": "Media"
+    },
+    {
+      "id": "plugins",
+      "title": "Plugins"
+    },
+    {
+      "id": "game-data",
+      "title": "Game data"
+    },
+    {
+      "id": "network",
+      "title": "Rate limits and the operational port"
+    },
+    {
+      "id": "monitoring",
+      "title": "Logs, metrics and traces"
+    },
+    {
+      "id": "security-contact",
+      "title": "Security contact"
+    }
+  ],
+  "variables": [
+    {
+      "name": "BGE_MAX_CLIENT_VERSION",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a version such as 1.2.3"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The newest client version this server accepts. The server announces it, and a newer client refuses to go on. Left unset, no client is too new.",
+      "secret": false
+    },
+    {
+      "name": "BGE_MIN_CLIENT_VERSION",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a version such as 1.2.3"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The oldest client version this server accepts. The server announces it, and an older client refuses to go on. Left unset, no client is too old.",
+      "secret": false
+    },
+    {
+      "name": "BGE_ROLES",
+      "group": "server",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "api",
+        "worker",
+        "gateway-fetch",
+        "coordinator"
+      ],
+      "default": null,
+      "description": "Which process role the BGE image runs in this container: exactly one, for now. gateway-fetch is the gateway worker.",
+      "secret": false
+    },
+    {
+      "name": "DATA_ENCRYPTION_KEY",
+      "group": "server",
+      "readBy": [
+        "api",
+        "worker",
+        "coordinator"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [
+        "at least 10 characters"
+      ],
+      "allowed": [],
+      "default": null,
+      "developmentDefault": "development-secret",
+      "description": "What the server encrypts the secrets it stores with, such as webhook signing secrets, plugin secrets and the mail password. Use a long random string, and the same one for the api, the worker and the coordinator. Secrets stored under an old key can't be read after a change, and must be entered again.",
+      "secret": true
+    },
+    {
+      "name": "NODE_ENV",
+      "group": "server",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator",
+        "BoardGameGeek gateway",
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "development",
+        "production",
+        "staging",
+        "test"
+      ],
+      "default": "development",
+      "description": "The environment the server runs in, which decides the defaults of other variables. The container images set it to production, so leave it out there.",
+      "secret": false
+    },
+    {
+      "name": "PORT",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "33333",
+      "description": "The port the api serves clients on. Compose sets it itself: change BGE_PORT there instead.",
+      "secret": false
+    },
+    {
+      "name": "SWAGGER_DESCRIPTION",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "RESTful API for Board Games Empire",
+      "description": "The description at the top of the API document, which the operational port serves.",
+      "secret": false
+    },
+    {
+      "name": "SWAGGER_TITLE",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "Board Games Empire API",
+      "description": "The title of the API document, which the operational port serves.",
+      "secret": false
+    },
+    {
+      "name": "SWAGGER_VERSION",
+      "group": "server",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "1.0.0",
+      "description": "The version the API document gives for the API. It is not the server version.",
+      "secret": false
+    },
+    {
+      "name": "BGE_BIND_ADDRESS",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "an IP address"
+      ],
+      "allowed": [],
+      "default": "127.0.0.1",
+      "description": "The host's address that the api's port is published on. The default keeps a new server off the network, since the first person to sign up becomes its Owner. After that, 0.0.0.0 opens it on every IPv4 interface.",
+      "secret": false
+    },
+    {
+      "name": "BGE_BOARDGAMEGEEK_GATEWAY_IMAGE",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "bge-boardgamegeek-gateway:local",
+      "description": "The image Compose runs the BoardGameGeek DataGateway from. Name a published image to run it instead of one built from source.",
+      "secret": false
+    },
+    {
+      "name": "BGE_BUILD_VERSION",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a version such as 0.5.0"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The server version that images built from source report and are labelled with. Left out, they call themselves a dev build. Set it on the command line, not in a .env file, where it would go on naming that version after the next checkout.",
+      "secret": false
+    },
+    {
+      "name": "BGE_IGDB_GATEWAY_IMAGE",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "bge-igdb-gateway:local",
+      "description": "The image Compose runs the IGDB DataGateway from. Name a published image to run it instead of one built from source.",
+      "secret": false
+    },
+    {
+      "name": "BGE_IMAGE",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "bge:local",
+      "description": "The image Compose runs the four process roles from. Name a published image to run it instead of one built from source: pull it, then start without --build.",
+      "secret": false
+    },
+    {
+      "name": "BGE_PORT",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 1 to 65535"
+      ],
+      "allowed": [],
+      "default": "33333",
+      "description": "The host's port that the api is published on. If clients reach the server at this port, set BGE_PUBLIC_URL to match.",
+      "secret": false
+    },
+    {
+      "name": "BGE_PUBLIC_URL",
+      "group": "compose",
+      "readBy": [
+        "compose.yaml"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": "http://localhost:33333",
+      "description": "The URL clients reach the server at, without a trailing slash. The api trusts it for sign-in and builds the media links it signs from it. Set it whenever clients use another URL, such as after changing BGE_PORT.",
+      "secret": false
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [
+        "at least 10 characters"
+      ],
+      "allowed": [],
+      "default": null,
+      "developmentDefault": "development-secret",
+      "description": "What the api signs sign-in sessions with. Use a random string of 32 characters or more: a shorter one works, with a warning in the server log.",
+      "secret": true
+    },
+    {
+      "name": "BETTER_AUTH_URL",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": null,
+      "developmentDefault": "http://localhost",
+      "description": "The URL clients reach the api at, without a trailing slash. Web pages on its origin may use the api, and sign-in providers send people back to it. Under Compose, set BGE_PUBLIC_URL instead.",
+      "secret": false
+    },
+    {
+      "name": "DISABLE_ORIGIN_CHECK",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether to turn off the check that sign-in requests come from a trusted origin. It is for development only: production ignores it.",
+      "secret": false
+    },
+    {
+      "name": "OIDC_<ID>_ALLOW_UNVERIFIED_EMAIL",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether users may sign up or link this sign-in provider when it doesn't confirm their email address. Turn it on only for a provider you trust to check addresses.",
+      "secret": false
+    },
+    {
+      "name": "OIDC_<ID>_CLIENT_ID",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client ID the sign-in provider gave this server. Every provider listed in OIDC_PROVIDERS needs it.",
+      "secret": false
+    },
+    {
+      "name": "OIDC_<ID>_CLIENT_SECRET",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client secret the sign-in provider gave this server. Every provider listed in OIDC_PROVIDERS needs it.",
+      "secret": true
+    },
+    {
+      "name": "OIDC_<ID>_DISCOVERY_URL",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL starting with http or https"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of a sign-in provider's discovery document. Every provider listed in OIDC_PROVIDERS needs it, with its client ID, client secret and display name. <ID> is the provider's id in upper case, with hyphens turned into underscores.",
+      "secret": false
+    },
+    {
+      "name": "OIDC_<ID>_DISPLAY_NAME",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The sign-in provider's label, which clients show. Every provider listed in OIDC_PROVIDERS needs it.",
+      "secret": false
+    },
+    {
+      "name": "OIDC_PROVIDERS",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The sign-in providers registered users can sign in through, as comma-separated ids of your choice. An id holds lowercase letters, digits and hyphens, and is part of the names of that provider's own variables. Left unset, there are none.",
+      "secret": false
+    },
+    {
+      "name": "TRUSTED_ORIGINS",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "developmentDefault": "http://localhost:{PORT},http://127.0.0.1:{PORT}",
+      "description": "More origins whose web pages may sign in and use the api, separated by commas. The origin of BETTER_AUTH_URL never needs listing. The api also answers at the host names listed here, and {PORT} at the end of an origin stands for the api's port.",
+      "secret": false
+    },
+    {
+      "name": "USE_EMAIL_PASSWORD_AUTH",
+      "group": "sign-in",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Whether people can sign up and sign in with an email address and a password.",
+      "secret": false
+    },
+    {
+      "name": "DATABASE_LOG_QUERIES",
+      "group": "database",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether to write the text and duration of each database query to the server log. The values a query is given are never written.",
+      "secret": false
+    },
+    {
+      "name": "DATABASE_MIGRATION_URL",
+      "group": "database",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The URL the api applies migrations with, when they have a database role of their own. Left unset, they use DATABASE_URL. It must connect directly or through session pooling, so set it when DATABASE_URL goes through transaction pooling.",
+      "secret": true
+    },
+    {
+      "name": "DATABASE_URL",
+      "group": "database",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of the Postgres database, including the user name and password to connect with. Give every process role the same database, and use its public schema. A connection pooler in between must use session or transaction pooling.",
+      "secret": true
+    },
+    {
+      "name": "PGOPTIONS",
+      "group": "database",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Options that Postgres starts each database session in the server's connection pools with, such as -c statement_timeout=5000. Ignored when DATABASE_URL has an options parameter of its own. The time zone stays UTC, whatever either one says.",
+      "secret": false
+    },
+    {
+      "name": "CACHE_TTL",
+      "group": "redis",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 1"
+      ],
+      "allowed": [],
+      "default": "300000",
+      "description": "How long, in milliseconds, the api keeps a cache entry that sets no time of its own.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_DATABASE",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "2",
+      "description": "The number of the Redis database for the job queues. Give the cache, the job queues and live updates a database each when they share a server.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_HOST",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "localhost",
+      "description": "The host of the Redis server for the job queues. Every process role must use the same server and database.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_PASSWORD",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The password to connect to the Redis server for the job queues with, if it needs one.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_BULLMQ_PORT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "6379",
+      "description": "The port of the Redis server for the job queues.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_REJECT_UNAUTHORIZED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Whether to refuse the Redis server for the job queues when its TLS certificate can't be verified. Turn it off only on a network you trust.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_TLS_CA",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The certificate authority to verify the Redis server for the job queues against, as PEM text and not a path. Left unset, the public authorities Node.js trusts are used.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_TLS_CERT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client certificate to present to the Redis server for the job queues, if it asks for one, as PEM text and not a path.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_TLS_ENABLED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether to connect to the Redis server for the job queues over TLS. The connection's other TLS variables do nothing without it.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_BULLMQ_TLS_KEY",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The private key of the client certificate in REDIS_BULLMQ_TLS_CERT, for the Redis server for the job queues, as PEM text and not a path.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_BULLMQ_USERNAME",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The user name to connect to the Redis server for the job queues with, if it needs one.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_DATABASE",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "0",
+      "description": "The number of the Redis database for the cache and sign-in sessions. Give the cache, the job queues and live updates a database each when they share a server.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_HOST",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "localhost",
+      "description": "The host of the Redis server for the cache and sign-in sessions. Every process role must use the same server and database.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The password to connect to the Redis server for the cache and sign-in sessions with, if it needs one.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_PORT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "6379",
+      "description": "The port of the Redis server for the cache and sign-in sessions.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_REJECT_UNAUTHORIZED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Whether to refuse the Redis server for the cache and sign-in sessions when its TLS certificate can't be verified. Turn it off only on a network you trust.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_TLS_CA",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The certificate authority to verify the Redis server for the cache and sign-in sessions against, as PEM text and not a path. Left unset, the public authorities Node.js trusts are used.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_TLS_CERT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client certificate to present to the Redis server for the cache and sign-in sessions, if it asks for one, as PEM text and not a path.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_TLS_ENABLED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether to connect to the Redis server for the cache and sign-in sessions over TLS. The connection's other TLS variables do nothing without it.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_TLS_KEY",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The private key of the client certificate in REDIS_TLS_CERT, for the Redis server for the cache and sign-in sessions, as PEM text and not a path.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_USERNAME",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The user name to connect to the Redis server for the cache and sign-in sessions with, if it needs one.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_DATABASE",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "1",
+      "description": "The number of the Redis database for live updates. Give the cache, the job queues and live updates a database each when they share a server.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_HOST",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "localhost",
+      "description": "The host of the Redis server for live updates. Every process role must use the same server and database.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_PASSWORD",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The password to connect to the Redis server for live updates with, if it needs one.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_WEBSOCKET_PORT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [],
+      "allowed": [],
+      "default": "6379",
+      "description": "The port of the Redis server for live updates.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_REJECT_UNAUTHORIZED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Whether to refuse the Redis server for live updates when its TLS certificate can't be verified. Turn it off only on a network you trust.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_TLS_CA",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The certificate authority to verify the Redis server for live updates against, as PEM text and not a path. Left unset, the public authorities Node.js trusts are used.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_TLS_CERT",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client certificate to present to the Redis server for live updates, if it asks for one, as PEM text and not a path.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_TLS_ENABLED",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Whether to connect to the Redis server for live updates over TLS. The connection's other TLS variables do nothing without it.",
+      "secret": false
+    },
+    {
+      "name": "REDIS_WEBSOCKET_TLS_KEY",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The private key of the client certificate in REDIS_WEBSOCKET_TLS_CERT, for the Redis server for live updates, as PEM text and not a path.",
+      "secret": true
+    },
+    {
+      "name": "REDIS_WEBSOCKET_USERNAME",
+      "group": "redis",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The user name to connect to the Redis server for live updates with, if it needs one.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_BASE_URL",
+      "group": "media",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": "http://localhost:33333/api",
+      "description": "The api's public URL followed by /api, which the media links it signs start with. The default works only for clients on the api's own machine. Under Compose, set BGE_PUBLIC_URL instead.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_LOCAL_DISK_MOUNT_CHECK",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "auto",
+        "st_dev",
+        "sentinel",
+        "off"
+      ],
+      "default": "auto",
+      "description": "How the server notices that the media directory's volume is no longer mounted, so that it writes nothing to the empty directory left behind. st_dev compares the volume's device with the one at startup, sentinel looks for a marker file, and off doesn't check. auto uses st_dev when the directory is a volume of its own, but network storage needs sentinel.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_LOCAL_DISK_PROBE_TIMEOUT_FATAL_THRESHOLD",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 0"
+      ],
+      "allowed": [],
+      "default": "3",
+      "description": "How many checks of the media directory in a row may run out of time before the process exits, so that whatever runs it can restart it. 0 means it never exits for this.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_LOCAL_DISK_PROBE_TIMEOUT_MS",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "5000",
+      "description": "How long, in milliseconds, a check that the media directory can be reached may take before it counts as failed.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_LOCAL_DISK_ROOT",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "/var/lib/bge/media",
+      "developmentDefault": "/tmp",
+      "description": "The directory media is stored in, which must exist before the server starts and keep its files across restarts. The api and the worker must share it. Staging has no default and must set it.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_LOCAL_DISK_SENTINEL_FILE",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "bare filename (no path separators)",
+        "not . or .."
+      ],
+      "allowed": [],
+      "default": ".bge-storage-sentinel",
+      "description": "The name of the marker file in the media directory that the sentinel mount check looks for. Create it yourself once the volume is mounted, since the server never does.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_SIGNED_URL_TTL_SECONDS",
+      "group": "media",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "300",
+      "description": "How long, in seconds, a media link works after the api signs it. Keep it short, since anyone who has the link can open it until then.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_STORAGE_DRIVER",
+      "group": "media",
+      "readBy": [
+        "api",
+        "worker"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "localdisk"
+      ],
+      "default": "localdisk",
+      "description": "Where media is stored. A directory on disk, localdisk, is the only choice for now.",
+      "secret": false
+    },
+    {
+      "name": "MEDIA_STREAM_PATH",
+      "group": "media",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "/media-stream",
+      "description": "The path that signed media links carry after MEDIA_BASE_URL. The api serves media at the default path only, so leave it unless a reverse proxy sends another path there.",
+      "secret": false
+    },
+    {
+      "name": "PLUGINS_ROOT",
+      "group": "plugins",
+      "readBy": [
+        "api",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "/var/lib/bge/plugins",
+      "developmentDefault": "./data/plugins",
+      "description": "The directory installed plugins are kept in. The api installs them there and the coordinator loads plugin DataGateways from it, so both need the same one. It must keep its files across restarts: a plugin whose files are gone is switched off at the next start.",
+      "secret": false
+    },
+    {
+      "name": "PLUGIN_PROCESS_MAX_OLD_SPACE_MB",
+      "group": "plugins",
+      "readBy": [
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 64"
+      ],
+      "allowed": [],
+      "default": "256",
+      "description": "The most memory, in MiB, that the heap of a plugin's separate process may take. A plugin that outgrows it ends its own process, not the server.",
+      "secret": false
+    },
+    {
+      "name": "BOARDGAMEGEEK_API_KEY",
+      "group": "game-data",
+      "readBy": [
+        "BoardGameGeek gateway"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The API key the BoardGameGeek DataGateway sends to BoardGameGeek with each request. BoardGameGeek issues it.",
+      "secret": true
+    },
+    {
+      "name": "BOARDGAMEGEEK_GATEWAY_GRPC_HOST",
+      "group": "game-data",
+      "readBy": [
+        "BoardGameGeek gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a host name or IP address"
+      ],
+      "allowed": [],
+      "default": "0.0.0.0",
+      "description": "The address the BoardGameGeek DataGateway listens on. 0.0.0.0 accepts connections from other containers and machines.",
+      "secret": false
+    },
+    {
+      "name": "BOARDGAMEGEEK_GATEWAY_GRPC_PORT",
+      "group": "game-data",
+      "readBy": [
+        "BoardGameGeek gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "50051",
+      "developmentDefault": "50053",
+      "description": "The port the BoardGameGeek DataGateway listens on. Give the same port when you add the DataGateway to the server.",
+      "secret": false
+    },
+    {
+      "name": "COORDINATOR_GRPC_HOST",
+      "group": "game-data",
+      "readBy": [
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a host name or IP address"
+      ],
+      "allowed": [],
+      "default": "0.0.0.0",
+      "description": "The address the coordinator listens on. 0.0.0.0 accepts connections from other containers and machines.",
+      "secret": false
+    },
+    {
+      "name": "COORDINATOR_GRPC_PORT",
+      "group": "game-data",
+      "readBy": [
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "50051",
+      "developmentDefault": "50052",
+      "description": "The port the coordinator listens on. Set GATEWAY_COORDINATOR_PORT to the same one.",
+      "secret": false
+    },
+    {
+      "name": "GATEWAY_COORDINATOR_HOST",
+      "group": "game-data",
+      "readBy": [
+        "api",
+        "gateway worker"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a host name or IP address"
+      ],
+      "allowed": [],
+      "default": "localhost",
+      "description": "Where the api and the gateway worker reach the coordinator. Set it when the coordinator runs in a container or on a machine of its own.",
+      "secret": false
+    },
+    {
+      "name": "GATEWAY_COORDINATOR_PORT",
+      "group": "game-data",
+      "readBy": [
+        "api",
+        "gateway worker"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "50051",
+      "developmentDefault": "50052",
+      "description": "The port the api and the gateway worker reach the coordinator on, which is the one COORDINATOR_GRPC_PORT names.",
+      "secret": false
+    },
+    {
+      "name": "IGDB_CLIENT_ID",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client ID of the Twitch application the IGDB DataGateway signs in to IGDB with.",
+      "secret": false
+    },
+    {
+      "name": "IGDB_CLIENT_SECRET",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": true,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The client secret of the Twitch application the IGDB DataGateway signs in to IGDB with.",
+      "secret": true
+    },
+    {
+      "name": "IGDB_FETCH_GAMES_MAX_IDS",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 1",
+        "at most 500"
+      ],
+      "allowed": [],
+      "default": "50",
+      "description": "The most games the IGDB DataGateway asks IGDB for in one query.",
+      "secret": false
+    },
+    {
+      "name": "IGDB_GATEWAY_GRPC_HOST",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a host name or IP address"
+      ],
+      "allowed": [],
+      "default": "0.0.0.0",
+      "description": "The address the IGDB DataGateway listens on. 0.0.0.0 accepts connections from other containers and machines.",
+      "secret": false
+    },
+    {
+      "name": "IGDB_GATEWAY_GRPC_PORT",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "50051",
+      "developmentDefault": "50054",
+      "description": "The port the IGDB DataGateway listens on. Give the same port when you add the DataGateway to the server.",
+      "secret": false
+    },
+    {
+      "name": "IGDB_TOKEN_URL",
+      "group": "game-data",
+      "readBy": [
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL starting with http or https"
+      ],
+      "allowed": [],
+      "default": "https://id.twitch.tv/oauth2/token",
+      "description": "Where the IGDB DataGateway gets its access token. Leave it unset to use Twitch. It must use https unless it points at the same machine, because the request carries the client secret.",
+      "secret": false
+    },
+    {
+      "name": "OPERATIONAL_PORT",
+      "group": "network",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a port number, 0 to 65535"
+      ],
+      "allowed": [],
+      "default": "33334",
+      "description": "The api's second port, for your own tools, which serves the full health report, the metrics and the API document. It must differ from PORT.",
+      "secret": false
+    },
+    {
+      "name": "OPERATIONAL_SOURCES",
+      "group": "network",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,169.254.0.0/16,fe80::/10",
+      "description": "The networks that may reach the operational port, as comma-separated CIDR ranges such as 10.0.0.0/8. Naming any replaces the whole default list. Only the connection's own address counts, never the X-Forwarded-For header.",
+      "secret": false
+    },
+    {
+      "name": "THROTTLE_LIMIT",
+      "group": "network",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 1"
+      ],
+      "allowed": [],
+      "default": "20",
+      "description": "How many requests one IP address may make to each route of the API in one window. Over a WebSocket, how many messages of each kind one user may send. A few routes have limits of their own.",
+      "secret": false
+    },
+    {
+      "name": "THROTTLE_TRUSTED_PROXY_HOPS",
+      "group": "network",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 0"
+      ],
+      "allowed": [],
+      "default": "0",
+      "description": "How many reverse proxies sit in front of the api, so that rate limits and sessions see the client's address and not a proxy's. 0 ignores the X-Forwarded-For header. Set the real number: a higher one lets clients make up their address.",
+      "secret": false
+    },
+    {
+      "name": "THROTTLE_TTL_MS",
+      "group": "network",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "at least 1000"
+      ],
+      "allowed": [],
+      "default": "60000",
+      "description": "How long, in milliseconds, the window lasts that rate limits count requests in.",
+      "secret": false
+    },
+    {
+      "name": "HTTP_HEALTH_CHECK_URLS",
+      "group": "monitoring",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Other services that /health, on the operational port, checks over HTTP, as comma-separated name|url pairs. A pair that isn't written that way is skipped. A service at a private address is checked only if the outbound HTTP policy allows that address.",
+      "secret": false
+    },
+    {
+      "name": "LOG_LEVEL",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator",
+        "BoardGameGeek gateway",
+        "IGDB gateway"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "fatal",
+        "error",
+        "warn",
+        "info",
+        "debug",
+        "trace",
+        "silent"
+      ],
+      "default": "info",
+      "developmentDefault": "debug",
+      "description": "The least severe level written to the server log. silent writes nothing.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_BSP_EXPORT_TIMEOUT",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "30000",
+      "description": "How long, in milliseconds, sending one batch of spans may take before it is given up.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "512",
+      "description": "The most spans sent in one batch. A value above OTEL_BSP_MAX_QUEUE_SIZE is lowered to it.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_BSP_MAX_QUEUE_SIZE",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "2048",
+      "description": "The most spans that wait to be sent. Spans past it are dropped.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_BSP_SCHEDULE_DELAY",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "5000",
+      "description": "How long, in milliseconds, spans are gathered before a batch is sent.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of the OpenTelemetry collector that traces and log lines are sent to, and metrics when OTEL_METRICS_EXPORTER is otlp. Left unset, no traces or log lines are sent.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_HEADERS",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Headers sent with every request to the collector, such as the key a hosted one asks for, as comma-separated name=value pairs. Inside a value, write a comma as %2C, a semicolon as %3B and a percent sign as %25.",
+      "secret": true
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Where metrics are sent, in place of OTEL_EXPORTER_OTLP_ENDPOINT, when OTEL_METRICS_EXPORTER is otlp. Over HTTP it is used as written, so include the path, such as /v1/metrics.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_EXPORTER_OTLP_PROTOCOL",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "grpc",
+        "http/protobuf"
+      ],
+      "default": "http/protobuf",
+      "description": "Whether the collector is reached over gRPC or over HTTP. Over HTTP, traces and metrics are sent as JSON and log lines as protobuf.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_LOGS_EXPORTER",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "none",
+        "otlp",
+        "console"
+      ],
+      "default": "none",
+      "description": "Leave it unset. Log lines reach the collector whenever OTEL_EXPORTER_OTLP_ENDPOINT is set, whatever this says.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_LOG_LEVEL",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "none",
+        "error",
+        "warn",
+        "info",
+        "debug",
+        "verbose",
+        "all"
+      ],
+      "default": "info",
+      "description": "How much OpenTelemetry writes to the server log about its own work. An unknown value counts as info, and LOG_LEVEL still applies to these lines.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_METRICS_EXPORTER",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "otlp",
+        "none"
+      ],
+      "default": "none",
+      "description": "Set to otlp to send metrics. Set an OTLP endpoint with it, or the server tries to send them to a collector on its own machine.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_METRIC_EXPORT_INTERVAL",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "at least 1",
+        "at most 2147483647"
+      ],
+      "allowed": [],
+      "default": "60000",
+      "description": "How often, in milliseconds, metrics are sent and the job queues are counted for them. A value outside the limits is ignored with a warning.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_METRIC_EXPORT_TIMEOUT",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "at least 1",
+        "at most 2147483647"
+      ],
+      "allowed": [],
+      "default": "30000",
+      "description": "How long, in milliseconds, sending metrics may take. A value longer than OTEL_METRIC_EXPORT_INTERVAL is cut to the interval.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_RESOURCE_ATTRIBUTES",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Extra attributes added to everything sent to the collector, as comma-separated key=value pairs, such as to tell two servers apart.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_SDK_DISABLED",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "false",
+      "description": "Set to true to send no traces or metrics. Log lines still reach the collector while OTEL_EXPORTER_OTLP_ENDPOINT is set.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_TRACES_SAMPLER",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [
+        "always_on",
+        "always_off",
+        "traceidratio",
+        "parentbased_always_on",
+        "parentbased_always_off",
+        "parentbased_traceidratio"
+      ],
+      "default": "parentbased_always_on",
+      "description": "Which traces are recorded and sent. The parentbased choices follow the decision a request arrives with, and the traceidratio ones keep the share that OTEL_TRACES_SAMPLER_ARG names.",
+      "secret": false
+    },
+    {
+      "name": "OTEL_TRACES_SAMPLER_ARG",
+      "group": "monitoring",
+      "readBy": [
+        "api",
+        "worker",
+        "gateway worker",
+        "coordinator"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "at least 0",
+        "at most 1"
+      ],
+      "allowed": [],
+      "default": "1",
+      "description": "The share of traces the traceidratio samplers keep, where 1 is all of them. Other samplers ignore it.",
+      "secret": false
+    },
+    {
+      "name": "PROMETHEUS_COLLECT_DEFAULT_METRICS",
+      "group": "monitoring",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Has no effect. PROMETHEUS_DEFAULT_METRICS_ENABLED is what turns the Node.js metrics on or off.",
+      "secret": false
+    },
+    {
+      "name": "PROMETHEUS_DEFAULT_METRICS_ENABLED",
+      "group": "monitoring",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "boolean",
+      "limits": [],
+      "allowed": [],
+      "default": "true",
+      "description": "Whether /metrics, on the operational port, includes figures about the api's Node.js process, such as its memory and processor use.",
+      "secret": false
+    },
+    {
+      "name": "PROMETHEUS_DEFAULT_METRICS_PREFIX",
+      "group": "monitoring",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "bge_",
+      "description": "What the names of the Node.js metrics at /metrics start with.",
+      "secret": false
+    },
+    {
+      "name": "PROMETHEUS_DEFAULT_METRICS_TIMEOUT",
+      "group": "monitoring",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "number",
+      "limits": [
+        "a whole number",
+        "more than 0"
+      ],
+      "allowed": [],
+      "default": "5000",
+      "description": "Has no effect: the Node.js metrics are read whenever /metrics is asked for, not on a timer.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_ACKNOWLEDGMENTS_URL",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of a page that thanks the people who have reported security problems.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_CONTACT",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": null,
+      "description": "Where people can report a security problem with this server, as comma-separated mailto:, https: or tel: addresses. Left unset, the server has no /.well-known/security.txt, and the other security contact variables do nothing.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_ENCRYPTION_URL",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of a PGP public key that people can encrypt their security reports with.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_EXPIRES",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "an ISO 8601 date"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "When the details in security.txt stop being valid. Use a date in the future. Left unset, it is always a year ahead.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_HIRING_URL",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of a page with security job openings.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_POLICY_URL",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [
+        "a URL"
+      ],
+      "allowed": [],
+      "default": null,
+      "description": "The URL of a page that says how to report security problems and what you do with the reports.",
+      "secret": false
+    },
+    {
+      "name": "SECURITY_PREFERRED_LANGUAGES",
+      "group": "security-contact",
+      "readBy": [
+        "api"
+      ],
+      "requiredInProduction": false,
+      "type": "string",
+      "limits": [],
+      "allowed": [],
+      "default": "en",
+      "description": "The languages you can read security reports in, as comma-separated language tags such as en or pt-BR.",
+      "secret": false
+    }
+  ]
+}

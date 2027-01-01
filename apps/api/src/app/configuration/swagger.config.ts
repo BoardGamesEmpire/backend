@@ -38,7 +38,16 @@ export default registerAs('swagger', () =>
  * unset.
  */
 export const swaggerConfigValidationSchema = {
-  SWAGGER_TITLE: Joi.string().allow(''),
-  SWAGGER_DESCRIPTION: Joi.string().allow(''),
-  SWAGGER_VERSION: Joi.string().allow(''),
+  SWAGGER_TITLE: Joi.string()
+    .allow('')
+    .description('The title of the API document, which the operational port serves.')
+    .meta({ group: 'server' }),
+  SWAGGER_DESCRIPTION: Joi.string()
+    .allow('')
+    .description('The description at the top of the API document, which the operational port serves.')
+    .meta({ group: 'server' }),
+  SWAGGER_VERSION: Joi.string()
+    .allow('')
+    .description('The version the API document gives for the API. It is not the server version.')
+    .meta({ group: 'server' }),
 };

@@ -2,7 +2,7 @@
 
 Build-path and CI scripts that run under bare `node`, plus the modules behind them.
 
-Nothing imports this library. Its entrypoints are invoked by path, from Nx targets, from CI or from the image build:
+No project imports this library. Its entrypoints are invoked by path, from Nx targets, from CI or from the image build:
 
 | Entrypoint                           | Invoked by                                                           |
 | ------------------------------------ | -------------------------------------------------------------------- |
@@ -29,6 +29,46 @@ run on the runner's own Node, with no install, in jobs that hold a token that
 writes the images' packages or the repository's contents. So they use nothing but
 Node's own modules, and nothing Node 20 lacks: the arm64 runner ships Node 20,
 and the amd64 runner Node 22 (#600).
+
+## The environment variable list
+
+The modules in `src/environment-reference/` have no entrypoint here.
+`tool/environment-reference/generate.ts` loads them by relative path, with the
+apps' schemas and configs. It sits in `tool/` because it imports from `apps/`,
+which a library may not, and no project lints or tests it.
+
+`npm run env:reference` runs it, and writes `site/src/data/environment.json`:
+every environment variable an operator can set (#2092). `ci.yml`'s `main` job
+runs `npm run env:reference:check`, which writes nothing. It fails when the
+committed list is out of date, or when the list can't be made whole: a Joi rule
+with no words for it, a variable with no description, a default the list can't
+show, or a name in `.env.example` or `compose.yaml` that the list lacks.
+
+- `reference.js` turns the schemas and the configs' defaults into entries, and
+  reports every problem at once.
+- `outside-schemas.js` holds the groups, and the variables no schema declares.
+  An entry marked `developmentOnly` is checked and left out of the list.
+- `names.js` finds the names in `.env.example` and `compose.yaml` that the list
+  lacks.
+
+To add a variable, describe it where it is declared, run
+`npm run env:reference`, and commit the list with the change:
+
+- **On a schema**, give it `.description()` and `.meta({ group })`, with a group
+  id from `outside-schemas.js`. A name ending in `SECRET`, `PASSWORD`, `TOKEN`
+  or `_KEY` needs `secret: true` or `secret: false` in the meta as well. A
+  config has to read it through `env.provideMany`, and a config a module loads
+  with `forFeature` also needs its import in the script's `loadReaders`.
+- **When no schema declares it**, add an entry to `outside-schemas.js`.
+
+A rule on a whole schema, such as `.or()` or `.custom()`, belongs to no one
+variable, so the script reports it. To keep a `.custom()` one, say what it does
+in a variable's description, give the rule a name as its second argument, and
+add that name to the process's `describedRules` in `loadReaders`. A variable a
+process's schema declares but that does nothing there goes in its `unused`.
+
+A description is for an operator: one to three sentences of plain text, with no
+Markdown or issue numbers.
 
 ## Why it is unbuilt
 
@@ -143,6 +183,16 @@ the plain version the plugin author CLI holds. `docs/RELEASING.md` has the schem
 newest earlier version that has a GitHub Release, by version and never at a
 plugin's release, a release candidate or a draft. `docs/RELEASING.md` explains how
 releases are made.
+
+`src/environment-reference/reference.spec.js` builds entries from real Joi
+schemas, and config defaults given as data (#2092): the limits in words, how the
+processes that read one variable are merged, and the entries no schema declares.
+It covers what has to be a problem rather than be left out, such as a rule with
+no words, a name that looks secret with no `secret` flag, and a variable a
+config reads that its schema lacks. `names.spec.js` covers how names are found
+in `.env.example`, commented-out lines included, and in `compose.yaml`.
+`outside-schemas.spec.js` checks that each hand-written entry is whole. The
+script in `tool/` has no spec: CI's check is what runs it.
 
 `src/bgg` and `src/igdb` are **not** part of this library; those ad-hoc scripts
 still live in the top-level `scripts/` directory and are covered by no target

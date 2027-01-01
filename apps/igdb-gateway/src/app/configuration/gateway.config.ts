@@ -36,6 +36,18 @@ export default registerAs('gateway', () =>
  */
 export const gatewayConfigValidationSchema = {
   // Takes IPv4 and IPv6 addresses too.
-  IGDB_GATEWAY_GRPC_HOST: Joi.string().hostname().allow(''),
-  IGDB_GATEWAY_GRPC_PORT: Joi.number().port().allow(''),
+  IGDB_GATEWAY_GRPC_HOST: Joi.string()
+    .hostname()
+    .allow('')
+    .description(
+      'The address the IGDB DataGateway listens on. 0.0.0.0 accepts connections from other containers and machines.',
+    )
+    .meta({ group: 'game-data' }),
+  IGDB_GATEWAY_GRPC_PORT: Joi.number()
+    .port()
+    .allow('')
+    .description(
+      'The port the IGDB DataGateway listens on. Give the same port when you add the DataGateway to the server.',
+    )
+    .meta({ group: 'game-data' }),
 };

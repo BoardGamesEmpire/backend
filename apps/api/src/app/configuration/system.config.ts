@@ -3,7 +3,6 @@ import { registerAs } from '@nestjs/config';
 import Joi from 'joi';
 
 export interface SystemConfig {
-  api_base_url: string;
   encryption_key: string;
   environment: string;
   is_production: boolean;
@@ -23,11 +22,6 @@ export default registerAs('system', () =>
         // `Number`, as Joi converts it: `parseInt` reads `1e3` as 1, so the root
         // schema's collision check would compare a port the listener never binds.
         mutators: [(value: string) => Number(value)],
-      },
-      {
-        keyTo: 'api_base_url',
-        key: 'API_BASE_URL',
-        defaultValue: 'http://localhost',
       },
       {
         keyTo: 'environment',
@@ -57,10 +51,23 @@ export default registerAs('system', () =>
  * the key accept `''`, which `@bge/env` reads as unset.
  */
 export const systemConfigValidationSchema = {
-  PORT: Joi.number().port().allow(''),
-  API_BASE_URL: Joi.string().default('http://localhost'),
-  DATA_ENCRYPTION_KEY: Joi.string().min(10).allow(''),
+  PORT: Joi.number()
+    .port()
+    .allow('')
+    .description('The port the api serves clients on. Compose sets it itself: change BGE_PORT there instead.')
+    .meta({ group: 'server' }),
+  DATA_ENCRYPTION_KEY: Joi.string()
+    .min(10)
+    .allow('')
+    .description(
+      "What the server encrypts the secrets it stores with, such as webhook signing secrets, plugin secrets and the mail password. Use a long random string, and the same one for the api, the worker and the coordinator. Secrets stored under an old key can't be read after a change, and must be entered again.",
+    )
+    .meta({ group: 'server', secret: true }),
   NODE_ENV: Joi.string()
     .valid(...environments)
-    .default('development'),
+    .default('development')
+    .description(
+      'The environment the server runs in, which decides the defaults of other variables. The container images set it to production, so leave it out there.',
+    )
+    .meta({ group: 'server' }),
 };

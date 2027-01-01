@@ -20,7 +20,12 @@ export default registerAs('cache', () =>
 );
 
 export const cacheConfigValidationSchema = {
-  CACHE_TTL: Joi.number().integer().min(1).default(FIVE_MINUTES_IN_MS),
+  CACHE_TTL: Joi.number()
+    .integer()
+    .min(1)
+    .default(FIVE_MINUTES_IN_MS)
+    .description('How long, in milliseconds, the api keeps a cache entry that sets no time of its own.')
+    .meta({ group: 'redis' }),
 };
 
 /**

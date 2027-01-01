@@ -31,6 +31,9 @@ export const configuration = {
   throttle,
 };
 
+/** The name of the custom rule below, which the environment variable list accepts by this name (#2092). */
+const OPERATIONAL_PORT_RULE = 'OPERATIONAL_PORT must differ from PORT';
+
 /**
  * Every variable the api reads, from its own configs and from those its
  * modules load with `forFeature`, which validates nothing. The database's are
@@ -71,7 +74,7 @@ export const configurationValidationSchema = Joi.object({
         custom: `OPERATIONAL_PORT must differ from PORT, and both are ${port}. Set OPERATIONAL_PORT, or PORT, to another port`,
       })
     : variables;
-});
+}, OPERATIONAL_PORT_RULE);
 
 /** The root module's `ConfigModule.forRoot` options, which `required-configuration.spec.ts` checks too. */
 export const configModuleOptions = {

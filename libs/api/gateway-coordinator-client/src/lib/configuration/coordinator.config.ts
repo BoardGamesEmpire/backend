@@ -39,6 +39,18 @@ export default registerAs('coordinatorClient', () =>
  */
 export const coordinatorClientConfigValidationSchema = {
   // Takes IPv4 and IPv6 addresses too.
-  GATEWAY_COORDINATOR_HOST: Joi.string().hostname().allow(''),
-  GATEWAY_COORDINATOR_PORT: Joi.number().port().allow(''),
+  GATEWAY_COORDINATOR_HOST: Joi.string()
+    .hostname()
+    .allow('')
+    .description(
+      'Where the api and the gateway worker reach the coordinator. Set it when the coordinator runs in a container or on a machine of its own.',
+    )
+    .meta({ group: 'game-data' }),
+  GATEWAY_COORDINATOR_PORT: Joi.number()
+    .port()
+    .allow('')
+    .description(
+      'The port the api and the gateway worker reach the coordinator on, which is the one COORDINATOR_GRPC_PORT names.',
+    )
+    .meta({ group: 'game-data' }),
 };

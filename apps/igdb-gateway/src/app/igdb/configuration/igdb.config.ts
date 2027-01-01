@@ -47,8 +47,14 @@ export default registerAs('igdb', () =>
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export const igdbConfigValidationSchema = {
-  IGDB_CLIENT_ID: Joi.string().required(),
-  IGDB_CLIENT_SECRET: Joi.string().required(),
+  IGDB_CLIENT_ID: Joi.string()
+    .required()
+    .description('The client ID of the Twitch application the IGDB DataGateway signs in to IGDB with.')
+    .meta({ group: 'game-data' }),
+  IGDB_CLIENT_SECRET: Joi.string()
+    .required()
+    .description('The client secret of the Twitch application the IGDB DataGateway signs in to IGDB with.')
+    .meta({ group: 'game-data', secret: true }),
 
   // The client secret travels in the token request's query string, so plain
   // http is allowed only to this machine, where the e2e suite's endpoint runs.
@@ -60,10 +66,20 @@ export const igdbConfigValidationSchema = {
       return url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname)
         ? helpers.message({ custom: '{{#label}} must use https unless it points at this machine' })
         : value;
-    }),
+    })
+    .description(
+      'Where the IGDB DataGateway gets its access token. Leave it unset to use Twitch. It must use https unless it points at the same machine, because the request carries the client secret.',
+    )
+    .meta({ group: 'game-data' }),
 
   // Defaulted only by the config above, as the gateway's address is: a default
   // here would be copied into the environment first and win (#626). An empty
   // value passes, since `@bge/env` reads it as unset, as Compose passes it.
-  IGDB_FETCH_GAMES_MAX_IDS: Joi.number().integer().min(1).max(IGDB_MAX_ROWS_PER_QUERY).allow(''),
+  IGDB_FETCH_GAMES_MAX_IDS: Joi.number()
+    .integer()
+    .min(1)
+    .max(IGDB_MAX_ROWS_PER_QUERY)
+    .allow('')
+    .description('The most games the IGDB DataGateway asks IGDB for in one query.')
+    .meta({ group: 'game-data' }),
 };

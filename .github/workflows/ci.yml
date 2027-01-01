@@ -117,6 +117,14 @@ jobs:
       - name: Check BullMQ queue hash tags
         run: node libs/scripts/src/bin/check-queue-hash-tags.js
 
+      # site/src/data/environment.json lists every environment variable, and
+      # must match the apps' schemas and configs (#2092). Whole-tree and uncached
+      # for the same reason: a schema in another project is not an input of any
+      # one `test` target. It loads the Prisma client and protobuf types that
+      # setup-workspace generated.
+      - name: Check the environment variable list
+        run: npm run env:reference:check
+
       - name: Clean stale dist directories
         run: find libs apps -name "dist" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
