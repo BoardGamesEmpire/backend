@@ -26,6 +26,15 @@ interface ListedSignInProvider {
   readonly id: string;
 }
 
+/** The two switches that decide what discovery says about registering. */
+interface RegistrationSettings {
+  /** The settings switch for registering with an email and a password, `allowEmailRegistration` (#2083). */
+  readonly emailAllowed: boolean;
+
+  /** The settings switch for every way to register, `allowUserRegistration` (#585). */
+  readonly open: boolean;
+}
+
 /** The two settings that decide what discovery says about password resets (#654). */
 interface PasswordResetSettings {
   /** The settings switch, `allowPasswordResets`. */
@@ -48,13 +57,14 @@ export class StrategyService {
     const dto = new BgeDiscoveryDto();
 
     // The singleton row, which the auth gates read too: the registration
-    // switch advertised below is then the one they enforce (#585).
+    // switches advertised below are then the ones they enforce (#585).
     const settings = await this.db.systemSetting.findUnique({
       where: { singleton: true },
       select: {
         identifier: true,
         name: true,
         allowUserRegistration: true,
+        allowEmailRegistration: true,
         providerLinkingPolicy: true,
         allowPasswordResets: true,
         ...MAIL_READINESS_SELECT,
@@ -98,10 +108,10 @@ export class StrategyService {
     // registration is closed (#585).
     dto.bgeAnonymousAuthSupported = settings.allowUserRegistration;
 
-    dto.strategies = this.buildStrategies(settings.allowUserRegistration, {
-      allowed: settings.allowPasswordResets,
-      mailConfigured: isMailConfigured(settings),
-    });
+    dto.strategies = this.buildStrategies(
+      { open: settings.allowUserRegistration, emailAllowed: settings.allowEmailRegistration },
+      { allowed: settings.allowPasswordResets, mailConfigured: isMailConfigured(settings) },
+    );
 
     // The same column the auth gate reads, so what is advertised is what is enforced (#913).
     dto.bgeProviderLinkingPolicy = settings.providerLinkingPolicy;
@@ -109,11 +119,11 @@ export class StrategyService {
     return dto;
   }
 
-  private buildStrategies(registrationOpen: boolean, resets: PasswordResetSettings): AuthStrategyDto[] {
+  private buildStrategies(registration: RegistrationSettings, resets: PasswordResetSettings): AuthStrategyDto[] {
     const strategies: AuthStrategyDto[] = [];
 
     if (this.configService.get<boolean>('auth.useEmailPasswordAuth')) {
-      strategies.push(this.buildEmailAndPasswordStrategy(registrationOpen, resets));
+      strategies.push(this.buildEmailAndPasswordStrategy(registration, resets));
     }
 
     // One per sign-in provider, in the operator's list order (#912). The config
@@ -121,17 +131,17 @@ export class StrategyService {
     const providers = this.configService.get<readonly ListedSignInProvider[]>('auth.oidcProviders') ?? [];
 
     for (const provider of providers) {
-      strategies.push(this.buildOidcStrategy(provider, registrationOpen));
+      strategies.push(this.buildOidcStrategy(provider, registration.open));
     }
 
     return strategies;
   }
 
   private buildEmailAndPasswordStrategy(
-    registrationOpen: boolean,
+    registration: RegistrationSettings,
     resets: PasswordResetSettings,
   ): EmailAndPasswordStrategyDto {
-    const signUpDisabled = !registrationOpen;
+    const signUpDisabled = !registration.open || !registration.emailAllowed;
 
     const dto = new EmailAndPasswordStrategyDto();
     dto.signUpDisabled = signUpDisabled;

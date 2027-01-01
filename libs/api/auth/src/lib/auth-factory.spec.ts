@@ -172,7 +172,12 @@ describe('createUserCreatedHook', () => {
  */
 describe('the password routes authFactory serves', () => {
   const resetsOff = createSettingGates({
-    readSwitches: async () => ({ allowUserRegistration: true, allowPasswordResets: false, allowUsernameChange: true }),
+    readSwitches: async () => ({
+      allowUserRegistration: true,
+      allowEmailRegistration: true,
+      allowPasswordResets: false,
+      allowUsernameChange: true,
+    }),
     readUsername: async () => null,
     render: (key) => key,
   });

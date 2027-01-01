@@ -144,6 +144,21 @@ describe('password resets through outgoing mail', () => {
     await expect(mailbox().messagesTo(user.user.email)).resolves.toHaveLength(1);
   });
 
+  describe('while only email registration is closed', () => {
+    const setEmailRegistration = useSettingSwitch(() => db, 'allowEmailRegistration');
+
+    it('still resets the password of a registered user (#2083)', async () => {
+      const user = await actors.user();
+      await setEmailRegistration(false);
+
+      await askForReset({ email: user.user.email, redirectTo: resetPage }, 1);
+      const { token } = await resetMailTo(user.user.email);
+      await finishReset(token).expect(200);
+
+      await postToAuth(baseUrl, SIGN_IN_PATH).send({ email: user.user.email, password: NEW_PASSWORD }).expect(200);
+    });
+  });
+
   it('refuses the same link a second time, since a reset link works once (#654)', async () => {
     const user = await actors.user();
     await askForReset({ email: user.user.email, redirectTo: resetPage }, 1);

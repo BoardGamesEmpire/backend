@@ -6,13 +6,13 @@ export class OidcStrategyDto {
   readonly type = AuthStrategyType.Oidc as const;
 
   /**
-   * A first sign-in creates the account, so it is refused while registration
-   * is closed. The strategy stays listed regardless: existing accounts still
+   * A first sign-in registers the user, so it is refused while registration
+   * is closed. The strategy stays listed regardless: registered users still
    * sign in through it.
    */
   @ApiProperty({
     description:
-      "Whether a first sign-in, which would create the account, is refused. Follows the server settings' registration switch; existing accounts still sign in.",
+      'Whether a first sign-in, which would register the user, is refused. True when the server setting allowUserRegistration is off; allowEmailRegistration has no effect on it. Registered users still sign in.',
   })
   signUpDisabled!: boolean;
 

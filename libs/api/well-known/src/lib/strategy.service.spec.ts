@@ -86,10 +86,13 @@ const MOCK_SYSTEM_SETTING = {
   identifier: 'test-server-id-00000000',
   name: 'Test Server',
   allowUserRegistration: true,
+  allowEmailRegistration: true,
   providerLinkingPolicy: ProviderLinkingPolicy.SignedIn,
 };
 
 const REGISTRATION_CLOSED = { ...MOCK_SYSTEM_SETTING, allowUserRegistration: false };
+
+const EMAIL_REGISTRATION_CLOSED = { ...MOCK_SYSTEM_SETTING, allowEmailRegistration: false };
 
 const GOOGLE: ProviderConfig = {
   id: 'google',
@@ -481,6 +484,21 @@ describe('StrategyService', () => {
           const [strategy] = discovery.strategies as EmailAndPasswordStrategyDto[];
 
           expect(strategy.signUpDisabled).toBe(true);
+        });
+
+        it('closes email sign-up alone while only email registration is closed (#2083)', async () => {
+          const service = await createService(
+            { useEmailPasswordAuth: true, oidcProviders: [GOOGLE, AUTHENTIK] },
+            EMAIL_REGISTRATION_CLOSED,
+          );
+          const { bgeAnonymousAuthSupported, strategies } = await service.getDiscovery();
+          const [email, ...providers] = strategies as [EmailAndPasswordStrategyDto, ...OidcStrategyDto[]];
+
+          expect(email.signUpDisabled).toBe(true);
+          expect(email.signUpEndpoint).toBeUndefined();
+          expect(email.signInEndpoint).toBe(`${AUTH_BASE}/sign-in/email`);
+          expect(providers.map((provider) => provider.signUpDisabled)).toEqual([false, false]);
+          expect(bgeAnonymousAuthSupported).toBe(true);
         });
       });
 

@@ -7,7 +7,7 @@ export class EmailAndPasswordStrategyDto {
 
   @ApiProperty({
     description:
-      "Whether new account registration via email/password is disabled. Follows the server settings' registration switch.",
+      'Whether registering with an email and a password is disabled. True when either of two server settings is off: allowUserRegistration, which closes every way to register, or allowEmailRegistration, which closes only this one.',
   })
   signUpDisabled!: boolean;
 

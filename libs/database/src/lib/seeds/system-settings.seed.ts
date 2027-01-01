@@ -14,6 +14,7 @@ export async function systemSettingsSeed(prisma: PrismaClient, logger: Logger) {
       name: 'Board Games Empire',
       allowPasswordResets: true,
       allowUserRegistration: true,
+      allowEmailRegistration: true,
       allowUsernameChange: true,
     },
   });

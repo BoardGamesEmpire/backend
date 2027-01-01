@@ -372,6 +372,7 @@
     "unauthenticated": "Unauthorized",
     "account_deleted": "Your account has been deleted, so this change wasn't saved",
     "registration_disabled": "This server is not accepting new accounts",
+    "email_registration_disabled": "This server isn't accepting sign-ups with an email address and password",
     "password_reset_disabled": "Password resets are turned off on this server",
     "username_change_disabled": "Username changes are turned off on this server",
     "password_reset_redirect_required": "This app didn't say where the reset link should open, so no link was sent. Update the app and try again",

@@ -20,6 +20,7 @@ export const SYSTEM_SETTINGS_SELECT = {
 
   allowPasswordResets: true,
   allowUserRegistration: true,
+  allowEmailRegistration: true,
   allowUsernameChange: true,
   providerLinkingPolicy: true,
 

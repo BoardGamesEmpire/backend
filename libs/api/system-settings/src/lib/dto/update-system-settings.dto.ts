@@ -155,11 +155,20 @@ export class UpdateSystemSettingsDto {
   allowPasswordResets?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Whether to allow new user registrations',
+    description:
+      'Whether people can create a user for themselves. Off refuses registering with an email address and password, a first sign-in through a sign-in provider, and anonymous sign-in.',
   })
   @ValidateIf((_, value) => value !== undefined)
   @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
   allowUserRegistration?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Whether people can register with an email address and password. That needs allowUserRegistration on as well. Off still lets people register through a sign-in provider, and registered users keep signing in with their passwords.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean({ message: i18nValidationMessage('validation.isBoolean') })
+  allowEmailRegistration?: boolean;
 
   @ApiPropertyOptional({
     description: 'Whether to allow users to change their usernames',

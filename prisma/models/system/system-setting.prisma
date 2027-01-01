@@ -13,6 +13,12 @@ model SystemSetting {
   allowUserRegistration Boolean @default(true) @map("allow_user_registration")
   allowUsernameChange   Boolean @default(true) @map("allow_username_change")
 
+  /// Whether someone can register with an email address and a password (#2083).
+  /// Registering that way needs `allowUserRegistration` as well, which closes
+  /// every way to register. Off on its own, it leaves a first sign-in through a
+  /// sign-in provider open, and registered users keep their passwords.
+  allowEmailRegistration Boolean @default(true) @map("allow_email_registration")
+
   /// Whether a sign-in through a sign-in provider can link that provider to the
   /// registered user with the same email, or only a signed-in user can link one.
   /// Read by the provider linking gate (`provider-linking-gate.ts`) on every
