@@ -42,6 +42,11 @@ const ACCEPTED_DESCRIPTION =
   '`attendee` is your attendee row, `Attending`, with the role the invite offered. Its `availableGames` is read ' +
   'under the access you had before the accept, so it reads empty until your next request.';
 
+/** An event invite waits for its event: it stays open, and can be accepted once the event is back on (#956). */
+const ACCEPT_BAD_REQUEST_DESCRIPTION =
+  'For an event invite, its event is cancelled (code EVENT_CANCELLED) or archived (code EVENT_ARCHIVED), and the ' +
+  'invite stays open';
+
 const ACCEPT_CONFLICT_DESCRIPTION =
   'Already in the household, or already attending the event, the invite is into, in which case the invite stays ' +
   'open; or the invite was settled, has expired, is still awaiting approval, or changed while it was being ' +
@@ -139,8 +144,8 @@ export class PartyInviteController {
       '`Pending` and not expired. A household invite is listed while its household exists and you are not ' +
       'already in it; one that waits for a household owner or household admin to approve it is not listed ' +
       'until it is approved. An event invite, sent to your user id, is listed while its event exists and you ' +
-      "don't attend it. Newest first. Each carries the role it offers, the inviter, the message, and the " +
-      '`household` or `event` it is into. ' +
+      "don't attend it, and the event is neither cancelled nor archived. Newest first. Each carries the role it " +
+      'offers, the inviter, the message, and the `household` or `event` it is into. ' +
       `${PARTY_INVITE_TYPE_DESCRIPTION} ${PAGINATION_DESCRIPTION}`,
   })
   @ApiPaginatedEnvelope('invites')
@@ -183,7 +188,7 @@ export class PartyInviteController {
       'treat it as a password. No email carries links yet (#173).',
   })
   @ApiResponse({ status: Http.Ok, description: ACCEPTED_DESCRIPTION })
-  @ApiResponse({ status: Http.BadRequest, description: 'No token given' })
+  @ApiResponse({ status: Http.BadRequest, description: `No token given. ${ACCEPT_BAD_REQUEST_DESCRIPTION}` })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.PaymentRequired, description: 'The household is at its member cap (#288)' })
   @ApiResponse({ status: Http.Forbidden, description: ACCEPT_FORBIDDEN_DESCRIPTION })
@@ -203,6 +208,7 @@ export class PartyInviteController {
   })
   @ApiParam({ name: 'inviteId', type: String })
   @ApiResponse({ status: Http.Ok, description: ACCEPTED_DESCRIPTION })
+  @ApiResponse({ status: Http.BadRequest, description: ACCEPT_BAD_REQUEST_DESCRIPTION })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.PaymentRequired, description: 'The household is at its member cap (#288)' })
   @ApiResponse({ status: Http.Forbidden, description: ACCEPT_FORBIDDEN_DESCRIPTION })

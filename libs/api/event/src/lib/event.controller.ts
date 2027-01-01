@@ -12,6 +12,7 @@ import { CreateEventDto } from './dto/create-event.dto';
 import { ListEventsQueryDto } from './dto/list-events.query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 import { EventService } from './event.service';
+import { EVENT_ARCHIVED_DESCRIPTION } from './lifecycle/event-state-descriptions.constant';
 import {
   ATTENDANCE_CHAT_DESCRIPTION,
   EVENT_LIVE_STATUS_DESCRIPTION,
@@ -185,7 +186,8 @@ export class EventController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Invalid patch, or one carrying `policy`, `occurrences` or `inviteUserIds`, which change on routes of their ' +
+      `${EVENT_ARCHIVED_DESCRIPTION}; an invalid patch, or one carrying \`policy\`, \`occurrences\` or ` +
+      '`inviteUserIds`, which change on routes of their ' +
       'own; or a switch to Fixed while more than one date is proposed or confirmed ' +
       '(code EVENT_FIXED_MODE_TOO_MANY_DATES)',
   })

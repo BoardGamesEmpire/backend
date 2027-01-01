@@ -10,6 +10,7 @@ import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
 import { CastVoteDto } from '../dto/cast-vote.dto';
 import type { ResolvedStatus } from '../interfaces/vote.interface';
+import { EVENT_TAKES_NO_PLANNING_DESCRIPTION } from '../lifecycle/event-state-descriptions.constant';
 import { DirectAddGameDto } from './dto/direct-add-game.dto';
 import { NominateGameDto } from './dto/nominate-game.dto';
 import { EventGameNominationService } from './event-game-nomination.service';
@@ -74,6 +75,7 @@ export class EventGameNominationController {
   @ApiOperation({ summary: 'Nominate a game for the event' })
   @ApiParam({ name: 'eventId', type: String })
   @ApiResponse({ status: Http.Created, description: 'Nomination created' })
+  @ApiResponse({ status: Http.BadRequest, description: EVENT_TAKES_NO_PLANNING_DESCRIPTION })
   @ApiResponse({ status: Http.Forbidden, description: 'Mode does not allow nominations' })
   @ApiResponse({ status: Http.Conflict, description: 'The attendee offering the game is not attending' })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.EventGameNomination))
@@ -118,7 +120,7 @@ export class EventGameNominationController {
   @ApiResponse({ status: Http.Ok, description: 'Vote recorded' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'The nomination is not open for votes (code NOMINATION_NOT_OPEN)',
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the nomination is not open for votes (code NOMINATION_NOT_OPEN)`,
   })
   @ApiResponse({ status: Http.NotFound, description: 'Nomination not found' })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.EventGameVote))
@@ -137,7 +139,8 @@ export class EventGameNominationController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The nomination is not open for votes (code NOMINATION_NOT_RESOLVABLE), or its supplier is offering a different game',
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; the nomination is not open for votes (code NOMINATION_NOT_RESOLVABLE); ` +
+      'or its supplier is offering a different game',
   })
   @ApiResponse({ status: Http.NotFound, description: 'Nomination not found' })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventGameNomination))
@@ -159,7 +162,8 @@ export class EventGameNominationController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      "The nomination is not waiting for the host's approval (code NOMINATION_NOT_AWAITING_APPROVAL), or its supplier is offering a different game",
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; the nomination is not waiting for the host's approval ` +
+      '(code NOMINATION_NOT_AWAITING_APPROVAL); or its supplier is offering a different game',
   })
   @ApiResponse({ status: Http.NotFound, description: 'Nomination not found' })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventGameNomination))
@@ -179,7 +183,8 @@ export class EventGameNominationController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      "The nomination is not waiting for the host's approval (code NOMINATION_NOT_AWAITING_APPROVAL), or its supplier is offering a different game",
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; the nomination is not waiting for the host's approval ` +
+      '(code NOMINATION_NOT_AWAITING_APPROVAL); or its supplier is offering a different game',
   })
   @ApiResponse({ status: Http.NotFound, description: 'Nomination not found' })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventGameNomination))
@@ -195,6 +200,7 @@ export class EventGameNominationController {
 
   @ApiOperation({ summary: 'Directly add a game to the event lineup (Direct/HostOnly mode)' })
   @ApiResponse({ status: Http.Created, description: 'Game added to event' })
+  @ApiResponse({ status: Http.BadRequest, description: EVENT_TAKES_NO_PLANNING_DESCRIPTION })
   @ApiResponse({
     status: Http.Forbidden,
     description: "The event's games are chosen by nomination, not added directly (code GAME_ADDITION_NOT_DIRECT)",
