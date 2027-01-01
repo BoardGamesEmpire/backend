@@ -317,16 +317,20 @@ export async function resumeSupply(
  * Two date writes to one event take turns the same way. Under the lock, an
  * event that isn't live answers 404 and nothing is written: one deleted
  * while this waited, or whose household is deleted (#1065).
+ *
+ * What is still ahead is judged at `decidedAt`, the time the lock was taken,
+ * since a date can start while this waits for it. `write` is given that time,
+ * to judge the lineup by it too (#1310).
  */
 export async function writeEventDates<T>(
   tx: Prisma.TransactionClient,
   eventId: string,
-  now: Date,
-  write: () => Promise<T>,
+  write: (decidedAt: Date) => Promise<T>,
 ): Promise<{ removedGames: LineupGameSnapshot[]; written: T }> {
   await lockLiveEventDates(tx, eventId);
+  const decidedAt = new Date();
 
-  const written = await write();
+  const written = await write(decidedAt);
 
   const removedGames = await tx.eventGame.findMany({
     where: {
@@ -340,7 +344,7 @@ export async function writeEventDates<T>(
           ],
         },
       },
-      ...lineupStillAhead(now),
+      ...lineupStillAhead(decidedAt),
     },
     select: LINEUP_GAME_SNAPSHOT_SELECT,
   });

@@ -1561,6 +1561,30 @@ describe('EventOccurrenceService', () => {
       }
     });
 
+    // A date can start while the removal waits on the event's lock. Its games
+    // are then no longer ahead, and nobody is told of them.
+    it('judges whether the games were still ahead at the time it took the lock (#1310)', async () => {
+      const requested = new Date('2026-11-20T17:59:59Z');
+      const locked = new Date('2026-11-20T18:00:01Z');
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(requested);
+
+      try {
+        db.$queryRaw.mockImplementation((() => {
+          jest.setSystemTime(locked);
+
+          return Promise.resolve([]);
+        }) as never);
+
+        await service.removeOccurrence('event-1', 'occ-1');
+
+        expect(db.eventGame.count.mock.calls).toEqual([
+          [{ where: { occurrenceId: 'occ-1', ...lineupStillAhead(locked) } }],
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('emits none for a refused removal (#1310)', async () => {
       db.eventOccurrence.findUnique.mockResolvedValue(
         makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', status: OccurrenceStatus.Confirmed }),
@@ -1702,6 +1726,33 @@ describe('EventOccurrenceService', () => {
         expect(db.eventGame.deleteMany.mock.invocationCallOrder[0]).toBeGreaterThan(
           db.eventOccurrence[op].mock.invocationCallOrder[0],
         );
+      },
+    );
+
+    // A date can start while the write waits on the event's lock, and a date
+    // that has started keeps its lineup.
+    it.each(dateWrites)(
+      '$name judges which games are still ahead at the time it took the lock (#1310)',
+      async ({ name }) => {
+        const requested = new Date('2026-11-20T17:59:59Z');
+        const locked = new Date('2026-11-20T18:00:01Z');
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] }).setSystemTime(requested);
+
+        try {
+          db.$queryRaw.mockImplementation((() => {
+            jest.setSystemTime(locked);
+
+            return Promise.resolve([]);
+          }) as never);
+
+          await run(name);
+
+          expect(db.eventGame.findMany).toHaveBeenLastCalledWith(
+            expect.objectContaining({ where: expect.objectContaining(lineupStillAhead(locked)) }),
+          );
+        } finally {
+          jest.useRealTimers();
+        }
       },
     );
 

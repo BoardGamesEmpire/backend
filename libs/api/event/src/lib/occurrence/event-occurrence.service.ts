@@ -206,7 +206,7 @@ export class EventOccurrenceService {
       written: { occurrence, clock },
       removedGames,
     } = await this.db.$transaction((tx) =>
-      writeEventDates(tx, eventId, initiatedAt, async () => {
+      writeEventDates(tx, eventId, async () => {
         // A cancelled or archived event takes no new date (#795, #956). Read
         // under the date write's lock, which a cancel and an archive also take.
         await assertEventTakesPlanning(tx, eventId);
@@ -314,7 +314,7 @@ export class EventOccurrenceService {
         written: { existing, updated, canReadPolicy, clock },
         removedGames,
       } = await this.db.$transaction((tx) =>
-        writeEventDates(tx, eventId, initiatedAt, async () => {
+        writeEventDates(tx, eventId, async () => {
           // Read again under the event's lock, which a removal also holds. An
           // edit that lost a race to the date's removal answers 404, as one
           // arriving second would. A removal can't be undone, so a failed
@@ -423,7 +423,7 @@ export class EventOccurrenceService {
         written: { removed, canReadPolicy, clock, gamesWithDate, wereAhead },
         removedGames,
       } = await this.db.$transaction((tx) =>
-        writeEventDates(tx, eventId, initiatedAt, async () => {
+        writeEventDates(tx, eventId, async (decidedAt) => {
           // eslint-disable-next-line no-restricted-syntax -- single-row delete by id, not a collection read
           const deleteConditions = this.abilityService.getCurrentResourceConditions(
             ResourceType.EventOccurrence,
@@ -464,8 +464,7 @@ export class EventOccurrenceService {
             select: LINEUP_GAME_SNAPSHOT_SELECT,
             orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
           });
-          const wereAhead =
-            (await tx.eventGame.count({ where: { occurrenceId, ...lineupStillAhead(initiatedAt) } })) > 0;
+          const wereAhead = (await tx.eventGame.count({ where: { occurrenceId, ...lineupStillAhead(decidedAt) } })) > 0;
 
           const removed = await tx.eventOccurrence.delete({
             where: { id: occurrenceId, AND: deleteConditions },
