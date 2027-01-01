@@ -42,6 +42,7 @@ import { LIVE_OFFER } from '../constants/live-offer.constant';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
 import { assertEventExists, requireEvent } from '../event-access.helpers';
 import { stillSendableBy } from '../invite/event-invite-authority';
+import { assertEventTakesPlanning, assertNotArchived } from '../lifecycle/event-lifecycle.helpers';
 import { OFFERED_GAME_SELECT } from '../offered-game/offered-game.select';
 import { OfferedGameService } from '../offered-game/offered-game.service';
 import type { OfferedGame, OfferedGameEntry } from '../offered-game/offered-game.types';
@@ -243,6 +244,7 @@ export class EventAttendeeService {
 
     const attendee = await this.db.$transaction(async (tx) => {
       await shareLiveEvent(tx, eventId);
+      await assertEventTakesPlanning(tx, eventId);
 
       return tx.eventAttendee.create({
         data: {
@@ -429,6 +431,8 @@ export class EventAttendeeService {
    * outstanding invites they sent and could no longer send are revoked
    * (`stillSendableBy`, #1522). The role they already hold writes nothing and
    * announces nothing.
+   *
+   * An archived event refuses it, and a cancelled one takes it (#956).
    */
   async changeRole(eventId: string, attendeeId: string, dto: ChangeAttendeeRoleDto): Promise<AttendeeWithGames> {
     const initiatedAt = new Date();
@@ -553,6 +557,12 @@ export class EventAttendeeService {
           include: ATTENDEE_USER_AND_ROLE_INCLUDE,
         });
 
+        // After the update, whose where holds the grant: a caller without it
+        // gets their 403 and learns nothing of the event's state. The refusal
+        // rolls the update back, and covers a send that changes nothing too
+        // (#956).
+        await assertEventTakesPlanning(tx, eventId);
+
         return {
           previous,
           updated,
@@ -672,8 +682,8 @@ export class EventAttendeeService {
     try {
       entry = await this.writeOffer(eventId, attendeeId, dto.collectionId, removed, initiatedAt);
     } catch (error) {
-      // The event's 404, from its row lock (#1065): the route's answer, not a
-      // failure (#238).
+      // The event's 404 (#1065), or its cancelled or archived refusal (#956),
+      // from its row lock: the route's answer, not a failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }
@@ -985,6 +995,11 @@ export class EventAttendeeService {
    * their own offered games, a manager for any attendee's in the event. Bind
    * it to the attendee about to offer, carrying their user and event so
    * either grant can match.
+   *
+   * A cancelled or archived event refuses the offer here, once the caller is
+   * known to hold the grant, and again under the event's lock (`writeOffer`).
+   * A batch whose games are all offered already writes nothing, so it never
+   * takes that lock, and only this check answers it (#956).
    */
   private async requireOfferTarget(eventId: string, attendeeId: string): Promise<Pick<EventAttendee, 'id' | 'userId'>> {
     const event = await requireEvent(this.db, eventId);
@@ -994,6 +1009,7 @@ export class EventAttendeeService {
       attendeeId,
       attendee: { id: attendeeId, userId: attendee.userId, eventId, event: { householdId: event.householdId } },
     });
+    await assertEventTakesPlanning(this.db, eventId);
 
     return attendee;
   }
@@ -1024,7 +1040,10 @@ export class EventAttendeeService {
 
     const standing = await tx.eventAttendee.findUniqueOrThrow({
       where: { id: attendeeId },
-      select: { event: { select: { householdId: true } }, role: { select: { role: { select: { name: true } } } } },
+      select: {
+        event: { select: { archivedAt: true, householdId: true } },
+        role: { select: { role: { select: { name: true } } } },
+      },
     });
     const replaced = standing.role?.role.name ?? null;
     // The request's abilities hold an API key to its scopes; the fresh read
@@ -1046,6 +1065,10 @@ export class EventAttendeeService {
     if (!mayAs(Action.delete, replaced) || !mayAs(Action.create, role)) {
       throw new ForbiddenException(t('errors.attendee.forbidden_change_role'));
     }
+
+    // A role is the host's upkeep, so a cancelled event still takes the change
+    // and an archived one doesn't (#956).
+    assertNotArchived(standing.event);
 
     if (replaced === SystemRole.EventHost) {
       throw new CodedHttpException(Http.Conflict, 'ATTENDEE_HOST_ROLE_FIXED', t('errors.attendee.host_role_fixed'));
@@ -1092,7 +1115,8 @@ export class EventAttendeeService {
    * the `GameAddedToListEvent` once it commits. A concurrent add surfaces as
    * Prisma's own error: a unique-key clash on a create, or no row matched on
    * a revive. An event deleted since the caller's read, or its household,
-   * answers 404 under the event's row lock (`shareLiveEvent`, #1065).
+   * answers 404 under the event's row lock (`shareLiveEvent`, #1065), and one
+   * cancelled or archived since answers 400 there (#956).
    */
   private async writeOffer(
     eventId: string,
@@ -1103,6 +1127,7 @@ export class EventAttendeeService {
   ): Promise<OfferedGameEntry> {
     const entry = await this.db.$transaction(async (tx) => {
       await shareLiveEvent(tx, eventId);
+      await assertEventTakesPlanning(tx, eventId);
 
       const offered = await (removed
         ? tx.eventAttendeeGameList.update({
@@ -1157,7 +1182,8 @@ export class EventAttendeeService {
    *   and no route deletes an event's row.
    *
    * An event deleted since, or its household, fails the request with the
-   * event's 404, as a request sent after the delete would (#1065). Any other
+   * event's 404, as a request sent after the delete would (#1065), and one
+   * cancelled or archived since fails it with that refusal (#956). Any other
    * failure is the database's, and fails the request too.
    */
   private async offerOne(
@@ -1183,8 +1209,9 @@ export class EventAttendeeService {
         entry: await this.writeOffer(eventId, attendeeId, collectionId, removed, initiatedAt),
       };
     } catch (error) {
-      // The event's 404, from its row lock (#1065), fails the batch as the
-      // route's answer, not a failure (#238).
+      // The event's 404 (#1065), or its cancelled or archived refusal (#956),
+      // from its row lock, fails the batch as the route's answer, not a
+      // failure (#238).
       if (error instanceof HttpException && error.getStatus() < 500) {
         throw error;
       }

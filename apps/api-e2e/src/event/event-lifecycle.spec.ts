@@ -136,7 +136,9 @@ describe('event cancel, reopen and archive (#795)', () => {
 
       // The sentinel: the invitee's answer tells the host. Once it arrives,
       // a cancel notification to the host would have too. Accepting left them
-      // Attending, and an unchanged answer tells nobody (#742, #903).
+      // Attending, and an unchanged answer tells nobody (#742, #903). A
+      // cancelled event takes no RSVP, so it is reopened first (#956).
+      await transition(host, eventId, 'reopen').expect(200);
       await rsvp(invitee, eventId, 'Maybe');
       const hostList = await unreadOnceHolding(host, NotificationType.EventRsvpReceived, eventId);
       expect(notificationsOf(hostList, NotificationType.EventCancelled, eventId)).toEqual([]);
