@@ -1465,6 +1465,41 @@ describe('EventService', () => {
       });
     });
 
+    describe('updateEvent on a cancelled or archived event (#956)', () => {
+      const AT = new Date('2026-06-01T12:00:00.000Z');
+
+      it('refuses an archived event, and writes nothing (#956)', async () => {
+        row = makeEvent({ id: 'event-1', archivedAt: AT });
+
+        await expect(service.updateEvent('event-1', { title: 'New' } as never)).rejects.toMatchObject({
+          status: 400,
+          code: 'EVENT_ARCHIVED',
+        });
+
+        expect(tx.event.update).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
+      });
+
+      // Its host may be putting it right before reopening it.
+      it('still edits a cancelled event (#956)', async () => {
+        row = makeEvent({ id: 'event-1', cancelledAt: AT });
+
+        await service.updateEvent('event-1', { title: 'New' } as never);
+
+        expect(tx.event.update).toHaveBeenCalled();
+      });
+
+      it("answers 403, not the event's state, to a caller outside the update ceiling (#956)", async () => {
+        row = makeEvent({ id: 'event-1', archivedAt: AT });
+        tx.event.count.mockResolvedValue(0);
+
+        await expect(service.updateEvent('event-1', { title: 'New' } as never)).rejects.toThrow(
+          new ForbiddenException(t('common.forbidden.update')),
+        );
+      });
+    });
+
     it('rejects an empty update patch', async () => {
       await expect(service.updateEvent('event-1', {} as never)).rejects.toThrow(BadRequestException);
       expect(db.$transaction).not.toHaveBeenCalled();

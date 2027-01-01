@@ -8,6 +8,7 @@ import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { CancelEventDto } from './dto/cancel-event.dto';
 import { EventLifecycleService } from './event-lifecycle.service';
+import { EVENT_ARCHIVED_DESCRIPTION } from './event-state-descriptions.constant';
 
 /**
  * An event's host decisions, one route per transition (#795). Each check
@@ -32,7 +33,7 @@ export class EventLifecycleController {
       'reason. For its host and co-host, and the owners and admins of its household.',
   })
   @ApiResponse({ status: Http.Ok, description: 'Event cancelled, or already cancelled' })
-  @ApiResponse({ status: Http.BadRequest, description: 'The event is archived; unarchive it first' })
+  @ApiResponse({ status: Http.BadRequest, description: `${EVENT_ARCHIVED_DESCRIPTION}; unarchive it first` })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: 'Event not found' })
@@ -54,7 +55,10 @@ export class EventLifecycleController {
       'its host and co-host.',
   })
   @ApiResponse({ status: Http.Ok, description: 'Event archived, or already archived' })
-  @ApiResponse({ status: Http.BadRequest, description: 'The event is neither cancelled nor finished' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'The event is neither cancelled nor finished (code EVENT_NOT_ARCHIVABLE)',
+  })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: 'Event not found' })
@@ -91,7 +95,10 @@ export class EventLifecycleController {
       'A repeat answers with the event as it is.',
   })
   @ApiResponse({ status: Http.Ok, description: 'Event reopened, or not cancelled' })
-  @ApiResponse({ status: Http.BadRequest, description: 'The event is cancelled and archived; unarchive it first' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: 'The event is cancelled and archived (code EVENT_ARCHIVED); unarchive it first',
+  })
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
   @ApiResponse({ status: Http.NotFound, description: 'Event not found' })

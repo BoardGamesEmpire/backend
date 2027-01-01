@@ -117,8 +117,8 @@
     "invitee_friends_only": "This server only lets you invite your friends to an event.",
     "invitee_friends_of_friends_only": "This server only lets you invite your friends and friends of friends to an event.",
     "invitee_refused": "You can't invite this person to this event.",
-    "archived": "This event is archived. Unarchive it first.",
-    "cancelled": "This event is cancelled. Reopen it first.",
+    "archived": "This event is archived. This can't be done until it's unarchived.",
+    "cancelled": "This event is cancelled. This can't be done until it's reopened.",
     "not_archivable": "Only a cancelled event, or one whose dates have all passed, can be archived.",
     "member_invites_off": "This event's policy doesn't let participants invite. Ask the host or a co-host to send the invite.",
     "role_not_provisioned": "Event role '{role}' is not provisioned on this server"

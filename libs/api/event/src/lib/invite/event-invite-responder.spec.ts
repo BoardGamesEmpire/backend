@@ -56,8 +56,14 @@ const rosterRow = (userId: string, name: SystemRole): EventRosterRow => ({ userI
 
 const INVITER_SEAT = rosterRow(INVITER_ID, SystemRole.EventHost);
 
-/** The event as the sender check reads it under the lock: its household, its policy's switch, its live roster. */
+/**
+ * The event as the accept reads it under the lock: its household, its policy's
+ * switch, its live roster. Neither cancelled nor archived unless a test says
+ * so (#956).
+ */
 const eventRow = (attendees: EventRosterRow[] = [INVITER_SEAT]) => ({
+  archivedAt: null,
+  cancelledAt: null,
   householdId: 'hh-1',
   policy: { allowMemberInvites: true },
   attendees,
@@ -218,6 +224,13 @@ describe('EventInviteResponder', () => {
         )) as never,
       );
       invites.findAcceptableWithin.mockImplementation(async () => (order.push('offer'), offer));
+      db.event.findUnique.mockImplementation((async ({ select }: { select: object }) => {
+        if ('cancelledAt' in select) {
+          order.push('cancelled or archived');
+        }
+
+        return eventRow();
+      }) as never);
       senderCan.mockImplementation(() => (order.push('sender'), true));
       invites.acceptWithin.mockImplementation(async () => (order.push('accept'), acceptance));
       db.eventAttendee.create.mockImplementation((async () => (order.push('seat'), seatedRow())) as never);
@@ -235,8 +248,44 @@ describe('EventInviteResponder', () => {
       // The event row, then the invite, then the roster: the order the
       // event's delete takes the first two in, so the two can't deadlock.
       // The sender is asked about under the lock, and only once the lib would
-      // let the accept through.
-      expect(order).toEqual(['users', 'read', 'events', 'offer', 'sender', 'accept', 'seat']);
+      // let the accept through and the event takes it (#956).
+      expect(order).toEqual(['users', 'read', 'events', 'offer', 'cancelled or archived', 'sender', 'accept', 'seat']);
+    });
+
+    describe.each([
+      ['cancelled', { cancelledAt: NOW }, 'EVENT_CANCELLED'],
+      ['archived', { archivedAt: NOW }, 'EVENT_ARCHIVED'],
+    ])('of an invite to an event that is %s (#956)', (_state, stamp, code) => {
+      beforeEach(() => db.event.findUnique.mockResolvedValue(resolves({ ...eventRow(), ...stamp })));
+
+      const expectLeftOpen = async () => {
+        await expect(responder.accept({ inviteId: 'invite-1' }, INVITEE_ID)).rejects.toMatchObject({
+          status: 400,
+          code,
+        });
+
+        expect(invites.acceptWithin).not.toHaveBeenCalled();
+        expect(invites.revokeWithin).not.toHaveBeenCalled();
+        expect(db.eventAttendee.create).not.toHaveBeenCalled();
+        expect(invites.emit).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(permissions.invalidateUser).not.toHaveBeenCalled();
+      };
+
+      it('is refused, and the invite stays open (#956)', expectLeftOpen);
+
+      // A cancel can be undone and a revoke can't, so the event answers
+      // before the sender is judged.
+      it('leaves the invite open when its sender could no longer send it (#956)', async () => {
+        senderCan.mockReturnValue(false);
+
+        await expectLeftOpen();
+      });
+
+      it('still declines it, and still withdraws it (#956)', async () => {
+        await expect(responder.decline({ inviteId: 'invite-1' }, INVITEE_ID)).resolves.toBe(declination.invite);
+        await expect(responder.withdraw('invite-1', INVITER_ID)).resolves.toBe(withdrawal.invite);
+      });
     });
 
     it('passes a token through as the target, vouching no address: an event invite names its invitee by id (#742)', async () => {
@@ -571,7 +620,7 @@ describe('EventInviteResponder', () => {
       it('leaves the participants out of the roster it asks about while allowMemberInvites is off', async () => {
         const participantInviter = rosterRow(INVITER_ID, SystemRole.EventParticipant);
         db.event.findUnique.mockResolvedValue(
-          resolves({ householdId: 'hh-1', policy: { allowMemberInvites: false }, attendees: [participantInviter] }),
+          resolves({ ...eventRow([participantInviter]), policy: { allowMemberInvites: false } }),
         );
         offer = { ...offer, role: null };
 

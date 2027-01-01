@@ -10,6 +10,7 @@ import { attendeeAddedEvent, emitSuppliedGameChanges, seatUserWithin } from '../
 import type { AttendeeWithGames } from '../attendee/event-attendee.service';
 import { AttendeeAddedEvent } from '../attendee/events/attendee.events';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
+import { assertEventTakesPlanning } from '../lifecycle/event-lifecycle.helpers';
 import { OfferedGameService } from '../offered-game/offered-game.service';
 import { shareLiveEvent } from '../utils/lock-live-event.util';
 import { offeredAttendeeRole, readEventInviteAuthority, senderCouldStillSend } from './event-invite-authority';
@@ -83,26 +84,30 @@ export class EventInviteResponder implements InviteResponder<EventInviteAcceptan
    *    for a deleted household, and the invite stays as the delete left it.
    * 4. The lib reads the invite as it would accept it: 403 for the inviter,
    *    409 once expired or settled.
-   * 5. Its sender must still be able to send it, offering that role, asked of
+   * 5. A cancelled or archived event seats nobody: 400, and the invite stays
+   *    open, to be accepted once the event is reopened or unarchived (#956).
+   *    Asked before the sender is judged, since step 6 can revoke the invite
+   *    for good.
+   * 6. Its sender must still be able to send it, offering that role, asked of
    *    the event's roster and policy as read under the lock
    *    ({@link senderCouldStillSend}). If not, it is revoked instead, and the
    *    answer is the 409 a revoked invite gets. Unless the acting user is
-   *    already on the event: then the answer is step 6's, and nothing is
-   *    revoked, for step 6's reason.
-   * 6. Someone already on the event joins nothing, so the answer is 409 and
+   *    already on the event: then the answer is step 7's, and nothing is
+   *    revoked, for step 7's reason.
+   * 7. Someone already on the event joins nothing, so the answer is 409 and
    *    the rollback leaves the invite outstanding. Settling it would say
    *    nothing true.
-   * 7. The lib accepts.
-   * 8. The invitee is seated attending, in the role the invite offers, as
+   * 8. The lib accepts.
+   * 9. The invitee is seated attending, in the role the invite offers, as
    *    invited by the inviter's own attendee row, or by nobody when the
    *    inviter attends nothing (`seatUserWithin`). Someone a host removed
    *    earlier has their row revived rather than a second inserted (#551),
    *    and the nominations paused when they left resume. A concurrent write
-   *    that seated them first answers 409, as step 6 does.
+   *    that seated them first answers 409, as step 7 does.
    *
    * After commit the invitee's ability cache is evicted, so their event role
    * holds from their next request, and then the accepted invite and the new
-   * attendee are announced. An invite revoked at step 5 is committed and
+   * attendee are announced. An invite revoked at step 6 is committed and
    * announced before the 409 goes out.
    *
    * The attendee is answered with the games they offer, read after commit
@@ -123,6 +128,8 @@ export class EventInviteResponder implements InviteResponder<EventInviteAcceptan
       await shareLiveEvent(tx, eventId);
 
       const offer = await this.invites.findAcceptableWithin(tx, lookup);
+      await assertEventTakesPlanning(tx, eventId);
+
       const authority = await readEventInviteAuthority(tx, eventId);
       const role = offeredAttendeeRole(offer);
       const attending = authority.attendees.some((attendee) => attendee.userId === inviteeId);

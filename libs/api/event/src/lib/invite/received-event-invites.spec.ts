@@ -5,7 +5,7 @@ const INVITEE_ID = 'user-invitee';
 const NOW = new Date('2026-11-25T12:00:00Z');
 
 describe('receivedEventInviteWhere', () => {
-  it("matches the user's open event invites by id, to a live event they don't attend (#742)", () => {
+  it("matches the user's open event invites by id, to a live event, neither cancelled nor archived, they don't attend (#742, #956)", () => {
     expect(receivedEventInviteWhere(INVITEE_ID, NOW)).toEqual({
       type: InviteType.Event,
       AND: [
@@ -22,6 +22,10 @@ describe('receivedEventInviteWhere', () => {
               // open (#992).
               deletedAt: null,
               OR: [{ householdId: null }, { household: { is: { deletedAt: null } } }],
+              // Accepting would be refused until the event is reopened or
+              // unarchived (#956).
+              archivedAt: null,
+              cancelledAt: null,
               // Accepting would seat them twice.
               attendees: { none: { userId: INVITEE_ID, removedAt: null } },
             },

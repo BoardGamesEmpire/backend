@@ -7,6 +7,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { EVENT_TAKES_NO_PLANNING_DESCRIPTION } from '../lifecycle/event-state-descriptions.constant';
 import { CreateEventInviteDto } from './dto/create-event-invite.dto';
 import { ListEventInvitesQueryDto } from './dto/list-event-invites-query.dto';
 import { EventInviteService } from './event-invite.service';
@@ -40,7 +41,10 @@ export class EventInviteController {
   })
   @ApiParam({ name: 'eventId', type: String })
   @ApiResponse({ status: Http.Created, description: 'Invite sent: `{ message, invite }`, the invite `Pending`.' })
-  @ApiResponse({ status: Http.BadRequest, description: 'An invalid field, or an invite to yourself' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or an invalid field, or an invite to yourself`,
+  })
   @ApiResponse({ status: Http.PaymentRequired, description: 'The event invite quota is used up' })
   @ApiResponse({
     status: Http.Forbidden,

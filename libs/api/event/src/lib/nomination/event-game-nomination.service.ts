@@ -39,6 +39,7 @@ import { PLATFORM_GAME_SUMMARY_SELECT } from '../constants/platform-game-summary
 import { CastVoteDto } from '../dto/cast-vote.dto';
 import { assertEventExists, requireEvent, resolveActingAttendeeId } from '../event-access.helpers';
 import { ResolutionResult, VotingPolicy } from '../interfaces/vote.interface';
+import { assertEventTakesPlanning } from '../lifecycle/event-lifecycle.helpers';
 import type { LineupGame } from '../lineup/lineup-game';
 import { LINEUP_GAME_SELECT, lineupGameSubject, toLineupGameRow, withSuppliers } from '../lineup/lineup-game';
 import { readableLineupGamesByNomination } from '../lineup/lineup-scope';
@@ -196,8 +197,10 @@ export class EventGameNominationService {
     const { nomination, elevated, detail } = await this.db.$transaction(async (tx) => {
       // The event's 404 comes before the supplier's answer, so a request on
       // an event deleted since answers as a deleted event's write (#1065).
+      // So does its refusal once it is cancelled or archived (#956).
       const supplier = await lockSupplier(tx, dto.suppliedFromId);
       await shareLiveEvent(tx, eventId);
+      await assertEventTakesPlanning(tx, eventId);
       this.assertSupplies(supplier, eventId, dto.suppliedFromId, dto.platformGameId);
 
       const nomination = await tx.eventGameNomination.create({
@@ -263,6 +266,9 @@ export class EventGameNominationService {
    * event there (#1065), then the nomination's. Settle and the supplier sync
    * lock the nomination's row after everything else they hold, the event's
    * included, so it cannot wait in a cycle with either (#551).
+   *
+   * A cancelled or archived event still takes it: the nominator takes back
+   * what they brought (#956).
    */
   async withdraw(eventId: string, nominationId: string): Promise<NominationDetail> {
     const initiatedAt = new Date();
@@ -446,6 +452,7 @@ export class EventGameNominationService {
     const write = () =>
       this.db.$transaction(async (tx) => {
         await shareLiveEvent(tx, eventId);
+        await assertEventTakesPlanning(tx, eventId);
 
         // A nomination pauses when its supplier leaves, in the leaving
         // transaction (#551), and a paused nomination takes no votes. The
@@ -702,10 +709,11 @@ export class EventGameNominationService {
     // failed read would report an add that happened as one that didn't, and
     // a retry would add the game twice.
     const { eventGame, lineupGame } = await this.db.$transaction(async (tx) => {
-      // The event's 404 comes before the supplier's answer, as in a
-      // nomination (#1065).
+      // The event's 404, and its refusal once cancelled or archived, come
+      // before the supplier's answer, as in a nomination (#1065, #956).
       const supplier = await lockSupplier(tx, dto.suppliedById);
       await shareLiveEvent(tx, eventId);
+      await assertEventTakesPlanning(tx, eventId);
       this.assertSupplies(supplier, eventId, dto.suppliedById, dto.platformGameId);
 
       const created = await tx.eventGame.create({
@@ -814,6 +822,8 @@ export class EventGameNominationService {
    * ({@link countVotes}), under the rule of the date it names. A decision that
    * carries the vote rule it read spares the answer reading it again.
    *
+   * A cancelled or archived event refuses it, whatever the outcome (#956).
+   *
    * The answer, `detail`, is read in the same transaction
    * ({@link toNominationDetails}), so a failed read rolls the outcome back.
    */
@@ -861,6 +871,11 @@ export class EventGameNominationService {
         data: { status: decision.outcome },
         include: NOMINATION_INCLUDE,
       });
+
+      // After the update, whose where holds the grant: a caller without it
+      // gets their 403 and learns nothing of the event's state. The refusal
+      // rolls the update back (#956).
+      await assertEventTakesPlanning(tx, eventId);
 
       const elevated = elevates
         ? await this.elevateToEventGame(tx, nomination, eventId, current.occurrenceId ?? undefined)

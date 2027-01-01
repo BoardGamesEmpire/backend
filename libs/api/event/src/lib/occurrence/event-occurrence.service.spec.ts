@@ -1,4 +1,4 @@
-import type { EventAttendee, EventAvailabilityVote, EventOccurrence } from '@bge/database';
+import type { Event, EventAttendee, EventAvailabilityVote, EventOccurrence } from '@bge/database';
 import {
   Action,
   AvailabilityResponse,
@@ -35,6 +35,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Http } from '@status/codes';
+import { isDeepStrictEqual } from 'node:util';
 import { lineupStillAhead } from '../attendee/attendance';
 import { LINEUP_GAME_SELECT } from '../lineup/lineup-game';
 import { GameRemovedFromEventEvent } from '../nomination/events/nomination.events';
@@ -51,8 +53,19 @@ import {
 
 const COND = { id: 'sentinel-condition' };
 
-/** Whether a raw query is the read of the event's cancel (#795). */
-const isCancelRead = (query: unknown) => /cancelled_at/.test(rawQueryText(query));
+/** The event's row as the writes read it: neither cancelled nor archived unless a test says so (#956). */
+const eventRow = (overrides: Partial<Event> = {}) =>
+  ({
+    id: 'event-1',
+    householdId: null,
+    schedulingMode: EventSchedulingMode.MultiDay,
+    archivedAt: null,
+    cancelledAt: null,
+    ...overrides,
+  }) as Event;
+
+/** What the writes read to tell whether the event is cancelled or archived (#956). */
+const EVENT_STATE_SELECT = { archivedAt: true, cancelledAt: true };
 
 /**
  * A vote as the vote read selects it, with the occurrence it is matched back
@@ -180,9 +193,8 @@ describe('EventOccurrenceService', () => {
     db.event.count.mockResolvedValue(1);
     // The scheduling mode a new date reads under that lock (#796).
     db.event.findUniqueOrThrow.mockResolvedValue({ schedulingMode: EventSchedulingMode.MultiDay } as never);
-    // The row locks find their row, and the event is not cancelled (#795).
-    db.$queryRaw.mockImplementation(((query: unknown) =>
-      Promise.resolve(isCancelRead(query) ? [{ cancelledAt: null }] : [])) as never);
+    db.event.findUnique.mockResolvedValue(eventRow());
+    db.$queryRaw.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -191,10 +203,23 @@ describe('EventOccurrenceService', () => {
     debugLog.mockRestore();
   });
 
-  /** The event the next cancel read finds is cancelled (#795). */
-  const eventIsCancelled = () =>
-    db.$queryRaw.mockImplementation(((query: unknown) =>
-      Promise.resolve(isCancelRead(query) ? [{ cancelledAt: new Date() }] : [])) as never);
+  /** Every read of the event finds it cancelled (#795). */
+  const eventIsCancelled = () => db.event.findUnique.mockResolvedValue(eventRow({ cancelledAt: new Date() }));
+
+  /**
+   * The event reads as `stamp` leaves it only once the write has taken its
+   * row lock: a cancel or an archive that committed while the write waited
+   * (#956).
+   */
+  const eventChangesAtLock = (stamp: Partial<Event>) =>
+    db.event.findUnique.mockImplementation((async () =>
+      eventRow(db.$queryRaw.mock.calls.length > 0 ? stamp : {})) as never);
+
+  /** When each read of whether the event is cancelled or archived ran, in call order. */
+  const stateReads = () =>
+    db.event.findUnique.mock.calls.flatMap(([args], index) =>
+      isDeepStrictEqual(args.select, EVENT_STATE_SELECT) ? [db.event.findUnique.mock.invocationCallOrder[index]] : [],
+    );
 
   describe('getOccurrences', () => {
     beforeEach(() => {
@@ -531,11 +556,7 @@ describe('EventOccurrenceService', () => {
 
     beforeEach(() => {
       const row = makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' });
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        householdId: null,
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventOccurrence.create.mockResolvedValue(row);
       db.eventOccurrence.update.mockResolvedValue(row);
       db.eventOccurrence.delete.mockResolvedValue(row);
@@ -638,11 +659,7 @@ describe('EventOccurrenceService', () => {
     const hour = 60 * 60 * 1000;
 
     beforeEach(() => {
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        householdId: null,
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.systemSetting.findFirst.mockResolvedValue({ liveDateAutoEndHours: 6 } as never);
     });
 
@@ -832,10 +849,7 @@ describe('EventOccurrenceService', () => {
 
   describe('addOccurrence', () => {
     it('emits an OccurrenceAddedEvent with the created row snapshot', async () => {
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventOccurrence.create.mockResolvedValue(
         makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', label: 'Day 1', status: OccurrenceStatus.Confirmed }),
       );
@@ -862,11 +876,7 @@ describe('EventOccurrenceService', () => {
     // checks the row it is about to write: the event named in the path, and
     // that event's household for the household-bound grants.
     it('checks the create against the occurrence it is about to write', async () => {
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        householdId: 'hh-1',
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
       db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
 
       await service.addOccurrence('event-1', { label: 'Day 1' });
@@ -878,11 +888,7 @@ describe('EventOccurrenceService', () => {
     });
 
     it('refuses before writing when the instance check denies', async () => {
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        householdId: null,
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       abilityService.assertCurrentActorCan.mockImplementation(() => {
         throw new ForbiddenException();
       });
@@ -891,20 +897,18 @@ describe('EventOccurrenceService', () => {
       expect(db.eventOccurrence.create).not.toHaveBeenCalled();
     });
 
-    // Read inside the date write, after its row lock: a cancel holds the same
-    // row, so whichever of the two comes second sees the first.
-    it("reads the event's cancel inside the date write, after its lock and before the create (#795)", async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay } as never);
+    // Read inside the date write, after its row lock: a cancel and an archive
+    // hold the same row, so whichever comes second sees the first.
+    it('reads whether the event is cancelled or archived inside the date write, after its lock and before the create (#795, #956)', async () => {
       db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
 
       await service.addOccurrence('event-1', { label: 'Day 1' });
 
-      const [[lock], [cancelRead]] = db.$queryRaw.mock.calls;
-      expect(rawQueryText(lock)).toMatch(/FOR NO KEY UPDATE$/);
-      expect(isCancelRead(cancelRead)).toBe(true);
-      expect(db.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
-        db.eventOccurrence.create.mock.invocationCallOrder[0],
-      );
+      expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toMatch(/FOR NO KEY UPDATE$/);
+      const [read, ...rest] = stateReads();
+      expect(rest).toEqual([]);
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(read);
+      expect(read).toBeLessThan(db.eventOccurrence.create.mock.invocationCallOrder[0]);
     });
 
     // A PATCH that switches the event to Fixed holds the same lock, so a mode
@@ -913,7 +917,7 @@ describe('EventOccurrenceService', () => {
       const order: string[] = [];
       db.$queryRaw.mockImplementation(((query: unknown) => {
         order.push(/FOR NO KEY UPDATE$/.test(rawQueryText(query)) ? 'lock' : 'other-raw');
-        return Promise.resolve(isCancelRead(query) ? [{ cancelledAt: null }] : []);
+        return Promise.resolve([]);
       }) as never);
       // The read before the lock finds MultiDay; the one under it finds the
       // switch that committed meanwhile.
@@ -943,7 +947,7 @@ describe('EventOccurrenceService', () => {
     });
 
     it("counts only dates in play toward a Fixed event's one date, so a cancelled or declined one leaves room (#966)", async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', schedulingMode: EventSchedulingMode.Fixed } as never);
+      db.event.findUnique.mockResolvedValue(eventRow({ schedulingMode: EventSchedulingMode.Fixed }));
       db.event.findUniqueOrThrow.mockResolvedValue({ schedulingMode: EventSchedulingMode.Fixed } as never);
       db.eventOccurrence.count.mockResolvedValue(0);
       db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
@@ -957,13 +961,13 @@ describe('EventOccurrenceService', () => {
     });
 
     it('refuses a new date on a cancelled event with 400, writing nothing (#795)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', schedulingMode: EventSchedulingMode.MultiDay } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       eventIsCancelled();
 
       const rejection: unknown = await service.addOccurrence('event-1', { label: 'Day 1' }).catch((e: unknown) => e);
 
-      expect(rejection).toBeInstanceOf(BadRequestException);
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.cancelled'));
+      expect(rejection).toBeInstanceOf(CodedHttpException);
+      expect(rejection).toMatchObject({ status: Http.BadRequest, code: 'EVENT_CANCELLED' });
       expect(db.eventOccurrence.create).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -975,7 +979,7 @@ describe('EventOccurrenceService', () => {
     const add = () => service.addOccurrence('event-1', { label: 'Day 101' }).catch((error: unknown) => error);
 
     beforeEach(() => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventOccurrence.create.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
     });
 
@@ -1003,7 +1007,8 @@ describe('EventOccurrenceService', () => {
 
       const rejection = await add();
 
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.cancelled'));
+      expect(rejection).toBeInstanceOf(CodedHttpException);
+      expect(rejection).toMatchObject({ code: 'EVENT_CANCELLED' });
     });
 
     // The other refusal says to cancel the date it has and add the new one. At
@@ -1135,7 +1140,9 @@ describe('EventOccurrenceService', () => {
       const beforeLockThenLocked = (beforeLock: string, locked: string) =>
         db.eventOccurrence.findUnique
           .mockResolvedValueOnce(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', location: beforeLock }))
-          .mockResolvedValueOnce(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', location: locked }));
+          .mockResolvedValueOnce(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', location: locked }))
+          // The ceiling's read, which finds the date.
+          .mockResolvedValueOnce({ id: 'occ-1' } as EventOccurrence);
 
       it('audits a change from the locked value, though the read before the lock matched the patch (#728)', async () => {
         beforeLockThenLocked('Hall', 'Garden');
@@ -1491,11 +1498,7 @@ describe('EventOccurrenceService', () => {
     beforeEach(() => {
       // Undated, so a confirm isn't refused as a passed date (#1005).
       const row = makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', startDate: null, endDate: null });
-      db.event.findUnique.mockResolvedValue({
-        id: 'event-1',
-        schedulingMode: EventSchedulingMode.MultiDay,
-        householdId: null,
-      } as never);
+      db.event.findUnique.mockResolvedValue(eventRow());
       // A removal's status read, within its ceiling, finds the date Proposed,
       // which a removal takes.
       db.eventOccurrence.findUnique.mockImplementation((async ({ where }: { where: object }) =>
@@ -1514,8 +1517,7 @@ describe('EventOccurrenceService', () => {
       const [[lock]] = db.$queryRaw.mock.calls;
       expect(rawQueryText(lock)).toMatch(/^SELECT id FROM events WHERE id = \? FOR NO KEY UPDATE$/);
       expect((lock as unknown as Prisma.Sql).values).toEqual(['event-1']);
-      // Adding a date also reads the event's cancel, after the lock (#795).
-      expect(db.$queryRaw).toHaveBeenCalledTimes(name === 'addOccurrence' ? 2 : 1);
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
       expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.eventOccurrence[op].mock.invocationCallOrder[0]);
       expect(db.$transaction).toHaveBeenCalledTimes(1);
     });
@@ -1869,28 +1871,43 @@ describe('EventOccurrenceService', () => {
       expect(db.eventOccurrence.update).not.toHaveBeenCalled();
     });
 
-    // A cancel holds the event's row and turns its Confirmed dates Cancelled.
-    // A confirm that comes second sees the cancel; one that comes first is
-    // caught by the cancel's update. Either way no date stays Confirmed.
-    it("confirms in a transaction that takes the event's lock, then reads its cancel (#795)", async () => {
-      db.eventOccurrence.findUnique.mockResolvedValue({
-        id: 'occ-1',
-        status: OccurrenceStatus.Proposed,
-        startDate: null,
-        endDate: null,
-      } as never);
-      db.eventOccurrence.update.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
+    // A cancel holds the event's row and turns its Confirmed dates Cancelled
+    // and its Proposed ones Declined. A status change that comes second sees
+    // the cancel; one that comes first is caught by the cancel's updates. So
+    // no date stays Confirmed, and one the cascade already moved isn't written
+    // and announced a second time (#795). The read before the lock answers for
+    // the event before the date; the one under it holds against the race
+    // (#956).
+    it.each([
+      ['confirmOccurrence', OccurrenceStatus.Proposed, () => service.confirmOccurrence('event-1', 'occ-1')],
+      ['declineOccurrence', OccurrenceStatus.Proposed, () => service.declineOccurrence('event-1', 'occ-1')],
+      ['cancelOccurrence', OccurrenceStatus.Confirmed, () => service.cancelOccurrence('event-1', 'occ-1')],
+    ])(
+      "%s reads the event's state before its lock, and again under it before the write (#795, #956)",
+      async (_, from, run) => {
+        db.eventOccurrence.findUnique.mockResolvedValue({
+          id: 'occ-1',
+          status: from,
+          startDate: null,
+          endDate: null,
+        } as never);
+        db.eventOccurrence.update.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
 
-      await service.confirmOccurrence('event-1', 'occ-1');
+        await run();
 
-      expect(db.$transaction).toHaveBeenCalledTimes(1);
-      const [[lock], [cancelRead]] = db.$queryRaw.mock.calls;
-      expect(rawQueryText(lock)).toMatch(/^SELECT id FROM events WHERE id = \? FOR NO KEY UPDATE$/);
-      expect(isCancelRead(cancelRead)).toBe(true);
-      expect(db.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
-        db.eventOccurrence.update.mock.invocationCallOrder[0],
-      );
-    });
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toMatch(
+          /^SELECT id FROM events WHERE id = \? FOR NO KEY UPDATE$/,
+        );
+        const [lock] = db.$queryRaw.mock.invocationCallOrder;
+        const [early, locked, ...rest] = stateReads();
+        expect(rest).toEqual([]);
+        expect(early).toBeLessThan(lock);
+        expect(lock).toBeLessThan(locked);
+        expect(locked).toBeLessThan(db.eventOccurrence.update.mock.invocationCallOrder[0]);
+      },
+    );
 
     it('refuses to confirm a date of a cancelled event with 400 (#795)', async () => {
       db.eventOccurrence.findUnique.mockResolvedValue({
@@ -1903,29 +1920,10 @@ describe('EventOccurrenceService', () => {
 
       const rejection: unknown = await service.confirmOccurrence('event-1', 'occ-1').catch((e: unknown) => e);
 
-      expect(rejection).toBeInstanceOf(BadRequestException);
-      expect((rejection as BadRequestException).getResponse()).toEqual(t('errors.event.cancelled'));
+      expect(rejection).toBeInstanceOf(CodedHttpException);
+      expect(rejection).toMatchObject({ status: Http.BadRequest, code: 'EVENT_CANCELLED' });
       expect(db.eventOccurrence.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
-    });
-
-    // Declining or cancelling a date leaves nothing Confirmed, so neither
-    // reads the event's cancel. Each still takes the event's lock, as every
-    // write to its dates does, so it and the event's cancel take turns, and
-    // the date the cascade already declined or cancelled isn't written and
-    // announced a second time.
-    it.each([
-      ['declineOccurrence', OccurrenceStatus.Proposed, () => service.declineOccurrence('event-1', 'occ-1')],
-      ['cancelOccurrence', OccurrenceStatus.Confirmed, () => service.cancelOccurrence('event-1', 'occ-1')],
-    ])("%s takes the event's lock and reads no cancel (#795)", async (_, from, run) => {
-      db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1', status: from } as never);
-      db.eventOccurrence.update.mockResolvedValue(makeEventOccurrence({ id: 'occ-1', eventId: 'event-1' }));
-
-      await run();
-
-      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
-      const [[lock]] = db.$queryRaw.mock.calls;
-      expect(rawQueryText(lock)).toMatch(/^SELECT id FROM events WHERE id = \? FOR NO KEY UPDATE$/);
     });
 
     // A status change stamps the date at the time it took the event's lock,
@@ -1967,7 +1965,7 @@ describe('EventOccurrenceService', () => {
               jest.setSystemTime(locked);
             }
 
-            return Promise.resolve(isCancelRead(query) ? [{ cancelledAt: null }] : []);
+            return Promise.resolve([]);
           }) as never);
 
           await run();
@@ -2112,13 +2110,14 @@ describe('EventOccurrenceService', () => {
         } as never)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({ id: 'occ-1' } as never);
-      eventIsCancelled();
+      // Cancelled only from the lock on, or the check before it answers first.
+      eventChangesAtLock({ cancelledAt: new Date() });
 
       const rejection: unknown = await service.confirmOccurrence('event-1', 'occ-1').catch((e: unknown) => e);
 
       expect(rejection).toBeInstanceOf(ForbiddenException);
       expect(db.eventOccurrence.update).not.toHaveBeenCalled();
-      expect(db.$queryRaw.mock.calls.some(([query]) => isCancelRead(query))).toBe(false);
+      expect(stateReads()).toHaveLength(1);
     });
 
     it('answers 404 for a date not in the event, within the ceiling or not (#1747)', async () => {
@@ -2715,6 +2714,192 @@ describe('EventOccurrenceService', () => {
       expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.event.count.mock.invocationCallOrder[0]);
       expect(db.eventAvailabilityVote.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  // The event takes no change to its dates until its host reopens or
+  // unarchives it. The event answers before the date does: its cancel or
+  // archive is usually why the date can't change (#956).
+  describe('a write on a cancelled or archived event (#956)', () => {
+    const AT = new Date('2026-06-01T12:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+
+    const CANCELLED = { stamp: { cancelledAt: AT }, code: 'EVENT_CANCELLED' };
+    const ARCHIVED = { stamp: { archivedAt: AT }, code: 'EVENT_ARCHIVED' };
+
+    /** A date as every read finds it: undated, so it hasn't passed, unless a test says otherwise. */
+    const dateIs = (status: OccurrenceStatus, overrides: Partial<EventOccurrence> = {}) => {
+      const row = makeEventOccurrence({
+        id: 'occ-1',
+        eventId: 'event-1',
+        status,
+        startDate: null,
+        endDate: null,
+        ...overrides,
+      });
+      db.eventOccurrence.findUnique.mockResolvedValue(row);
+      db.$queryRaw.mockImplementation(((query: unknown) =>
+        Promise.resolve(/FROM event_occurrences/.test(rawQueryText(query)) ? [row] : [])) as never);
+    };
+
+    /** Each write, from a date in a status that would take it. */
+    const writes = [
+      {
+        name: 'addOccurrence',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.addOccurrence('event-1', { label: 'Day 1' }),
+      },
+      {
+        name: 'updateOccurrence',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.updateOccurrence('event-1', 'occ-1', { label: 'x' }),
+      },
+      {
+        name: 'removeOccurrence',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.removeOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'confirmOccurrence',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.confirmOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'declineOccurrence',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.declineOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'cancelOccurrence',
+        from: OccurrenceStatus.Confirmed,
+        run: () => service.cancelOccurrence('event-1', 'occ-1'),
+      },
+      {
+        name: 'submitAvailability',
+        from: OccurrenceStatus.Proposed,
+        run: () => service.submitAvailability('event-1', 'occ-1', { response: AvailabilityResponse.Available }),
+      },
+    ];
+
+    const write = (name: string) => writes.filter((candidate) => candidate.name === name)[0].run;
+
+    const expectRefused = async (run: () => Promise<unknown>, code: string) => {
+      await expect(run()).rejects.toMatchObject({ status: Http.BadRequest, code });
+
+      expect(db.eventOccurrence.create).not.toHaveBeenCalled();
+      expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+      expect(db.eventOccurrence.delete).not.toHaveBeenCalled();
+      expect(db.eventAvailabilityVote.upsert).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      // The refusal is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      abilityService.getActingUserId.mockReturnValue('user-1');
+      db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1' } as never);
+    });
+
+    describe.each([
+      ['cancelled', CANCELLED],
+      ['archived', ARCHIVED],
+    ])('%s', (_state, { stamp, code }) => {
+      it.each(writes)('refuses $name (#956)', async ({ from, run }) => {
+        dateIs(from);
+        db.event.findUnique.mockResolvedValue(eventRow(stamp));
+
+        await expectRefused(run, code);
+      });
+
+      it.each(writes)(
+        'refuses $name when the event changes while it waits for the lock (#956)',
+        async ({ from, run }) => {
+          dateIs(from);
+          eventChangesAtLock(stamp);
+
+          await expectRefused(run, code);
+          expect(db.$queryRaw).toHaveBeenCalled();
+        },
+      );
+    });
+
+    it.each(['confirmOccurrence', 'submitAvailability'])(
+      'answers for the archived event before a date that has passed: %s (#956)',
+      async (name) => {
+        dateIs(OccurrenceStatus.Proposed, { startDate: new Date(Date.now() - HOUR) });
+        db.event.findUnique.mockResolvedValue(eventRow(ARCHIVED.stamp));
+
+        await expectRefused(write(name), ARCHIVED.code);
+      },
+    );
+
+    it.each([
+      ['confirmOccurrence', OccurrenceStatus.Declined],
+      ['declineOccurrence', OccurrenceStatus.Declined],
+      ['submitAvailability', OccurrenceStatus.Declined],
+      ['cancelOccurrence', OccurrenceStatus.Cancelled],
+    ])(
+      'answers for the cancelled event before the status its cancel left the date in: %s on a %s date (#956)',
+      async (name, left) => {
+        dateIs(left);
+        db.event.findUnique.mockResolvedValue(eventRow(CANCELLED.stamp));
+
+        await expectRefused(write(name), CANCELLED.code);
+      },
+    );
+
+    // OCCURRENCE_ENDED tells the host to reopen the date, which the archive
+    // wouldn't let them do.
+    it('answers for the archived event before a date that has ended (#956)', async () => {
+      dateIs(OccurrenceStatus.Confirmed, {
+        startDate: new Date(Date.now() - 20 * HOUR),
+        endDate: new Date(Date.now() - 16 * HOUR),
+        openedAt: new Date(Date.now() - 20 * HOUR),
+        endedAt: new Date(Date.now() - 15 * HOUR),
+      });
+      db.event.findUnique.mockResolvedValue(eventRow(ARCHIVED.stamp));
+
+      await expectRefused(
+        () => service.updateOccurrence('event-1', 'occ-1', { endDate: new Date(Date.now() + 24 * HOUR) }),
+        ARCHIVED.code,
+      );
+    });
+
+    // A Confirmed date has to be cancelled before it is removed, which a
+    // cancelled or archived event wouldn't allow either.
+    it('answers for the archived event before a Confirmed date that must be cancelled first (#956)', async () => {
+      dateIs(OccurrenceStatus.Confirmed);
+      db.event.findUnique.mockResolvedValue(eventRow(ARCHIVED.stamp));
+
+      await expectRefused(write('removeOccurrence'), ARCHIVED.code);
+    });
+
+    // A read within the ceiling finds nothing, and one without it finds the
+    // date, so the caller's grant doesn't reach it.
+    it.each<[string, () => Promise<unknown>]>([
+      ['an edit of its label', () => service.updateOccurrence('event-1', 'occ-1', { label: 'x' })],
+      ['a new start', () => service.updateOccurrence('event-1', 'occ-1', { startDate: new Date(Date.now() + HOUR) })],
+      ['a removal', () => service.removeOccurrence('event-1', 'occ-1')],
+      ['a confirm', () => service.confirmOccurrence('event-1', 'occ-1')],
+    ])('answers 403 to a change the caller may not make on an archived event: %s (#956)', async (_what, run) => {
+      const row = makeEventOccurrence({ id: 'occ-1', eventId: 'event-1', status: OccurrenceStatus.Proposed });
+      db.eventOccurrence.findUnique.mockImplementation((async ({ where }: { where: object }) =>
+        'AND' in where ? null : row) as never);
+      db.event.findUnique.mockResolvedValue(eventRow(ARCHIVED.stamp));
+
+      await expect(run()).rejects.toBeInstanceOf(ForbiddenException);
+      expect(db.eventOccurrence.update).not.toHaveBeenCalled();
+      expect(db.eventOccurrence.delete).not.toHaveBeenCalled();
+    });
+
+    it('answers 403 to a vote the caller may not cast on an archived event (#956)', async () => {
+      dateIs(OccurrenceStatus.Proposed);
+      db.event.findUnique.mockResolvedValue(eventRow(ARCHIVED.stamp));
+      abilityService.assertCurrentActorCan.mockImplementation(() => {
+        throw new ForbiddenException();
+      });
+
+      await expect(write('submitAvailability')()).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
 

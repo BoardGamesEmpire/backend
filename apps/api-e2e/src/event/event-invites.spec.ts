@@ -545,6 +545,46 @@ describe('event invites (#742)', () => {
       expect(await attendeeRows(eventId, invitee)).toBe(0);
     });
 
+    // Both can be undone, so they hold an invite rather than settling it. Only
+    // an event that is over can be archived without cancelling it, hence the
+    // second row's date.
+    it.each([
+      { code: 'EVENT_CANCELLED', event: {}, hold: 'cancel', release: 'reopen' },
+      {
+        code: 'EVENT_ARCHIVED',
+        event: { occurrences: [{ startDate: hoursFromNow(-30), endDate: hoursFromNow(-26) }] },
+        hold: 'archive',
+        release: 'unarchive',
+      },
+    ])('$hold hides an invite and refuses its accept, and $release brings both back (#956)', async (state) => {
+      const [host, invitee, decliner] = await Promise.all([actors.user(), actors.user(), actors.user()]);
+      const eventId = await createdEventId(host, state.event);
+      const sent = await sentInvite(host, eventId, { userId: invitee.user.id });
+      const toDecline = await sentInvite(host, eventId, { userId: decliner.user.id });
+
+      // The control: the inbox lists it until then.
+      expect(await listedIds(invitee, '')).toEqual([sent.id]);
+
+      await request(baseUrl).post(`${EVENTS_PATH}/${eventId}/${state.hold}`).set(host.headers).send({}).expect(200);
+
+      expect(await listedIds(invitee, '')).toEqual([]);
+
+      const refused = await acceptInvite(invitee, sent.id).expect(400);
+
+      expect(refused.body).toMatchObject({ code: state.code });
+      expect((await storedInvite(sent.id)).status).toBe(InviteStatus.Pending);
+      expect(await attendeeRows(eventId, invitee)).toBe(0);
+
+      // Turning one down writes nothing to the event, so it still works.
+      await declineInvite(decliner, toDecline.id).expect(200);
+
+      await request(baseUrl).post(`${EVENTS_PATH}/${eventId}/${state.release}`).set(host.headers).send({}).expect(200);
+
+      expect(await listedIds(invitee, '')).toEqual([sent.id]);
+      await accepted(invitee, sent.id);
+      expect(await attendeeRows(eventId, invitee)).toBe(1);
+    });
+
     // A household's delete stamps only the household, so the invite to its
     // event stays Pending; the lists and the accept read the event as gone
     // through the household's liveness (#742).

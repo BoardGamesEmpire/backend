@@ -8,6 +8,10 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
+import {
+  EVENT_ARCHIVED_DESCRIPTION,
+  EVENT_TAKES_NO_PLANNING_DESCRIPTION,
+} from '../lifecycle/event-state-descriptions.constant';
 import { AddAttendeeDto } from './dto/add-attendee.dto';
 import { AddGameToListDto } from './dto/add-game-to-list.dto';
 import { ChangeAttendeeRoleDto } from './dto/change-attendee-role.dto';
@@ -109,8 +113,8 @@ export class EventAttendeeController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'An invalid field, a missing name, or a `userId` (code `ATTENDEE_USER_NEEDS_INVITE`): a registered ' +
-      'user is invited instead',
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or an invalid field, a missing name, or a \`userId\` ` +
+      '(code `ATTENDEE_USER_NEEDS_INVITE`): a registered user is invited instead',
   })
   @ApiResponse({
     status: Http.Forbidden,
@@ -166,7 +170,10 @@ export class EventAttendeeController {
   @ApiParam({ name: 'eventId', type: String })
   @ApiParam({ name: 'attendeeId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Role changed, or already held' })
-  @ApiResponse({ status: Http.BadRequest, description: 'Not a role an attendee can be given' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: `${EVENT_ARCHIVED_DESCRIPTION}, or not a role an attendee can be given`,
+  })
   @ApiResponse({
     status: Http.Forbidden,
     description: 'No attendee grant on this event that covers both the role they hold and the one asked for',
@@ -199,6 +206,7 @@ export class EventAttendeeController {
   @ApiParam({ name: 'eventId', type: String })
   @ApiParam({ name: 'attendeeId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Status updated' })
+  @ApiResponse({ status: Http.BadRequest, description: EVENT_TAKES_NO_PLANNING_DESCRIPTION })
   @ApiResponse({ status: Http.NotFound, description: 'Attendee not found' })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventAttendee))
   @Patch(':attendeeId/status')
@@ -248,7 +256,8 @@ export class EventAttendeeController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The attendee was added by name, so has no collection to offer from (code ATTENDEE_HAS_NO_COLLECTION), ' +
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the attendee was added by name, so has no collection to offer from ` +
+      '(code ATTENDEE_HAS_NO_COLLECTION), ' +
       'the entry was removed from its collection, the entry is for a product, which an event can’t be offered yet ' +
       '(code PRODUCT_NOT_OFFERABLE), or a malformed body',
   })
@@ -295,7 +304,7 @@ export class EventAttendeeController {
   })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'No items, more entries than the cap, an entry named twice, or a malformed item',
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or no items, more entries than the cap, an entry named twice, or a malformed item`,
   })
   @ApiResponse({ status: Http.Forbidden, description: 'No grant to offer games for this attendee' })
   @ApiResponse({ status: Http.NotFound, description: 'Event or attendee not found' })

@@ -39,8 +39,14 @@ const HOST = rosterRow('host-1', SystemRole.EventHost);
 const PARTICIPANT = rosterRow('participant-1', SystemRole.EventParticipant);
 const ROSTER = [HOST, PARTICIPANT];
 
-/** The event as the authority read selects it: its household, its policy's switch, and its live roster. */
+/**
+ * The event as the authority read selects it: its household, its policy's
+ * switch, and its live roster. Neither cancelled nor archived, which a create
+ * reads after them (#956).
+ */
 const eventRow = (allowMemberInvites = true, attendees: RosterRow[] = ROSTER) => ({
+  archivedAt: null,
+  cancelledAt: null,
   householdId: 'hh-1',
   policy: { allowMemberInvites },
   attendees,
@@ -185,8 +191,8 @@ describe('EventInviteService', () => {
         steps.push(rawQueryText(query));
         return Promise.resolve([{ id: 'ev-1' }]);
       }) as never);
-      db.event.findUnique.mockImplementation((() => {
-        steps.push('roster');
+      db.event.findUnique.mockImplementation((({ select }: { select: object }) => {
+        steps.push('attendees' in select ? 'roster' : 'cancelled or archived');
         return Promise.resolve(eventRow());
       }) as never);
       abilityService.assertCurrentActorCan.mockImplementation(() => {
@@ -213,6 +219,7 @@ describe('EventInviteService', () => {
         'roster',
         'check',
         'check as they stand now',
+        'cancelled or archived',
         'insert',
       ]);
       expect(db.event.findUnique).toHaveBeenCalledWith({
@@ -290,6 +297,28 @@ describe('EventInviteService', () => {
       expect(db.user.findUnique).not.toHaveBeenCalled();
       expect(invites.createWithin).not.toHaveBeenCalled();
       expect(invites.emit).not.toHaveBeenCalled();
+    });
+
+    describe.each([
+      ['cancelled', { cancelledAt: NOW }, 'EVENT_CANCELLED'],
+      ['archived', { archivedAt: NOW }, 'EVENT_ARCHIVED'],
+    ])('on an event that is %s (#956)', (_state, stamp, code) => {
+      beforeEach(() => db.event.findUnique.mockResolvedValue({ ...eventRow(), ...stamp } as never));
+
+      it('refuses the invite before anything about the invitee is read (#956)', async () => {
+        await expect(service.createInvite('ev-1', dto())).rejects.toMatchObject({ status: 400, code });
+
+        expect(db.user.findUnique).not.toHaveBeenCalled();
+        expect(quotas.take).not.toHaveBeenCalled();
+        expect(invites.createWithin).not.toHaveBeenCalled();
+        expect(invites.emit).not.toHaveBeenCalled();
+      });
+
+      it("answers 403, not the event's state, to a caller who may not invite (#956)", async () => {
+        refusing((type) => type === ResourceType.Invite);
+
+        await expect(service.createInvite('ev-1', dto())).rejects.toBeInstanceOf(ForbiddenException);
+      });
     });
 
     it('answers 404 for a missing or deleted event, and writes nothing (#742)', async () => {

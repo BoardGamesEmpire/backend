@@ -196,7 +196,18 @@ describe('PartyInviteService', () => {
         { inviterId: { not: INVITEE_ID }, OR: [{ inviteeId: INVITEE_ID }] },
         { status: InviteStatus.Pending },
         { expiresAt: { gt: NOW } },
-        { event: { is: { ...LIVE_EVENT, attendees: { none: { userId: INVITEE_ID, removedAt: null } } } } },
+        {
+          event: {
+            is: {
+              ...LIVE_EVENT,
+              // Its accept is refused until the event is reopened or
+              // unarchived (#956).
+              archivedAt: null,
+              cancelledAt: null,
+              attendees: { none: { userId: INVITEE_ID, removedAt: null } },
+            },
+          },
+        },
       ],
     };
 

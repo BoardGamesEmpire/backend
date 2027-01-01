@@ -232,6 +232,36 @@ describe('EventPolicyService', () => {
     });
   });
 
+  describe('on a cancelled or archived event (#956)', () => {
+    const AT = new Date('2026-06-01T12:00:00.000Z');
+
+    it('refuses an archived event, and writes nothing (#956)', async () => {
+      tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', archivedAt: AT }));
+
+      await expect(update({ maxAttendees: 5 })).rejects.toMatchObject({ status: 400, code: 'EVENT_ARCHIVED' });
+
+      expect(tx.eventPolicy.update).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    // Its host may be putting it right before reopening it.
+    it('still changes the policy of a cancelled event (#956)', async () => {
+      tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', cancelledAt: AT }));
+
+      await update({ maxAttendees: 5 });
+
+      expect(tx.eventPolicy.update).toHaveBeenCalled();
+    });
+
+    it("answers 403, not the event's state, to a caller without the grant (#956)", async () => {
+      tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', archivedAt: AT }));
+      stored = null;
+
+      await expect(update({ maxAttendees: 5 })).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
   // The patch is judged merged over what is stored: a value already stored
   // satisfies a type that needs one, and a value neither holds doesn't (#796).
   describe('the voting policy the patch leaves', () => {
@@ -1031,6 +1061,39 @@ describe('EventPolicyService', () => {
       expect(tx.eventOccurrencePolicy.upsert).not.toHaveBeenCalled();
       expect(tx.occurrencePolicyPlatform.deleteMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    // A date's own policy is its host's upkeep, as the event's is, so a
+    // cancelled event takes it too (#956).
+    describe('on a cancelled or archived event (#956)', () => {
+      const AT = new Date('2026-06-01T12:00:00.000Z');
+
+      it('refuses a write to a date of an archived event, writing nothing (#956)', async () => {
+        tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', archivedAt: AT }));
+
+        await expect(updateDate({ maxAttendees: 5 })).rejects.toMatchObject({ status: 400, code: 'EVENT_ARCHIVED' });
+
+        expect(tx.eventOccurrencePolicy.upsert).not.toHaveBeenCalled();
+        expect(emitter.emit).not.toHaveBeenCalled();
+        expect(errorLog).not.toHaveBeenCalled();
+      });
+
+      // A change to the event's policy can be refused until a date's is put
+      // right, and a cancelled event takes the first, so it takes this too.
+      it('still changes the policy of a date of a cancelled event (#956)', async () => {
+        tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', cancelledAt: AT }));
+
+        await updateDate({ maxAttendees: 5 });
+
+        expect(tx.eventOccurrencePolicy.upsert).toHaveBeenCalled();
+      });
+
+      it("answers 403, not the event's state, to a caller without the grant (#956)", async () => {
+        tx.event.findUnique.mockResolvedValue(makeEvent({ id: 'event-1', archivedAt: AT }));
+        stored = null;
+
+        await expect(updateDate({ maxAttendees: 5 })).rejects.toBeInstanceOf(ForbiddenException);
+      });
     });
 
     describe("the event's override scope", () => {

@@ -7,6 +7,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { EVENT_ARCHIVED_DESCRIPTION } from '../lifecycle/event-state-descriptions.constant';
 import { ListLineupQueryDto } from './dto/list-lineup.query.dto';
 import { LineupService } from './lineup.service';
 
@@ -59,6 +60,7 @@ export class LineupController {
   @ApiParam({ name: 'eventId', type: String })
   @ApiParam({ name: 'lineupGameId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Game removed from the lineup' })
+  @ApiResponse({ status: Http.BadRequest, description: EVENT_ARCHIVED_DESCRIPTION })
   @ApiResponse({ status: Http.Forbidden, description: 'You may not remove games from this lineup' })
   @ApiResponse({
     status: Http.NotFound,

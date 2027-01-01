@@ -6,6 +6,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map } from 'rxjs/operators';
+import { EVENT_ARCHIVED_DESCRIPTION } from '../lifecycle/event-state-descriptions.constant';
 import { UpdateEventPolicyDto } from './dto/update-event-policy.dto';
 import { UpdateOccurrencePolicyDto } from './dto/update-occurrence-policy.dto';
 import { EventPolicyService } from './event-policy.service';
@@ -45,7 +46,8 @@ export class EventPolicyController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Invalid patch, or a vote threshold or quorum left without a value or out of bounds (code ' +
+      `${EVENT_ARCHIVED_DESCRIPTION}; an invalid patch; ` +
+      'a vote threshold or quorum left without a value or out of bounds (code ' +
       'EVENT_POLICY_INVALID, with `occurrenceIds` naming the date when a date’s policy is the one refused); a platform ' +
       'or category id that names none (code EVENT_POLICY_UNKNOWN_REFERENCE); a change that would leave a ' +
       'date’s own policy past the override scope (code EVENT_POLICY_OCCURRENCES_EXCEED_SCOPE, with ' +
@@ -92,7 +94,8 @@ export class EventPolicyController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'Invalid patch, a vote threshold or quorum left without a value, or a “no restriction” flag beside a ' +
+      `${EVENT_ARCHIVED_DESCRIPTION}; an invalid patch; ` +
+      'a vote threshold or quorum left without a value, or a “no restriction” flag beside a ' +
       'list or limit of its kind (code EVENT_POLICY_INVALID); a change past the event’s override scope (code ' +
       'EVENT_OCCURRENCE_OVERRIDE_NOT_ALLOWED); or a platform or category id that names none (code ' +
       'EVENT_POLICY_UNKNOWN_REFERENCE)',

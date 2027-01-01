@@ -24,7 +24,7 @@ import { emitGamesNobodyBrings, writeEventDates } from '../attendee/attendance';
 import { NOT_REMOVED } from '../constants/not-removed.constant';
 import { OCCURRENCE_ORDER } from '../constants/occurrence-order.constant';
 import { assertEventExists, resolveActingAttendeeId } from '../event-access.helpers';
-import { assertEventNotCancelled } from '../lifecycle/event-lifecycle.helpers';
+import { assertEventTakesPlanning } from '../lifecycle/event-lifecycle.helpers';
 import { canReadEventPolicy, eventPolicyReadArgs, serveOccurrencePolicy } from '../policy/policy-ceiling';
 import { POLICY_VIEW_INCLUDE } from '../policy/policy-view';
 import type { DateWindow } from '../utils/date-end.util';
@@ -200,9 +200,9 @@ export class EventOccurrenceService {
       removedGames,
     } = await this.db.$transaction((tx) =>
       writeEventDates(tx, eventId, initiatedAt, async () => {
-        // A cancelled event takes no new date (#795). Read under the date
-        // write's lock, which a cancel also takes.
-        await assertEventNotCancelled(tx, eventId);
+        // A cancelled or archived event takes no new date (#795, #956). Read
+        // under the date write's lock, which a cancel and an archive also take.
+        await assertEventTakesPlanning(tx, eventId);
 
         // Before the Fixed rule: its refusal says to cancel the date the event
         // has and add the new one, and at the limit that add is refused too
@@ -326,26 +326,26 @@ export class EventOccurrenceService {
           const canReadPolicy = await canReadEventPolicy(tx, this.abilityService, eventId);
           const clock = await readLiveClock(tx, initiatedAt);
 
+          // The grant is checked before any state, so a caller who may not
+          // edit the date learns nothing of it or its event: 403, never 400
+          // (#1747, #956).
+          const ceiling = this.editCeiling(dto);
+          await readDateWithinCeiling(tx, { eventId, occurrenceId }, ceiling, { id: true }, 'common.forbidden.update');
+          await assertEventTakesPlanning(tx, eventId);
+
           // A new start or end would move when an ended date ends on its own,
           // and could make it live again with no reopening on the record, so
           // an ended date refuses it: a host reopens it first (#1747). The
-          // grant is checked before the state, so a caller who may not edit
-          // the date learns nothing of it: 403, never 400.
+          // event answers before this, since an archived one wouldn't let the
+          // host reopen the date (#956).
           if (movesSchedule(existing, dto)) {
-            await readDateWithinCeiling(
-              tx,
-              { eventId, occurrenceId },
-              this.editCeiling(dto),
-              { id: true },
-              'common.forbidden.update',
-            );
             assertDateNotEnded(existing, clock);
           }
 
           const updated = await tx.eventOccurrence.update({
             where: {
               id: occurrenceId,
-              AND: this.editCeiling(dto),
+              AND: ceiling,
             },
             data: {
               label: dto.label,
@@ -438,6 +438,7 @@ export class EventOccurrenceService {
             { status: true },
             'common.forbidden.remove',
           );
+          await assertEventTakesPlanning(tx, eventId);
 
           assert(
             current.status !== OccurrenceStatus.Confirmed,
@@ -484,7 +485,6 @@ export class EventOccurrenceService {
     }
   }
 
-  /** A cancelled event takes no new Confirmed date: reopen it first (#795). */
   async confirmOccurrence(eventId: string, occurrenceId: string): Promise<OccurrenceDetail> {
     return this.transitionStatus(
       eventId,
@@ -492,7 +492,7 @@ export class EventOccurrenceService {
       [OccurrenceStatus.Proposed],
       OccurrenceStatus.Confirmed,
       (decidedAt) => ({ confirmedAt: decidedAt }),
-      { field: 'confirmedAt', refuseOnCancelledEvent: true, refuseOncePassed: true },
+      { field: 'confirmedAt', refuseOncePassed: true },
     );
   }
 
@@ -570,10 +570,13 @@ export class EventOccurrenceService {
    * event is reopened, rather than reviving the date (#795). The write
    * repeats the status it read.
    *
-   * With `refuseOnCancelledEvent`, it also reads the event's cancel under
-   * the lock ({@link assertEventNotCancelled}), after the ceiling, so a
-   * confirm on a cancelled event answers 400 to a caller who may confirm the
-   * date.
+   * A cancelled or archived event refuses every transition
+   * ({@link assertEventTakesPlanning}, #956), after the ceiling and before
+   * the date's own state. A cancel leaves every date Cancelled or Declined,
+   * and an archived event's dates have mostly passed, so judged the other way
+   * round nearly every refusal would be about the date and never name the
+   * event. The event is read beside each read of the date: before the lock to
+   * answer early, and under it, where a cancel or archive can't slip in.
    *
    * With `refuseOncePassed`, a date that has passed answers 400, so a
    * confirm can't record a past date as one that is still ahead (#1005). The
@@ -594,11 +597,7 @@ export class EventOccurrenceService {
     allowedFrom: OccurrenceStatus[],
     newStatus: OccurrenceStatus,
     stamps: (decidedAt: Date) => Record<string, unknown>,
-    {
-      field,
-      refuseOnCancelledEvent = false,
-      refuseOncePassed = false,
-    }: { field: OccurrenceStatusField; refuseOnCancelledEvent?: boolean; refuseOncePassed?: boolean },
+    { field, refuseOncePassed = false }: { field: OccurrenceStatusField; refuseOncePassed?: boolean },
   ): Promise<OccurrenceDetail> {
     const initiatedAt = new Date();
     const actingUserId = resolveActingUserIdOrNull(this.abilityService);
@@ -625,6 +624,7 @@ export class EventOccurrenceService {
 
     const transition = { allowedFrom, newStatus };
     const existing = await readStatus(this.db);
+    await assertEventTakesPlanning(this.db, eventId);
     assertTransitionAllowed(existing, transition);
 
     if (refuseOncePassed) {
@@ -645,11 +645,7 @@ export class EventOccurrenceService {
         const decidedAt = new Date();
 
         const current = await readStatus(tx);
-
-        if (refuseOnCancelledEvent) {
-          await assertEventNotCancelled(tx, eventId);
-        }
-
+        await assertEventTakesPlanning(tx, eventId);
         assertTransitionAllowed(current, transition);
 
         if (refuseOncePassed) {
@@ -726,10 +722,14 @@ export class EventOccurrenceService {
     });
 
     assert(occurrence, new NotFoundException(t('errors.occurrence.not_found', { occurrenceId, eventId })));
+    // The event answers before the date, as for a status change: its cancel or
+    // archive is usually why the date takes no votes (#956).
+    await assertEventTakesPlanning(this.db, eventId);
     assertTakesVotes(occurrence, initiatedAt);
 
     const { vote, existingVote } = await this.db.$transaction(async (tx) => {
       await shareLiveEvent(tx, eventId);
+      await assertEventTakesPlanning(tx, eventId);
 
       // The checks above can be overtaken: a confirm, or an edit moving the
       // date into the past, commits between them and the write (#1005).

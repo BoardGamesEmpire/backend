@@ -59,6 +59,10 @@ import {
 
 const COND = { id: 'sentinel-condition' };
 
+/** The event's row as the writes read it: neither cancelled nor archived unless a test says so (#956). */
+const eventRow = (overrides: Partial<Event> = {}) =>
+  ({ id: 'event-1', householdId: null, archivedAt: null, cancelledAt: null, ...overrides }) as Event;
+
 describe('EventGameNominationService', () => {
   let service: EventGameNominationService;
   let db: MockDatabaseService;
@@ -93,7 +97,7 @@ describe('EventGameNominationService', () => {
     service = ctx.module.get(EventGameNominationService);
     compose = jest.spyOn(ctx.module.get(ScopeComposer), 'compose');
     db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1' } as EventAttendee);
-    db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+    db.event.findUnique.mockResolvedValue(eventRow());
     // The event is live under each write's lock (#1065).
     db.event.count.mockResolvedValue(1);
     // The attendee read that names a lineup game's supplier, and a
@@ -1452,7 +1456,7 @@ describe('EventGameNominationService', () => {
   // path checks the row it is about to write: the event named in the path,
   // and that event's household for the household-bound grants.
   it('nominate checks the create against the nomination it is about to write', async () => {
-    db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+    db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
     db.eventPolicy.findUnique.mockResolvedValue({
       gameAdditionMode: 'RequiresVote',
       votingWindowHours: null,
@@ -1622,7 +1626,7 @@ describe('EventGameNominationService', () => {
   });
 
   it('directAddGame binds an event-level add to the event in the path and its household', async () => {
-    db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+    db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
     db.eventPolicy.findUnique.mockResolvedValue({
       gameAdditionMode: GameAdditionMode.Direct,
       votingWindowHours: null,
@@ -1648,7 +1652,7 @@ describe('EventGameNominationService', () => {
   // the occurrence's, so the occurrence is resolved within the event first and
   // the subject is built from what was found, not from what was claimed.
   it('directAddGame binds an occurrence-level add through the occurrence, resolved within the event', async () => {
-    db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+    db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
     db.eventOccurrence.findUnique.mockResolvedValue({ id: 'occ-1' } as EventOccurrence);
     db.eventPolicy.findUnique.mockResolvedValue({
       gameAdditionMode: GameAdditionMode.Direct,
@@ -2114,6 +2118,150 @@ describe('EventGameNominationService', () => {
         expect((rejection as NotFoundException).getResponse()).toEqual(t('errors.event.not_found', { id: 'event-1' }));
       },
     );
+  });
+
+  // The host reopens or unarchives the event first. A nominator can still
+  // take their own nomination back (#956).
+  describe('a write on a cancelled or archived event (#956)', () => {
+    const AT = new Date('2026-06-01T12:00:00.000Z');
+
+    const STATES = [
+      ['cancelled', { cancelledAt: AT }, 'EVENT_CANCELLED'],
+      ['archived', { archivedAt: AT }, 'EVENT_ARCHIVED'],
+    ] as const;
+
+    /** Whether the write's transaction returned, so a write inside one that didn't was rolled back. */
+    let committed: boolean;
+
+    /** The writes that settle a nomination, each through its own route and from its own status. */
+    const settles = [
+      {
+        name: 'resolveNomination',
+        status: NominationStatus.Open,
+        run: () => service.resolveNomination('event-1', 'nom-1'),
+      },
+      {
+        name: 'hostApprove',
+        status: NominationStatus.AwaitingApproval,
+        run: () => service.hostApprove('event-1', 'nom-1'),
+      },
+      {
+        name: 'hostReject',
+        status: NominationStatus.AwaitingApproval,
+        run: () => service.hostReject('event-1', 'nom-1'),
+      },
+    ];
+
+    const adds = [
+      {
+        name: 'nominate',
+        run: () => service.nominate('event-1', { platformGameId: 'pg-1', suppliedFromId: 'gl-1' } as NominateGameDto),
+      },
+      {
+        name: 'directAddGame',
+        run: () => service.directAddGame('event-1', { platformGameId: 'pg-1', suppliedById: 'gl-1' } as never),
+      },
+    ];
+
+    /** Each raw read finds its row: the supplier, `supplier`, and the nomination in `status`. */
+    const arrange = (status: NominationStatus, supplier = lockedSupplier()) => {
+      db.eventGameNomination.findUnique.mockResolvedValue(nominationRow({ status }));
+      db.$queryRaw.mockImplementation(((query: unknown) =>
+        Promise.resolve(
+          /FROM attendee_game_lists/.test(rawQueryText(query)) ? [supplier] : [{ status, occurrenceId: null }],
+        )) as never);
+      // A vote that passes, so a resolve would add the game to the lineup.
+      db.eventGameVote.findMany.mockResolvedValue([{ voteType: VoteType.For, attendeeId: 'att-in' }] as never);
+      db.eventAttendee.findMany.mockResolvedValue([
+        { id: 'att-in', ...voter(EventParticipationStatus.Attending) },
+      ] as never);
+      db.eventGameNomination.update.mockResolvedValue(nominationRow({ status: NominationStatus.Passed }));
+    };
+
+    const expectRefused = async (run: () => Promise<unknown>, code: string) => {
+      await expect(run()).rejects.toMatchObject({ status: Http.BadRequest, code });
+
+      expect(committed).toBe(false);
+      expect(db.eventGameNomination.create).not.toHaveBeenCalled();
+      expect(db.eventGame.create).not.toHaveBeenCalled();
+      expect(db.eventGameVote.upsert).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      // The refusal is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      committed = false;
+      db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
+        const result = await work(db);
+        committed = true;
+
+        return result;
+      }) as never);
+      db.eventPolicy.findUnique.mockResolvedValue({
+        gameAdditionMode: GameAdditionMode.Direct,
+        votingWindowHours: null,
+      } as EventPolicy);
+    });
+
+    describe.each(STATES)('%s', (_state, stamp, code) => {
+      beforeEach(() => {
+        db.event.findUnique.mockResolvedValue(eventRow(stamp));
+      });
+
+      it.each(adds)('refuses $name (#956)', async ({ run }) => {
+        arrange(NominationStatus.Open);
+
+        await expectRefused(run, code);
+      });
+
+      it.each(adds)('refuses $name before judging a supplier who also left (#956)', async ({ run }) => {
+        arrange(NominationStatus.Open, lockedSupplier({ status: EventParticipationStatus.NotAttending }));
+
+        await expectRefused(run, code);
+      });
+
+      it('refuses a vote on a nomination (#956)', async () => {
+        arrange(NominationStatus.Open);
+
+        await expectRefused(() => service.castVote('event-1', 'nom-1', { voteType: VoteType.For }), code);
+      });
+
+      // The grant is in the update's where, so the update runs first and the
+      // refusal rolls it back, before the game would join the lineup.
+      it.each(settles)('refuses $name, rolling its update back (#956)', async ({ status, run }) => {
+        arrange(status);
+
+        await expectRefused(run, code);
+        expect(db.eventGameNomination.update).toHaveBeenCalled();
+      });
+
+      it.each(settles)(
+        "answers 403, not the event's state, to $name by a caller who may not (#956)",
+        async ({ status, run }) => {
+          arrange(status);
+          db.eventGameNomination.update.mockRejectedValue(
+            new Prisma.PrismaClientKnownRequestError('No record was found for an update.', {
+              code: 'P2025',
+              clientVersion: 'test',
+            }),
+          );
+
+          await expect(run()).rejects.toThrow(ForbiddenException);
+          expect(emitter.emit).not.toHaveBeenCalled();
+        },
+      );
+
+      it('still withdraws a nomination (#956)', async () => {
+        arrange(NominationStatus.Open);
+        db.eventGameNomination.update.mockResolvedValue(nominationRow({ status: NominationStatus.Withdrawn }));
+
+        await expect(service.withdraw('event-1', 'nom-1')).resolves.toMatchObject({
+          status: NominationStatus.Withdrawn,
+        });
+        expect(emitter.emit).toHaveBeenCalledWith(NominationWithdrawnEvent.eventName, expect.anything());
+      });
+    });
   });
 });
 

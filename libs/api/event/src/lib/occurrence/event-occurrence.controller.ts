@@ -7,6 +7,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiSecurity, ApiTag
 import { Http } from '@status/codes';
 import { from } from 'rxjs';
 import { map, tap } from 'rxjs/operators';
+import { EVENT_TAKES_NO_PLANNING_DESCRIPTION } from '../lifecycle/event-state-descriptions.constant';
 import {
   OCCURRENCE_LIVE_DESCRIPTION,
   OCCURRENCE_POLICY_DESCRIPTION,
@@ -72,7 +73,7 @@ export class EventOccurrenceController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The event is cancelled; it takes one date and already has one that is proposed or confirmed ' +
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; it takes one date and already has one that is proposed or confirmed ` +
       '(code OCCURRENCE_FIXED_MODE_HAS_DATE); or it already has 100 dates, cancelled and declined ones counted ' +
       '(code EVENT_DATE_LIMIT_REACHED)',
   })
@@ -97,8 +98,8 @@ export class EventOccurrenceController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The request moves the start or end of a date that has ended (code OCCURRENCE_ENDED): a host reopens it ' +
-      'first (#1747)',
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the request moves the start or end of a date that has ended ` +
+      '(code OCCURRENCE_ENDED): a host reopens it first (#1747)',
   })
   // A permission bound only to status columns can edit none of these, so it
   // is refused here rather than by the write's ceiling (#979).
@@ -122,6 +123,10 @@ export class EventOccurrenceController {
   })
   @ApiParam({ name: 'occurrenceId', type: String })
   @ApiResponse({ status: Http.Ok, description: 'Occurrence removed' })
+  @ApiResponse({
+    status: Http.BadRequest,
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the date is confirmed, and is cancelled before it is removed`,
+  })
   @CheckPolicies((ability) => ability.can(Action.delete, ResourceType.EventOccurrence))
   @Delete(':occurrenceId')
   removeOccurrence(@Param('eventId') eventId: string, @Param('occurrenceId') occurrenceId: string) {
@@ -142,7 +147,8 @@ export class EventOccurrenceController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED), its event is cancelled, or the date has passed (code OCCURRENCE_DATE_PASSED)',
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; the date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED); ` +
+      'or it has passed (code OCCURRENCE_DATE_PASSED)',
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventOccurrence, 'confirmedAt'))
   @Post(':occurrenceId/confirm')
@@ -162,7 +168,7 @@ export class EventOccurrenceController {
   @ApiResponse({ status: Http.Created, description: 'Occurrence declined' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'The date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the date is not proposed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)`,
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventOccurrence, 'declinedAt'))
   @Post(':occurrenceId/decline')
@@ -182,7 +188,7 @@ export class EventOccurrenceController {
   @ApiResponse({ status: Http.Created, description: 'Occurrence cancelled' })
   @ApiResponse({
     status: Http.BadRequest,
-    description: 'The date is not confirmed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)',
+    description: `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; or the date is not confirmed (code OCCURRENCE_TRANSITION_NOT_ALLOWED)`,
   })
   @CheckPolicies((ability) => ability.can(Action.update, ResourceType.EventOccurrence, 'cancelledAt'))
   @Post(':occurrenceId/cancel')
@@ -202,7 +208,8 @@ export class EventOccurrenceController {
   @ApiResponse({
     status: Http.BadRequest,
     description:
-      'The date is not proposed (code OCCURRENCE_NOT_PROPOSED), or it has passed (code OCCURRENCE_DATE_PASSED)',
+      `${EVENT_TAKES_NO_PLANNING_DESCRIPTION}; the date is not proposed (code OCCURRENCE_NOT_PROPOSED); ` +
+      'or it has passed (code OCCURRENCE_DATE_PASSED)',
   })
   @CheckPolicies((ability) => ability.can(Action.create, ResourceType.EventAvailabilityVote))
   @Post(':occurrenceId/availability')

@@ -12,8 +12,8 @@ import { inviteAndAccept } from './event-join';
 import { createEventClient, EVENTS_PATH } from './event-request';
 import { eventEnvelope, listEventsEnvelope, occurrenceEnvelope } from './event-wire';
 
-const CANCELLED = 'This event is cancelled. Reopen it first.';
-const ARCHIVED = 'This event is archived. Unarchive it first.';
+const CANCELLED = "This event is cancelled. This can't be done until it's reopened.";
+const ARCHIVED = "This event is archived. This can't be done until it's unarchived.";
 const NOT_ARCHIVABLE = 'Only a cancelled event, or one whose dates have all passed, can be archived.';
 
 /**
@@ -136,7 +136,9 @@ describe('event cancel, reopen and archive (#795)', () => {
 
       // The sentinel: the invitee's answer tells the host. Once it arrives,
       // a cancel notification to the host would have too. Accepting left them
-      // Attending, and an unchanged answer tells nobody (#742, #903).
+      // Attending, and an unchanged answer tells nobody (#742, #903). A
+      // cancelled event takes no RSVP, so it is reopened first (#956).
+      await transition(host, eventId, 'reopen').expect(200);
       await rsvp(invitee, eventId, 'Maybe');
       const hostList = await unreadOnceHolding(host, NotificationType.EventRsvpReceived, eventId);
       expect(notificationsOf(hostList, NotificationType.EventCancelled, eventId)).toEqual([]);

@@ -62,6 +62,10 @@ import { OfferRefusal } from './offer-outcome';
 
 const COND = { id: 'sentinel-condition' };
 
+/** The event's row as the writes read it: neither cancelled nor archived unless a test says so (#956). */
+const eventRow = (overrides: Partial<Event> = {}) =>
+  ({ id: 'event-1', householdId: null, archivedAt: null, cancelledAt: null, ...overrides }) as Event;
+
 describe('EventAttendeeService', () => {
   let service: EventAttendeeService;
   let db: MockDatabaseService;
@@ -133,6 +137,7 @@ describe('EventAttendeeService', () => {
       Promise.resolve({ id: args.where.id })) as never);
     // The event is live, before each write's lock and under it (#1065).
     db.event.count.mockResolvedValue(1);
+    db.event.findUnique.mockResolvedValue(eventRow());
   });
 
   /** The status write's row: an attendee of event-1 who has not been removed. */
@@ -244,7 +249,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('addAttendee emits an AttendeeAddedEvent with the created row snapshot', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       abilityService.getActingUserId.mockReturnValue('user-host');
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-host' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(
@@ -271,7 +276,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('dates an attendee added with an answer, and not one added as invited (#1027)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       abilityService.getActingUserId.mockReturnValue('user-host');
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-host' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(
@@ -529,7 +534,7 @@ describe('EventAttendeeService', () => {
       const standing = (role: SystemRole | null) =>
         db.eventAttendee.findUniqueOrThrow.mockResolvedValueOnce({
           role: role === null ? null : roleRow(role),
-          event: { householdId: 'hh-1' },
+          event: { householdId: 'hh-1', archivedAt: null },
         } as never);
 
       const changed = (overrides: object = {}) => ({
@@ -1338,7 +1343,7 @@ describe('EventAttendeeService', () => {
   describe('the direct add, for people without an account (#742)', () => {
     beforeEach(() => {
       abilityService.getActingUserId.mockReturnValue('user-actor');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-actor' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(
         makeEventAttendee({ id: 'att-new', eventId: 'event-1', userId: null, guestName: 'Pat' }),
@@ -1406,7 +1411,7 @@ describe('EventAttendeeService', () => {
   describe('addAttendee authorization (#539)', () => {
     beforeEach(() => {
       abilityService.getActingUserId.mockReturnValue('user-actor');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-actor' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(
         makeEventAttendee({ id: 'att-new', eventId: 'event-1', userId: null, guestName: 'Pat' }),
@@ -1508,7 +1513,7 @@ describe('EventAttendeeService', () => {
     it('serves no collection column beyond id and medium at any offered-game site (#1185)', async () => {
       expect(Object.keys(OFFERED_GAME_SELECT.collection.select)).toEqual(['id', 'medium', 'platformGame']);
 
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1533,7 +1538,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('answers the add with the offered game, its base games and supplies read (#1187)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1561,7 +1566,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('addGameToList emits a GameAddedToListEvent (create) for the new row', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1586,7 +1591,7 @@ describe('EventAttendeeService', () => {
     // (attendee, game) key: putting the game back revives it.
     it('addGameToList revives an entry taken off the list, as an update', async () => {
       const removedAt = new Date('2026-10-15T12:00:00Z');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1616,7 +1621,7 @@ describe('EventAttendeeService', () => {
     // error (#238).
     it('answers a revive that a concurrent add beat with 409, logged at debug and not at error (#238)', async () => {
       const removedAt = new Date('2026-10-15T12:00:00Z');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1643,7 +1648,7 @@ describe('EventAttendeeService', () => {
     // about to write, carrying the attendee's user and event so both grants
     // can bind.
     it('addGameToList checks the create against the entry it is about to write', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -1665,7 +1670,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('addGameToList refuses an attendee added by name with 400 ATTENDEE_HAS_NO_COLLECTION, and writes nothing (#1210)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: null } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-2',
@@ -1691,7 +1696,7 @@ describe('EventAttendeeService', () => {
     // no collection, so an entry removed from one is refused for that reason,
     // not as removed (#1210).
     it('addGameToList refuses an attendee added by name offered a removed entry with 400 ATTENDEE_HAS_NO_COLLECTION (#1210)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: null } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-2',
@@ -1714,7 +1719,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('addGameToList answers 404 for a missing entry before the attendee check (#1210)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: null } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue(null);
 
@@ -1724,7 +1729,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('addGameToList refuses before writing when the instance check denies', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       abilityService.assertCurrentActorCan.mockImplementation(() => {
         throw new ForbiddenException();
@@ -1949,7 +1954,7 @@ describe('EventAttendeeService', () => {
 
     it("attaches the added attendee's games to addAttendee", async () => {
       abilityService.getActingUserId.mockReturnValue('user-actor');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-actor' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(
         makeEventAttendee({ id: 'att-new', eventId: 'event-1', userId: null, guestName: 'Pat' }),
@@ -1994,7 +1999,7 @@ describe('EventAttendeeService', () => {
       });
 
       abilityService.getActingUserId.mockReturnValue('user-actor');
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-actor' } as EventAttendee);
       db.eventAttendee.create.mockResolvedValue(makeEventAttendee({ id: 'att-new', eventId: 'event-1' }));
       forAttendees.mockRejectedValueOnce(unique);
@@ -2060,7 +2065,7 @@ describe('EventAttendeeService', () => {
     };
 
     beforeEach(() => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
     });
 
@@ -2164,6 +2169,210 @@ describe('EventAttendeeService', () => {
     });
   });
 
+  // A cancelled or archived event takes no answers, attendees or offers until
+  // the host reopens or unarchives it. Taking back what someone brought to it
+  // still goes through (#956).
+  describe('a write on a cancelled or archived event (#956)', () => {
+    const AT = new Date('2026-06-01T12:00:00.000Z');
+
+    const STATES = [
+      ['cancelled', { cancelledAt: AT }, 'EVENT_CANCELLED'],
+      ['archived', { archivedAt: AT }, 'EVENT_ARCHIVED'],
+    ] as const;
+
+    const refusal = (code: string) => ({ status: Http.BadRequest, code });
+
+    const expectNothingAnnounced = () => {
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(invites.emit).not.toHaveBeenCalled();
+      expect(permissions.invalidateUser).not.toHaveBeenCalled();
+      // The refusal is the route's answer, not a failure (#238).
+      expect(errorLog).not.toHaveBeenCalled();
+    };
+
+    /** An entry in user-1's collection, which they may offer. */
+    const collectionEntry = { userId: 'user-1', deletedAt: null, productId: null };
+
+    beforeEach(() => {
+      db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
+      db.eventAttendee.update.mockResolvedValue(attendeeRow({ status: EventParticipationStatus.Attending }));
+      db.gameCollection.findUnique.mockResolvedValue(collectionEntry as GameCollection);
+      db.gameCollection.findMany.mockResolvedValue([
+        { id: 'col-1', ...collectionEntry, platformGame: { gameId: 'g-1' } },
+      ] as never);
+      db.eventAttendeeGameList.findFirst.mockResolvedValue(null);
+      db.eventAttendeeGameList.create.mockResolvedValue(makeOfferedGameEntry('gl-1') as never);
+      lockedAttendee({ status: EventParticipationStatus.Invited, notes: null, removedAt: null });
+    });
+
+    describe.each(STATES)('%s', (_state, stamp, code) => {
+      beforeEach(() => {
+        db.event.findUnique.mockResolvedValue(eventRow(stamp));
+      });
+
+      it('refuses adding an attendee, under the event lock (#956)', async () => {
+        await expect(service.addAttendee('event-1', { guestName: 'Pat' })).rejects.toMatchObject(refusal(code));
+
+        expect(rawQueryText(db.$queryRaw.mock.calls[0][0])).toMatch(/FROM events WHERE id = \? FOR SHARE$/);
+        expect(db.eventAttendee.create).not.toHaveBeenCalled();
+        expectNothingAnnounced();
+      });
+
+      // The grant is in the update's where, so the update runs first and the
+      // refusal rolls it back: a caller without the grant must not learn the
+      // event's state. What follows the update must not run.
+      it.each(Object.values(EventParticipationStatus))(
+        'refuses an RSVP of %s, before the games it would move (#956)',
+        async (status) => {
+          let committed = false;
+          db.$transaction.mockImplementation((async (work: (tx: MockDatabaseService) => Promise<unknown>) => {
+            const result = await work(db);
+            committed = true;
+
+            return result;
+          }) as never);
+
+          await expect(service.updateStatus('event-1', 'att-1', { status })).rejects.toMatchObject(refusal(code));
+
+          expect(committed).toBe(false);
+          expect(db.eventGameNomination.updateManyAndReturn).not.toHaveBeenCalled();
+          expectNothingAnnounced();
+        },
+      );
+
+      it('refuses an RSVP that changes nothing (#956)', async () => {
+        lockedAttendee({ status: EventParticipationStatus.Attending, notes: null, removedAt: null });
+
+        await expect(
+          service.updateStatus('event-1', 'att-1', { status: EventParticipationStatus.Attending }),
+        ).rejects.toMatchObject(refusal(code));
+        expectNothingAnnounced();
+      });
+
+      it("answers 403, not the event's state, to an RSVP the caller may not send (#956)", async () => {
+        db.eventAttendee.update.mockRejectedValue(recordNotFound());
+
+        await expect(
+          service.updateStatus('event-1', 'att-1', { status: EventParticipationStatus.Attending }),
+        ).rejects.toThrow(ForbiddenException);
+        expectNothingAnnounced();
+      });
+
+      it('refuses an offer, one game or several (#956)', async () => {
+        await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toMatchObject(
+          refusal(code),
+        );
+        await expect(
+          service.offerGames('event-1', 'att-1', { items: [{ collectionId: 'col-1' }] }),
+        ).rejects.toMatchObject(refusal(code));
+
+        expect(db.eventAttendeeGameList.create).not.toHaveBeenCalled();
+        expectNothingAnnounced();
+      });
+
+      // It writes nothing, so it never reaches the check under the lock.
+      it('refuses a batch whose games are all offered already (#956)', async () => {
+        db.eventAttendeeGameList.findMany.mockResolvedValue([
+          { ...makeOfferedGameEntry('gl-1'), collectionId: 'col-1', removedAt: null },
+        ] as never);
+
+        await expect(
+          service.offerGames('event-1', 'att-1', { items: [{ collectionId: 'col-1' }] }),
+        ).rejects.toMatchObject(refusal(code));
+      });
+
+      it("answers 403, not the event's state, to an offer the caller may not make (#956)", async () => {
+        abilityService.assertCurrentActorCan.mockImplementation(() => {
+          throw new ForbiddenException();
+        });
+
+        await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toThrow(
+          ForbiddenException,
+        );
+      });
+
+      // A cancel or archive that commits after the first check, while the
+      // offer waits for the event's row.
+      it('refuses an offer when the event changes before its lock (#956)', async () => {
+        db.event.findUnique.mockImplementation((async () =>
+          eventRow(db.$queryRaw.mock.calls.length > 0 ? stamp : {})) as never);
+
+        await expect(service.addGameToList('event-1', 'att-1', { collectionId: 'col-1' })).rejects.toMatchObject(
+          refusal(code),
+        );
+
+        expect(db.eventAttendeeGameList.create).not.toHaveBeenCalled();
+        expectNothingAnnounced();
+      });
+
+      it('still removes an attendee (#956)', async () => {
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(attendeeRow({ removedAt: AT }));
+
+        await expect(service.removeAttendee('event-1', 'att-1')).resolves.toMatchObject({ id: 'att-1' });
+        expect(emitter.emit).toHaveBeenCalledWith(AttendeeRemovedEvent.eventName, expect.anything());
+      });
+
+      it('still takes an offered game back (#956)', async () => {
+        const entry = makeEventAttendeeGameList('att-1', 'col-1', { id: 'gl-1' });
+        db.eventAttendeeGameList.findUnique.mockResolvedValue(entry);
+        db.$queryRaw.mockResolvedValue([{ removedAt: null }] as never);
+        db.eventAttendeeGameList.count.mockResolvedValue(1);
+        db.eventGameNomination.count.mockResolvedValue(0);
+        db.eventGame.count.mockResolvedValue(0);
+        db.eventAttendeeGameList.update.mockResolvedValue({ ...entry, removedAt: AT });
+
+        await expect(service.removeGameFromList('event-1', 'att-1', 'gl-1')).resolves.toMatchObject({ id: 'gl-1' });
+        expect(emitter.emit).toHaveBeenCalledWith(GameRemovedFromListEvent.eventName, expect.anything());
+      });
+    });
+
+    // A role is the host's upkeep: a cancelled event takes it, an archived one
+    // doesn't.
+    describe("changing an attendee's role", () => {
+      const change = () => service.changeRole('event-1', 'att-1', { role: SystemRole.EventOrganizer });
+
+      const standingOn = (event: { archivedAt: Date | null }, role: SystemRole = SystemRole.EventParticipant) =>
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValueOnce({
+          role: { role: { name: role } },
+          event: { householdId: null, ...event },
+        } as never);
+
+      it('goes through on a cancelled event (#956)', async () => {
+        db.event.findUnique.mockResolvedValue(eventRow({ cancelledAt: AT }));
+        standingOn({ archivedAt: null });
+        db.eventAttendee.findUniqueOrThrow.mockResolvedValue(attendeeRow());
+        db.eventAttendee.findUnique.mockResolvedValue({
+          ...attendeeRow(),
+          role: { role: { name: SystemRole.EventOrganizer, permissions: [] } },
+          event: { cancelledAt: AT, archivedAt: null, policy: null },
+          chatState: null,
+        } as never);
+
+        await expect(change()).resolves.toMatchObject({ id: 'att-1' });
+        expect(db.eventAttendeeRole.upsert).toHaveBeenCalled();
+      });
+
+      // The host's row answers for the archive too, not for the fixed role.
+      it.each([SystemRole.EventParticipant, SystemRole.EventOrganizer, SystemRole.EventHost])(
+        'is refused on an archived event, from %s (#956)',
+        async (held) => {
+          standingOn({ archivedAt: AT }, held);
+
+          await expect(change()).rejects.toMatchObject(refusal('EVENT_ARCHIVED'));
+          expect(db.eventAttendeeRole.upsert).not.toHaveBeenCalled();
+          expectNothingAnnounced();
+        },
+      );
+
+      it('answers 403 on an archived event to a caller who may not make it (#956)', async () => {
+        standingOn({ archivedAt: AT });
+        abilityService.currentActorCan.mockReturnValue(false);
+
+        await expect(change()).rejects.toThrow(ForbiddenException);
+      });
+    });
+  });
+
   // #1188: each id is judged as the single add judges one, a bad id loses
   // nothing else, and the answer says what happened to each.
   describe('offerGames (#1188)', () => {
@@ -2207,7 +2416,7 @@ describe('EventAttendeeService', () => {
       entries?: ReturnType<typeof listed>[];
       links?: { baseGameId: string; expansionGameId: string }[];
     }) => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: 'hh-1' } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow({ householdId: 'hh-1' }));
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findMany.mockImplementation((async (args: { where: { id: { in: string[] } } }) =>
         collections.filter(({ id }) => args.where.id.in.includes(id))) as never);
@@ -2633,7 +2842,7 @@ describe('EventAttendeeService', () => {
     });
 
     it('answers the single add of a product with 400 PRODUCT_NOT_OFFERABLE, and writes nothing (#1573)', async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -2809,7 +3018,7 @@ describe('EventAttendeeService', () => {
     // The batch refuses this id as notFound; the single add answered 500.
     // A refusal, logged at debug and never at error (#238).
     it("answers the single add's create that finds no collection entry to connect with 404, as the batch does (#1188, #238)", async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
@@ -2863,7 +3072,7 @@ describe('EventAttendeeService', () => {
 
     // The single add maps the shared judgement to the answers it always gave.
     it("keeps the single add's answers unchanged", async () => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
 
       db.gameCollection.findUnique.mockResolvedValue(null);
@@ -2907,7 +3116,7 @@ describe('EventAttendeeService', () => {
   // (#238, #1426).
   describe('an unexpected failure at a write', () => {
     beforeEach(() => {
-      db.event.findUnique.mockResolvedValue({ id: 'event-1', householdId: null } as Event);
+      db.event.findUnique.mockResolvedValue(eventRow());
       db.eventAttendee.findUnique.mockResolvedValue({ id: 'att-1', userId: 'user-1' } as EventAttendee);
       db.gameCollection.findUnique.mockResolvedValue({
         userId: 'user-1',
