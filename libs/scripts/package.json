@@ -20,6 +20,7 @@
             "externalDependencies": [
               "jest",
               "@nx/jest",
+              "joi",
               "reflect-metadata",
               "@swc/jest",
               "@prisma/get-dmmf",
