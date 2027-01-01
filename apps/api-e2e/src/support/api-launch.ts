@@ -55,8 +55,16 @@ async function answersOk(url: string): Promise<boolean> {
  * fresh one on each attempt, never the public port, which the API would refuse
  * at boot. The API binds it before the public one and exits if it can't, so
  * the public port answering means it is up. Readiness checks both anyway.
+ *
+ * `onLine` gets every line the API logs, from its first, for a spec that reads
+ * what it says at startup (#1020).
  */
-export async function launchApi(env: NodeJS.ProcessEnv, mediaRoot: string, pluginsRoot: string): Promise<LaunchedApi> {
+export async function launchApi(
+  env: NodeJS.ProcessEnv,
+  mediaRoot: string,
+  pluginsRoot: string,
+  onLine?: (line: string) => void,
+): Promise<LaunchedApi> {
   requireBundle('API', API_BUNDLE, '@boardgamesempire/api:build');
 
   const verbose = env[E2E_VERBOSE_VAR] === 'true';
@@ -76,6 +84,7 @@ export async function launchApi(env: NodeJS.ProcessEnv, mediaRoot: string, plugi
       bundle: API_BUNDLE,
       env: { ...env, ...apiEnvOverrides({ baseUrl, mediaRoot, operationalPort, pluginsRoot, port }) },
       verbose,
+      onLine,
       isReady: async () =>
         (await answersOk(`${baseUrl}/health/ready`)) && (await answersOk(`${operationalUrl}/health/live`)),
       timeoutMs: READINESS_TIMEOUT_MS,

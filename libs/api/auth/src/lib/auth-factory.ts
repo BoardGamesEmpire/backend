@@ -38,6 +38,7 @@ import { idsAllowingUnverifiedEmail, readOidcProviders, unlistedOidcVariables } 
 import { AUTH_BASE_PATH, AUTH_CLIENT_IP_HEADER, AUTH_COOKIE_PREFIX, SESSION_FRESH_AGE_SECONDS } from './constants';
 import { notingAdapterOutages, notingDatabaseOutage } from './database-outage-note';
 import { UserCreatedEvent } from './events/auth.events';
+import { firstPassword } from './first-password.plugin';
 import { createIdTokenGate } from './id-token-gate';
 import { mapOidcProfile, OIDC_SCOPES } from './oidc-profile';
 import { createPasswordReset, passwordResetDeps } from './password-reset';
@@ -49,8 +50,10 @@ import { providerPictureOnly } from './provider-picture';
 import { createProviderUserInfo } from './provider-user-info';
 import { createSettingGates, settingGateDeps } from './setting-gates';
 import { createSignOutHook } from './sign-out-hook';
+import { createUnlinkGuard, unlinkGuardDeps } from './unlink-guard';
 import { createUserRemovalGate, userRemovalGateDeps } from './user-removal-gate';
 import { createUsernameVariants } from './username-variant';
+import { hasWorkingSignInMethod } from './working-sign-in-method';
 
 interface UserCreatedHookDeps {
   auditContext?: AuditContextService;
@@ -177,6 +180,8 @@ export function authFactory(
   const settingGates = createSettingGates(gateDeps);
   const banFlagGate = createBanFlagGate(gateDeps.render);
   const userRemovalGate = createUserRemovalGate(userRemovalGateDeps(prisma, gateDeps.render));
+  const acceptedSignInMethods = { passwordSignIn: options.useEmailPass, providerIds };
+  const unlinkGuard = createUnlinkGuard(unlinkGuardDeps(prisma, acceptedSignInMethods, gateDeps.render));
   const signOutHook = createSignOutHook({ render: gateDeps.render });
   const idTokenGate = createIdTokenGate(gateDeps.render);
   const providerLinkFreshness = createProviderLinkFreshness({ render: gateDeps.render });
@@ -207,6 +212,14 @@ export function authFactory(
     // (`utils/auth.ts`), which serves no requests; the api's comes from
     // `getOrThrow('auth.url')`, which also builds `baseURL`.
     appSignIn({ render: gateDeps.render, issuer: options.hostUrl ?? '', providerIds }),
+
+    // A first password for a user who registered through a provider (#1020).
+    firstPassword({
+      passwordSignIn: options.useEmailPass,
+      hasWorkingSignInMethod: (user) =>
+        notingDatabaseOutage(() => hasWorkingSignInMethod(prisma, acceptedSignInMethods, user)),
+      render: gateDeps.render,
+    }),
 
     // Impersonation is deliberately blocked, not removed (#408): the role map
     // withholds `user:impersonate`, so `POST /admin/impersonate-user` is denied
@@ -421,6 +434,13 @@ export function authFactory(
         // failed part way left a user who couldn't sign in (#1054, #1655).
         delete: {
           before: (user, context) => notingDatabaseOutage(() => userRemovalGate.beforeUserDelete(user, context)),
+        },
+      },
+      // An unlink must leave a sign-in method that works, which better-auth's
+      // count of rows can't tell (#1020).
+      account: {
+        delete: {
+          before: (method, context) => notingDatabaseOutage(() => unlinkGuard.beforeAccountDelete(method, context)),
         },
       },
       // A reset token lives as long as the mail settings say (#654). The
