@@ -15,14 +15,18 @@ const EXAMPLE_NAME = /^[ \t#]*([A-Z][A-Z0-9_]*)[ \t]*=/gm;
  */
 const INTERPOLATED = /(?<![$])(?:\$\$)*\$\{?([A-Za-z_][A-Za-z0-9_]*)/g;
 
-/** An indented `A:` key, and `- A=` where a service lists its environment. */
-const SET = /^(?:[ \t]+([A-Z][A-Z0-9_]*)[ \t]*:(?=\s|$)|[ \t]*-[ \t]+["']?([A-Z][A-Z0-9_]*)=)/gm;
+/**
+ * An indented `A:` key, and `- A=` or a bare `- A` where a service lists its
+ * environment; the bare one passes the host's value through.
+ */
+const SET =
+  /^(?:[ \t]+([A-Z][A-Z0-9_]*)[ \t]*:(?=\s|$)|[ \t]*-[ \t]+["']?([A-Z][A-Z0-9_]*)(?:=|["']?[ \t]*(?:[ \t]#.*)?\r?$))/gm;
 
 /**
- * Keys that aren't the server's to list: the Postgres image's own variables,
- * and `VERSION`, the Dockerfile's build argument.
+ * Names that aren't the server's to list: the Postgres image's own variables,
+ * `VERSION`, the Dockerfile's build argument, and a healthcheck's `- CMD`.
  */
-const NOT_LISTED = /^(POSTGRES_.*|VERSION)$/;
+const NOT_LISTED = /^(POSTGRES_.*|VERSION|CMD)$/;
 
 /** Whether `name` is listed, as itself or as one provider's `OIDC_<ID>_` variable. */
 function listedMatcher(listed) {

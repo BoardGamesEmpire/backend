@@ -61,6 +61,12 @@ describe('names in compose.yaml', () => {
     expect(names('', compose)).toEqual([inCompose('A'), inCompose('B')]);
   });
 
+  it('finds a variable a list passes through from the host, but not a healthcheck CMD (#2092)', () => {
+    const compose = "environment:\n  - A\n  - 'B'\n  - C # from the host\ntest:\n  - CMD\n  - CMD-SHELL\n  - Ready\n";
+
+    expect(names('', compose)).toEqual([inCompose('A'), inCompose('B'), inCompose('C')]);
+  });
+
   it('finds an interpolation in a commented-out line (#2092)', () => {
     expect(names('', '  # LOG_LEVEL: ${A:-info}\n')).toEqual([inCompose('A')]);
   });
