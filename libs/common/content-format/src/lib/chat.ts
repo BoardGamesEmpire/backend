@@ -19,7 +19,7 @@ import type {
 } from 'mdast';
 import { visit } from 'unist-util-visit';
 import { isEmptyContainer } from './markdown';
-import { joinText, trimEndSpace, trimPhrasing, wrap } from './phrasing';
+import { joinText, trimAtBreaks, trimPhrasing, wrap } from './phrasing';
 import { altText, asBlocks, sanitizeTree } from './sanitize';
 
 /** How deep lists and quotes may nest in a chat message, counted together. */
@@ -614,36 +614,6 @@ function joinAlike(nodes: readonly PhrasingContent[]): PhrasingContent[] {
 
 function isFormatting(node: PhrasingContent): node is Delete | Emphasis | Strong {
   return node.type === 'delete' || node.type === 'emphasis' || node.type === 'strong';
-}
-
-/**
- * Drops the spaces and newlines beside a break, which show as nothing, since
- * the line ends there. Markdown can only write them as character references.
- */
-function trimAtBreaks(nodes: readonly PhrasingContent[]): PhrasingContent[] {
-  const trimmed: PhrasingContent[] = [];
-
-  nodes.forEach((node, index) => {
-    if (node.type !== 'text') {
-      trimmed.push(node);
-      return;
-    }
-
-    let { value } = node;
-    if (nodes[index - 1]?.type === 'break') {
-      value = value.replace(/^[ \t\n]+/, '');
-    }
-
-    if (nodes[index + 1]?.type === 'break') {
-      value = trimEndSpace(value);
-    }
-
-    if (value !== '') {
-      trimmed.push({ ...node, value });
-    }
-  });
-
-  return trimmed;
 }
 
 /**

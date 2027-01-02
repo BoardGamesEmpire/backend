@@ -59,6 +59,36 @@ export function trimPhrasing(nodes: readonly PhrasingContent[]): PhrasingContent
   return kept;
 }
 
+/**
+ * Drops the spaces and newlines beside a break, which show as nothing, since
+ * the line ends there. Markdown can only write them as character references.
+ */
+export function trimAtBreaks(nodes: readonly PhrasingContent[]): PhrasingContent[] {
+  const trimmed: PhrasingContent[] = [];
+
+  nodes.forEach((node, index) => {
+    if (node.type !== 'text') {
+      trimmed.push(node);
+      return;
+    }
+
+    let { value } = node;
+    if (nodes[index - 1]?.type === 'break') {
+      value = value.replace(/^[ \t\n]+/, '');
+    }
+
+    if (nodes[index + 1]?.type === 'break') {
+      value = trimEndSpace(value);
+    }
+
+    if (value !== '') {
+      trimmed.push({ ...node, value });
+    }
+  });
+
+  return trimmed;
+}
+
 /** Drops a break straight after another, as a run of phrasing inside a paragraph can't end a line twice. */
 export function collapseBreaks(nodes: readonly PhrasingContent[]): PhrasingContent[] {
   return nodes.filter((node, index) => !(node.type === 'break' && nodes[index - 1]?.type === 'break'));
