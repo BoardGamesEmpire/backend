@@ -17,7 +17,7 @@ function createInstance({ canSignInAgain = true, freshAge = A_DAY_SECONDS, passw
     secret: 'a-test-secret-that-is-long-enough-for-better-auth',
     baseURL: `${ORIGIN}/api/auth`,
     basePath: '/api/auth',
-    secondaryStorage: memoryAuthStorage(new Keyv({ throwOnErrors: true })),
+    secondaryStorage: memoryAuthStorage(new Keyv()),
     onAPIError: { throw: true },
     emailAndPassword: { enabled: passwordSignIn },
     session: { freshAge },

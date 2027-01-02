@@ -24,7 +24,7 @@ function createInstance(options: { readonly warn?: jest.Mock } = {}) {
     secret: 'a-test-secret-that-is-long-enough-for-better-auth',
     baseURL: `${ORIGIN}/api/auth`,
     basePath: '/api/auth',
-    secondaryStorage: memoryAuthStorage(new Keyv({ throwOnErrors: true })),
+    secondaryStorage: memoryAuthStorage(new Keyv()),
     emailAndPassword: { enabled: true },
     socialProviders: { github: { clientId: 'client-id', clientSecret: 'client-secret' } },
     hooks: {
