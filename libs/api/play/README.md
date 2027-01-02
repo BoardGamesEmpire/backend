@@ -56,7 +56,7 @@ A play note is what one person writes about a play they are on (#2011). The mode
 
 | Level      | Who reads it, besides its author                                                                                                                                |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Private`  | Nobody, the elevated users included. `docs/adr/0012-only-its-author-reads-a-private-play-note.md` says why.                                                     |
+| `Private`  | Nobody, the elevated users included. `docs/adr/0013-only-its-author-reads-a-private-play-note.md` says why.                                                     |
 | `Side`     | The people on the side it was shared with. Whoever recorded, hosts or looks after the play doesn't unless they are on it, since they may be playing against it. |
 | `People`   | Whoever sees the play when it is limited to the people on it.                                                                                                   |
 | `Audience` | Everyone who can see the play.                                                                                                                                  |
