@@ -77,7 +77,10 @@ enum Upstream {
 
 // An item's id at another upstream, as a DataGateway reports it, such as IGDB
 // naming a game's Steam app. An import links to a game the server already has
-// only when a cross-reference matches (#925).
+// when a cross-reference matches, or when a DataGateway of the same upstream
+// already brought the same external ID. A match that would be wrong or a guess,
+// such as one of several games, is refused, and the import creates a game
+// (#925, #927).
 message CrossReference {
   // The upstream the id belongs to. UNSPECIFIED, or one the reader doesn't
   // know, makes the cross-reference meaningless.
@@ -487,7 +490,9 @@ message GameData {
   repeated DlcData dlc = 32;
 
   // The game's ids at other upstreams. An import links to a game the server
-  // already has only when one of these matches (#925).
+  // already has when one of these matches, or when a DataGateway of the same
+  // upstream already brought the same external ID. A match that would be wrong
+  // or a guess is refused, and the import creates a game (#925, #927).
   repeated CrossReference cross_references = 33;
 
   // The external ids, on this DataGateway, of the games this one is played

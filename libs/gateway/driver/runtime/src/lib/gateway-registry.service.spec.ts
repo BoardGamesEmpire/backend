@@ -10,6 +10,7 @@ import {
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
+  Upstream,
 } from '@bge/database';
 import type { SearchLanguageFormats } from '@bge/language';
 import { CACHE_REDIS_CLIENT } from '@bge/redis';
@@ -429,6 +430,7 @@ describe('GatewayRegistryService', () => {
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
         languageFormats: NO_LANGUAGE_FORMATS,
+        upstream: null,
         driver: expect.any(Function),
       });
       await expect(service.searchRoute('bgg', { platformTypes: new Set([PlatformType.PC]) })).resolves.toEqual({
@@ -437,6 +439,7 @@ describe('GatewayRegistryService', () => {
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
         languageFormats: NO_LANGUAGE_FORMATS,
+        upstream: null,
         driver: expect.any(Function),
       });
       expect(factory.create).not.toHaveBeenCalled();
@@ -485,6 +488,7 @@ describe('GatewayRegistryService', () => {
         filterableAxes: [SearchFilterAxis.ContentType],
         contentFormat: null,
         languageFormats: NO_LANGUAGE_FORMATS,
+        upstream: null,
       });
     });
 
@@ -556,6 +560,19 @@ describe('GatewayRegistryService', () => {
     });
   });
 
+  // A search result is matched against the game catalog by it (#927).
+  describe('the upstream', () => {
+    it('comes with each route and resolution, from the same read of the row', async () => {
+      coveringRow('steam', TABLETOP_GAMES);
+      table.patch('steam', { upstream: Upstream.Steam });
+      stubFactory(makeDriver());
+
+      await expect(service.searchRoute('steam', {})).resolves.toMatchObject({ upstream: 'Steam' });
+      await expect(service.resolveSearch('steam', {})).resolves.toMatchObject({ upstream: 'Steam' });
+      await expect(service.resolveWithFormats('steam', FetchExpansions)).resolves.toMatchObject({ upstream: 'Steam' });
+    });
+  });
+
   describe('the content format', () => {
     it('comes with each route and resolution, from the same read of the row', async () => {
       coveringRow('bgg', TABLETOP_GAMES);
@@ -569,6 +586,7 @@ describe('GatewayRegistryService', () => {
         filterableAxes: [],
         contentFormat: ContentFormat.Html,
         languageFormats: NO_LANGUAGE_FORMATS,
+        upstream: null,
       });
     });
 

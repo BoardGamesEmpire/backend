@@ -6,6 +6,7 @@ import {
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
+  Upstream,
 } from '@bge/database';
 import type {
   CoverageFilter,
@@ -25,6 +26,7 @@ import { InMemoryGatewayDriver } from '@boardgamesempire/gateway-driver-contract
 import * as proto from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { Observable } from 'rxjs';
 import { concat, from, lastValueFrom, of, throwError, toArray } from 'rxjs';
 import { hashedKeyPart } from './cache-key';
@@ -136,6 +138,7 @@ interface Registration {
   driver: DataGatewayDriver;
   filterableAxes: SearchFilterAxis[];
   languageFormats: SearchLanguageFormats;
+  upstream: Upstream | null;
 }
 
 /**
@@ -157,13 +160,14 @@ class FakeRegistry implements Pick<
   /**
    * Connects a DataGateway that may serve `capabilities`, every one unless
    * given, and that covers every kind of game, narrows by no axis, reads
-   * language tags and sends plain text, unless its answers say otherwise.
+   * language tags, sends plain text and has no upstream, unless its answers
+   * say otherwise.
    */
   register(
     gatewayId: string,
     driver: DataGatewayDriver,
     capabilities = EVERY_CAPABILITY,
-    answers: Partial<Pick<Registration, 'coverage' | 'filterableAxes' | 'contentFormat' | 'languageFormats'>> = {},
+    answers: Partial<Omit<Registration, 'capabilities' | 'driver'>> = {},
   ): this {
     this.drivers.set(gatewayId, {
       driver,
@@ -172,6 +176,7 @@ class FakeRegistry implements Pick<
       filterableAxes: [],
       contentFormat: ContentFormat.PlainText,
       languageFormats: BY_TAG,
+      upstream: null,
       ...answers,
     });
     return this;
@@ -197,6 +202,7 @@ class FakeRegistry implements Pick<
       filterableAxes: connected.filterableAxes,
       contentFormat: connected.contentFormat,
       languageFormats: connected.languageFormats,
+      upstream: connected.upstream,
       driver: async () => {
         this.resolved.push(gatewayId);
         return connected.driver;
@@ -209,18 +215,20 @@ class FakeRegistry implements Pick<
   }
 
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
-    const { driver, filterableAxes, contentFormat, languageFormats } = this.routed(gatewayId, capability);
+    const { driver, filterableAxes, contentFormat, languageFormats, upstream } = this.routed(gatewayId, capability);
 
-    return { driver, filterableAxes, contentFormat, languageFormats };
+    return { driver, filterableAxes, contentFormat, languageFormats, upstream };
   }
 
   async resolveSearch(gatewayId: string, filter: CoverageFilter): Promise<SearchResolution | null> {
-    const { coverage, driver, filterableAxes, contentFormat, languageFormats } = this.routed(
+    const { coverage, driver, filterableAxes, contentFormat, languageFormats, upstream } = this.routed(
       gatewayId,
       DataGatewayCapability.Search,
     );
 
-    return coverageOverlaps(coverage, filter) ? { driver, filterableAxes, contentFormat, languageFormats } : null;
+    return coverageOverlaps(coverage, filter)
+      ? { driver, filterableAxes, contentFormat, languageFormats, upstream }
+      : null;
   }
 
   private routed(gatewayId: string, capability: DataGatewayCapability): Registration {
@@ -242,6 +250,11 @@ class FakeRegistry implements Pick<
 /** The dedup lookup's argument: a GameSource by its (gateway, external id) key. */
 interface SourceLookup {
   where: { gatewayId_externalId: { externalId: string; gatewayId: string } };
+}
+
+/** The match's argument: the live games with a DataGateway link that fits (#927). */
+interface LinksLookup {
+  where: Record<string, unknown>;
 }
 
 const collect = <T>(stream: Observable<T>): Promise<T[]> => lastValueFrom(stream.pipe(toArray()));
@@ -1042,6 +1055,7 @@ describe('GatewayGameSearchService', () => {
           filterableAxes: [],
           contentFormat: ContentFormat.PlainText,
           languageFormats: BY_TAG,
+          upstream: null,
         });
 
         const frames = await collect(
@@ -1486,6 +1500,7 @@ describe('GatewayGameSearchService', () => {
         filterableAxes: [],
         contentFormat: null,
         languageFormats: BY_TAG,
+        upstream: null,
         driver: () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.7:50051')),
       });
 
@@ -1517,6 +1532,131 @@ describe('GatewayGameSearchService', () => {
       } finally {
         warn.mockRestore();
       }
+    });
+  });
+
+  // A result another DataGateway already brought is the same game, so it is in
+  // the catalog as an import of it would find (#927).
+  describe('a game another DataGateway brought (#927)', () => {
+    const portal = searchHit('620', 'Portal 2');
+    const portalAtIgdb: proto.GameSearchData = {
+      ...searchHit('71', 'Portal 2'),
+      crossReferences: [{ id: '620', upstream: proto.Upstream.UPSTREAM_STEAM }],
+    };
+
+    /** How a DataGateway link of the stored game can name each result. */
+    const NAMED_BY_A_LINK = { crossReferences: { some: { itemId: '620', upstream: 'Steam' } } };
+    const LINKED_TO_THE_APP = { externalId: { in: ['620'] }, gateway: { is: { upstream: 'Steam' } } };
+
+    /** Answers a lookup that asks for `link` with a link of each game, and any other with none. */
+    const linked = (link: unknown, ...gameIds: string[]) =>
+      db.gameSource.findMany.mockImplementation((async ({ where: { game: _live, ...asked } }: LinksLookup) =>
+        isDeepStrictEqual(asked, link)
+          ? gameIds.map((gameId) => ({ gameId, game: { contentType: ContentType.BaseGame, gameSources: [] } }))
+          : []) as never);
+
+    const results = (frames: proto.SearchGameResult[]) =>
+      frames.filter((frame) => frame.status === RESULT).map(({ gameId, inSystem }) => ({ gameId, inSystem }));
+
+    beforeEach(() => {
+      registry
+        .register('steam', new InMemoryGatewayDriver({ searchResults: [portal] }), undefined, {
+          upstream: Upstream.Steam,
+        })
+        .register('igdb', new InMemoryGatewayDriver({ searchResults: [portalAtIgdb] }), undefined, {
+          upstream: Upstream.IGDB,
+        });
+      db.gameSource.findMany.mockResolvedValue([]);
+    });
+
+    it.each([
+      ['a Steam result that an IGDB link names', 'steam', NAMED_BY_A_LINK],
+      ['an IGDB result that names an imported Steam app', 'igdb', LINKED_TO_THE_APP],
+    ])('marks %s as in the catalog, live and on a replay', async (_label, gatewayId, link) => {
+      linked(link, 'game-portal');
+      const request = searchRequest({ gatewayIds: [gatewayId] });
+
+      const live = await collect(service.searchGames(request));
+      registry.resolved.length = 0;
+      const replay = await collect(service.searchGames(request));
+
+      expect(registry.resolved).toEqual([]);
+      expect(results(live)).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+      expect(results(replay)).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+    });
+
+    // A DataGateway this process hasn't connected has no route, so its row is
+    // read as it's resolved.
+    it('marks a result of a DataGateway reached without a route', async () => {
+      linked(NAMED_BY_A_LINK, 'game-portal');
+      jest.spyOn(registry, 'searchRoute').mockResolvedValue({ routable: false });
+
+      const frames = await collect(service.searchGames(searchRequest({ gatewayIds: ['steam'] })));
+
+      expect(results(frames)).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+    });
+
+    it('marks an expansion and a game of a family too, live and on a replay', async () => {
+      linked(NAMED_BY_A_LINK, 'game-portal');
+      registry.register(
+        'steam',
+        scriptedDriver({
+          fetchExpansions: [
+            { correlationId: 'corr-1', status: RESULT, game: portal },
+            { correlationId: 'corr-1', status: SOURCE_DONE },
+          ],
+          fetchFamilyGames: [
+            { correlationId: 'corr-1', status: RESULT, game: portal },
+            { correlationId: 'corr-1', status: SOURCE_DONE, total: 1 },
+          ],
+        }),
+        undefined,
+        { upstream: Upstream.Steam },
+      );
+      const lists = [
+        () => service.fetchExpansions({ correlationId: 'corr-1', gatewayId: 'steam', baseExternalId: '400' }),
+        () =>
+          service.fetchFamilyGames({
+            correlationId: 'corr-1',
+            gatewayId: 'steam',
+            familyExternalId: '3',
+            limit: 20,
+            offset: 0,
+          }),
+      ];
+
+      for (const list of lists) {
+        expect(results(await collect(list()))).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+        expect(results(await collect(list()))).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+      }
+    });
+
+    // An import would create a game, so the result isn't in the catalog.
+    it('leaves out a result several games match', async () => {
+      linked(NAMED_BY_A_LINK, 'game-a', 'game-b');
+
+      const frames = await collect(service.searchGames(searchRequest({ gatewayIds: ['steam'] })));
+
+      expect(results(frames)).toEqual([{ gameId: undefined, inSystem: false }]);
+    });
+
+    it('leaves out a base game whose only match is an add-on', async () => {
+      db.gameSource.findMany.mockResolvedValue([
+        { gameId: 'game-dlc', game: { contentType: ContentType.DLC, gameSources: [] } },
+      ] as never);
+
+      const frames = await collect(service.searchGames(searchRequest({ gatewayIds: ['steam'] })));
+
+      expect(results(frames)).toEqual([{ gameId: undefined, inSystem: false }]);
+    });
+
+    it('looks no further for a result its own DataGateway brought', async () => {
+      imported.set('igdb:71', 'game-portal');
+
+      const frames = await collect(service.searchGames(searchRequest({ gatewayIds: ['igdb'] })));
+
+      expect(results(frames)).toEqual([{ gameId: 'game-portal', inSystem: true }]);
+      expect(db.gameSource.findMany).not.toHaveBeenCalled();
     });
   });
 

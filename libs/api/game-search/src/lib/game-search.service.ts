@@ -338,8 +338,11 @@ export class GameSearchService {
         minPlayTime: true,
         maxPlayTime: true,
 
+        // The oldest link's, so the address shown stays the same when another
+        // DataGateway links the game (#927).
         gameSources: {
           select: { sourceUrl: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           take: 1,
         },
 

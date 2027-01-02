@@ -129,6 +129,19 @@ describe('GameSearchService', () => {
   });
 
   describe('queryLocalGames', () => {
+    // A game two DataGateways brought has a link to each, and its first one's
+    // is the page to show (#927).
+    it("takes the source URL from the game's oldest DataGateway link", async () => {
+      await service.queryLocalGames('brass', service.localSearchScope(), 10, 0, {});
+
+      const [[query]] = db.game.findMany.mock.calls;
+      expect(query?.select?.gameSources).toEqual({
+        select: { sourceUrl: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 1,
+      });
+    });
+
     it('matches the title only within the scope it is given', async () => {
       // The title filter narrows the scope; it never widens it.
       await service.queryLocalGames('brass', service.localSearchScope(), 10, 5, { excludedGameTypes: [] });

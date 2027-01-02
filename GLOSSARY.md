@@ -1082,7 +1082,7 @@ The platform types, content types and game types a DataGateway can return.
 _Avoid_: game kind
 
 **DataGateway link**:
-The pairing of a record on a server with the matching item at a DataGateway.
+The pairing of a record on a server with the matching item at a DataGateway. A game can have one to each of several DataGateways, and the game's first DataGateway is that of its oldest link whose DataGateway isn't deleted.
 _Avoid_: alias, game source, gateway link, source
 
 **External ID**:
@@ -1090,7 +1090,7 @@ An item's id at a DataGateway, exactly as the DataGateway gave it.
 _Avoid_: external ID for the server's own id
 
 **Cross-reference**:
-An item's id at another upstream, as one DataGateway reports it, such as IGDB naming a game's Steam app. An import links to a game the server already has only when a cross-reference matches; a game that merely looks the same is left for a game merge.
+An item's id at another upstream, as one DataGateway reports it, such as IGDB naming a game's Steam app. It takes the form of that upstream's external IDs. An import links to a game the server already has when a cross-reference matches, or when a DataGateway of the same upstream already brought the same external ID. When linking would be wrong or a guess, such as when several games match, the match is refused and the import creates a game. A game that merely looks the same is left for a game merge.
 _Avoid_: alias, store identifier, external ID (that is the id at the DataGateway itself)
 
 **Traffic class**:
@@ -1153,7 +1153,7 @@ One search that looks among the products on a server and asks DataGateways at th
 _Avoid_: item search; source (for one DataGateway's results); local, in system
 
 **Import**:
-Bringing a game from a DataGateway into the game catalog, with its platforms, releases, credits and taxonomy, or a product, with its versions, credits and links to games. If it already has a DataGateway link to that item, its data is updated instead, unless it is a frozen game.
+Bringing a game from a DataGateway into the game catalog, with its platforms, releases, credits and taxonomy, or a product, with its versions, credits and links to games. If it already has a DataGateway link to that item, its data is updated instead, unless it is a frozen game. If another DataGateway already brought the game, the import adds a DataGateway link to it. A game's first DataGateway updates it; any other only fills what is empty.
 _Avoid_: upsert; fetch (that is only the first half)
 
 **Fetch**:

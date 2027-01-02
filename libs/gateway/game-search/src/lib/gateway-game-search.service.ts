@@ -1,8 +1,13 @@
 import { convertToMarkdown } from '@bge/content-format';
-import type { ContentFormat, SearchFilterAxis } from '@bge/database';
-import { DatabaseService, DataGatewayCapability } from '@bge/database';
+import type { SearchFilterAxis } from '@bge/database';
+import { ContentType, DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { GatewayResolution, SearchResolution, SearchRoute } from '@bge/gateway-registry';
-import { GatewayRegistryService } from '@bge/gateway-registry';
+import {
+  findMatchingGame,
+  GatewayRegistryService,
+  toStoredContentType,
+  toStoredCrossReferences,
+} from '@bge/gateway-registry';
 import type { SearchLanguageFormats } from '@bge/language';
 import { SearchLanguageService } from '@bge/language';
 import { FAMILY_GAMES_MAX_LIMIT } from '@bge/shared';
@@ -38,6 +43,13 @@ const DEDUP_CONCURRENCY = 10;
 
 /** Which DataGateway stream a frame belongs to; it names the stream in the logs. */
 type GatewayStream = 'Search' | 'Expansions' | 'Families';
+
+/**
+ * What turning a game into a result takes from the DataGateway that sent it:
+ * the content format of its summary, and the upstream its external ID belongs
+ * to, by which the game catalog is matched (#927).
+ */
+type AnsweringDataGateway = Pick<GatewayResolution, 'contentFormat' | 'upstream'>;
 
 /**
  * A game list as the cache holds it: what the DataGateway sent, and for a
@@ -326,7 +338,8 @@ export class GatewayGameSearchService {
       gatewayId,
       correlationId,
       DataGatewayCapability.FetchFamilyGames,
-      async ({ driver, contentFormat, languageFormats }) => {
+      async (resolution) => {
+        const { driver, languageFormats } = resolution;
         const gatewayRequest: proto.FetchFamilyGamesRequest = {
           correlationId,
           familyExternalId: request.familyExternalId,
@@ -345,7 +358,7 @@ export class GatewayGameSearchService {
 
             return driver.fetchFamilyGames(gatewayRequest).pipe(
               concatMap((result: proto.GatewaySearchResult) =>
-                this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
+                this.mapGatewayResult('Families', gatewayId, result, accumulator, cacheKey, {}, resolution),
               ),
               this.finished(gatewayId, correlationId),
             );
@@ -414,18 +427,13 @@ export class GatewayGameSearchService {
                       filterableAxes: route.filterableAxes,
                       contentFormat: route.contentFormat,
                       languageFormats: route.languageFormats,
+                      upstream: route.upstream,
                     }),
                   });
                 }
 
                 this.logger.debug(`Cache hit for gateway ${gatewayId}`);
-                return this.emitCachedResults(
-                  gatewayId,
-                  request.correlationId,
-                  cached,
-                  resultFilter,
-                  route.contentFormat,
-                );
+                return this.emitCachedResults(gatewayId, request.correlationId, cached, resultFilter, route);
               }),
             ),
           ),
@@ -503,19 +511,19 @@ export class GatewayGameSearchService {
     gatewayId: string,
     gatewayRequest: proto.GatewaySearchRequest,
     resultFilter: ResultFilter,
-    { contentFormat, driver }: SearchResolution,
+    resolution: SearchResolution,
   ): Observable<proto.SearchGameResult> {
     const cacheKey = this.buildSearchCacheKey(gatewayId, gatewayRequest);
     const accumulator: SearchAccumulator = { games: [], partial: false };
 
-    return driver.searchGames(gatewayRequest).pipe(
+    return resolution.driver.searchGames(gatewayRequest).pipe(
       // concatMap, not mergeMap: RESULT frames resolve dedup against the
       // DB while SOURCE_DONE maps synchronously — merged, the completion
       // frame overtakes still-pending RESULTs and consumers finalize the
       // source early. Serializing preserves gateway emission order (and
       // caps dedup concurrency on the live path as a side effect).
       concatMap((result: proto.GatewaySearchResult) =>
-        this.mapGatewayResult('Search', gatewayId, result, accumulator, cacheKey, resultFilter, contentFormat),
+        this.mapGatewayResult('Search', gatewayId, result, accumulator, cacheKey, resultFilter, resolution),
       ),
       this.finished(gatewayId, gatewayRequest.correlationId),
       catchError((err) => {
@@ -542,7 +550,7 @@ export class GatewayGameSearchService {
     accumulator: SearchAccumulator,
     cacheKey: string,
     resultFilter: ResultFilter,
-    contentFormat: ContentFormat | null,
+    answering: AnsweringDataGateway,
   ): Observable<proto.SearchGameResult> {
     this.logger.debug(`Received search result from gateway ${gatewayId} with status ${result.status}`);
     const base = { correlationId: result.correlationId, gatewayId };
@@ -573,7 +581,7 @@ export class GatewayGameSearchService {
         }
 
         // Async dedup check
-        return this.toResultFrame(gatewayId, result.correlationId, result.game, contentFormat);
+        return this.toResultFrame(gatewayId, result.correlationId, result.game, answering);
       }
 
       case proto.ResultStatus.RESULT_STATUS_SOURCE_DONE: {
@@ -636,7 +644,7 @@ export class GatewayGameSearchService {
     correlationId: string,
     cached: proto.GameSearchData[],
     resultFilter: ResultFilter,
-    contentFormat: ContentFormat | null,
+    answering: AnsweringDataGateway,
     total?: number,
   ): Observable<proto.SearchGameResult> {
     const matching = cached.filter((game) => matchesFilter(game, resultFilter));
@@ -649,7 +657,7 @@ export class GatewayGameSearchService {
       // SOURCE_DONE last regardless (appended on completion).
       bufferCount(DEDUP_CONCURRENCY),
       concatMap((batch) =>
-        forkJoin(batch.map((game) => this.toResultFrame(gatewayId, correlationId, game, contentFormat))),
+        forkJoin(batch.map((game) => this.toResultFrame(gatewayId, correlationId, game, answering))),
       ),
       concatMap((frames) => from(frames)),
     );
@@ -683,7 +691,8 @@ export class GatewayGameSearchService {
       gatewayId,
       correlationId,
       DataGatewayCapability.FetchExpansions,
-      async ({ driver, contentFormat, languageFormats }) => {
+      async (resolution) => {
+        const { driver, languageFormats } = resolution;
         const gatewayRequest: proto.FetchExpansionsRequest = {
           correlationId,
           baseExternalId,
@@ -706,7 +715,7 @@ export class GatewayGameSearchService {
               // Same ordering rationale as searchLive: async RESULT frames
               // must not be overtaken by synchronously-mapped status frames.
               concatMap((result: proto.GatewaySearchResult) =>
-                this.mapGatewayResult('Expansions', gatewayId, result, accumulator, cacheKey, {}, contentFormat),
+                this.mapGatewayResult('Expansions', gatewayId, result, accumulator, cacheKey, {}, resolution),
               ),
               this.finished(gatewayId, correlationId),
             );
@@ -749,14 +758,7 @@ export class GatewayGameSearchService {
               mergeMap((cached) =>
                 cached === undefined
                   ? live()
-                  : this.emitCachedResults(
-                      gatewayId,
-                      correlationId,
-                      cached.games,
-                      {},
-                      resolution.contentFormat,
-                      cached.total,
-                    ),
+                  : this.emitCachedResults(gatewayId, correlationId, cached.games, {}, resolution, cached.total),
               ),
             ),
           ),
@@ -864,11 +866,11 @@ export class GatewayGameSearchService {
     gatewayId: string,
     correlationId: string,
     game: proto.GameSearchData,
-    contentFormat: ContentFormat | null,
+    answering: AnsweringDataGateway,
   ): Observable<proto.SearchGameResult> {
-    const sent = { ...game, summary: convertToMarkdown(game.summary, contentFormat) };
+    const sent = { ...game, summary: convertToMarkdown(game.summary, answering.contentFormat) };
 
-    return from(this.resolveDedup(gatewayId, game.externalId)).pipe(
+    return from(this.resolveDedup(gatewayId, game, answering)).pipe(
       map(({ inSystem, gameId }): proto.SearchGameResult => ({
         correlationId,
         gatewayId,
@@ -880,28 +882,46 @@ export class GatewayGameSearchService {
     );
   }
 
-  private resolveDedup(
+  /**
+   * The game a result already is in the game catalog, if any: the one this
+   * DataGateway brought, or else the one an import of the result would link to
+   * (#927). A refused match isn't in the catalog, since an import would add a
+   * game.
+   */
+  private async resolveDedup(
     gatewayId: string,
-    externalId: string,
-  ): Observable<{ gameId: string | undefined; inSystem: boolean }> {
-    return from(
-      this.db.gameSource.findUnique({
-        where: { gatewayId_externalId: { gatewayId, externalId } },
-        select: { gameId: true },
-      }),
-    ).pipe(
-      tap((source) => {
-        this.logger.debug(
-          `Resolved dedup for gateway ${gatewayId} and externalId ${externalId}: inSystem=${source !== null}, gameId=${
-            source?.gameId
-          }`,
-        );
-      }),
-      map((source) => ({
-        inSystem: source !== null,
-        gameId: source?.gameId,
-      })),
+    game: proto.GameSearchData,
+    { upstream }: AnsweringDataGateway,
+  ): Promise<{ gameId: string | undefined; inSystem: boolean }> {
+    const { externalId } = game;
+    const source = await this.db.gameSource.findUnique({
+      where: { gatewayId_externalId: { gatewayId, externalId } },
+      select: { gameId: true },
+    });
+    const gameId = source?.gameId ?? (await this.matchingGameId(gatewayId, game, upstream));
+    const inSystem = gameId !== undefined;
+    this.logger.debug(
+      `Resolved dedup for gateway ${gatewayId} and externalId ${externalId}: inSystem=${inSystem}, gameId=${gameId}`,
     );
+
+    return { inSystem, gameId };
+  }
+
+  /** The game another DataGateway brought that this result is, by the rule an import matches with (#927). */
+  private async matchingGameId(
+    gatewayId: string,
+    { contentType, crossReferences, externalId }: proto.GameSearchData,
+    upstream: AnsweringDataGateway['upstream'],
+  ): Promise<string | undefined> {
+    const match = await findMatchingGame(this.db, {
+      contentType: toStoredContentType(contentType) ?? ContentType.Unknown,
+      crossReferences: toStoredCrossReferences(crossReferences),
+      externalId,
+      gatewayId,
+      upstream,
+    });
+
+    return match.kind === 'match' ? match.gameId : undefined;
   }
 
   /**
