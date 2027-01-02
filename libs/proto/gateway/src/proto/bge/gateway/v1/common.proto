@@ -83,9 +83,10 @@ message CrossReference {
   // know, makes the cross-reference meaningless.
   Upstream upstream = 1;
 
-  // The item's id at that upstream, exactly as the upstream writes it, such
-  // as a Steam app id. It isn't an external ID: that is the id at the
-  // DataGateway itself.
+  // The item's id at that upstream, in the form that upstream's external IDs
+  // take, as its DataGateways send them: a bare app id for Steam, `thing:13`
+  // for BoardGameGeek. Any other form matches nothing (#927). It isn't an
+  // external ID: that is the id at the DataGateway itself.
   string id = 2;
 }
 

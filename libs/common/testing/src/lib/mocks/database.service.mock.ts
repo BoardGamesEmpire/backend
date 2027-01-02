@@ -145,6 +145,7 @@ export function createMockDatabaseService(): MockDatabaseService {
     gameArtist: mockDelegate(),
     gameCategory: mockDelegate(),
     gameCollection: mockDelegate(),
+    gameCrossReference: mockDelegate(),
     gameDesigner: mockDelegate(),
     gameDlc: mockDelegate(),
     gameDlcGatewayLink: mockDelegate(),

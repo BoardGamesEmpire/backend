@@ -58,7 +58,7 @@ model GameSource {
   hasRealtime    Boolean @default(false) @map("has_realtime")
   hasTutorial    Boolean @default(false) @map("has_tutorial")
 
-  storeIdentifiers Json? @map("store_identifiers")
+  crossReferences GameCrossReference[]
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -72,4 +72,20 @@ model GameSource {
   @@index([contentExternalIds], type: Gin)
   @@index([bundleExternalIds], type: Gin)
   @@map("game_sources")
+}
+
+/// An item's id at another upstream, as the DataGateway of this link last sent it (#927).
+model GameCrossReference {
+  id String @id @default(cuid(2))
+
+  gameSource   GameSource @relation(fields: [gameSourceId], references: [id], onDelete: Cascade)
+  gameSourceId String     @map("game_source_id")
+
+  upstream Upstream
+  // In the form that upstream's external IDs take.
+  itemId   String   @map("item_id")
+
+  @@unique([gameSourceId, upstream, itemId])
+  @@index([upstream, itemId])
+  @@map("game_cross_references")
 }

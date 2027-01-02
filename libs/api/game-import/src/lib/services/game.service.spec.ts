@@ -11,7 +11,13 @@ import type { MockDatabaseService } from '@bge/testing';
 import { createTestingModuleWithDb } from '@bge/testing';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
-import { ContentType, FamilyKind, GameType, PlatformType as ProtoPlatformType } from '@boardgamesempire/proto-gateway';
+import {
+  ContentType,
+  FamilyKind,
+  GameType,
+  PlatformType as ProtoPlatformType,
+  Upstream,
+} from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
 import { BaseGameLinkService } from './base-game-link.service';
 import type { StoredLinkIds } from './game.service';
@@ -179,14 +185,21 @@ describe('GameUpsertService', () => {
     bundleExternalIds: [],
   };
 
+  /** What `findGameSource` reads of a DataGateway link that stores nothing. */
+  const EMPTY_LINK = { ...NO_STORED_IDS, crossReferences: [] };
+
   function stubNewGameCreation(gameId = 'game-1'): void {
     db.gameSource.findUnique.mockResolvedValue(null);
     db.game.create.mockResolvedValue({ id: gameId } as never);
   }
 
-  function stubExistingGame(gameId = 'game-1', frozen = false, stored: Partial<StoredLinkIds> = {}): void {
+  function stubExistingGame(
+    gameId = 'game-1',
+    frozen = false,
+    stored: Partial<StoredLinkIds> & { crossReferences?: { itemId: string; upstream: string }[] } = {},
+  ): void {
     db.gameSource.findUnique.mockResolvedValue({
-      ...NO_STORED_IDS,
+      ...EMPTY_LINK,
       ...stored,
       game: { id: gameId, frozenAt: frozen ? new Date() : null },
     } as never);
@@ -488,7 +501,7 @@ describe('GameUpsertService', () => {
       // recovery re-fetch finds the winner.
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...NO_STORED_IDS, game: { id: 'game-raced', frozenAt: null } } as never);
+        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: null } } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
       db.game.update.mockResolvedValue({ id: 'game-raced' } as never);
       stubPlatformGameMap(['platform-tabletop', 'pg-1']);
@@ -502,7 +515,7 @@ describe('GameUpsertService', () => {
     it('recovers a frozen raced game without updating it', async () => {
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...NO_STORED_IDS, game: { id: 'game-raced', frozenAt: new Date() } } as never);
+        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: new Date() } } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
       stubPlatformGameMap(['platform-tabletop', 'pg-1']);
 
@@ -537,7 +550,7 @@ describe('GameUpsertService', () => {
 
     function stubStoredType(gameType: StoredGameType | null, frozen = false): void {
       db.gameSource.findUnique.mockResolvedValue({
-        ...NO_STORED_IDS,
+        ...EMPTY_LINK,
         game: { id: 'game-1', gameType, frozenAt: frozen ? new Date() : null },
       } as never);
     }
@@ -738,6 +751,88 @@ describe('GameUpsertService', () => {
       expect(db.game.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ description: '*More* players' }) }),
       );
+    });
+  });
+
+  describe('cross-references (#927)', () => {
+    const steam = (...ids: string[]) => ids.map((id) => ({ id, upstream: Upstream.UPSTREAM_STEAM }));
+    const stored = (...itemIds: string[]) => itemIds.map((itemId) => ({ itemId, upstream: 'Steam' }));
+    const LINK = { gatewayId_externalId: { gatewayId: GATEWAY_ID, externalId: bggGameData().externalId } };
+
+    beforeEach(() => stubPlatformGameMap(['platform-tabletop', 'pg-1']));
+
+    it('stores them on the DataGateway link of a new game', async () => {
+      stubNewGameCreation();
+
+      await service.upsert(bggGameData({ crossReferences: steam('620') }), GATEWAY_ID, null);
+
+      expect(db.game.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            gameSources: {
+              create: expect.objectContaining({ crossReferences: { create: [{ upstream: 'Steam', itemId: '620' }] } }),
+            },
+          }),
+        }),
+      );
+    });
+
+    it.each([
+      ['a game', false],
+      ['a frozen game', true],
+    ])('replaces those of %s whose re-import sends others, in the write of the id lists', async (_label, frozen) => {
+      stubExistingGame('game-1', frozen, { crossReferences: stored('620') });
+
+      await service.upsert(
+        bggGameData({ baseGameExternalIds: ['822'], crossReferences: steam('620', '400') }),
+        GATEWAY_ID,
+        null,
+      );
+
+      expect(db.gameSource.update).toHaveBeenCalledTimes(1);
+      expect(db.gameSource.update).toHaveBeenCalledWith({
+        where: LINK,
+        data: {
+          ...NO_STORED_IDS,
+          baseExternalIds: ['822'],
+          crossReferences: { deleteMany: {}, create: stored('620', '400') },
+        },
+      });
+    });
+
+    it('takes them away when a re-import sends none', async () => {
+      stubExistingGame('game-1', false, { crossReferences: stored('620') });
+
+      await service.upsert(bggGameData(), GATEWAY_ID, null);
+
+      expect(db.gameSource.update).toHaveBeenCalledWith({
+        where: LINK,
+        data: { ...NO_STORED_IDS, crossReferences: { deleteMany: {}, create: [] } },
+      });
+    });
+
+    // The order carries nothing, unlike the base game ids'.
+    it('writes nothing when a re-import sends the same ones in another order', async () => {
+      stubExistingGame('game-1', false, { crossReferences: stored('620', '400') });
+
+      await service.upsert(bggGameData({ crossReferences: steam('400', '620') }), GATEWAY_ID, null);
+
+      expect(db.gameSource.update).not.toHaveBeenCalled();
+    });
+
+    it('leaves them out of a write that only changes an id list', async () => {
+      stubExistingGame('game-1', false, { crossReferences: stored('620') });
+
+      await service.upsert(
+        bggGameData({ baseGameExternalIds: ['822'], crossReferences: steam('620') }),
+        GATEWAY_ID,
+        null,
+      );
+
+      expect(db.gameSource.update).toHaveBeenCalledWith({
+        where: LINK,
+        data: { ...NO_STORED_IDS, baseExternalIds: ['822'] },
+      });
     });
   });
 
@@ -954,7 +1049,7 @@ describe('GameUpsertService', () => {
     it('stores the base game ids on the DataGateway link that won a concurrent import', async () => {
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...NO_STORED_IDS, game: { id: 'game-raced', frozenAt: null } } as never);
+        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: null } } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
 
       await service.upsert(expansionData(), GATEWAY_ID, ContentFormat.PlainText);
@@ -1001,6 +1096,7 @@ describe('GameUpsertService', () => {
     // its DataGateway sent (#1391).
     it('links a frozen game with the content type it keeps, not the one its DataGateway sent (#1391)', async () => {
       db.gameSource.findUnique.mockResolvedValue({
+        ...EMPTY_LINK,
         baseExternalIds: ['13'],
         game: { id: 'game-frozen', frozenAt: new Date(), contentType: StoredContentType.BaseGame },
       } as never);
@@ -1019,6 +1115,7 @@ describe('GameUpsertService', () => {
 
     it('links a game that is not frozen with the content type its re-import writes (#1391)', async () => {
       db.gameSource.findUnique.mockResolvedValue({
+        ...EMPTY_LINK,
         baseExternalIds: ['13'],
         game: { id: 'game-existing', frozenAt: null, contentType: StoredContentType.BaseGame },
       } as never);

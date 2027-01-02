@@ -8,7 +8,13 @@ import {
   Prisma,
   Reach,
 } from '@bge/database';
-import { toStoredContentType, toStoredFamilyType, toStoredGameType } from '@bge/gateway-registry';
+import type { StoredCrossReference } from '@bge/gateway-registry';
+import {
+  toStoredContentType,
+  toStoredCrossReferences,
+  toStoredFamilyType,
+  toStoredGameType,
+} from '@bge/gateway-registry';
 import { ServiceAccountService } from '@bge/services';
 import type { FamilyEntry } from '@bge/vocabulary';
 import { VocabularyLinkService } from '@bge/vocabulary';
@@ -113,6 +119,7 @@ export class GameUpsertService {
               externalId: gameData.externalId,
               sourceUrl: gameData.sourceUrl,
               ...storedLinkIds(gameData),
+              crossReferences: { create: toStoredCrossReferences(gameData.crossReferences) },
             },
           },
         },
@@ -151,6 +158,7 @@ export class GameUpsertService {
         worksWithExternalIds: true,
         contentExternalIds: true,
         bundleExternalIds: true,
+        crossReferences: { select: { itemId: true, upstream: true } },
         game: { select: { id: true, contentType: true, gameType: true, frozenAt: true } },
       },
     });
@@ -159,12 +167,14 @@ export class GameUpsertService {
   /**
    * Applies the re-import update path to an already-persisted game (skipping
    * frozen rows). Its DataGateway link takes the base game, works-with,
-   * contents and bundle ids either way: they describe the DataGateway's data,
-   * not the game's, and the links rest on them (#971, #1392, #1394). They rarely
-   * change, so unchanged lists are not written.
+   * contents and bundle ids and the cross-references either way: they describe
+   * the DataGateway's data, not the game's, and the links and the matching of
+   * games rest on them (#971, #1392, #1394, #927). They rarely change, so
+   * unchanged ones are not written.
    */
   private async applyExistingGameUpdate(
     source: StoredLinkIds & {
+      crossReferences: readonly StoredCrossReference[];
       game: { contentType: ContentType; frozenAt: Date | null; gameType: GameType | null; id: string };
     },
     gameData: GameData,
@@ -172,10 +182,12 @@ export class GameUpsertService {
   ): Promise<UpsertedGame> {
     const { game } = source;
     const sent = storedLinkIds(gameData);
-    if (STORED_LINK_ID_KEYS.some((key) => !sameIds(source[key], sent[key]))) {
+    const crossReferences = toStoredCrossReferences(gameData.crossReferences);
+    const sameReferences = sameCrossReferences(source.crossReferences, crossReferences);
+    if (!sameReferences || STORED_LINK_ID_KEYS.some((key) => !sameIds(source[key], sent[key]))) {
       await this.db.gameSource.update({
         where: { gatewayId_externalId: { gatewayId, externalId: gameData.externalId } },
-        data: sent,
+        data: { ...sent, ...(!sameReferences && { crossReferences: { deleteMany: {}, create: crossReferences } }) },
       });
     }
 
@@ -486,4 +498,14 @@ function storedLinkIds(gameData: GameData): StoredLinkIds {
 /** True when two id lists hold the same ids in the same order: the order names the primary base game. */
 function sameIds(stored: readonly string[] | undefined, sent: readonly string[]): boolean {
   return stored !== undefined && stored.length === sent.length && stored.every((id, index) => id === sent[index]);
+}
+
+/** True when two sets of cross-references hold the same ones, in any order: each is in its set once (#927). */
+function sameCrossReferences(stored: readonly StoredCrossReference[], sent: readonly StoredCrossReference[]): boolean {
+  return (
+    stored.length === sent.length &&
+    sent.every(({ itemId, upstream }) =>
+      stored.some((reference) => reference.itemId === itemId && reference.upstream === upstream),
+    )
+  );
 }
