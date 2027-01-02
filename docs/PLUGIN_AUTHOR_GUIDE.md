@@ -13,6 +13,35 @@ The general rules for every plugin live in the
 [plugin toolkit README](../libs/plugin/toolkit/README.md) covers `bge-plugin`,
 the command that validates and builds a plugin artifact.
 
+## Choose your plugin's slug
+
+The `slug` in your plugin manifest is your plugin's permanent name on every
+server: your author name, a dot and the plugin's own name, such as
+`alice.s3-storage`. Choose it with care, because it can't change later (#1102).
+[ADR 0012](adr/0012-plugin-slugs-carry-their-author.md) explains why.
+
+- **The author name is your GitHub handle, in lowercase.** The official
+  registry will check that the handle is yours before it lists the plugin
+  (#2119). A server can't check it for a plugin installed by link or upload.
+- **The plugin's own name** has 3 to 64 lowercase letters, digits and hyphens,
+  and starts with a letter. It only has to differ from your other plugins'
+  names: another author may use the same one.
+- **If several people own the plugin, publish it under an organization.** The
+  author name is then the organization's handle. An author name belongs to one
+  GitHub account, and the slug can't move to another one later.
+- **The slug stays when the account is renamed or the plugin changes hands.** A
+  server refuses an update whose slug is not the installed plugin's.
+- **A new slug is a new plugin.** Each server installs it fresh, so consent and
+  settings start again. Your plugin gets a new DataGateway too: games imported
+  through the old one stay linked to it, and importing one again makes a second
+  game. The old DataGateway also keeps its name, so a server admin has to rename
+  it before the new plugin can be installed.
+- **Events and queues use the whole slug.** An event your plugin emits is named
+  `plugin.alice.s3-storage.upload-finished`, and a queue starts the same way.
+- **Table names are bare.** `storage.ownTables` lists a plugin-owned table as
+  `digests`, with no prefix, and the server builds the real name (#1856).
+  Nothing creates these tables yet (#204).
+
 ## Module format
 
 A plugin is an ES module whose `export default` is the plugin's factory.
