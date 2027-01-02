@@ -25,6 +25,7 @@ An elevated user who doesn't attend an event reads nothing in its chat. They do 
 ## Consequences
 
 - An elevated user can't look into a report about a private note, nor about one that was shared and then made private, though others read it while it was shared.
+- A note keeps its game from being deleted, even once its play is gone, and no elevated user can see which note it is. They hear `GAME_IN_USE`, which names the kinds of record that can keep a game and not the one that does.
 - The protection is the server's rules, not secrecy from whoever runs the database. Notes are stored as plain rows, and the operator who controls the database can read them there.
 - It rests on impersonation staying blocked (#408). Whoever unblocks it decides again whether an admin acting as someone reads their notes.
 - Notes are read through a query of their own and never through a play's `include`, where a deny-all is dropped (`docs/agents/gotchas.md`).

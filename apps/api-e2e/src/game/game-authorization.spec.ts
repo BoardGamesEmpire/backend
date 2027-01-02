@@ -5,6 +5,7 @@ import type { Actors, AuthenticatedActor } from '@bge/testing-e2e';
 import { arrangeExtendedNetwork, arrangeFriendship, befriend, createActors } from '@bge/testing-e2e';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { arrangeNote, arrangePlay } from '../database/play-fixtures';
 import { requireBaseUrl } from '../support/e2e-env';
 import { tabletopPlatform } from '../support/seeded-platforms';
 import type { TestDatabase } from '../support/test-db';
@@ -568,6 +569,33 @@ describe('game authorization', () => {
       // The control: the creator may delete it, and hears the in-collection rule.
       await deleteGame(creator, game.id).expect(400);
       expect(await db.client.game.count({ where: { id: game.id } })).toBe(1);
+    });
+
+    // A private note outlives its play, and nobody but its author can find it.
+    // So the refusal names the kinds of record that keep a game, and not which
+    // one does.
+    it('answers 409 GAME_IN_USE while a play or a play note names the game, and keeps the note (#2011)', async () => {
+      const [admin, author] = await Promise.all([actors.admin(), actors.user()]);
+      const playId = await arrangePlay(db.client, { people: [{ userId: author.user.id, accepted: true }] });
+      const noteId = await arrangeNote(db.client, { authorId: author.user.id, playId });
+      const { gameId } = await db.client.platformGame.findFirstOrThrow({
+        where: { plays: { some: { id: playId } } },
+        select: { gameId: true },
+      });
+      const expectInUse = async () => {
+        const { body } = await deleteGame(admin, gameId).expect(409);
+        expect(body).toMatchObject({ statusCode: 409, code: 'GAME_IN_USE' });
+      };
+
+      await expectInUse();
+
+      await db.client.play.delete({ where: { id: playId } });
+      await expectInUse();
+      expect(await db.client.playNote.count({ where: { id: noteId } })).toBe(1);
+
+      // The control: the note was all that kept it.
+      await db.client.playNote.delete({ where: { id: noteId } });
+      await deleteGame(admin, gameId).expect(200);
     });
 
     it('answers 404 for an id no game has', async () => {

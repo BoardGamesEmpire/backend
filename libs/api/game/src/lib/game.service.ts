@@ -6,6 +6,7 @@ import {
   DatabaseService,
   gameSummaryReader,
   isPrismaDependentRecordNotFoundError,
+  isPrismaForeignKeyConstraintError,
   isStandaloneAddOn,
   linkPlatformIds,
   Prisma,
@@ -13,7 +14,7 @@ import {
   readBaseGameLinks,
   ResourceType,
 } from '@bge/database';
-import { t } from '@bge/i18n';
+import { CodedHttpException, t } from '@bge/i18n';
 import { logFailure } from '@bge/logger';
 import { AbilityService, PermissionsService, resolveScopeSubjectId, ScopeComposer } from '@bge/permissions';
 import type { PaginatedRows, RandomSampleQueryDto } from '@bge/shared';
@@ -26,6 +27,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Http } from '@status/codes';
 import type { DataGatewayLink } from './data-gateway-link';
 import type { GameDetailDto, GameListItemDto, GameSort } from './dto';
 import { CreateGameDto, GAME_DESCRIPTION_MAX_LENGTH, ListGamesQueryDto, UpdateGameDto } from './dto';
@@ -534,6 +536,14 @@ export class GameService {
       if (isPrismaDependentRecordNotFoundError(error)) {
         this.logger.debug(`Deleting game with id ${id}: the scoped write matched no row`);
         throw new ForbiddenException(t('common.forbidden.delete'));
+      }
+
+      // A play, a play note or an event keeps its game, and the database is
+      // what says so. The refusal doesn't say which record it was: a private
+      // note isn't the caller's to learn of (#2011).
+      if (isPrismaForeignKeyConstraintError(error)) {
+        this.logger.debug(`Deleting game with id ${id}: other records still use it`);
+        throw new CodedHttpException(Http.Conflict, 'GAME_IN_USE', t('errors.game.in_use'));
       }
 
       logFailure(this.logger, `Error deleting game with id ${id}`, error);

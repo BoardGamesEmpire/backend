@@ -1399,6 +1399,27 @@ describe('GameService', () => {
     expect(errorLog).not.toHaveBeenCalled();
   });
 
+  // A play, a play note or an event keeps its game: the database refuses the
+  // delete, and no count made beforehand would cover a note staff can't read.
+  it('deleteGame answers a coded 409 when other records still use the game, logged at debug (#2011)', async () => {
+    db.game.findFirst.mockResolvedValue({ id: 'game-1' } as Game);
+    db.gameCollection.count.mockResolvedValue(0);
+    db.game.delete.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', {
+        code: 'P2003',
+        clientVersion: 'test',
+      }),
+    );
+
+    await expect(service.deleteGame('game-1')).rejects.toMatchObject({
+      status: 409,
+      code: 'GAME_IN_USE',
+      message: 'errors.game.in_use',
+    });
+    expect(debugLog).toHaveBeenCalledWith('Deleting game with id game-1: other records still use it');
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
   // A refusal is rethrown or mapped before the error log, so only a failure
   // reaches it: logged with its message and stack, and rethrown as it came
   // (#238, #1426).
