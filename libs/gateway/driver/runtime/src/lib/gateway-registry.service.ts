@@ -6,6 +6,7 @@ import type {
   LanguageCodeFormat,
   PlatformType,
   SearchFilterAxis,
+  Upstream,
 } from '@bge/database';
 import { DatabaseService, DataGatewayCapability } from '@bge/database';
 import type { SearchLanguageFormats } from '@bge/language';
@@ -88,6 +89,7 @@ interface RoutingRow {
   passthroughSearchLanguage: boolean | null;
   plugin: RoutedPlugin | null;
   pluginId: string | null;
+  upstream: Upstream | null;
 }
 
 const ROUTING_FIELDS = {
@@ -104,6 +106,7 @@ const ROUTING_FIELDS = {
   contentFormat: true,
   acceptedLanguageCodeFormats: true,
   passthroughSearchLanguage: true,
+  upstream: true,
 } as const;
 
 /** A DataGateway's coverage, as its row stores it. */
@@ -136,19 +139,24 @@ export type SearchRoute =
       readonly languageFormats: SearchLanguageFormats;
 
       readonly routable: true;
+
+      /** The upstream its results are items of, null when it declared none. */
+      readonly upstream: Upstream | null;
     };
 
 /**
  * A DataGateway resolved for one operation, with the content format its free
  * text arrives in, null when it declared none, how it reads the search
- * language, which its caller translates for it (#39), and the search filters
- * it narrows by.
+ * language, which its caller translates for it (#39), the search filters
+ * it narrows by, and its upstream, null when it declared none, which its games
+ * are matched against the game catalog by (#927).
  */
 export interface GatewayResolution {
   readonly contentFormat: ContentFormat | null;
   readonly driver: DataGatewayDriver;
   readonly filterableAxes: readonly SearchFilterAxis[];
   readonly languageFormats: SearchLanguageFormats;
+  readonly upstream: Upstream | null;
 }
 
 /** A DataGateway a search will ask. */
@@ -614,10 +622,11 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
 
   /**
    * {@link resolve}, with the content format the DataGateway's free text
-   * arrives in, how it reads the search language and the search filters it
-   * narrows by, from the same read of its row: for a caller that converts
-   * that text, as a search's results' summaries are, or that sends a
-   * language, which it translates first (#39), or a filter (#1574).
+   * arrives in, how it reads the search language, the search filters it
+   * narrows by and its upstream, from the same read of its row: for a caller
+   * that converts that text, as a search's results' summaries are, or that
+   * sends a language, which it translates first (#39), or a filter (#1574), or
+   * that matches what comes back against the game catalog (#927).
    */
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
     const row = await this.routedRow(gatewayId, capability);
@@ -627,6 +636,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
       filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
       languageFormats: languageFormatsOf(row),
+      upstream: row.upstream,
     };
   }
 
@@ -655,6 +665,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
       filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
       languageFormats: languageFormatsOf(row),
+      upstream: row.upstream,
     };
   }
 
@@ -702,6 +713,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
       filterableAxes: row.filterableAxes,
       contentFormat: row.contentFormat,
       languageFormats: languageFormatsOf(row),
+      upstream: row.upstream,
       driver: () => this.driverFor(gatewayId),
     };
   }

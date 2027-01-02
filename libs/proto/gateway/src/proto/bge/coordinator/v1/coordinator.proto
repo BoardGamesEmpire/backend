@@ -156,9 +156,12 @@ message SearchGameResult {
   // Populated on RESULT
   optional bge.gateway.v1.GameSearchData game = 4;
 
-  // Deduplication metadata resolved by coordinator against GameSource
-  optional bool in_system = 5; // true = game already exists in local DB
-  optional string game_id = 6; // local DB Game.id when in_system = true
+  // Whether the game is already in the game catalog, whichever DataGateway
+  // brought it: one this DataGateway has a link to, or one an import of this
+  // result would link to (#927).
+  optional bool in_system = 5;
+  // The game's id on the server, when in_system is true.
+  optional string game_id = 6;
 
   // Populated on ERROR / RATE_LIMITED
   optional string message = 7;

@@ -116,6 +116,7 @@ class FakeRegistry implements Pick<
       filterableAxes,
       contentFormat,
       languageFormats: BY_TAG,
+      upstream: null,
       driver: async () => driver,
     };
   }
@@ -123,7 +124,7 @@ class FakeRegistry implements Pick<
   async resolveWithFormats(gatewayId: string, capability: DataGatewayCapability): Promise<GatewayResolution> {
     const { driver, filterableAxes, contentFormat } = this.routed(gatewayId, capability);
 
-    return { driver, filterableAxes, contentFormat, languageFormats: BY_TAG };
+    return { driver, filterableAxes, contentFormat, languageFormats: BY_TAG, upstream: null };
   }
 
   async resolveSearch(
@@ -654,6 +655,7 @@ describe('GatewayProductSearchService (#1574)', () => {
         filterableAxes: [],
         contentFormat: null,
         languageFormats: BY_TAG,
+        upstream: null,
         driver: refused,
       });
 

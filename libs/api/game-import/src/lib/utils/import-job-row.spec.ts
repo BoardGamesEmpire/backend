@@ -9,6 +9,7 @@ const PRODUCT: PersistedProductJobResult = { productId: 'product-1', productTitl
 
 /** The delegates a completion can write through. */
 const delegates = () => ({
+  $queryRaw: jest.fn().mockResolvedValue([]),
   gameSource: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   job: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   productSource: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -30,10 +31,32 @@ describe('completeImportJob (#2069)', () => {
   const complete = (result: PersistedJobResult | PersistedProductJobResult) =>
     completeImportJob(db as unknown as DatabaseService, 'job-1', result, source);
 
+  // A link stored meanwhile takes the same lock, so it can't miss the claim.
+  it("locks the game before it claims all of the game's links (#927)", async () => {
+    await complete(GAME);
+
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.gameSource.updateMany.mock.invocationCallOrder[0]);
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+  });
+
   describe.each([
-    { kind: 'game', result: GAME, column: { gameId: 'game-1' }, own: 'gameSource', other: 'productSource' },
-    { kind: 'product', result: PRODUCT, column: { productId: 'product-1' }, own: 'productSource', other: 'gameSource' },
-  ] as const)('for a $kind', ({ column, other, own, result }) => {
+    {
+      kind: 'game',
+      result: GAME,
+      claimed: { gameId: 'game-1' },
+      column: { gameId: 'game-1' },
+      own: 'gameSource',
+      other: 'productSource',
+    },
+    {
+      kind: 'product',
+      result: PRODUCT,
+      claimed: { gatewayId: 'bgg', externalId: 'thing:1' },
+      column: { productId: 'product-1' },
+      own: 'productSource',
+      other: 'gameSource',
+    },
+  ] as const)('for a $kind', ({ claimed, column, other, own, result }) => {
     it('completes an unfinished job and claims the announcement in one transaction', async () => {
       await expect(complete(result)).resolves.toEqual({ addedToCatalog: true, completed: true });
 
@@ -42,7 +65,7 @@ describe('completeImportJob (#2069)', () => {
         data: { status: JobStatus.Completed, completedAt: expect.any(Date), result, ...column },
       });
       expect(tx[own].updateMany).toHaveBeenCalledWith({
-        where: { ...source, announcedAt: null },
+        where: { ...claimed, announcedAt: null },
         data: { announcedAt: expect.any(Date) },
       });
       expect(tx[other].updateMany).not.toHaveBeenCalled();

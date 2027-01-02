@@ -43,6 +43,9 @@ describe('PlatformUpsertService', () => {
   const GATEWAY_ID = 'gw-bgg';
   const GAME_ID = 'game-catan';
 
+  /** An import through the game's first DataGateway (#927). */
+  const UPDATE = { keepExisting: false };
+
   function tabletopPlatformData(overrides: Partial<PlatformData> = {}): PlatformData {
     return {
       externalId: 'tabletop',
@@ -97,7 +100,7 @@ describe('PlatformUpsertService', () => {
       } as never);
 
       const gameData = minimalGameData({ minPlayers: 3, maxPlayers: 4 });
-      const result = await service.upsertPlatformGames(GAME_ID, gameData.platforms, gameData, GATEWAY_ID);
+      const result = await service.upsertPlatformGames(GAME_ID, gameData.platforms, gameData, GATEWAY_ID, UPDATE);
 
       expect(db.platformGame.upsert).toHaveBeenCalledTimes(1);
       expect(db.platformGame.upsert).toHaveBeenCalledWith(
@@ -125,7 +128,7 @@ describe('PlatformUpsertService', () => {
         .mockResolvedValueOnce({ id: 'pg-pc', frozenAt: null } as never);
 
       const gameData = minimalGameData({ platforms });
-      const result = await service.upsertPlatformGames(GAME_ID, platforms, gameData, 'gw-igdb');
+      const result = await service.upsertPlatformGames(GAME_ID, platforms, gameData, 'gw-igdb', UPDATE);
 
       expect(db.platformGame.upsert).toHaveBeenCalledTimes(2);
       expect(result.size).toBe(2);
@@ -134,7 +137,7 @@ describe('PlatformUpsertService', () => {
     });
 
     it('returns an empty map when platforms list is empty', async () => {
-      const result = await service.upsertPlatformGames(GAME_ID, [], minimalGameData(), GATEWAY_ID);
+      const result = await service.upsertPlatformGames(GAME_ID, [], minimalGameData(), GATEWAY_ID, UPDATE);
 
       expect(db.platformGame.upsert).not.toHaveBeenCalled();
       expect(result.size).toBe(0);
@@ -146,7 +149,13 @@ describe('PlatformUpsertService', () => {
       db.platformGame.upsert.mockResolvedValue({ id: 'pg-pc', frozenAt: null } as never);
       const platforms = [consolePlatformData(), pcPlatformData()];
 
-      const result = await service.upsertPlatformGames(GAME_ID, platforms, minimalGameData({ platforms }), 'gw-igdb');
+      const result = await service.upsertPlatformGames(
+        GAME_ID,
+        platforms,
+        minimalGameData({ platforms }),
+        'gw-igdb',
+        UPDATE,
+      );
 
       expect(db.platformGame.findUnique).toHaveBeenCalledTimes(1);
       expect(db.platformGame.upsert).toHaveBeenCalledTimes(1);
@@ -164,9 +173,57 @@ describe('PlatformUpsertService', () => {
       } as never);
 
       const gameData = minimalGameData();
-      const result = await service.upsertPlatformGames(GAME_ID, gameData.platforms, gameData, GATEWAY_ID);
+      const result = await service.upsertPlatformGames(GAME_ID, gameData.platforms, gameData, GATEWAY_ID, UPDATE);
 
       expect(result.get('platform-tabletop')).toBe('pg-frozen');
+    });
+
+    // Steam sends no player count, which reads as no solo play.
+    describe('through a DataGateway that is not the first of the game (#927)', () => {
+      const KEEP = { keepExisting: true };
+      const noPlayerCount = minimalGameData({ platforms: [pcPlatformData()] });
+
+      beforeEach(() => stubPlatformResolution('platform-pc'));
+
+      it('keeps the capabilities of a platform game the game has, and answers it', async () => {
+        db.platformGame.findUnique.mockResolvedValue({ id: 'pg-pc', frozenAt: null } as never);
+
+        const result = await service.upsertPlatformGames(
+          GAME_ID,
+          noPlayerCount.platforms,
+          noPlayerCount,
+          'gw-steam',
+          KEEP,
+        );
+
+        expect(db.platformGame.upsert).not.toHaveBeenCalled();
+        expect([...result]).toEqual([['platform-pc', 'pg-pc']]);
+      });
+
+      it('creates one the game lacks, with its capabilities', async () => {
+        db.platformGame.findUnique.mockResolvedValue(null);
+        db.platformGame.upsert.mockResolvedValue({ id: 'pg-pc', frozenAt: null } as never);
+
+        await service.upsertPlatformGames(GAME_ID, noPlayerCount.platforms, noPlayerCount, 'gw-steam', KEEP);
+
+        expect(db.platformGame.upsert).toHaveBeenCalledWith(
+          expect.objectContaining({
+            create: expect.objectContaining({ gameId: GAME_ID, platformId: 'platform-pc', supportsSolo: false }),
+          }),
+        );
+      });
+    });
+
+    it("updates the capabilities of a platform game through the game's first DataGateway", async () => {
+      stubPlatformResolution('platform-pc');
+      db.platformGame.upsert.mockResolvedValue({ id: 'pg-pc', frozenAt: null } as never);
+      const gameData = minimalGameData({ minPlayers: 1, platforms: [pcPlatformData()] });
+
+      await service.upsertPlatformGames(GAME_ID, gameData.platforms, gameData, GATEWAY_ID, UPDATE);
+
+      expect(db.platformGame.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: expect.objectContaining({ supportsSolo: true }) }),
+      );
     });
   });
 
@@ -244,6 +301,83 @@ describe('PlatformUpsertService', () => {
     });
   });
 
+  describe('upsertReleases through a DataGateway that is not the first of the game (#927)', () => {
+    const platformGameMap: PlatformGameMap = new Map([['platform-pc', 'pg-pc']]);
+    const release = (overrides: Partial<proto.GameReleaseData> = {}) =>
+      ({
+        externalId: '',
+        platform: pcPlatformData(),
+        status: proto.ReleaseStatus.RELEASE_STATUS_RELEASED,
+        localizations: [],
+        languages: [{ ietfTag: 'en', name: 'English' }],
+        ...overrides,
+      }) as proto.GameReleaseData;
+    const keep = (...releases: proto.GameReleaseData[]) =>
+      service.upsertReleases(platformGameMap, releases, 'gw-steam', { keepExisting: true });
+    const inRegion = (regionCode: string) => [{ region: { externalId: regionCode, name: regionCode, regionCode } }];
+
+    beforeEach(() => {
+      stubPlatformResolution('platform-pc');
+      languageLinks.resolveLanguageData.mockResolvedValue('language-en');
+    });
+
+    // The insert, not a look before it, says whether the release is this
+    // import's: another import can store it in between.
+    it('leaves a release the platform game has as it is, languages included', async () => {
+      db.gameRelease.createManyAndReturn.mockResolvedValue([]);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'release-1', _count: { languages: 1 } } as never);
+
+      await keep(release());
+
+      expect(db.gameRelease.upsert).not.toHaveBeenCalled();
+      expect(db.gameReleaseLanguage.upsert).not.toHaveBeenCalled();
+    });
+
+    it('gives a release without languages the ones sent', async () => {
+      db.gameRelease.createManyAndReturn.mockResolvedValue([]);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'release-1', _count: { languages: 0 } } as never);
+
+      await keep(release());
+
+      expect(db.gameRelease.upsert).not.toHaveBeenCalled();
+      expect(db.gameReleaseLanguage.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('creates a release the platform game lacks, with its languages', async () => {
+      db.gameRelease.createManyAndReturn.mockResolvedValue([{ id: 'release-1' }] as never);
+
+      await keep(release({ editionName: 'Deluxe' }));
+
+      expect(db.gameRelease.createManyAndReturn).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ editionKey: 'default', editionName: 'Deluxe', platformGameId: 'pg-pc' })],
+        select: { id: true },
+        skipDuplicates: true,
+      });
+      expect(db.gameRelease.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(db.gameReleaseLanguage.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    // A release is its edition key and its region.
+    it('gives a parent to the region it creates of an edition, and not to the one it keeps', async () => {
+      db.gameRelease.createManyAndReturn
+        .mockResolvedValueOnce([{ id: 'parent' }] as never)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'child-eu' }] as never);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'child-us', _count: { languages: 1 } } as never);
+      const child = { externalId: 'child', parentEditionExternalId: 'parent' };
+
+      await keep(
+        release({ externalId: 'parent' }),
+        release({ ...child, localizations: inRegion('us') }),
+        release({ ...child, localizations: inRegion('eu') }),
+      );
+
+      expect(db.gameRelease.update.mock.calls).toEqual([
+        [{ where: { id: 'child-eu' }, data: { parentReleaseId: 'parent' } }],
+      ]);
+    });
+  });
+
   describe('upsertReleases', () => {
     it('associates a release with the correct PlatformGame via the map', async () => {
       const platformGameMap: PlatformGameMap = new Map([['platform-ps5', 'pg-ps5']]);
@@ -264,6 +398,7 @@ describe('PlatformUpsertService', () => {
           },
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).toHaveBeenCalledWith(
@@ -307,6 +442,7 @@ describe('PlatformUpsertService', () => {
             },
           ],
           'gw-igdb',
+          UPDATE,
         ),
       ).resolves.toBeUndefined();
 
@@ -333,6 +469,7 @@ describe('PlatformUpsertService', () => {
           },
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).not.toHaveBeenCalled();
@@ -369,6 +506,7 @@ describe('PlatformUpsertService', () => {
           },
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).toHaveBeenCalledTimes(2);
@@ -407,6 +545,7 @@ describe('PlatformUpsertService', () => {
           },
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(languageLinks.resolveLanguageData).toHaveBeenCalledWith('gw-igdb', {
@@ -441,6 +580,7 @@ describe('PlatformUpsertService', () => {
           },
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(db.gameReleaseLanguage.upsert).not.toHaveBeenCalled();
@@ -449,7 +589,7 @@ describe('PlatformUpsertService', () => {
     it('is a no-op when releases list is empty', async () => {
       const platformGameMap: PlatformGameMap = new Map([['platform-tabletop', 'pg-1']]);
 
-      await service.upsertReleases(platformGameMap, [], GATEWAY_ID);
+      await service.upsertReleases(platformGameMap, [], GATEWAY_ID, UPDATE);
 
       expect(db.gameRelease.upsert).not.toHaveBeenCalled();
     });
@@ -477,6 +617,7 @@ describe('PlatformUpsertService', () => {
         map,
         [bggReleaseData({ externalId: 'dup-key' }), bggReleaseData({ externalId: 'dup-key' })],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate (editionKey=dup-key'));
@@ -501,6 +642,7 @@ describe('PlatformUpsertService', () => {
           }),
         ],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('Duplicate'));
@@ -522,6 +664,7 @@ describe('PlatformUpsertService', () => {
           bggReleaseData({ externalId: 'shared-key', platform: pcPlatformData() }),
         ],
         'gw-igdb',
+        UPDATE,
       );
 
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('Duplicate'));
@@ -539,6 +682,7 @@ describe('PlatformUpsertService', () => {
           bggReleaseData({ externalId: 'dup-key', editionName: 'Second Occurrence' }),
         ],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).toHaveBeenCalledTimes(2);
@@ -571,6 +715,7 @@ describe('PlatformUpsertService', () => {
         map,
         [bggReleaseData({ externalId: '416798', editionName: '5th Edition', releaseYear: 2015 })],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).toHaveBeenCalledWith(
@@ -596,7 +741,7 @@ describe('PlatformUpsertService', () => {
       stubPlatformResolution('platform-tabletop');
       db.gameRelease.upsert.mockResolvedValue({ id: 'release-1' } as never);
 
-      await service.upsertReleases(map, [bggReleaseData({ externalId: '' })], GATEWAY_ID);
+      await service.upsertReleases(map, [bggReleaseData({ externalId: '' })], GATEWAY_ID, UPDATE);
 
       expect(db.gameRelease.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -624,6 +769,7 @@ describe('PlatformUpsertService', () => {
           }),
         ],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(db.gameRelease.upsert).toHaveBeenCalledWith(
@@ -668,6 +814,7 @@ describe('PlatformUpsertService', () => {
           bggReleaseData({ externalId: 'child-edition', parentEditionExternalId: 'parent-edition' }),
         ],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(db.gameRelease.update).toHaveBeenCalledWith({
@@ -676,13 +823,45 @@ describe('PlatformUpsertService', () => {
       });
     });
 
+    it('links each region of an edition to the parent of its own region, or to the last one sent (#927)', async () => {
+      const map: PlatformGameMap = new Map([['platform-tabletop', 'pg-1']]);
+      stubPlatformResolution('platform-tabletop');
+      db.gameRelease.upsert.mockImplementation((({ create }: { create: { editionKey: string; region: string } }) =>
+        Promise.resolve({ id: `${create.editionKey}-${create.region}` })) as never);
+      const edition = (externalId: string, regionCode: string, parentEditionExternalId?: string) =>
+        bggReleaseData({
+          externalId,
+          parentEditionExternalId,
+          localizations: [{ region: { externalId: regionCode, name: regionCode, regionCode } }],
+        } as Partial<proto.GameReleaseData>);
+
+      await service.upsertReleases(
+        map,
+        [
+          edition('parent', 'us'),
+          edition('parent', 'eu'),
+          edition('child', 'us', 'parent'),
+          edition('child', 'eu', 'parent'),
+          edition('child', 'jp', 'parent'),
+        ],
+        GATEWAY_ID,
+        UPDATE,
+      );
+
+      expect(db.gameRelease.update.mock.calls.map(([{ data, where }]) => [where.id, data.parentReleaseId])).toEqual([
+        ['child-NorthAmerica', 'parent-NorthAmerica'],
+        ['child-Europe', 'parent-Europe'],
+        ['child-Japan', 'parent-Europe'],
+      ]);
+    });
+
     it('does not call update when no parent references are present', async () => {
       const map: PlatformGameMap = new Map([['platform-tabletop', 'pg-1']]);
       stubPlatformResolution('platform-tabletop');
       db.gameRelease.findFirst.mockResolvedValue(null);
       db.gameRelease.upsert.mockResolvedValue({ id: 'release-1' } as never);
 
-      await service.upsertReleases(map, [bggReleaseData({ externalId: 'lonely' })], GATEWAY_ID);
+      await service.upsertReleases(map, [bggReleaseData({ externalId: 'lonely' })], GATEWAY_ID, UPDATE);
 
       expect(db.gameRelease.update).not.toHaveBeenCalled();
     });
@@ -697,6 +876,7 @@ describe('PlatformUpsertService', () => {
         map,
         [bggReleaseData({ externalId: 'orphan', parentEditionExternalId: 'missing' })],
         GATEWAY_ID,
+        UPDATE,
       );
 
       expect(db.gameRelease.update).not.toHaveBeenCalled();
