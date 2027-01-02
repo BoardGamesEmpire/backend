@@ -1,5 +1,6 @@
 import { ContentFormat } from '@bge/database';
 import type { Nodes } from 'mdast';
+import { bbcodeTree } from './bbcode';
 import { convertToMarkdown } from './convert';
 import { growth } from './growth.fixture';
 import { parseMarkdown } from './markdown';
@@ -295,6 +296,132 @@ Next`,
       expect(shownText(convertToMarkdown(bbcode, ContentFormat.BBCode))).toBe(bbcode);
     });
 
+    it.each([
+      ['[h2]Free Content[/h2][p]First.[/p][p]Second.[/p]', '## Free Content\n\nFirst.\n\nSecond.'],
+      ['[h1]A[/h1][h3]B[/h3]', '# A\n\n### B'],
+      ['[h2][b]Bold[/b][/h2]text', '## **Bold**\n\ntext'],
+      ['[h2]\nTitle\n[/h2]text', '## Title\n\ntext'],
+      ['[h1]A\nB[/h1]', '# A B'],
+      ['[p align="center"]Middle[/p]', 'Middle'],
+      ['[list][*][p]Wood[/p][/*][*][p]Brick[/p][/*][/list]', '- Wood\n- Brick'],
+      ['Before[hr][/hr]After', 'Before\n\n---\n\nAfter'],
+      ['[strike]old[/strike] [spoiler]the end[/spoiler]', '~~old~~ the end'],
+      ['[url="https://example.com" style=button]Site[/url]', '[Site](https://example.com)'],
+      ['[url=https://example.com style=button]Site[/url]', '[Site](https://example.com)'],
+    ])('converts Steam’s tags (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    // A heading is one line: a break left in one would have it written with a
+    // line under it, or as a stray backslash.
+    it.each([
+      ['[h2][b]A\nB[/b][/h2]', '## **A B**'],
+      ['[h1][url=https://example.com]A\nB[/url][/h1]', '# [A B](https://example.com)'],
+      ['[h2][list][*]One[*]Two[/list][/h2]', '## One Two'],
+      ['[h2]\n[/h2]text', 'text'],
+      ['[h2][b] [/b]\n[/h2]', ''],
+    ])('writes a heading on one line (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it.each([
+      ['[b]See[h2]Title[/h2]more[/b]', '**See\\\nTitle\\\nmore**'],
+      ['[b]a[p]b[/p]c[/b]', '**a\\\nb\\\nc**'],
+      ['[b]a[hr][/hr]b[/b]', '**a\\\nb**'],
+    ])('keeps a block inside emphasis as text on lines of its own (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it('keeps text put inside a rule, after it (#929)', () => {
+      expect(convertToMarkdown('a[hr]b[/hr]c', ContentFormat.BBCode)).toBe('a\n\n---\n\nb\n\nc');
+    });
+
+    it.each([
+      ['[img src="{STEAM_APP_IMAGE}/extras/a.avif" width="600" fromclient=1][/img]Text', 'Text'],
+      ['[p][img src="{STEAM_APP_IMAGE}/extras/a.avif"][/img][b]New[/b] map[/p]', '**New** map'],
+      ['[b][img]https://example.com/a.png[/img][/b]Text', 'Text'],
+      ['[img src="a.png" alt="Protect your allies"][/img]', 'Protect your allies'],
+      ['[img src="a.png" ALT=\'Two  words\'][/img]', 'Two  words'],
+      ['[img src="a.png" alt="  "][/img]Text', 'Text'],
+      ['[img src="a.png" alt="Game [2025]"][/img]', String.raw`Game \[2025\]`],
+      ['[img=a.png alt="Map"][/img]T', 'Map\\\nT'],
+      ['[img=a.png width=600 alt="b=c d=e" ][/img]T', 'b=c d=e\\\nT'],
+      ['see[img src="a.png" alt="the map"][/img]below', 'see\\\nthe map\\\nbelow'],
+      ['[h2][img src="a.png" alt="Banner"][/img][/h2]', '## Banner'],
+      ['[h2][img src="a.png"][/img][/h2]Text', 'Text'],
+      ['[list][*][img src="a.png"][/img][/*][*]Keep[/*][/list]', '- Keep'],
+    ])('drops an image and keeps its alt text (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    // A space beside a break shows as nothing, and could only be written as `&#x20;`.
+    it.each([
+      ['see [img src="a.png" alt="the map"][/img] below', 'see\\\nthe map\\\nbelow'],
+      ['[img src="a.png" alt="A"][/img] [img src="b.png" alt="B"][/img]', 'A\\\nB'],
+      ['[img src="a.png" alt="A"][/img]\n\n Next', 'A\n\nNext'],
+      ['[h2]see [img src="a.png" alt="the map"][/img] below[/h2]', '## see the map below'],
+      ['[b]Note [quote]text[/quote] more[/b]', '**Note\\\ntext\\\nmore**'],
+      ['[b]Note [/b][img src="a.png" alt="A"][/img] more', '**Note**\\\nA\\\nmore'],
+    ])('drops the spaces beside a line break it adds (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it('shows what noparse holds as written (#929)', () => {
+      expect(shownText(convertToMarkdown('[noparse][b]x[/b][/noparse]', ContentFormat.BBCode))).toBe('[b]x[/b]');
+      expect(shownText(convertToMarkdown('a [NOPARSE][/i][/noparse] [noparse]b', ContentFormat.BBCode))).toBe(
+        'a [/i] [noparse]b',
+      );
+    });
+
+    // Each raw tag remembers on its own that no closing tag follows, or an
+    // unclosed `[code]` would leave a later `[noparse]` unread.
+    it('reads noparse after code that is never closed (#929)', () => {
+      expect(shownText(convertToMarkdown('[code] [noparse][b]x[/b][/noparse]', ContentFormat.BBCode))).toBe(
+        '[code] [b]x[/b]',
+      );
+    });
+
+    it.each([
+      ['[url href="https://a.example"]y[/url]', '[y](https://a.example)'],
+      ['[url href=www.a.example target=_blank]y[/url]', '[y](https://www.a.example)'],
+      ['[url="https://a.example" href="https://b.example"]y[/url]', '[y](https://a.example)'],
+    ])('takes a link’s address from its href when it has no value of its own (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    // An image is dropped, so what's in it is no address for a link around it.
+    it.each([
+      ['[url][img]{STEAM_APP_IMAGE}/a.png[/img][/url]', ''],
+      ['a [url]\n[img]{STEAM_APP_IMAGE}/a.png[/img]\n[/url]', 'a'],
+      ['[url][img alt="Logo"]{STEAM_APP_IMAGE}/a.png[/img][/url]', 'Logo'],
+      ['[url]https://a.example[img]x.png[/img][/url]', '<https://a.example>'],
+      ['[url=https://a.example][img]x.png[/img][/url]', '<https://a.example>'],
+      ['[url=https://a.example]\n[img]x.png[/img]\n[/url]', '<https://a.example>'],
+      ['[code][img]x.png[/img][/code]', '`[img]x.png[/img]`'],
+    ])('takes no link address from an image (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    // The link itself goes, so an address shown in place of its label would be
+    // left as text, and read aloud.
+    it.each([
+      '{STEAM_CLAN_IMAGE}/1/a.png',
+      '"{STEAM_CLAN_IMAGE}/1/a.png"',
+      '#news',
+      'javascript:alert(1)',
+      'steam://store/12345',
+    ])('shows nothing for an image linked to %s, which is no address a link may have (#929)', (address) => {
+      expect(convertToMarkdown(`a [url=${address}][img]a.png[/img][/url]`, ContentFormat.BBCode)).toBe('a');
+      expect(convertToMarkdown(`[url=${address}][img alt="Logo"][/img][/url]`, ContentFormat.BBCode)).toBe('Logo');
+    });
+
+    it.each(['[Muse Plus] out now', 'a [b ] c[/b]', '[About "The Game"] read on', 'an open [img src="a.png"] tag'])(
+      'leaves bracketed text that is no closed tag as written (#929): %j',
+      (text) => {
+        expect(shownText(convertToMarkdown(text, ContentFormat.BBCode))).toBe(text);
+      },
+    );
+
     it('reads a link address without a scheme as https', () => {
       expect(
         convertToMarkdown('[url=www.example.com]Site[/url] [url=//cdn.example]CDN[/url]', ContentFormat.BBCode),
@@ -496,6 +623,22 @@ Next`,
       ],
     ])('converts %s in time in proportion to its length', (_, format, text, length) => {
       expect(growth((n) => convertToMarkdown(text(n), format), length, 4)).toBeLessThan(8);
+    });
+
+    // Read as a tree, since `convertToMarkdown` reads markup this long as
+    // plain text. None of these holds a tag that closes, so a pattern that
+    // tried each one again from every attribute would show.
+    it.each([
+      ['attributes with an open quote', (n: number) => '[a b="'.repeat(n)],
+      ['attributes with no closing bracket', (n: number) => '[a b=1 '.repeat(n)],
+      ['one tag with many attributes and no end', (n: number) => '[a' + ' b=1'.repeat(n)],
+      ['quoted values with no closing bracket', (n: number) => '[a="x" '.repeat(n)],
+      ['unclosed noparse tags', (n: number) => '[noparse]'.repeat(n)],
+      ['a bare value and many attributes', (n: number) => `[a=x${' b=1'.repeat(n)}][/a]`],
+      ['a bare value and attributes that run into text', (n: number) => `[a=x${' b=1'.repeat(n)} !][/a]`],
+      ['a bare value with a long run of spaces in it', (n: number) => `[a=x${' '.repeat(n)}!][/a]`],
+    ])('reads BBCode of %s in time in proportion to its length (#929)', (_, text) => {
+      expect(growth((n) => bbcodeTree(text(n)), 2_000, 4)).toBeLessThan(8);
     });
   });
 

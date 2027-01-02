@@ -1,17 +1,72 @@
 import type { BlockContent, PhrasingContent, Root } from 'mdast';
-import { collapseBreaks, wrap } from './phrasing';
+import { collapseBreaks, joinText, trimAtBreaks, trimPhrasing, wrap } from './phrasing';
 import { toParagraphs, withBreaks } from './plain-text';
-import { withScheme } from './url';
+import { isSafeUrl, withScheme } from './url';
+
+/** A named attribute's value: quoted, or a run with no space, bracket or quote. */
+const VALUE = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s[\]"']+)`;
+
+/** An attribute with a name, such as ` width="600"`. */
+const NAMED = String.raw`(?:[ \t]+[a-z][a-z0-9_-]*=${VALUE})`;
 
 /**
- * An opening or closing tag: `[b]`, `[/b]`, `[url=https://…]`, `[*]`. An
- * attribute may hold brackets in pairs, as an address can:
- * `[url=https://example.com/a[1]]`.
+ * A tag's own value, as in `[url=…]`, not in quotes. It may hold brackets in
+ * pairs, as an address can: `[url=https://example.com/a[1]]`.
  */
-const TAG = /\[(\/?)(\*|[a-z][a-z0-9]*)(?:=((?:[^[\]\n]|\[[^[\]\n]*\])*))?\]/gi;
+const BARE = String.raw`(?:[^[\]\n]|\[[^[\]\n]*\])*`;
+
+/**
+ * An opening or closing tag: `[b]`, `[/b]`, `[url=https://…]`, `[*]`,
+ * `[img src="…" width="600"]`. Words after a name that aren't `name=value`
+ * make it no tag, so `[Muse Plus]` stays text. A quoted `=value` is tried
+ * before a bare one, so named attributes can follow it. Those after a bare
+ * one are found in it by `splitBare`.
+ *
+ * Every tag of a description is found with this, closed or not, so it must
+ * take time in proportion to the text's length on any text: the tests time it.
+ *
+ * Groups: 1 a closing tag's name; 2 an opening tag's name; 3 its quoted
+ * `=value` and 4 the named attributes after that; 5 its bare `=value`, with
+ * any named attributes after it; 6 named attributes with no `=value` before
+ * them.
+ */
+const TAG = new RegExp(
+  String.raw`\[(?:\/(\*|[a-z][a-z0-9]*)(?:=${BARE})?` +
+    String.raw`|(\*|[a-z][a-z0-9]*)(?:=(?:("[^"\n]*"|'[^'\n]*')(?=[\]\s])(${NAMED}*)[ \t]*|(${BARE}))|(${NAMED}+)[ \t]*)?)\]`,
+  'gi',
+);
+
+/** One named attribute of those a tag holds: its name and value. */
+const ATTRIBUTE = new RegExp(String.raw`([a-z][a-z0-9_-]*)=(${VALUE})`, 'gi');
+
+/**
+ * Each named attribute in a tag's bare value. The lookbehind has a run of
+ * spaces tried only from its start, or a long one would take time in the
+ * square of its length.
+ */
+const NAMED_IN_BARE = new RegExp(String.raw`(?<![ \t])${NAMED}`, 'gi');
 
 /** The tags converted to Markdown. Any other tag is reduced to its text. */
-const KNOWN_TAGS: ReadonlySet<string> = new Set(['b', 'i', 'u', 's', 'url', 'quote', 'code', 'list']);
+const KNOWN_TAGS: ReadonlySet<string> = new Set([
+  'b',
+  'i',
+  'u',
+  's',
+  'strike',
+  'url',
+  'quote',
+  'code',
+  'list',
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'hr',
+  'img',
+]);
+
+/** The tags whose contents are shown as written, tags and all, up to their closing tag. */
+const RAW_TAGS: ReadonlySet<string> = new Set(['code', 'noparse']);
 
 /**
  * How deep tags may nest. An opening tag deeper than this is only text, so no
@@ -24,7 +79,12 @@ const MAX_NESTING = 32;
 type Phrasing = 'delete' | 'emphasis' | 'link' | 'strong';
 
 interface BbElement {
+  /** The value after the tag's name, as in `[url=…]`. */
   readonly attribute: string | undefined;
+
+  /** The attributes with names of their own, as in `[img alt="…"]`, by name in lower case. */
+  readonly attributes: ReadonlyMap<string, string>;
+
   readonly children: BbNode[];
   readonly kind: 'element';
   readonly name: string;
@@ -56,11 +116,12 @@ interface OpenElement extends BbElement {
 
 /**
  * BBCode as a Markdown tree. Bold, italic, underline (as emphasis, since
- * Markdown has no underline), strikethrough, links, quotes, code and lists
- * convert to their Markdown equivalents; any other tag, such as
- * `[color=red]`, is reduced to its text. A tag counts only when it's closed,
- * so an unclosed `[b]` or a bracketed `[sic]` stays as written. Text is
- * escaped and its line breaks kept, as plain text's are.
+ * Markdown has no underline), strikethrough, links, quotes, code, lists,
+ * paragraphs, headings and rules convert to their Markdown equivalents; an
+ * image leaves only its alt text, `[noparse]` shows what it holds, and any
+ * other tag, such as `[color=red]`, is reduced to its text. A tag counts only
+ * when it's closed, so an unclosed `[b]` or a bracketed `[sic]` stays as
+ * written. Text is escaped and its line breaks kept, as plain text's are.
  */
 export function bbcodeTree(bbcode: string): Root {
   return { type: 'root', children: toFlow(parse(bbcode.replace(/\r\n?/g, '\n'))) };
@@ -71,6 +132,7 @@ function parse(source: string): BbNode[] {
     kind: 'element',
     name: '',
     attribute: undefined,
+    attributes: new Map(),
     children: [],
     openingTag: '',
     tooDeep: new Map(),
@@ -78,9 +140,10 @@ function parse(source: string): BbNode[] {
   const stack: OpenElement[] = [root];
   const top = () => stack[stack.length - 1];
 
-  // Where a search for `[/code]` last found none. None follows any later
-  // point either, so an unclosed `[code]` doesn't search the rest again.
-  let noCodeCloseFrom = source.length;
+  // Where a search for a raw tag's closing tag last found none, by its name.
+  // None follows any later point either, so an unclosed `[code]` or
+  // `[noparse]` doesn't search the rest again.
+  const noCloseFrom = new Map<string, number>();
 
   let index = 0;
   const tags = new RegExp(TAG.source, TAG.flags);
@@ -89,9 +152,10 @@ function parse(source: string): BbNode[] {
     append(top(), { kind: 'text', value: source.slice(index, match.index) });
     index = tags.lastIndex;
 
-    const [tag, closing, rawName, rawAttribute] = match;
-    const name = rawName.toLowerCase();
-    const attribute = rawAttribute?.trim().replace(/^(["'])(.*)\1$/, '$2');
+    const [tag, closingName, openingName, quoted, afterQuoted, bare, namedAlone] = match;
+    const closing = closingName !== undefined;
+    const [bareValue, afterBare] = splitBare(bare);
+    const name = (closingName ?? openingName).toLowerCase();
 
     if (name === '*') {
       // Only a list's own items count. An item ends where the next starts,
@@ -105,18 +169,24 @@ function parse(source: string): BbNode[] {
       continue;
     }
 
-    if (!closing && name === 'code') {
-      // Code is shown as written, tags and all, up to its closing tag.
-      const close = new RegExp(String.raw`\[/code\]`, 'gi');
+    if (!closing && RAW_TAGS.has(name)) {
+      const close = new RegExp(String.raw`\[/${name}\]`, 'gi');
       close.lastIndex = index;
-      const end = index < noCodeCloseFrom ? close.exec(source) : null;
+      const noneFrom = noCloseFrom.get(name) ?? source.length;
+      const end = index < noneFrom ? close.exec(source) : null;
 
       if (end === null) {
-        noCodeCloseFrom = Math.min(noCodeCloseFrom, index);
+        noCloseFrom.set(name, Math.min(noneFrom, index));
         append(top(), { kind: 'text', value: tag });
       } else {
-        const code = source.slice(index, end.index);
-        append(top(), { kind: 'element', name, attribute, children: [{ kind: 'text', value: code }] });
+        const raw: BbText = { kind: 'text', value: source.slice(index, end.index) };
+        // `[noparse]` only keeps its contents from being read as tags, so they're text like any other.
+        append(
+          top(),
+          name === 'noparse'
+            ? raw
+            : { kind: 'element', name, attribute: undefined, attributes: new Map(), children: [raw] },
+        );
         index = tags.lastIndex = close.lastIndex;
       }
 
@@ -128,7 +198,15 @@ function parse(source: string): BbNode[] {
         append(top(), { kind: 'text', value: tag });
         top().tooDeep.set(name, (top().tooDeep.get(name) ?? 0) + 1);
       } else {
-        stack.push({ kind: 'element', name, attribute, children: [], openingTag: tag, tooDeep: new Map() });
+        stack.push({
+          kind: 'element',
+          name,
+          attribute: unquoted(quoted ?? bareValue),
+          attributes: attributesOf(afterQuoted ?? afterBare ?? namedAlone),
+          children: [],
+          openingTag: tag,
+          tooDeep: new Map(),
+        });
       }
 
       continue;
@@ -157,7 +235,8 @@ function parse(source: string): BbNode[] {
     const element = stack.pop() as OpenElement;
     const parent = top();
     if (KNOWN_TAGS.has(name)) {
-      append(parent, { kind: 'element', name, attribute: element.attribute, children: element.children });
+      const { attribute, attributes, children } = element;
+      append(parent, { kind: 'element', name, attribute, attributes, children });
     } else {
       element.children.forEach((child) => append(parent, child));
     }
@@ -169,6 +248,43 @@ function parse(source: string): BbNode[] {
   }
 
   return root.children;
+}
+
+/**
+ * A bare `=value`, and the named attributes it ends with, as in
+ * `[img=a.png alt="Map"]`. An attribute with other text after it is part of
+ * the value.
+ */
+function splitBare(bare: string | undefined): [value?: string, named?: string] {
+  if (bare === undefined) {
+    return [];
+  }
+
+  const written = bare.trimEnd();
+  let end = written.length;
+  for (const match of [...written.matchAll(NAMED_IN_BARE)].reverse()) {
+    if (match.index + match[0].length !== end) {
+      break;
+    }
+
+    end = match.index;
+  }
+
+  return [written.slice(0, end).trim(), written.slice(end)];
+}
+
+/** A value without the quotes around it. */
+function unquoted(value: string): string;
+function unquoted(value: string | undefined): string | undefined;
+function unquoted(value: string | undefined): string | undefined {
+  return value?.replace(/^(["'])(.*)\1$/, '$2');
+}
+
+/** The named attributes a tag holds, by name in lower case. */
+function attributesOf(written: string | undefined): ReadonlyMap<string, string> {
+  return new Map(
+    [...(written ?? '').matchAll(ATTRIBUTE)].map(([, name, value]) => [name.toLowerCase(), unquoted(value)]),
+  );
 }
 
 /** How deep in the stack the innermost open `name` is, or -1 when none is open. */
@@ -207,7 +323,10 @@ function append(parent: BbElement, node: BbNode): void {
   }
 }
 
-/** Nodes as blocks: quotes, lists and multi-line code stand alone, and the text between them forms paragraphs. */
+/**
+ * Nodes as blocks: quotes, lists, paragraphs, headings, rules and multi-line
+ * code stand alone, and the text between them forms paragraphs.
+ */
 function toFlow(nodes: readonly BbNode[]): BlockContent[] {
   const blocks: BlockContent[] = [];
   let inline: PhrasingContent[] = [];
@@ -215,7 +334,7 @@ function toFlow(nodes: readonly BbNode[]): BlockContent[] {
   // Nodes are added one at a time: spread into push, a long text's would overflow the stack.
   const endInline = () => {
     for (const paragraph of toParagraphs(inline)) {
-      blocks.push(paragraph);
+      blocks.push({ ...paragraph, children: trimAtBreaks(paragraph.children) });
     }
 
     inline = [];
@@ -277,17 +396,64 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
       return code.includes('\n') ? [{ type: 'code', value: code }] : undefined;
     }
 
+    case 'p': {
+      return toFlow(node.children);
+    }
+
+    case 'h1': {
+      return headingBlocks(node, 1);
+    }
+
+    case 'h2': {
+      return headingBlocks(node, 2);
+    }
+
+    case 'h3': {
+      return headingBlocks(node, 3);
+    }
+
+    case 'hr': {
+      // A rule holds nothing. Text put inside one all the same comes after it, so none is lost.
+      return [{ type: 'thematicBreak' }, ...toFlow(node.children)];
+    }
+
     default: {
       return undefined;
     }
   }
 }
 
+/** A heading, or nothing for one with nothing to show. */
+function headingBlocks(node: BbElement, depth: 1 | 2 | 3): BlockContent[] {
+  const phrasing = node.children.flatMap((child) => toPhrasing(child, new Set()));
+  const children = onOneLine(trimPhrasing(trimAtBreaks(phrasing)));
+
+  return children.length > 0 ? [{ type: 'heading', depth, children }] : [];
+}
+
+/**
+ * Phrasing with each line break in it, inside formatting too, as a space, for
+ * a heading, which is one line. A break left in one has it written with a
+ * line under it instead of `#` marks, and one at its edge as a stray backslash.
+ */
+function onOneLine(nodes: readonly PhrasingContent[]): PhrasingContent[] {
+  return joinText(
+    nodes.map((node): PhrasingContent => {
+      if (node.type === 'break') {
+        return { type: 'text', value: ' ' };
+      }
+
+      return 'children' in node ? { ...node, children: onOneLine(node.children) } : node;
+    }),
+  );
+}
+
 /**
  * A node inside a paragraph. Inside a link, another link is only its text,
  * since Markdown can't nest them. So is bold inside bold, and the like,
- * since it shows no differently. A quote or list here, inside emphasis say,
- * is reduced to its text on lines of its own, and its items on theirs.
+ * since it shows no differently. A block here, such as a list inside
+ * emphasis, is reduced to its text on lines of its own, and a list's items on
+ * theirs.
  */
 function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingContent[] {
   if (node.kind === 'text') {
@@ -299,7 +465,7 @@ function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingConten
   }
 
   const children = (inside: ReadonlySet<Phrasing> = within) =>
-    collapseBreaks(node.children.flatMap((child) => toPhrasing(child, inside)));
+    collapseBreaks(trimAtBreaks(node.children.flatMap((child) => toPhrasing(child, inside))));
 
   const formatted = (type: 'delete' | 'emphasis' | 'strong') =>
     within.has(type)
@@ -316,8 +482,17 @@ function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingConten
       return formatted('emphasis');
     }
 
-    case 's': {
+    case 's':
+    case 'strike': {
       return formatted('delete');
+    }
+
+    case 'img': {
+      // The picture is dropped: Steam's addresses hold a placeholder only Steam
+      // can fill in, and a link with no text says nothing when read aloud. Its
+      // alt text, where it has any, stays on a line of its own (#929).
+      const alt = node.attributes.get('alt')?.trim();
+      return alt ? [{ type: 'break' }, { type: 'text', value: alt }, { type: 'break' }] : [];
     }
 
     case 'code': {
@@ -330,17 +505,22 @@ function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingConten
         return children();
       }
 
-      const url = linkAddress(node.attribute ?? textOf(node));
+      const url = linkAddress(node.attribute ?? node.attributes.get('href') ?? textOf(node));
       const label = children(new Set(within).add('link'));
-      return wrap(label.length > 0 ? label : [{ type: 'text', value: url }], (content) => ({
-        type: 'link',
-        url,
-        children: content,
-      }));
+      // The sanitizer would unwrap such a link, and leave an address shown for a label as text.
+      if (!isSafeUrl(url)) {
+        return label;
+      }
+
+      // A label with nothing to show, as one of only a dropped image and the
+      // newlines around it, gives way to the address, so it isn't lost.
+      const shown: PhrasingContent[] =
+        trimPhrasing(label).length > 0 ? label : [...label, { type: 'text', value: url }];
+      return wrap(shown, (content) => ({ type: 'link', url, children: content }));
     }
 
     default: {
-      // quote and list
+      // quote, list, paragraph, heading and rule
       return [{ type: 'break' }, ...children(), { type: 'break' }];
     }
   }
@@ -374,10 +554,11 @@ function codeOf(node: BbElement): string {
   return textOf(node).replace(/^\n/, '').replace(/\n$/, '');
 }
 
+/** The text in a node, without what's in an image, which is dropped whole. */
 function textOf(node: BbNode): string {
   if (node.kind === 'text') {
     return node.value;
   }
 
-  return node.kind === 'element' ? node.children.map(textOf).join('') : '';
+  return node.kind === 'element' && node.name !== 'img' ? node.children.map(textOf).join('') : '';
 }
