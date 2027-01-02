@@ -26,6 +26,7 @@ const extractMock = extractGameDataFromChildren as jest.MockedFunction<typeof ex
 describe('GameImportProcessor', () => {
   let processor: GameImportProcessor;
   let db: {
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
     dataGateway: { findUnique: jest.Mock };
     gameSource: { updateMany: jest.Mock };
@@ -84,6 +85,7 @@ describe('GameImportProcessor', () => {
   beforeEach(() => {
     db = {
       $transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) => work(db)),
+      $queryRaw: jest.fn().mockResolvedValue([]),
       gameSource: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       job: {
         findUnique: jest.fn().mockResolvedValue({ id: 'job-1' }),
@@ -407,7 +409,7 @@ describe('GameImportProcessor', () => {
     await processor.process(makeJob(JobNames.GameImport, basePayload));
 
     expect(db.gameSource.updateMany).toHaveBeenCalledWith({
-      where: { gatewayId: 'bgg', externalId: 'ext-1', announcedAt: null },
+      where: { gameId: imported.gameId, announcedAt: null },
       data: { announcedAt: expect.any(Date) },
     });
     expect(emitted(ImportJobCompletedEvent.eventName)).toEqual([expect.objectContaining({ addedToCatalog })]);

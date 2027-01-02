@@ -1,4 +1,5 @@
 import { convertToMarkdown } from '@bge/content-format';
+import type { Upstream } from '@bge/database';
 import {
   ContentFormat,
   ContentType,
@@ -8,8 +9,9 @@ import {
   Prisma,
   Reach,
 } from '@bge/database';
-import type { StoredCrossReference } from '@bge/gateway-registry';
+import type { GameMatch, StoredCrossReference } from '@bge/gateway-registry';
 import {
+  findMatchingGame,
   toStoredContentType,
   toStoredCrossReferences,
   toStoredFamilyType,
@@ -21,9 +23,13 @@ import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
 import { DlcData } from '@boardgamesempire/proto-gateway';
 import { Injectable, Logger } from '@nestjs/common';
+import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 import type { ImportJobResult, PlatformGameRef } from '../interfaces/import-job.interface';
+import { lockGame, lockGameIdentities } from '../utils/match-lock';
 import type { ImportChoices } from './base-game-link.service';
 import { BaseGameLinkService } from './base-game-link.service';
+import type { ScalarInput, StoredScalars } from './fill-empty';
+import { emptyScalarsOnly, FILLABLE_SCALARS } from './fill-empty';
 import { toReleaseDate, toReleaseRegion } from './helpers';
 import { PersonUpsertService } from './person.service';
 import { PlatformUpsertService } from './platform.service';
@@ -31,14 +37,67 @@ import { ProductGameLinkService } from './product-game-link.service';
 
 interface UpsertedGame {
   /**
-   * The content type the game ends up with: the one just written, or a frozen
-   * game's own, which the import leaves alone. The add-on links follow it
-   * (#1391).
+   * The content type the game ends up with: the one just written, or the
+   * game's own where the import leaves it alone, as it does on a frozen game
+   * and on one another DataGateway brought first. The add-on links follow it
+   * (#1391, #927).
    */
   contentType: ContentType;
 
   gameId: string;
+
+  /**
+   * True when the import came through the game's first DataGateway, the one of
+   * its oldest DataGateway link among those that aren't deleted. That one
+   * updates the game; any other only fills what is empty (#927).
+   */
+  isFirstDataGateway: boolean;
+
+  isFrozen: boolean;
+
+  /** True when this import created the game. */
+  isNew: boolean;
 }
+
+/** A DataGateway link and its game, as an import reads them before it writes. */
+interface StoredGameSource extends StoredLinkIds {
+  crossReferences: readonly StoredCrossReference[];
+
+  game: StoredScalars & {
+    contentType: ContentType;
+    frozenAt: Date | null;
+
+    /** The game's oldest DataGateway link whose DataGateway isn't deleted, alone. */
+    gameSources: readonly { id: string }[];
+
+    gameType: GameType | null;
+    id: string;
+  };
+
+  id: string;
+}
+
+/** What the transaction that stores a new DataGateway link came to (#927). */
+type StoredLink =
+  | { gameId: string; kind: 'created'; match: GameMatch }
+  /** The link was there already, or is now on the game another DataGateway brought. */
+  | { kind: 'linked' };
+
+/** The lists of a game an import writes. Each is filled as one field (#927). */
+type GameLists = Pick<
+  GameData,
+  'artists' | 'categories' | 'designers' | 'dlc' | 'families' | 'mechanics' | 'publishers'
+>;
+
+type VocabularyList = Exclude<keyof GameLists, 'dlc'>;
+
+/** A DLC as sent, with the platform of each of its releases resolved. */
+interface ResolvedDlc extends Omit<DlcData, 'releases'> {
+  releases: { platformId: string; region: ReturnType<typeof toReleaseRegion>; releaseDate: Date | undefined }[];
+}
+
+/** The lists of a game as they are stored: ids of records, and DLC ready to write. */
+type ResolvedLists = Record<VocabularyList, string[]> & { dlc: ResolvedDlc[] };
 
 @Injectable()
 export class GameUpsertService {
@@ -64,6 +123,9 @@ export class GameUpsertService {
    * games it was chosen with when its DataGateway names no base game (#971,
    * #122). The products in the game catalog whose DataGateway link names this
    * game are linked to it (#1576).
+   *
+   * A game another DataGateway already brought gets a link of this one rather
+   * than a second copy, when their ids at the upstreams match (#927).
    */
   async upsert(
     fetched: GameData,
@@ -72,9 +134,10 @@ export class GameUpsertService {
     choices: ImportChoices = {},
   ): Promise<ImportJobResult> {
     const gameData = inMarkdown(fetched, contentFormat);
-    const { contentType, gameId } = await this.upsertGameRecord(gameData, gatewayId);
+    const game = await this.upsertGameRecord(gameData, gatewayId);
+    const { contentType, gameId } = game;
 
-    const platformGames = await this.upsertRelations(gameId, gameData, gatewayId);
+    const platformGames = await this.upsertRelations(game, gameData, gatewayId);
 
     // After the DataGateway link holds the base game ids, which is what lets
     // an add-on and its base game find each other in either order (#971).
@@ -95,7 +158,7 @@ export class GameUpsertService {
   }
 
   private async upsertGameRecord(gameData: GameData, gatewayId: string): Promise<UpsertedGame> {
-    const existingSource = await this.findGameSource(gatewayId, gameData.externalId);
+    const existingSource = await this.findGameSource(this.db, gatewayId, gameData.externalId);
     if (existingSource) {
       return this.applyExistingGameUpdate(existingSource, gameData, gatewayId);
     }
@@ -107,37 +170,22 @@ export class GameUpsertService {
     // that. Outside the try, so a failure here is never read as the GameSource
     // race.
     const owner = await this.serviceAccount.resolveOrEnsure();
+    const gateway = await this.db.dataGateway.findUnique({ where: { id: gatewayId }, select: { upstream: true } });
 
+    let stored: StoredLink;
     try {
-      const game = await this.db.game.create({
-        data: {
-          ...this.buildCreateInput(gameData),
-          createdBy: { connect: { id: owner.id } },
-          gameSources: {
-            create: {
-              gatewayId,
-              externalId: gameData.externalId,
-              sourceUrl: gameData.sourceUrl,
-              ...storedLinkIds(gameData),
-              crossReferences: { create: toStoredCrossReferences(gameData.crossReferences) },
-            },
-          },
-        },
-        select: { id: true },
-      });
-
-      this.logger.debug(`Created game id=${game.id} externalId=${gameData.externalId}`);
-      return { contentType: toDbContentType(gameData.contentType), gameId: game.id };
+      stored = await this.linkOrCreateGame(gameData, { id: gatewayId, upstream: gateway?.upstream ?? null }, owner.id);
     } catch (error) {
       // A concurrent duplicate import can win the race between our findUnique
       // and this create, tripping the GameSource(gatewayId, externalId) unique
-      // constraint (the only unique on this write — Game itself has none).
+      // constraint (the only unique on this write — Game itself has none). The
+      // locks rule that out only for a DataGateway with an upstream.
       // Recover as the vocabulary links do: re-fetch the winner and fall
       // through to the update path, so the losing job reports success for a
       // game that IS now in the system instead of failing terminally and
       // notifying the user ImportFailed (import jobs are single-attempt).
       if (isPrismaUniqueConstraintError(error)) {
-        const raced = await this.findGameSource(gatewayId, gameData.externalId);
+        const raced = await this.findGameSource(this.db, gatewayId, gameData.externalId);
         if (raced) {
           this.logger.debug(
             `Concurrent import race for externalId=${gameData.externalId}; recovered game id=${raced.game.id}`,
@@ -148,35 +196,179 @@ export class GameUpsertService {
 
       throw error;
     }
+
+    if (stored.kind === 'created') {
+      this.logCreated(stored, gatewayId, gameData.externalId);
+      return {
+        contentType: toDbContentType(gameData.contentType),
+        gameId: stored.gameId,
+        isFirstDataGateway: true,
+        isFrozen: false,
+        isNew: true,
+      };
+    }
+
+    // The game is written after the commit, the way a re-import writes it, so
+    // the locks are held briefly. An import that fails in between leaves the
+    // link, and the next one finds it and fills again (#927).
+    const linked = await this.findGameSource(this.db, gatewayId, gameData.externalId);
+    if (!linked) {
+      throw new Error(
+        `The game of DataGateway ${gatewayId}'s item ${gameData.externalId} was deleted while it was being imported`,
+      );
+    }
+
+    return this.applyExistingGameUpdate(linked, gameData, gatewayId);
   }
 
-  private findGameSource(gatewayId: string, externalId: string) {
-    return this.db.gameSource.findUnique({
+  /**
+   * Stores the DataGateway link of an item the server has no link to: on the
+   * game another DataGateway already brought, or on a new game (#927).
+   *
+   * Every query runs on the transaction's own client. The locks on the ids come
+   * first, so that an import of the same game that got here earlier has
+   * committed by the time this one looks, for its own link as well as for a
+   * match.
+   *
+   * They don't hold back an import of another item that matches the same game,
+   * such as a second Steam app that IGDB names for it. So a match locks the game
+   * and looks again, and the second answer is the one that counts: a link that
+   * import stored meanwhile refuses the match.
+   */
+  private linkOrCreateGame(
+    gameData: GameData,
+    gateway: { id: string; upstream: Upstream | null },
+    ownerId: string,
+  ): Promise<StoredLink> {
+    const { externalId } = gameData;
+    const crossReferences = toStoredCrossReferences(gameData.crossReferences);
+    const link = {
+      gatewayId: gateway.id,
+      externalId,
+      sourceUrl: gameData.sourceUrl,
+      ...storedLinkIds(gameData),
+      crossReferences: { create: crossReferences },
+    };
+
+    return this.db.$transaction(async (tx): Promise<StoredLink> => {
+      const ownId = gateway.upstream === null ? [] : [{ itemId: externalId, upstream: gateway.upstream }];
+      await lockGameIdentities(tx, [...ownId, ...crossReferences]);
+
+      if (await this.findGameSource(tx, gateway.id, externalId)) {
+        return { kind: 'linked' };
+      }
+
+      const incoming = {
+        contentType: toDbContentType(gameData.contentType),
+        crossReferences,
+        externalId,
+        gatewayId: gateway.id,
+        upstream: gateway.upstream,
+      };
+      let match = await findMatchingGame(tx, incoming);
+      if (match.kind === 'match') {
+        await lockGame(tx, match.gameId);
+        match = await findMatchingGame(tx, incoming);
+      }
+
+      if (match.kind === 'match') {
+        const { _max: latest } = await tx.gameSource.aggregate({
+          where: { gameId: match.gameId },
+          _max: { announcedAt: true, createdAt: true },
+        });
+
+        await tx.gameSource.create({
+          data: {
+            ...link,
+            gameId: match.gameId,
+            // Announced only if the game was. One whose first import failed is
+            // still to be announced, by whichever import completes (#2069).
+            announcedAt: latest.announcedAt && new Date(),
+            // After every link the game has, so this one is never the first:
+            // two can share a millisecond, and workers' clocks can differ.
+            createdAt: new Date(Math.max(Date.now(), (latest.createdAt?.getTime() ?? 0) + 1)),
+          },
+          select: { id: true },
+        });
+        return { kind: 'linked' };
+      }
+
+      const { id: gameId } = await tx.game.create({
+        data: {
+          ...this.buildCreateInput(gameData),
+          createdBy: { connect: { id: ownerId } },
+          gameSources: { create: link },
+        },
+        select: { id: true },
+      });
+
+      return { gameId, kind: 'created', match };
+    }, IMPORT_TRANSACTION_OPTIONS);
+  }
+
+  /** A refused match leaves the server with two copies, so an operator can see why (#927). */
+  private logCreated(
+    { gameId, match }: Extract<StoredLink, { kind: 'created' }>,
+    gatewayId: string,
+    externalId: string,
+  ): void {
+    if (match.kind === 'refused') {
+      this.logger.log(
+        `Created game id=${gameId} for DataGateway ${gatewayId}'s externalId=${externalId} instead of linking it ` +
+          `to a game already in the game catalog: match refused (${match.reason}), game ids=${match.gameIds.join(', ')}`,
+      );
+      return;
+    }
+
+    this.logger.debug(`Created game id=${gameId} externalId=${externalId}`);
+  }
+
+  private findGameSource(
+    client: Pick<Prisma.TransactionClient, 'gameSource'>,
+    gatewayId: string,
+    externalId: string,
+  ): Promise<StoredGameSource | null> {
+    return client.gameSource.findUnique({
       where: { gatewayId_externalId: { gatewayId, externalId } },
       select: {
+        id: true,
         baseExternalIds: true,
         worksWithExternalIds: true,
         contentExternalIds: true,
         bundleExternalIds: true,
         crossReferences: { select: { itemId: true, upstream: true } },
-        game: { select: { id: true, contentType: true, gameType: true, frozenAt: true } },
+        game: {
+          select: {
+            ...FILLABLE_SCALARS,
+            id: true,
+            contentType: true,
+            gameType: true,
+            frozenAt: true,
+            gameSources: {
+              // A deleted DataGateway can't be imported from, so it would hold
+              // the game as its first for good.
+              where: { gateway: { is: { deletedAt: null } } },
+              select: { id: true },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              take: 1,
+            },
+          },
+        },
       },
     });
   }
 
   /**
    * Applies the re-import update path to an already-persisted game (skipping
-   * frozen rows). Its DataGateway link takes the base game, works-with,
-   * contents and bundle ids and the cross-references either way: they describe
-   * the DataGateway's data, not the game's, and the links and the matching of
-   * games rest on them (#971, #1392, #1394, #927). They rarely change, so
-   * unchanged ones are not written.
+   * frozen rows). The game's first DataGateway updates it, and any other only
+   * fills what is empty (#927). The DataGateway link itself takes the base game,
+   * works-with, contents and bundle ids and the cross-references either way:
+   * they describe the DataGateway's data, not the game's, and the links and the
+   * matching of games rest on them (#971, #1392, #1394, #927). They rarely
+   * change, so unchanged ones are not written.
    */
   private async applyExistingGameUpdate(
-    source: StoredLinkIds & {
-      crossReferences: readonly StoredCrossReference[];
-      game: { contentType: ContentType; frozenAt: Date | null; gameType: GameType | null; id: string };
-    },
+    source: StoredGameSource,
     gameData: GameData,
     gatewayId: string,
   ): Promise<UpsertedGame> {
@@ -191,21 +383,54 @@ export class GameUpsertService {
       });
     }
 
+    const isFirstDataGateway = game.gameSources[0]?.id === source.id;
     if (game.frozenAt) {
       this.logger.debug(`Skipped update for frozen game id=${game.id}`);
-      return { contentType: game.contentType, gameId: game.id };
+      return { contentType: game.contentType, gameId: game.id, isFirstDataGateway, isFrozen: true, isNew: false };
     }
+
+    if (!isFirstDataGateway) {
+      const contentType = await this.fillGame(game, gameData);
+      return { contentType, gameId: game.id, isFirstDataGateway, isFrozen: false, isNew: false };
+    }
+
+    // No known type sent leaves the game's own, which another DataGateway may
+    // have filled (#927).
+    const sentType = toDbContentType(gameData.contentType);
+    const contentType = sentType === ContentType.Unknown ? game.contentType : sentType;
 
     await this.db.game.update({
       where: { id: game.id },
       data: {
         ...this.buildUpdateInput(gameData),
+        contentType,
         // A re-import fills a missing game type and never changes one (#1568).
         ...(game.gameType === null && { gameType: toStoredGameType(gameData.gameType) }),
       },
     });
 
-    return { contentType: toDbContentType(gameData.contentType), gameId: game.id };
+    return { contentType, gameId: game.id, isFirstDataGateway, isFrozen: false, isNew: false };
+  }
+
+  /**
+   * Fills the game's own empty fields, and answers the content type it then has
+   * (#927). A missing game type and an unknown content type count as empty.
+   */
+  private async fillGame(game: StoredGameSource['game'], gameData: GameData): Promise<ContentType> {
+    const scalars = this.buildScalarInput(gameData);
+    const gameType = game.gameType === null ? toStoredGameType(gameData.gameType) : undefined;
+    const fillsContentType = game.contentType === ContentType.Unknown && scalars.contentType !== ContentType.Unknown;
+    const data = {
+      ...emptyScalarsOnly(game, scalars),
+      ...(gameType !== undefined && { gameType }),
+      ...(fillsContentType && { contentType: scalars.contentType }),
+    };
+
+    if (Object.keys(data).length > 0) {
+      await this.db.game.update({ where: { id: game.id }, data });
+    }
+
+    return fillsContentType ? scalars.contentType : game.contentType;
   }
 
   /**
@@ -214,87 +439,128 @@ export class GameUpsertService {
    * PlatformGame records are created first (from gameData.platforms) so that
    * downstream upsertReleases can associate GameRelease records with the
    * correct PlatformGame parent. Taxonomy, persons, and DLC are platform-
-   * independent and run in parallel with PlatformGame creation.
+   * independent: they are resolved in parallel with PlatformGame creation, and
+   * then written together.
+   *
+   * Through a DataGateway that isn't the game's first, only the lists the game
+   * has none of are written, and none of a frozen game's. Its missing platform
+   * games and releases are added either way, and those the game has are left as
+   * they are (#927).
    */
-  private async upsertRelations(gameId: string, gameData: GameData, gatewayId: string): Promise<PlatformGameRef[]> {
+  private async upsertRelations(game: UpsertedGame, gameData: GameData, gatewayId: string): Promise<PlatformGameRef[]> {
+    const { gameId } = game;
+    const keepExisting = !game.isFirstDataGateway;
+    const sent = await this.listsToWrite(game, gameData, gatewayId);
+
     // PlatformGame must resolve before releases can be associated.
-    // Taxonomy, persons, and DLC are independent and can run in parallel.
-    const [platformGameMap] = await Promise.all([
-      this.platform.upsertPlatformGames(gameId, gameData.platforms ?? [], gameData, gatewayId),
-      this.upsertMechanics(gameId, gameData.mechanics ?? [], gatewayId),
-      this.upsertCategories(gameId, gameData.categories ?? [], gatewayId),
-      this.upsertFamilies(gameId, gameData.families ?? [], gatewayId),
-      this.upsertDesigners(gameId, gameData.designers ?? [], gatewayId),
-      this.upsertArtists(gameId, gameData.artists ?? [], gatewayId),
-      this.upsertPublishers(gameId, gameData.publishers ?? [], gatewayId),
-      this.upsertDlc(gameId, gameData.dlc ?? [], gatewayId),
+    const [platformGameMap, lists] = await Promise.all([
+      this.platform.upsertPlatformGames(gameId, gameData.platforms ?? [], gameData, gatewayId, { keepExisting }),
+      this.resolveLists(sent, gatewayId),
     ]);
 
+    await this.writeLists(game, lists, gatewayId);
+
     // Releases depend on PlatformGame resolution — run after the parallel batch.
-    await this.platform.upsertReleases(platformGameMap, gameData.releases ?? [], gatewayId);
+    await this.platform.upsertReleases(platformGameMap, gameData.releases ?? [], gatewayId, { keepExisting });
 
     return Array.from(platformGameMap, ([platformId, platformGameId]) => ({ platformId, platformGameId }));
   }
 
   /**
-   * Resolves every item to its canonical id (concurrently), then bulk-inserts
-   * the game↔id join rows in a single createMany. The six taxonomy/person
-   * relations below share this exact shape and differ only in the resolver and
-   * the join delegate/composite key, so it lives here once; each wrapper
-   * supplies the resolver and a createMany over the resolved ids.
+   * The lists sent that this import may write: all of them, or those the game
+   * has none of (#927). The DLC list counts as none while every DLC the game
+   * has is this DataGateway's own, so a later import of it adds what an earlier
+   * one couldn't.
    *
-   * skipDuplicates makes the insert idempotent, matching the old per-item
-   * upsert's no-op `update: {}` (the join rows carry no columns beyond the
-   * composite key, so an existing link never needs updating). This collapses
-   * the former per-item sequential resolve+upsert — ~N round trips per relation
-   * — into concurrent resolution plus one insert, so a large bulk import no
-   * longer serializes tens of thousands of join writes.
+   * This saves resolving a list that won't be written. `writeLists` looks
+   * again, under the game's lock, and that answer is the one that counts.
+   */
+  private async listsToWrite(
+    { gameId, isFirstDataGateway, isFrozen }: UpsertedGame,
+    gameData: GameData,
+    gatewayId: string,
+  ): Promise<GameLists> {
+    const sent: GameLists = {
+      artists: gameData.artists ?? [],
+      categories: gameData.categories ?? [],
+      designers: gameData.designers ?? [],
+      dlc: gameData.dlc ?? [],
+      families: gameData.families ?? [],
+      mechanics: gameData.mechanics ?? [],
+      publishers: gameData.publishers ?? [],
+    };
+    if (isFirstDataGateway) {
+      return sent;
+    }
+
+    if (isFrozen) {
+      return { artists: [], categories: [], designers: [], dlc: [], families: [], mechanics: [], publishers: [] };
+    }
+
+    const { _count: held } = await this.db.game.findUniqueOrThrow({
+      where: { id: gameId },
+      select: {
+        _count: {
+          select: {
+            artists: true,
+            categories: true,
+            designers: true,
+            dlc: { where: { gatewayLinks: { none: { gatewayId } } } },
+            families: true,
+            mechanics: true,
+            publishers: true,
+          },
+        },
+      },
+    });
+
+    return {
+      artists: held.artists === 0 ? sent.artists : [],
+      categories: held.categories === 0 ? sent.categories : [],
+      designers: held.designers === 0 ? sent.designers : [],
+      dlc: held.dlc === 0 ? sent.dlc : [],
+      families: held.families === 0 ? sent.families : [],
+      mechanics: held.mechanics === 0 ? sent.mechanics : [],
+      publishers: held.publishers === 0 ? sent.publishers : [],
+    };
+  }
+
+  /**
+   * Resolves every entry of every list to its canonical record, before the
+   * transaction that writes them.
+   */
+  private async resolveLists(lists: GameLists, gatewayId: string): Promise<ResolvedLists> {
+    const [mechanics, categories, families, designers, artists, publishers, dlc] = await Promise.all([
+      this.resolveIds(lists.mechanics, (mechanic) => this.vocabulary.resolveForImport('mechanic', gatewayId, mechanic)),
+      this.resolveIds(lists.categories, (category) =>
+        this.vocabulary.resolveForImport('category', gatewayId, category),
+      ),
+      this.resolveIds(this.familyEntries(lists.families, gatewayId), (family) =>
+        this.vocabulary.resolveForImport('family', gatewayId, family),
+      ),
+      this.resolveIds(lists.designers, (designer) => this.persons.upsertDesigner(designer, gatewayId)),
+      this.resolveIds(lists.artists, (artist) => this.persons.upsertArtist(artist, gatewayId)),
+      this.resolveIds(lists.publishers, (publisher) => this.persons.upsertPublisher(publisher, gatewayId)),
+      this.resolveDlc(lists.dlc, gatewayId),
+    ]);
+
+    return { artists, categories, designers, dlc, families, mechanics, publishers };
+  }
+
+  /**
+   * The ids of the records a list's entries resolve to.
    *
    * An item that resolves to null is left out: its vocabulary link is Pending
-   * or Ignored, and a re-import after the link is settled adds it (#718).
+   * or Ignored. Once the link is settled, a re-import through the game's first
+   * DataGateway adds it (#718). One through any other adds it only if the game's
+   * list is still empty, since those only fill empty lists (#927).
    */
-  private async linkResolved<T>(
-    items: readonly T[],
-    resolveId: (item: T) => Promise<string | null>,
-    createLinks: (ids: string[]) => Promise<unknown>,
-  ): Promise<void> {
-    if (items.length === 0) {
-      return;
-    }
-
+  private async resolveIds<T>(items: readonly T[], resolveId: (item: T) => Promise<string | null>): Promise<string[]> {
     const resolved = await Promise.all(items.map(resolveId));
+
     // Two DataGateway entries can resolve to the same record; dedupe so the
     // batch carries no in-statement duplicates.
-    const ids = [...new Set(resolved.filter((id): id is string => id !== null))];
-    if (ids.length === 0) {
-      return;
-    }
-
-    await createLinks(ids);
-  }
-
-  private upsertMechanics(gameId: string, mechanics: GameData['mechanics'], gatewayId: string) {
-    return this.linkResolved(
-      mechanics,
-      (mechanic) => this.vocabulary.resolveForImport('mechanic', gatewayId, mechanic),
-      (mechanicIds) =>
-        this.db.gameMechanic.createMany({
-          data: mechanicIds.map((mechanicId) => ({ gameId, mechanicId })),
-          skipDuplicates: true,
-        }),
-    );
-  }
-
-  private upsertCategories(gameId: string, categories: GameData['categories'], gatewayId: string) {
-    return this.linkResolved(
-      categories,
-      (category) => this.vocabulary.resolveForImport('category', gatewayId, category),
-      (categoryIds) =>
-        this.db.gameCategory.createMany({
-          data: categoryIds.map((categoryId) => ({ gameId, categoryId })),
-          skipDuplicates: true,
-        }),
-    );
+    return [...new Set(resolved.filter((id): id is string => id !== null))];
   }
 
   /**
@@ -303,8 +569,8 @@ export class GameUpsertService {
    * no family: it is skipped with a warning, so a DataGateway sending a topic
    * as a family is found and fixed (#1395).
    */
-  private upsertFamilies(gameId: string, families: GameData['families'], gatewayId: string) {
-    const entries = families.flatMap((family): FamilyEntry[] => {
+  private familyEntries(families: GameData['families'], gatewayId: string): FamilyEntry[] {
+    return families.flatMap((family): FamilyEntry[] => {
       const kind = toStoredFamilyType(family.kind);
       if (kind === undefined) {
         this.logger.warn(
@@ -316,57 +582,134 @@ export class GameUpsertService {
 
       return [{ externalId: family.externalId, name: family.name, kind }];
     });
-
-    return this.linkResolved(
-      entries,
-      (family) => this.vocabulary.resolveForImport('family', gatewayId, family),
-      (familyIds) =>
-        this.db.gameFamily.createMany({
-          data: familyIds.map((familyId) => ({ gameId, familyId })),
-          skipDuplicates: true,
-        }),
-    );
   }
 
-  private upsertDesigners(gameId: string, designers: GameData['designers'], gatewayId: string) {
-    return this.linkResolved(
-      designers,
-      (designer) => this.persons.upsertDesigner(designer, gatewayId),
-      (designerIds) =>
-        this.db.gameDesigner.createMany({
-          data: designerIds.map((designerId) => ({ gameId, designerId })),
-          skipDuplicates: true,
-        }),
-    );
-  }
+  /** One at a time, so that two releases don't both create one platform. */
+  private async resolveDlc(dlcList: DlcData[], gatewayId: string): Promise<ResolvedDlc[]> {
+    const resolved: ResolvedDlc[] = [];
 
-  private upsertArtists(gameId: string, artists: GameData['artists'], gatewayId: string) {
-    return this.linkResolved(
-      artists,
-      (artist) => this.persons.upsertArtist(artist, gatewayId),
-      (artistIds) =>
-        this.db.gameArtist.createMany({
-          data: artistIds.map((artistId) => ({ gameId, artistId })),
-          skipDuplicates: true,
-        }),
-    );
-  }
-
-  private upsertPublishers(gameId: string, publishers: GameData['publishers'], gatewayId: string) {
-    return this.linkResolved(
-      publishers,
-      (publisher) => this.persons.upsertPublisher(publisher, gatewayId),
-      (publisherIds) =>
-        this.db.gamePublisher.createMany({
-          data: publisherIds.map((publisherId) => ({ gameId, publisherId })),
-          skipDuplicates: true,
-        }),
-    );
-  }
-
-  private async upsertDlc(gameId: string, dlcList: DlcData[], gatewayId: string): Promise<void> {
     for (const dlc of dlcList) {
-      const existing = await this.db.gameDlcGatewayLink.findUnique({
+      const releases: ResolvedDlc['releases'] = [];
+
+      // DLC releases — same platform resolution as game releases
+      for (const release of dlc.releases ?? []) {
+        const platformId = await this.platform.resolvePlatform(release.platform!, gatewayId);
+        if (!platformId) {
+          // Its platform's link waits for review or was ignored (#718).
+          this.logger.debug(`Skipping a release of DLC ${dlc.externalId}: its platform's link isn't Resolved`);
+          continue;
+        }
+
+        releases.push({
+          platformId,
+          region: toReleaseRegion(release.localizations),
+          releaseDate: toReleaseDate(release.releaseDate),
+        });
+      }
+
+      resolved.push({ ...dlc, releases });
+    }
+
+    return resolved;
+  }
+
+  /**
+   * Writes a game's lists in one transaction, under the game's lock, so that a
+   * list is never left partly written.
+   *
+   * Two DataGateways can import a new game at the same moment, and the one that
+   * only fills can get here before the one that created the game has written
+   * anything. So the creator replaces each list it has entries for, which
+   * leaves the game as if it had written first. Each join row is nothing but its
+   * pair of ids, and `skipDuplicates` makes an insert of one that is there a
+   * no-op.
+   */
+  private async writeLists(game: UpsertedGame, lists: ResolvedLists, gatewayId: string): Promise<void> {
+    if (Object.values(lists).every((list) => list.length === 0)) {
+      return;
+    }
+
+    const { gameId, isFirstDataGateway, isNew } = game;
+
+    await this.db.$transaction(async (tx) => {
+      await lockGame(tx, gameId);
+
+      /** One join table: emptied for the creator, left alone when it has rows and this import only fills. */
+      const write = async (
+        table: {
+          count: (args: { where: { gameId: string } }) => PromiseLike<number>;
+          deleteMany: (args: { where: { gameId: string } }) => PromiseLike<unknown>;
+        },
+        ids: string[],
+        create: () => PromiseLike<unknown>,
+      ) => {
+        if (ids.length === 0) {
+          return;
+        }
+
+        if (isNew) {
+          await table.deleteMany({ where: { gameId } });
+        } else if (!isFirstDataGateway && (await table.count({ where: { gameId } })) > 0) {
+          return;
+        }
+
+        await create();
+      };
+
+      const { artists, categories, designers, dlc, families, mechanics, publishers } = lists;
+      await write(tx.gameMechanic, mechanics, () =>
+        tx.gameMechanic.createMany({
+          data: mechanics.map((mechanicId) => ({ gameId, mechanicId })),
+          skipDuplicates: true,
+        }),
+      );
+      await write(tx.gameCategory, categories, () =>
+        tx.gameCategory.createMany({
+          data: categories.map((categoryId) => ({ gameId, categoryId })),
+          skipDuplicates: true,
+        }),
+      );
+      await write(tx.gameFamily, families, () =>
+        tx.gameFamily.createMany({ data: families.map((familyId) => ({ gameId, familyId })), skipDuplicates: true }),
+      );
+      await write(tx.gameDesigner, designers, () =>
+        tx.gameDesigner.createMany({
+          data: designers.map((designerId) => ({ gameId, designerId })),
+          skipDuplicates: true,
+        }),
+      );
+      await write(tx.gameArtist, artists, () =>
+        tx.gameArtist.createMany({ data: artists.map((artistId) => ({ gameId, artistId })), skipDuplicates: true }),
+      );
+      await write(tx.gamePublisher, publishers, () =>
+        tx.gamePublisher.createMany({
+          data: publishers.map((publisherId) => ({ gameId, publisherId })),
+          skipDuplicates: true,
+        }),
+      );
+      await this.writeDlc(tx, game, dlc, gatewayId);
+    }, IMPORT_TRANSACTION_OPTIONS);
+  }
+
+  private async writeDlc(
+    tx: Prisma.TransactionClient,
+    { gameId, isFirstDataGateway, isNew }: UpsertedGame,
+    dlcList: ResolvedDlc[],
+    gatewayId: string,
+  ): Promise<void> {
+    if (dlcList.length === 0) {
+      return;
+    }
+
+    const othersDlc = { gameId, gatewayLinks: { none: { gatewayId } } };
+    if (isNew) {
+      await tx.gameDlc.deleteMany({ where: othersDlc });
+    } else if (!isFirstDataGateway && (await tx.gameDlc.count({ where: othersDlc })) > 0) {
+      return;
+    }
+
+    for (const dlc of dlcList) {
+      const existing = await tx.gameDlcGatewayLink.findUnique({
         where: { gatewayId_externalId: { gatewayId, externalId: dlc.externalId } },
         select: { dlcId: true },
       });
@@ -375,12 +718,12 @@ export class GameUpsertService {
 
       if (existing) {
         dlcId = existing.dlcId;
-        await this.db.gameDlc.update({
+        await tx.gameDlc.update({
           where: { id: dlcId },
           data: { name: dlc.name, description: dlc.description, thumbnail: dlc.thumbnailUrl },
         });
       } else {
-        const created = await this.db.gameDlc.create({
+        const created = await tx.gameDlc.create({
           data: {
             gameId,
             name: dlc.name,
@@ -395,21 +738,11 @@ export class GameUpsertService {
         dlcId = created.id;
       }
 
-      // Upsert DLC releases — same platform resolution as game releases
-      for (const release of dlc.releases ?? []) {
-        const platformId = await this.platform.resolvePlatform(release.platform!, gatewayId);
-        if (!platformId) {
-          // Its platform's link waits for review or was ignored (#718).
-          this.logger.debug(`Skipping a release of DLC ${dlc.externalId}: its platform's link isn't Resolved`);
-          continue;
-        }
-
-        const region = toReleaseRegion(release.localizations);
-
-        await this.db.gameDlcRelease.upsert({
+      for (const { platformId, region, releaseDate } of dlc.releases) {
+        await tx.gameDlcRelease.upsert({
           where: { dlcId_platformId_region: { dlcId, platformId, region } },
-          create: { dlcId, platformId, region, releaseDate: toReleaseDate(release.releaseDate) },
-          update: { releaseDate: toReleaseDate(release.releaseDate) },
+          create: { dlcId, platformId, region, releaseDate },
+          update: { releaseDate },
         });
       }
     }
@@ -440,7 +773,7 @@ export class GameUpsertService {
       averageRating: game.averageRating,
       bayesRating: game.bayesRating,
       ratingsCount: game.ratingsCount,
-    };
+    } satisfies ScalarInput;
   }
 
   private buildCreateInput(game: GameData): Prisma.GameCreateInput {

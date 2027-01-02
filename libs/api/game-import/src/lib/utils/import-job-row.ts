@@ -3,6 +3,7 @@ import { JobStatus } from '@bge/database';
 import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 import type { PersistedJobResult, PersistedProductJobResult } from '../interfaces/import-job.interface';
 import { ImportJobGoneError } from './import-job-gone.error';
+import { lockGame } from './match-lock';
 
 /**
  * Moves an import job's row to Running, or leaves a finished one as it is, and
@@ -47,7 +48,9 @@ export interface ImportCompletion {
  * stored the game or product and then failed told nobody, and a later one finds
  * it already there. One import claims it, and only by completing (#1576, #2069).
  *
- * `source` names the DataGateway link the import stored.
+ * `source` names the DataGateway link the import stored, which is a product's
+ * claim. A game can have a link for each of several DataGateways, and is
+ * announced once, so its claim covers all of them (#927).
  */
 export function completeImportJob(
   db: DatabaseService,
@@ -70,11 +73,16 @@ export function completeImportJob(
       return { addedToCatalog: false, completed: false };
     }
 
-    const unannounced = { where: { ...source, announcedAt: null }, data: { announcedAt: new Date() } };
-    const announced =
-      'productId' in result
-        ? await tx.productSource.updateMany(unannounced)
-        : await tx.gameSource.updateMany(unannounced);
+    const data = { announcedAt: new Date() };
+    let announced: Prisma.BatchPayload;
+    if ('productId' in result) {
+      announced = await tx.productSource.updateMany({ where: { ...source, announcedAt: null }, data });
+    } else {
+      // So that an import linking the game meanwhile sees this claim, or has
+      // stored its link in time for it.
+      await lockGame(tx, result.gameId);
+      announced = await tx.gameSource.updateMany({ where: { gameId: result.gameId, announcedAt: null }, data });
+    }
 
     return { addedToCatalog: announced.count > 0, completed: true };
   }, IMPORT_TRANSACTION_OPTIONS);

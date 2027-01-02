@@ -51,12 +51,18 @@ export class PlatformUpsertService {
    *   - Digital platforms: conservative defaults (false) until enrichment
    *
    * Respects frozenAt — skips updates for frozen PlatformGame records.
+   *
+   * With `keepExisting`, a platform game the game already has keeps its
+   * capabilities and only missing ones are created. That is an import through a
+   * DataGateway that isn't the game's first: one that sends no player count
+   * would turn off a solo play the first one knew of (#927).
    */
   async upsertPlatformGames(
     gameId: string,
     platforms: PlatformData[],
     gameData: GameData,
     gatewayId: string,
+    { keepExisting }: { keepExisting: boolean },
   ): Promise<PlatformGameMap> {
     const map: PlatformGameMap = new Map();
 
@@ -79,8 +85,8 @@ export class PlatformUpsertService {
         select: { id: true, frozenAt: true },
       });
 
-      if (existingPlatformGame?.frozenAt) {
-        this.logger.debug(`Skipped capability update for frozen PlatformGame id=${existingPlatformGame.id}`);
+      if (existingPlatformGame && (keepExisting || existingPlatformGame.frozenAt)) {
+        this.logger.debug(`Left the capabilities of PlatformGame id=${existingPlatformGame.id} as they are`);
         map.set(platformId, existingPlatformGame.id);
         continue;
       }
@@ -92,9 +98,8 @@ export class PlatformUpsertService {
           platformId,
           ...capabilities,
         },
-        update: {
-          ...capabilities,
-        },
+        // Another import can have created it since the look above.
+        update: keepExisting ? {} : capabilities,
         select: { id: true, frozenAt: true },
       });
 
@@ -135,11 +140,17 @@ export class PlatformUpsertService {
    *
    * Releases targeting an unresolved Platform (no entry in platformGameMap)
    * are skipped with a warning — preserving the existing behavior.
+   *
+   * With `keepExisting`, a release the platform game already has under the same
+   * edition key and region is left as it is, and only gets languages when it has
+   * none (#927). Edition keys aren't scoped to a DataGateway, so such a release
+   * may be another one's, even another edition.
    */
   async upsertReleases(
     platformGameMap: PlatformGameMap,
     releases: GameReleaseData[],
     gatewayId: string,
+    { keepExisting }: { keepExisting: boolean },
   ): Promise<void> {
     if (releases.length === 0) {
       return;
@@ -149,16 +160,34 @@ export class PlatformUpsertService {
     for (const [platformGameId, batch] of releasesByPG.entries()) {
       const parentMap = this.releaseGraphResolver.preResolve(batch);
       const releaseIdMap: ReleaseIdMap = new Map();
+      const kept = new Set<string>();
 
       for (const release of batch) {
         const editionKey = toEditionKey(release.externalId);
         const region = toReleaseRegion(release.localizations);
+
+        const existing = keepExisting
+          ? await this.db.gameRelease.findUnique({
+              where: { platformGameId_editionKey_region: { platformGameId, editionKey, region } },
+              select: { id: true, _count: { select: { languages: true } } },
+            })
+          : null;
+        if (existing) {
+          releaseIdMap.set(editionKey, existing.id);
+          kept.add(editionKey);
+          if (existing._count.languages === 0) {
+            await this.upsertReleaseLanguages(existing.id, release.languages ?? [], gatewayId);
+          }
+
+          continue;
+        }
 
         const persisted = await this.upsertSingleRelease({
           platformGameId,
           editionKey,
           region,
           release,
+          keepExisting,
         });
 
         releaseIdMap.set(editionKey, persisted.id);
@@ -166,7 +195,8 @@ export class PlatformUpsertService {
         await this.upsertReleaseLanguages(persisted.id, release.languages ?? [], gatewayId);
       }
 
-      await this.applyParentHierarchy(releaseIdMap, parentMap);
+      // A release that was kept keeps its parent too.
+      await this.applyParentHierarchy(releaseIdMap, new Map([...parentMap].filter(([child]) => !kept.has(child))));
     }
   }
 
@@ -244,11 +274,12 @@ export class PlatformUpsertService {
    */
   private async upsertSingleRelease(args: {
     editionKey: string;
+    keepExisting: boolean;
     platformGameId: string;
     region: ReturnType<typeof toReleaseRegion>;
     release: GameReleaseData;
   }): Promise<{ id: string }> {
-    const { platformGameId, editionKey, region, release } = args;
+    const { platformGameId, editionKey, region, release, keepExisting } = args;
 
     const editionFields = {
       editionName: release.editionName ?? null,
@@ -271,16 +302,18 @@ export class PlatformUpsertService {
         releaseDate: toReleaseDate(release.releaseDate),
         ...editionFields,
       },
-      update: {
-        status: toReleaseStatus(release.status),
-        releaseDate: toReleaseDate(release.releaseDate),
-        editionName: editionFields.editionName,
-        releaseYear: editionFields.releaseYear,
-        minPlayers: editionFields.minPlayers,
-        maxPlayers: editionFields.maxPlayers,
-        minPlayTime: editionFields.minPlayTime,
-        maxPlayTime: editionFields.maxPlayTime,
-      },
+      update: keepExisting
+        ? {}
+        : {
+            status: toReleaseStatus(release.status),
+            releaseDate: toReleaseDate(release.releaseDate),
+            editionName: editionFields.editionName,
+            releaseYear: editionFields.releaseYear,
+            minPlayers: editionFields.minPlayers,
+            maxPlayers: editionFields.maxPlayers,
+            minPlayTime: editionFields.minPlayTime,
+            maxPlayTime: editionFields.maxPlayTime,
+          },
       select: { id: true },
     });
   }

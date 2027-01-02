@@ -8,7 +8,7 @@ import {
 } from '@bge/database';
 import { ServiceAccountService } from '@bge/services';
 import type { MockDatabaseService } from '@bge/testing';
-import { createTestingModuleWithDb } from '@bge/testing';
+import { createMockDatabaseService, createTestingModuleWithDb, rawQueryText, unwrapTransaction } from '@bge/testing';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData } from '@boardgamesempire/proto-gateway';
 import {
@@ -19,6 +19,7 @@ import {
   Upstream,
 } from '@boardgamesempire/proto-gateway';
 import { Logger } from '@nestjs/common';
+import { IMPORT_TRANSACTION_OPTIONS } from '../constants/import-transaction.constants';
 import { BaseGameLinkService } from './base-game-link.service';
 import type { StoredLinkIds } from './game.service';
 import { GameUpsertService } from './game.service';
@@ -78,6 +79,9 @@ describe('GameUpsertService', () => {
 
     service = module.get(GameUpsertService);
     db = mockDb;
+    // A new game is created, or matched, in a transaction (#927).
+    unwrapTransaction(db);
+    db.gameSource.findMany.mockResolvedValue([]);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -186,7 +190,10 @@ describe('GameUpsertService', () => {
   };
 
   /** What `findGameSource` reads of a DataGateway link that stores nothing. */
-  const EMPTY_LINK = { ...NO_STORED_IDS, crossReferences: [] };
+  const EMPTY_LINK = { ...NO_STORED_IDS, id: 'link-1', crossReferences: [] };
+
+  /** Its game's oldest DataGateway link, when that is this one (#927). */
+  const FIRST_LINK = { gameSources: [{ id: EMPTY_LINK.id }] };
 
   function stubNewGameCreation(gameId = 'game-1'): void {
     db.gameSource.findUnique.mockResolvedValue(null);
@@ -201,7 +208,7 @@ describe('GameUpsertService', () => {
     db.gameSource.findUnique.mockResolvedValue({
       ...EMPTY_LINK,
       ...stored,
-      game: { id: gameId, frozenAt: frozen ? new Date() : null },
+      game: { ...FIRST_LINK, id: gameId, frozenAt: frozen ? new Date() : null },
     } as never);
     db.game.update.mockResolvedValue({ id: gameId } as never);
   }
@@ -225,6 +232,7 @@ describe('GameUpsertService', () => {
         gameData.platforms,
         gameData,
         GATEWAY_ID,
+        { keepExisting: false },
       );
     });
 
@@ -237,7 +245,9 @@ describe('GameUpsertService', () => {
       const gameData = bggGameData();
       await service.upsert(gameData, GATEWAY_ID, ContentFormat.PlainText);
 
-      expect(platformService.upsertReleases).toHaveBeenCalledWith(expectedMap, gameData.releases, GATEWAY_ID);
+      expect(platformService.upsertReleases).toHaveBeenCalledWith(expectedMap, gameData.releases, GATEWAY_ID, {
+        keepExisting: false,
+      });
     });
 
     it('resolves PlatformGames before calling upsertReleases (ordering guarantee)', async () => {
@@ -496,12 +506,14 @@ describe('GameUpsertService', () => {
     });
 
     it('recovers from a concurrent-import unique race by re-fetching the winner and updating it', async () => {
-      // First lookup misses (no source yet); a concurrent job then wins the
-      // create race, so our create trips the GameSource unique constraint; the
-      // recovery re-fetch finds the winner.
+      // Both lookups miss, the one before the transaction and the one inside it
+      // (no source yet); a concurrent job then wins the create race, so our
+      // create trips the GameSource unique constraint; the recovery re-fetch
+      // finds the winner.
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: null } } as never);
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { ...FIRST_LINK, id: 'game-raced', frozenAt: null } } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
       db.game.update.mockResolvedValue({ id: 'game-raced' } as never);
       stubPlatformGameMap(['platform-tabletop', 'pg-1']);
@@ -515,7 +527,11 @@ describe('GameUpsertService', () => {
     it('recovers a frozen raced game without updating it', async () => {
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: new Date() } } as never);
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ...EMPTY_LINK,
+          game: { ...FIRST_LINK, id: 'game-raced', frozenAt: new Date() },
+        } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
       stubPlatformGameMap(['platform-tabletop', 'pg-1']);
 
@@ -527,7 +543,7 @@ describe('GameUpsertService', () => {
 
     it('rethrows the unique-constraint error when the raced source is still absent on re-fetch', async () => {
       const err = uniqueViolation();
-      db.gameSource.findUnique.mockResolvedValue(null); // both lookups miss
+      db.gameSource.findUnique.mockResolvedValue(null); // every lookup misses
       db.game.create.mockRejectedValue(err);
 
       await expect(service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText)).rejects.toBe(err);
@@ -539,7 +555,7 @@ describe('GameUpsertService', () => {
       db.game.create.mockRejectedValue(boom);
 
       await expect(service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText)).rejects.toBe(boom);
-      expect(db.gameSource.findUnique).toHaveBeenCalledTimes(1); // no recovery re-fetch
+      expect(db.gameSource.findUnique).toHaveBeenCalledTimes(2); // before the transaction and in it; no recovery re-fetch
     });
   });
 
@@ -551,7 +567,7 @@ describe('GameUpsertService', () => {
     function stubStoredType(gameType: StoredGameType | null, frozen = false): void {
       db.gameSource.findUnique.mockResolvedValue({
         ...EMPTY_LINK,
-        game: { id: 'game-1', gameType, frozenAt: frozen ? new Date() : null },
+        game: { ...FIRST_LINK, id: 'game-1', gameType, frozenAt: frozen ? new Date() : null },
       } as never);
     }
 
@@ -602,8 +618,11 @@ describe('GameUpsertService', () => {
         [expect.objectContaining({ platformType: ProtoPlatformType.PLATFORM_TYPE_TABLETOP })],
         line,
         GATEWAY_ID,
+        { keepExisting: false },
       );
-      expect(platformService.upsertReleases).toHaveBeenCalledWith(platformGames, [], GATEWAY_ID);
+      expect(platformService.upsertReleases).toHaveBeenCalledWith(platformGames, [], GATEWAY_ID, {
+        keepExisting: false,
+      });
     });
 
     it('fills a missing type on a re-import', async () => {
@@ -836,6 +855,671 @@ describe('GameUpsertService', () => {
     });
   });
 
+  describe('a game another DataGateway brought (#927)', () => {
+    const LINK = { externalId: '620', gatewayId: 'gw-steam' };
+    const steamCopy = (overrides: Partial<GameData> = {}) =>
+      bggGameData({
+        externalId: '620',
+        title: 'Portal 2 on Steam',
+        contentType: ContentType.CONTENT_TYPE_BASE_GAME,
+        gameType: GameType.GAME_TYPE_VIDEO_GAME,
+        description: 'From Steam',
+        minPlayers: undefined,
+        maxPlayers: undefined,
+        minPlaytime: undefined,
+        maxPlaytime: undefined,
+        ...overrides,
+      });
+
+    /** A game with no empty field, whose first link is the IGDB one. */
+    const STORED_GAME = {
+      id: 'game-portal',
+      gameSources: [{ id: 'link-igdb' }],
+      contentType: StoredContentType.BaseGame as StoredContentType,
+      gameType: StoredGameType.VideoGame as StoredGameType | null,
+      frozenAt: null as Date | null,
+      title: 'Portal 2',
+      description: 'From IGDB' as string | null,
+      thumbnail: 'thumbnail',
+      image: 'image',
+      publishYear: 2011,
+      minPlayers: 1,
+      maxPlayers: 2,
+      minPlayTime: 60,
+      maxPlayTime: 120,
+      minAge: 10,
+      complexity: 2,
+      averageRating: 9,
+      bayesRating: 8,
+      ratingsCount: 100,
+    };
+    const NO_LISTS = { mechanics: 0, categories: 0, families: 0, designers: 0, artists: 0, publishers: 0, dlc: 0 };
+    const LISTS = {
+      mechanics: [{ externalId: 'm-1', name: 'Puzzle' }],
+      categories: [{ externalId: 'c-1', name: 'Logic' }],
+      families: [{ externalId: 'f-1', name: 'Portal', kind: FamilyKind.FAMILY_KIND_SERIES }],
+      designers: [{ externalId: 'd-1', name: 'Designer' }],
+      artists: [{ externalId: 'a-1', name: 'Artist' }],
+      publishers: [{ externalId: 'p-1', name: 'Valve Corporation' }],
+      dlc: [{ externalId: 'dlc-1', name: 'DLC', releases: [] }],
+    } as unknown as Partial<GameData>;
+
+    let tx: MockDatabaseService;
+    let log: jest.SpyInstance;
+
+    const listWrites = () => [
+      db.gameMechanic.createMany,
+      db.gameCategory.createMany,
+      db.gameFamily.createMany,
+      db.gameDesigner.createMany,
+      db.gameArtist.createMany,
+      db.gamePublisher.createMany,
+      db.gameDlc.create,
+    ];
+
+    /** A client whose every query is recorded, so none can go to the wrong one. */
+    const queriesOn = (client: MockDatabaseService) =>
+      Object.entries(client).flatMap(([model, delegate]) =>
+        typeof delegate === 'object' && delegate !== null
+          ? Object.entries(delegate as unknown as Record<string, jest.Mock>)
+              .filter(([, query]) => query.mock.calls.length > 0)
+              .map(([query]) => `${model}.${query}`)
+          : [],
+      );
+
+    /** The link of the Steam copy, as the database answers it after the import's transaction. */
+    function stubLaterLink(game: Partial<typeof STORED_GAME> = {}, lists: Partial<typeof NO_LISTS> = {}) {
+      const link = { ...EMPTY_LINK, id: 'link-steam', game: { ...STORED_GAME, ...game } };
+      db.game.findUniqueOrThrow.mockResolvedValue({ _count: { ...NO_LISTS, ...lists } } as never);
+
+      return link as never;
+    }
+
+    /** No link at the first look, a match in the transaction, and the new link after it. */
+    function stubMatch(game: Partial<typeof STORED_GAME> = {}, lists: Partial<typeof NO_LISTS> = {}): void {
+      const link = stubLaterLink(game, lists);
+      db.gameSource.findUnique.mockResolvedValueOnce(null).mockResolvedValue(link);
+      tx.gameSource.findUnique.mockResolvedValue(null);
+      tx.gameSource.findMany.mockResolvedValue([
+        {
+          gameId: 'game-portal',
+          game: {
+            contentType: game.contentType ?? StoredContentType.BaseGame,
+            gameSources: [{ externalId: '71', gatewayId: 'gw-igdb', gateway: { upstream: 'IGDB' } }],
+          },
+        },
+      ] as never);
+    }
+
+    /** No transaction links a game, so the one that writes lists is the first. */
+    const runsListsOnDb = () => {
+      // Clearing mocks keeps a queued implementation.
+      db.$transaction.mockReset();
+      unwrapTransaction(db);
+    };
+
+    beforeEach(() => {
+      runsListsOnDb();
+      tx = createMockDatabaseService();
+      // The first transaction links the game, on a client of its own, so that no
+      // query of it can go to `db` unseen. The one that writes lists runs on `db`.
+      db.$transaction.mockImplementationOnce((run) => run(tx));
+      tx.gameSource.aggregate.mockResolvedValue({
+        _max: { announcedAt: new Date(0), createdAt: new Date(0) },
+      } as never);
+      db.dataGateway.findUnique.mockResolvedValue({ upstream: 'Steam' } as never);
+      stubPlatformGameMap(['platform-pc', 'pg-pc']);
+      vocabulary.resolveForImport.mockResolvedValue('vocabulary-1');
+      personService.upsertDesigner.mockResolvedValue('designer-1');
+      personService.upsertArtist.mockResolvedValue('artist-1');
+      personService.upsertPublisher.mockResolvedValue('publisher-1');
+      db.gameDlc.create.mockResolvedValue({ id: 'dlc-1' } as never);
+      log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => log.mockRestore());
+
+    describe('the import that finds it', () => {
+      it('links it and creates no game', async () => {
+        stubMatch();
+
+        const result = await service.upsert(
+          steamCopy({
+            baseGameExternalIds: ['400'],
+            crossReferences: [{ id: '71', upstream: Upstream.UPSTREAM_IGDB }],
+            sourceUrl: 'https://example.com/620',
+          }),
+          'gw-steam',
+          null,
+        );
+
+        expect(result.gameId).toBe('game-portal');
+        expect(tx.game.create).not.toHaveBeenCalled();
+        // Announced already: the game was.
+        expect(tx.gameSource.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: {
+              ...NO_STORED_IDS,
+              ...LINK,
+              gameId: 'game-portal',
+              announcedAt: expect.any(Date),
+              createdAt: expect.any(Date),
+              baseExternalIds: ['400'],
+              crossReferences: { create: [{ itemId: '71', upstream: 'IGDB' }] },
+              sourceUrl: 'https://example.com/620',
+            },
+          }),
+        );
+      });
+
+      it('leaves the link unannounced when no link of the game was', async () => {
+        stubMatch();
+        tx.gameSource.aggregate.mockResolvedValue({ _max: { announcedAt: null, createdAt: new Date(0) } } as never);
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(tx.gameSource.create.mock.calls[0][0].data.announcedAt).toBeNull();
+      });
+
+      // Two links can share a millisecond, and workers' clocks can differ.
+      it("dates the link after every one of the game's, so it is never the first", async () => {
+        stubMatch();
+        const ahead = new Date(Date.now() + 60_000);
+        tx.gameSource.aggregate.mockResolvedValue({ _max: { announcedAt: null, createdAt: ahead } } as never);
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(tx.gameSource.create.mock.calls[0][0].data.createdAt).toEqual(new Date(ahead.getTime() + 1));
+      });
+
+      // Prisma's own limits would fail an import that waits for a lock (#2069).
+      it("links it within the limits of an import's transactions", async () => {
+        stubMatch();
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), IMPORT_TRANSACTION_OPTIONS);
+      });
+
+      it('locks the game it matches, then looks again before it links it', async () => {
+        stubMatch();
+        const order: string[] = [];
+        const rows = await tx.gameSource.findMany();
+        tx.gameSource.findMany.mockImplementation((async () => {
+          order.push('look');
+          return rows;
+        }) as never);
+        tx.$queryRaw.mockImplementation((async () => {
+          order.push('lock');
+          return [];
+        }) as never);
+        tx.gameSource.create.mockImplementation((async () => {
+          order.push('link');
+          return { id: 'link-steam' };
+        }) as never);
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        const [[query, gameId]] = tx.$queryRaw.mock.calls;
+        expect(rawQueryText(query)).toBe('SELECT id FROM games WHERE id = ? FOR NO KEY UPDATE');
+        expect(gameId).toBe('game-portal');
+        // Each look asks twice: for a cross-reference to it, and for its own id.
+        expect(order).toEqual(['look', 'look', 'lock', 'look', 'look', 'link']);
+      });
+
+      // Another app of the same store was linked to the game while this import
+      // waited for it.
+      it('creates a game when the second look refuses the match', async () => {
+        stubMatch();
+        const linkedTo = (...links: [string, string, string][]) => [
+          {
+            gameId: 'game-portal',
+            game: {
+              contentType: StoredContentType.BaseGame,
+              gameSources: links.map(([gatewayId, externalId, upstream]) => ({
+                externalId,
+                gateway: { upstream },
+                gatewayId,
+              })),
+            },
+          },
+        ];
+        let isLocked = false;
+        tx.$queryRaw.mockImplementation((async () => {
+          isLocked = true;
+          return [{ id: 'game-portal' }];
+        }) as never);
+        tx.gameSource.findMany.mockImplementation((async () =>
+          isLocked
+            ? linkedTo(['gw-igdb', '71', 'IGDB'], ['gw-steam', '621', 'Steam'])
+            : linkedTo(['gw-igdb', '71', 'IGDB'])) as never);
+        tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+
+        const result = await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(result.gameId).toBe('game-new');
+        expect(tx.gameSource.create).not.toHaveBeenCalled();
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('other-item-linked'));
+      });
+
+      it('creates a game when the one it matched is gone by the second look', async () => {
+        stubMatch();
+        tx.$queryRaw.mockImplementation((async () => {
+          tx.gameSource.findMany.mockResolvedValue([]);
+          return [];
+        }) as never);
+        tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+
+        const result = await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(result.gameId).toBe('game-new');
+        expect(tx.gameSource.create).not.toHaveBeenCalled();
+      });
+
+      it('leaves a new game unannounced', async () => {
+        db.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findMany.mockResolvedValue([]);
+        tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        const [[{ data }]] = tx.game.create.mock.calls;
+        expect(data.gameSources?.create).toMatchObject(LINK);
+        expect(data.gameSources?.create).not.toHaveProperty('announcedAt');
+      });
+
+      it('locks its own id and every one it names before it looks', async () => {
+        stubMatch();
+
+        await service.upsert(
+          steamCopy({ crossReferences: [{ id: '71', upstream: Upstream.UPSTREAM_IGDB }] }),
+          'gw-steam',
+          null,
+        );
+
+        expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+        expect(tx.$executeRaw.mock.calls.map(([query]) => rawQueryText(query))).toEqual([
+          'SELECT pg_advisory_xact_lock(?)',
+          'SELECT pg_advisory_xact_lock(?)',
+        ]);
+        const lastLock = Math.max(...tx.$executeRaw.mock.invocationCallOrder);
+        expect(lastLock).toBeLessThan(tx.gameSource.findUnique.mock.invocationCallOrder[0]);
+        expect(lastLock).toBeLessThan(tx.gameSource.findMany.mock.invocationCallOrder[0]);
+      });
+
+      it('locks only the ids it names when its DataGateway has no upstream', async () => {
+        stubMatch();
+        db.dataGateway.findUnique.mockResolvedValue({ upstream: null } as never);
+
+        await service.upsert(
+          steamCopy({ crossReferences: [{ id: '71', upstream: Upstream.UPSTREAM_IGDB }] }),
+          'gw-steam',
+          null,
+        );
+
+        expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      });
+
+      // A query on another connection would wait on no lock, or run outside the
+      // transaction while it holds one of the pool's connections.
+      it.each([
+        ['matches', () => stubMatch()],
+        [
+          'creates',
+          () => {
+            db.gameSource.findUnique.mockResolvedValue(null);
+            tx.gameSource.findUnique.mockResolvedValue(null);
+            tx.gameSource.findMany.mockResolvedValue([]);
+            tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+          },
+        ],
+      ])('runs every query of a transaction that %s on its own client', async (_label, arrange) => {
+        arrange();
+        let during: string[] = [];
+        db.$transaction.mockImplementation(async (run) => {
+          const before = queriesOn(db);
+          const answer = await run(tx);
+          during = queriesOn(db).filter((query) => !before.includes(query));
+          return answer;
+        });
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(during).toEqual([]);
+        expect(queriesOn(tx)).toEqual(
+          expect.arrayContaining(['gameSource.findUnique', 'gameSource.findMany', expect.stringMatching(/create$/)]),
+        );
+      });
+
+      // The import that held the lock stored the link while this one waited.
+      it('updates a game whose link another import of it stored first', async () => {
+        const link = { ...EMPTY_LINK, id: 'link-igdb', game: STORED_GAME } as never;
+        db.gameSource.findUnique.mockResolvedValueOnce(null).mockResolvedValue(link);
+        tx.gameSource.findUnique.mockResolvedValue(link);
+
+        const result = await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(result.gameId).toBe('game-portal');
+        expect(tx.gameSource.findMany).not.toHaveBeenCalled();
+        expect(tx.game.create).not.toHaveBeenCalled();
+        expect(tx.gameSource.create).not.toHaveBeenCalled();
+        expect(db.game.update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ title: 'Portal 2 on Steam' }) }),
+        );
+      });
+
+      it('creates a game and logs why, when several games match', async () => {
+        db.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findMany.mockResolvedValue(
+          ['game-a', 'game-b'].map((gameId) => ({
+            gameId,
+            game: { contentType: StoredContentType.BaseGame, gameSources: [] },
+          })) as never,
+        );
+        tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+
+        const result = await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(result.gameId).toBe('game-new');
+        expect(log).toHaveBeenCalledTimes(1);
+        const [[line]] = log.mock.calls;
+        for (const part of ['several', 'gw-steam', '620', 'game-a', 'game-b']) {
+          expect(line).toContain(part);
+        }
+      });
+    });
+
+    describe.each([
+      ['the import that links it', stubMatch],
+      [
+        'a later import through that link',
+        (game?: Partial<typeof STORED_GAME>, lists?: Partial<typeof NO_LISTS>) => {
+          runsListsOnDb();
+          db.gameSource.findUnique.mockResolvedValue(stubLaterLink(game, lists));
+        },
+      ],
+    ])('%s', (_label, arrange) => {
+      it('writes nothing to a game with no empty field', async () => {
+        arrange();
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(db.game.update).not.toHaveBeenCalled();
+      });
+
+      it('fills an empty description, and writes no title', async () => {
+        arrange({ description: null });
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(db.game.update).toHaveBeenCalledWith({
+          where: { id: 'game-portal' },
+          data: { description: 'From Steam' },
+        });
+      });
+
+      it('fills an unknown content type and a missing game type, and links base games by them', async () => {
+        arrange({ contentType: StoredContentType.Unknown, gameType: null });
+
+        await service.upsert(steamCopy({ contentType: ContentType.CONTENT_TYPE_DLC }), 'gw-steam', null);
+
+        expect(db.game.update).toHaveBeenCalledWith({
+          where: { id: 'game-portal' },
+          data: { contentType: StoredContentType.DLC, gameType: StoredGameType.VideoGame },
+        });
+        expect(baseGameLinks.link).toHaveBeenCalledWith(
+          expect.objectContaining({ contentType: StoredContentType.DLC }),
+        );
+      });
+
+      it('writes neither type when it sends neither', async () => {
+        arrange({ contentType: StoredContentType.Unknown, gameType: null });
+
+        await service.upsert(
+          steamCopy({
+            contentType: ContentType.CONTENT_TYPE_UNSPECIFIED,
+            gameType: GameType.GAME_TYPE_UNSPECIFIED,
+          }),
+          'gw-steam',
+          null,
+        );
+
+        expect(db.game.update).not.toHaveBeenCalled();
+      });
+
+      it('links base games by the content type the game has, not the one sent', async () => {
+        arrange({ contentType: StoredContentType.Expansion });
+
+        await service.upsert(steamCopy({ contentType: ContentType.CONTENT_TYPE_DLC }), 'gw-steam', null);
+
+        expect(baseGameLinks.link).toHaveBeenCalledWith(
+          expect.objectContaining({ contentType: StoredContentType.Expansion }),
+        );
+      });
+
+      it('writes each list the game has none of', async () => {
+        arrange();
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        for (const write of listWrites()) {
+          expect(write).toHaveBeenCalledTimes(1);
+        }
+      });
+
+      it.each([
+        ['mechanics', () => db.gameMechanic.createMany],
+        ['categories', () => db.gameCategory.createMany],
+        ['families', () => db.gameFamily.createMany],
+        ['designers', () => db.gameDesigner.createMany],
+        ['artists', () => db.gameArtist.createMany],
+        ['publishers', () => db.gamePublisher.createMany],
+        ['dlc', () => db.gameDlc.create],
+      ] as const)('leaves alone the %s of a game that has one, and writes the other lists', async (list, writeOf) => {
+        arrange({}, { [list]: 1 });
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        for (const write of listWrites()) {
+          expect(write).toHaveBeenCalledTimes(write === writeOf() ? 0 : 1);
+        }
+      });
+
+      // Resolving an entry can add a record to the vocabulary.
+      it('looks up no entry of a list it leaves alone', async () => {
+        arrange({}, { mechanics: 1, categories: 1, families: 1, designers: 1, artists: 1, publishers: 1, dlc: 1 });
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        for (const write of listWrites()) {
+          expect(write).not.toHaveBeenCalled();
+        }
+
+        expect(vocabulary.resolveForImport).not.toHaveBeenCalled();
+        expect(personService.upsertDesigner).not.toHaveBeenCalled();
+        expect(personService.upsertArtist).not.toHaveBeenCalled();
+        expect(personService.upsertPublisher).not.toHaveBeenCalled();
+        expect(db.gameDlcGatewayLink.findUnique).not.toHaveBeenCalled();
+      });
+
+      it('adds platform games and releases, and keeps the platform games the game has', async () => {
+        arrange();
+        const gameData = steamCopy();
+
+        await service.upsert(gameData, 'gw-steam', null);
+
+        expect(platformService.upsertPlatformGames).toHaveBeenCalledWith(
+          'game-portal',
+          gameData.platforms,
+          gameData,
+          'gw-steam',
+          { keepExisting: true },
+        );
+        expect(platformService.upsertReleases).toHaveBeenCalledTimes(1);
+      });
+
+      it('gives a frozen game its platform games and releases, and nothing else', async () => {
+        arrange({ contentType: StoredContentType.Unknown, description: null, frozenAt: new Date(), gameType: null });
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        expect(db.game.update).not.toHaveBeenCalled();
+        for (const write of listWrites()) {
+          expect(write).not.toHaveBeenCalled();
+        }
+
+        expect(platformService.upsertPlatformGames).toHaveBeenCalledWith(
+          'game-portal',
+          expect.anything(),
+          expect.anything(),
+          'gw-steam',
+          { keepExisting: true },
+        );
+        expect(platformService.upsertReleases).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('lists (#927)', () => {
+      const newGame = () => {
+        db.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findUnique.mockResolvedValue(null);
+        tx.gameSource.findMany.mockResolvedValue([]);
+        tx.game.create.mockResolvedValue({ id: 'game-new' } as never);
+      };
+
+      // A DataGateway that only fills may have written while this one resolved.
+      it('replaces what a new game already holds with the lists of the import that created it', async () => {
+        newGame();
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        const where = { where: { gameId: 'game-new' } };
+        expect(db.gamePublisher.deleteMany).toHaveBeenCalledWith(where);
+        expect(db.gamePublisher.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+          db.gamePublisher.createMany.mock.invocationCallOrder[0],
+        );
+        expect(db.gameDlc.deleteMany).toHaveBeenCalledWith({
+          where: { gameId: 'game-new', gatewayLinks: { none: { gatewayId: 'gw-steam' } } },
+        });
+      });
+
+      it('leaves a list it has no entry for as it is', async () => {
+        newGame();
+
+        await service.upsert(steamCopy(), 'gw-steam', null);
+
+        expect(db.gamePublisher.deleteMany).not.toHaveBeenCalled();
+        expect(db.gameDlc.deleteMany).not.toHaveBeenCalled();
+      });
+
+      // The first DataGateway wrote after the count that chose what to resolve.
+      it("looks again under the game's lock before it fills a list", async () => {
+        stubMatch();
+        db.gamePublisher.count.mockResolvedValue(1);
+        db.gameDlc.count.mockResolvedValue(1);
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+          db.gamePublisher.count.mock.invocationCallOrder[0],
+        );
+        expect(db.gamePublisher.createMany).not.toHaveBeenCalled();
+        expect(db.gameDlc.create).not.toHaveBeenCalled();
+        expect(db.gameMechanic.createMany).toHaveBeenCalledTimes(1);
+      });
+
+      it("counts a DLC list of only this DataGateway's own as empty, so a later import completes it", async () => {
+        stubMatch();
+
+        await service.upsert(steamCopy(LISTS), 'gw-steam', null);
+
+        const own = { gatewayLinks: { none: { gatewayId: 'gw-steam' } } };
+        expect(db.game.findUniqueOrThrow.mock.calls[0][0].select?._count).toMatchObject({
+          select: { dlc: { where: own } },
+        });
+        expect(db.gameDlc.count).toHaveBeenCalledWith({ where: { gameId: 'game-portal', ...own } });
+      });
+    });
+
+    describe('the content type (#927)', () => {
+      it("is kept by a first DataGateway's re-import that sends none", async () => {
+        runsListsOnDb();
+        db.gameSource.findUnique.mockResolvedValue({
+          ...EMPTY_LINK,
+          id: 'link-igdb',
+          game: { ...STORED_GAME, contentType: StoredContentType.DLC },
+        } as never);
+
+        await service.upsert(steamCopy({ contentType: ContentType.CONTENT_TYPE_UNSPECIFIED }), 'gw-igdb', null);
+
+        expect(db.game.update.mock.calls[0][0].data).toMatchObject({ contentType: StoredContentType.DLC });
+        expect(baseGameLinks.link).toHaveBeenCalledWith(
+          expect.objectContaining({ contentType: StoredContentType.DLC }),
+        );
+      });
+    });
+
+    describe("a later import through the game's first link", () => {
+      const stubFirstLink = (game: Partial<typeof STORED_GAME> = {}) => {
+        runsListsOnDb();
+        db.gameSource.findUnique.mockResolvedValue({
+          ...EMPTY_LINK,
+          id: 'link-igdb',
+          game: { ...STORED_GAME, ...game },
+        } as never);
+      };
+
+      it('updates the game as it did before another DataGateway was linked', async () => {
+        stubFirstLink();
+
+        await service.upsert(steamCopy(LISTS), 'gw-igdb', null);
+
+        expect(db.game.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ description: 'From Steam', title: 'Portal 2 on Steam' }),
+          }),
+        );
+        for (const write of listWrites()) {
+          expect(write).toHaveBeenCalledTimes(1);
+        }
+
+        expect(platformService.upsertPlatformGames.mock.calls[0][4]).toEqual({ keepExisting: false });
+      });
+
+      it('writes the lists of a frozen game', async () => {
+        stubFirstLink({ frozenAt: new Date() });
+
+        await service.upsert(steamCopy(LISTS), 'gw-igdb', null);
+
+        expect(db.game.update).not.toHaveBeenCalled();
+        for (const write of listWrites()) {
+          expect(write).toHaveBeenCalledTimes(1);
+        }
+
+        expect(platformService.upsertPlatformGames.mock.calls[0][4]).toEqual({ keepExisting: false });
+      });
+
+      it("reads the game's links oldest first, to tell which one is its first", async () => {
+        stubFirstLink();
+
+        await service.upsert(steamCopy(), 'gw-igdb', null);
+
+        const [[{ select }]] = db.gameSource.findUnique.mock.calls;
+        expect(select?.game).toMatchObject({
+          select: {
+            gameSources: {
+              where: { gateway: { is: { deletedAt: null } } },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              take: 1,
+            },
+          },
+        });
+      });
+    });
+  });
+
   // #971: every import stores the base game ids its DataGateway sent on its
   // DataGateway link, then links the game to its base games and its add-ons.
   describe('products that name the game (#1576)', () => {
@@ -845,14 +1529,22 @@ describe('GameUpsertService', () => {
     it('links them to a new game, once its GameSource is stored', async () => {
       stubNewGameCreation('game-1');
       stubPlatformGameMap();
+      // An array, not invocationCallOrder: the database mock's calls and this
+      // spec's own are counted apart.
+      const order: string[] = [];
+      // The GameSource is stored by the write that creates the game.
+      db.game.create.mockImplementation((async () => {
+        order.push('store');
+        return { id: 'game-1' };
+      }) as never);
+      productGameLinks.linkGame.mockImplementation(async () => {
+        order.push('link');
+      });
 
       await service.upsert(bggGameData(), GATEWAY_ID, ContentFormat.PlainText);
 
       expect(productGameLinks.linkGame).toHaveBeenCalledWith(linked);
-      // The GameSource is stored by the write that creates the game.
-      expect(db.game.create.mock.invocationCallOrder[0]).toBeLessThan(
-        productGameLinks.linkGame.mock.invocationCallOrder[0],
-      );
+      expect(order).toEqual(['store', 'link']);
     });
 
     it('links them to a game the game catalog already holds', async () => {
@@ -1049,7 +1741,8 @@ describe('GameUpsertService', () => {
     it('stores the base game ids on the DataGateway link that won a concurrent import', async () => {
       db.gameSource.findUnique
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { id: 'game-raced', frozenAt: null } } as never);
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ ...EMPTY_LINK, game: { ...FIRST_LINK, id: 'game-raced', frozenAt: null } } as never);
       db.game.create.mockRejectedValue(uniqueViolation());
 
       await service.upsert(expansionData(), GATEWAY_ID, ContentFormat.PlainText);
@@ -1098,7 +1791,7 @@ describe('GameUpsertService', () => {
       db.gameSource.findUnique.mockResolvedValue({
         ...EMPTY_LINK,
         baseExternalIds: ['13'],
-        game: { id: 'game-frozen', frozenAt: new Date(), contentType: StoredContentType.BaseGame },
+        game: { ...FIRST_LINK, id: 'game-frozen', frozenAt: new Date(), contentType: StoredContentType.BaseGame },
       } as never);
 
       await service.upsert(
@@ -1117,7 +1810,7 @@ describe('GameUpsertService', () => {
       db.gameSource.findUnique.mockResolvedValue({
         ...EMPTY_LINK,
         baseExternalIds: ['13'],
-        game: { id: 'game-existing', frozenAt: null, contentType: StoredContentType.BaseGame },
+        game: { ...FIRST_LINK, id: 'game-existing', frozenAt: null, contentType: StoredContentType.BaseGame },
       } as never);
       db.game.update.mockResolvedValue({ id: 'game-existing' } as never);
 
