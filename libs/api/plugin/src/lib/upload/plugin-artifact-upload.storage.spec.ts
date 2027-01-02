@@ -157,7 +157,8 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
     const source = new PassThrough();
     const pending = handle(storage, source);
     source.write(Buffer.concat([GZIP_HEAD, Buffer.alloc(100)]));
-    await new Promise((r) => setTimeout(r, 20));
+    // The partial file exists only once the storage is reading the source.
+    await until(() => leftovers().length > 0);
 
     source.destroy(new Error('aborted'));
 
@@ -170,7 +171,8 @@ describe('PluginArtifactUploadStorage (#1094)', () => {
     const source = new PassThrough();
     const pending = handle(storage, source);
     source.write(Buffer.concat([GZIP_HEAD, Buffer.alloc(100)]));
-    await new Promise((r) => setTimeout(r, 20));
+    // The partial file exists only once the storage is reading the source.
+    await until(() => leftovers().length > 0);
 
     source.destroy();
 
