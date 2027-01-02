@@ -45,11 +45,14 @@ describe('translatable', () => {
     });
 
     it('is the brand, key and args, as the response cache writes it through Keyv', async () => {
-      const store = new Map<string, string>();
+      // Keyv serializes the value, then its Map adapter keeps the string in an entry of its own.
+      const store = new Map<string, { value: string }>();
 
       await new Keyv({ store }).set('body', { notice: t('errors.language.not_found', { id: '42' }) });
 
-      expect([...store.values()].map((entry) => JSON.parse(entry))).toStrictEqual([{ value: { notice: serialized } }]);
+      expect([...store.values()].map((entry) => JSON.parse(entry.value))).toStrictEqual([
+        { value: { notice: serialized } },
+      ]);
     });
   });
 

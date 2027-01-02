@@ -36,7 +36,7 @@ function createInstance(
     basePath: '/api/auth',
     advanced: { cookiePrefix: 'bge_auth_' },
     ...(options.errorURL === undefined ? {} : { onAPIError: { errorURL: options.errorURL } }),
-    secondaryStorage: options.storage ?? memoryAuthStorage(new Keyv({ throwOnErrors: true })),
+    secondaryStorage: options.storage ?? memoryAuthStorage(new Keyv()),
     socialProviders: {
       github: { clientId: 'client-id', clientSecret: 'client-secret' },
       gitlab: { clientId: 'client-id', clientSecret: 'client-secret' },
@@ -182,7 +182,7 @@ describe('appSignIn', () => {
     // address is built: the app is told, with a code and a message, and the
     // flow is removed rather than left to expire (#1019).
     it('tells the app, and leaves no flow behind, when the sign-in can’t start (#1019)', async () => {
-      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const base = memoryAuthStorage(new Keyv());
       const flowKeys: string[] = [];
       const storage: CompleteAuthStorage = {
         ...base,
@@ -334,7 +334,7 @@ describe('appSignIn', () => {
     });
 
     it('answers 503 APP_SIGN_IN_UNAVAILABLE when the link ticket can’t be stored (#1049)', async () => {
-      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const base = memoryAuthStorage(new Keyv());
       const storage: CompleteAuthStorage = {
         ...base,
         async set(key, value, ttl) {
@@ -430,7 +430,7 @@ describe('appSignIn', () => {
     // check needs an encrypted token whose key isn't exported, so the
     // session's id rides the server context for the linking gate (#1049).
     it('starts a link: a link flow, the flow and session ids in the server context, and link in the state, with no encrypted session token (#1049)', async () => {
-      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const base = memoryAuthStorage(new Keyv());
       const written = new Map<string, string>();
       const storage: CompleteAuthStorage = {
         ...base,
@@ -460,7 +460,7 @@ describe('appSignIn', () => {
     });
 
     it('starts a sign-in with no link and no session id when no link ticket is sent (#1049)', async () => {
-      const base = memoryAuthStorage(new Keyv({ throwOnErrors: true }));
+      const base = memoryAuthStorage(new Keyv());
       const written: string[] = [];
       const storage: CompleteAuthStorage = {
         ...base,

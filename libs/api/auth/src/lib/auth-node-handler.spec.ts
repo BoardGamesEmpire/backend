@@ -255,7 +255,7 @@ describe('createAuthNodeHandler', () => {
           useEmailPasswordAuth: true,
         },
       });
-      const auth = authFactory({} as PrismaClient, config, memoryAuthStorage(new Keyv({ throwOnErrors: true })), {
+      const auth = authFactory({} as PrismaClient, config, memoryAuthStorage(new Keyv()), {
         emit: () => true,
       } as unknown as EventEmitter2);
       (await auth.$context).rateLimit.enabled = true;
