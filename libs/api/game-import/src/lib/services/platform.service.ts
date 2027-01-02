@@ -1,4 +1,5 @@
-import { DatabaseService, PlatformType } from '@bge/database';
+import type { ReleaseRegion } from '@bge/database';
+import { DatabaseService, PlatformType, retryOnConflict } from '@bge/database';
 import { LanguageLinkService } from '@bge/language';
 import { VocabularyLinkService } from '@bge/vocabulary';
 import type { GameData, GameReleaseData, LanguageData, PlatformData } from '@boardgamesempire/proto-gateway';
@@ -9,11 +10,25 @@ import { ReleaseGraphResolver } from './release-graph.resolver';
 export type PlatformGameMap = Map<string, string>;
 
 /**
- * Internal — maps a release's editionKey to its persisted DB id within
- * a single import call. Used by applyParentHierarchy to resolve the
- * second-pass parentReleaseId after all releases are upserted.
+ * A release of one import, as it is stored. applyParentHierarchy finds the
+ * parents among these, once every one of them has an id.
  */
-type ReleaseIdMap = Map<string, string>;
+interface StoredRelease {
+  editionKey: string;
+  id: string;
+
+  /** True when the platform game had it already and this import only fills (#927). */
+  isKept: boolean;
+
+  region: ReleaseRegion;
+}
+
+interface ReleaseToStore {
+  editionKey: string;
+  platformGameId: string;
+  region: ReleaseRegion;
+  release: GameReleaseData;
+}
 
 @Injectable()
 export class PlatformUpsertService {
@@ -91,17 +106,21 @@ export class PlatformUpsertService {
         continue;
       }
 
-      const platformGame = await this.db.platformGame.upsert({
-        where: { gameId_platformId: { gameId, platformId } },
-        create: {
-          gameId,
-          platformId,
-          ...capabilities,
-        },
-        // Another import can have created it since the look above.
-        update: keepExisting ? {} : capabilities,
-        select: { id: true, frozenAt: true },
-      });
+      // Another import can have created it since the look above. With nothing
+      // to update, Prisma looks and then inserts, so a lost race is refused,
+      // and the second run finds the winner's.
+      const platformGame = await retryOnConflict(() =>
+        this.db.platformGame.upsert({
+          where: { gameId_platformId: { gameId, platformId } },
+          create: {
+            gameId,
+            platformId,
+            ...capabilities,
+          },
+          update: keepExisting ? {} : capabilities,
+          select: { id: true, frozenAt: true },
+        }),
+      );
 
       map.set(platformId, platformGame.id);
     }
@@ -133,17 +152,17 @@ export class PlatformUpsertService {
    *      (via the platformGameMap)
    *   2. For each PG batch, pre-resolve parent map via
    *      ReleaseGraphResolver.
-   *   3. Upsert each release on (platformGameId, editionKey, region),
-   *      capturing editionKey → DB id for second pass.
+   *   3. Upsert each release on (platformGameId, editionKey, region), and its
+   *      language associations.
    *   4. Apply parentReleaseId from the parent map.
-   *   5. Upsert language associations as before.
    *
    * Releases targeting an unresolved Platform (no entry in platformGameMap)
    * are skipped with a warning — preserving the existing behavior.
    *
    * With `keepExisting`, a release the platform game already has under the same
    * edition key and region is left as it is, and only gets languages when it has
-   * none (#927). Edition keys aren't scoped to a DataGateway, so such a release
+   * none (#927). A release another import stores meanwhile counts as one it
+   * already had. Edition keys aren't scoped to a DataGateway, so such a release
    * may be another one's, even another edition.
    */
   async upsertReleases(
@@ -159,44 +178,24 @@ export class PlatformUpsertService {
     const releasesByPG = await this.groupReleasesByPlatformGame(platformGameMap, releases, gatewayId);
     for (const [platformGameId, batch] of releasesByPG.entries()) {
       const parentMap = this.releaseGraphResolver.preResolve(batch);
-      const releaseIdMap: ReleaseIdMap = new Map();
-      const kept = new Set<string>();
+      const stored: StoredRelease[] = [];
 
       for (const release of batch) {
         const editionKey = toEditionKey(release.externalId);
         const region = toReleaseRegion(release.localizations);
 
-        const existing = keepExisting
-          ? await this.db.gameRelease.findUnique({
-              where: { platformGameId_editionKey_region: { platformGameId, editionKey, region } },
-              select: { id: true, _count: { select: { languages: true } } },
-            })
-          : null;
-        if (existing) {
-          releaseIdMap.set(editionKey, existing.id);
-          kept.add(editionKey);
-          if (existing._count.languages === 0) {
-            await this.upsertReleaseLanguages(existing.id, release.languages ?? [], gatewayId);
-          }
+        const toStore = { editionKey, platformGameId, region, release };
+        const { hasLanguages, id, isKept } = keepExisting
+          ? await this.createMissingRelease(toStore)
+          : { ...(await this.upsertSingleRelease(toStore)), hasLanguages: false, isKept: false };
 
-          continue;
+        stored.push({ editionKey, id, isKept, region });
+        if (!hasLanguages) {
+          await this.upsertReleaseLanguages(id, release.languages ?? [], gatewayId);
         }
-
-        const persisted = await this.upsertSingleRelease({
-          platformGameId,
-          editionKey,
-          region,
-          release,
-          keepExisting,
-        });
-
-        releaseIdMap.set(editionKey, persisted.id);
-
-        await this.upsertReleaseLanguages(persisted.id, release.languages ?? [], gatewayId);
       }
 
-      // A release that was kept keeps its parent too.
-      await this.applyParentHierarchy(releaseIdMap, new Map([...parentMap].filter(([child]) => !kept.has(child))));
+      await this.applyParentHierarchy(stored, parentMap);
     }
   }
 
@@ -272,79 +271,86 @@ export class PlatformUpsertService {
    * parentReleaseId is intentionally not set here; it's applied in the
    * second pass via applyParentHierarchy after all releases are persisted.
    */
-  private async upsertSingleRelease(args: {
-    editionKey: string;
-    keepExisting: boolean;
-    platformGameId: string;
-    region: ReturnType<typeof toReleaseRegion>;
-    release: GameReleaseData;
-  }): Promise<{ id: string }> {
-    const { platformGameId, editionKey, region, release, keepExisting } = args;
-
-    const editionFields = {
-      editionName: release.editionName ?? null,
-      releaseYear: release.releaseYear ?? null,
-      minPlayers: release.minPlayers ?? null,
-      maxPlayers: release.maxPlayers ?? null,
-      minPlayTime: release.minPlaytime ?? null,
-      maxPlayTime: release.maxPlaytime ?? null,
-    };
+  private upsertSingleRelease({
+    editionKey,
+    platformGameId,
+    region,
+    release,
+  }: ReleaseToStore): Promise<{ id: string }> {
+    const fields = releaseFields(release);
 
     return this.db.gameRelease.upsert({
       where: {
         platformGameId_editionKey_region: { platformGameId, editionKey, region },
       },
-      create: {
-        platformGameId,
-        editionKey,
-        region,
-        status: toReleaseStatus(release.status),
-        releaseDate: toReleaseDate(release.releaseDate),
-        ...editionFields,
-      },
-      update: keepExisting
-        ? {}
-        : {
-            status: toReleaseStatus(release.status),
-            releaseDate: toReleaseDate(release.releaseDate),
-            editionName: editionFields.editionName,
-            releaseYear: editionFields.releaseYear,
-            minPlayers: editionFields.minPlayers,
-            maxPlayers: editionFields.maxPlayers,
-            minPlayTime: editionFields.minPlayTime,
-            maxPlayTime: editionFields.maxPlayTime,
-          },
+      create: { platformGameId, editionKey, region, ...fields },
+      update: fields,
       select: { id: true },
     });
   }
 
   /**
-   * Second pass: now that every release has a DB id, walk the parent
-   * map and apply parentReleaseId. Skipped entries (parent not present
-   * in this batch) leave parentReleaseId at its existing value — null
-   * for new releases, preserved for re-imports.
+   * Stores a release the platform game doesn't have, or answers the one it has
+   * as it is (#927). The insert decides, in one statement: after a look first,
+   * a release another import stored in between would be taken for this one's.
+   */
+  private async createMissingRelease({
+    editionKey,
+    platformGameId,
+    region,
+    release,
+  }: ReleaseToStore): Promise<{ hasLanguages: boolean; id: string; isKept: boolean }> {
+    const [created] = await this.db.gameRelease.createManyAndReturn({
+      data: [{ platformGameId, editionKey, region, ...releaseFields(release) }],
+      select: { id: true },
+      skipDuplicates: true,
+    });
+    if (created) {
+      return { hasLanguages: false, id: created.id, isKept: false };
+    }
+
+    const { _count: held, id } = await this.db.gameRelease.findUniqueOrThrow({
+      where: { platformGameId_editionKey_region: { platformGameId, editionKey, region } },
+      select: { id: true, _count: { select: { languages: true } } },
+    });
+
+    return { hasLanguages: held.languages > 0, id, isKept: true };
+  }
+
+  /**
+   * Second pass: now that every release has a DB id, walk the releases and
+   * apply parentReleaseId. A release whose parent isn't in this batch keeps
+   * its existing value — null for new releases, preserved for re-imports —
+   * and so does one that was kept (#927).
+   *
+   * An edition can have a release in several regions, and the DataGateway
+   * names the parent edition alone. Each takes the parent's release of its own
+   * region, or else the last one sent.
    */
   private async applyParentHierarchy(
-    releaseIdMap: ReleaseIdMap,
+    stored: readonly StoredRelease[],
     parentMap: ReadonlyMap<string, string>,
   ): Promise<void> {
-    for (const [childEditionKey, parentEditionKey] of parentMap.entries()) {
-      const childId = releaseIdMap.get(childEditionKey);
-      const parentId = releaseIdMap.get(parentEditionKey);
+    for (const { editionKey, id, isKept, region } of stored) {
+      const parentEditionKey = parentMap.get(editionKey);
+      if (isKept || parentEditionKey === undefined) {
+        continue;
+      }
 
-      if (!childId || !parentId) {
+      const parents = stored.filter((release) => release.editionKey === parentEditionKey);
+      const parent = parents.find((release) => release.region === region) ?? parents.at(-1);
+      if (!parent) {
         // Defensive — preResolve already filters orphans. This branch should
         // be unreachable.
         this.logger.warn(
-          `Could not apply parent hierarchy: child=${childEditionKey} (${childId ?? 'missing'}), ` +
-            `parent=${parentEditionKey} (${parentId ?? 'missing'})`,
+          `Could not apply parent hierarchy: child=${editionKey} (${id}), parent=${parentEditionKey} (missing)`,
         );
         continue;
       }
 
       await this.db.gameRelease.update({
-        where: { id: childId },
-        data: { parentReleaseId: parentId },
+        where: { id },
+        data: { parentReleaseId: parent.id },
       });
     }
   }
@@ -352,7 +358,9 @@ export class PlatformUpsertService {
   /**
    * Upserts language-tag associations for a single release. Entries whose
    * link is pending/unresolved are skipped (the link row records the
-   * encounter); resolved entries attach the canonical tag.
+   * encounter); resolved entries attach the canonical tag. Two DataGateways
+   * can attach the same one at once, and the loser finds it on the second run
+   * (#927).
    */
   private async upsertReleaseLanguages(
     releaseId: string,
@@ -365,11 +373,13 @@ export class PlatformUpsertService {
         continue;
       }
 
-      await this.db.gameReleaseLanguage.upsert({
-        where: { releaseId_languageTagId: { releaseId, languageTagId } },
-        create: { releaseId, languageTagId },
-        update: {},
-      });
+      await retryOnConflict(() =>
+        this.db.gameReleaseLanguage.upsert({
+          where: { releaseId_languageTagId: { releaseId, languageTagId } },
+          create: { releaseId, languageTagId },
+          update: {},
+        }),
+      );
     }
   }
 
@@ -412,4 +422,18 @@ export class PlatformUpsertService {
       hasTutorial: false,
     };
   }
+}
+
+/** The fields of a release that its DataGateway sends, as they are stored. */
+function releaseFields(release: GameReleaseData) {
+  return {
+    status: toReleaseStatus(release.status),
+    releaseDate: toReleaseDate(release.releaseDate),
+    editionName: release.editionName ?? null,
+    releaseYear: release.releaseYear ?? null,
+    minPlayers: release.minPlayers ?? null,
+    maxPlayers: release.maxPlayers ?? null,
+    minPlayTime: release.minPlaytime ?? null,
+    maxPlayTime: release.maxPlaytime ?? null,
+  };
 }

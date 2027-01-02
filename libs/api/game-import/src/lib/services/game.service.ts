@@ -81,7 +81,9 @@ interface StoredGameSource extends StoredLinkIds {
 type StoredLink =
   | { gameId: string; kind: 'created'; match: GameMatch }
   /** The link was there already, or is now on the game another DataGateway brought. */
-  | { kind: 'linked' };
+  | { kind: 'linked' }
+  /** Nothing was stored: the item matched another game by the time the first was locked. */
+  | { kind: 'match-moved' };
 
 /** The lists of a game an import writes. Each is filled as one field (#927). */
 type GameLists = Pick<
@@ -174,7 +176,14 @@ export class GameUpsertService {
 
     let stored: StoredLink;
     try {
-      stored = await this.linkOrCreateGame(gameData, { id: gatewayId, upstream: gateway?.upstream ?? null }, owner.id);
+      // Each new start needs another import to have moved the match meanwhile.
+      do {
+        stored = await this.linkOrCreateGame(
+          gameData,
+          { id: gatewayId, upstream: gateway?.upstream ?? null },
+          owner.id,
+        );
+      } while (stored.kind === 'match-moved');
     } catch (error) {
       // A concurrent duplicate import can win the race between our findUnique
       // and this create, tripping the GameSource(gatewayId, externalId) unique
@@ -234,6 +243,11 @@ export class GameUpsertService {
    * such as a second Steam app that IGDB names for it. So a match locks the game
    * and looks again, and the second answer is the one that counts: a link that
    * import stored meanwhile refuses the match.
+   *
+   * The second look can also find another game, when a re-import moved the
+   * cross-reference meanwhile. That game isn't locked, and locking it while
+   * holding the first could deadlock, so the transaction ends with nothing
+   * stored, and the caller starts over.
    */
   private linkOrCreateGame(
     gameData: GameData,
@@ -267,8 +281,12 @@ export class GameUpsertService {
       };
       let match = await findMatchingGame(tx, incoming);
       if (match.kind === 'match') {
-        await lockGame(tx, match.gameId);
+        const { gameId: lockedId } = match;
+        await lockGame(tx, lockedId);
         match = await findMatchingGame(tx, incoming);
+        if (match.kind === 'match' && match.gameId !== lockedId) {
+          return { kind: 'match-moved' };
+        }
       }
 
       if (match.kind === 'match') {
@@ -394,19 +412,19 @@ export class GameUpsertService {
       return { contentType, gameId: game.id, isFirstDataGateway, isFrozen: false, isNew: false };
     }
 
-    // No known type sent leaves the game's own, which another DataGateway may
-    // have filled (#927).
+    // No known type sent writes none. The game keeps its own, which another
+    // DataGateway may have filled since this import read the game, so the type
+    // it ends up with is the one the write answers (#927).
     const sentType = toDbContentType(gameData.contentType);
-    const contentType = sentType === ContentType.Unknown ? game.contentType : sentType;
-
-    await this.db.game.update({
+    const { contentType } = await this.db.game.update({
       where: { id: game.id },
       data: {
         ...this.buildUpdateInput(gameData),
-        contentType,
+        contentType: sentType === ContentType.Unknown ? undefined : sentType,
         // A re-import fills a missing game type and never changes one (#1568).
         ...(game.gameType === null && { gameType: toStoredGameType(gameData.gameType) }),
       },
+      select: { contentType: true },
     });
 
     return { contentType, gameId: game.id, isFirstDataGateway, isFrozen: false, isNew: false };
@@ -415,22 +433,40 @@ export class GameUpsertService {
   /**
    * Fills the game's own empty fields, and answers the content type it then has
    * (#927). A missing game type and an unknown content type count as empty.
+   *
+   * What `game` lacks only says whether there is anything to fill. The first
+   * DataGateway can have stored a field since it was read, so the game is read
+   * again under its lock, and that answer is the one that counts. An update of
+   * the game waits for the lock too, without taking it by name.
    */
   private async fillGame(game: StoredGameSource['game'], gameData: GameData): Promise<ContentType> {
     const scalars = this.buildScalarInput(gameData);
-    const gameType = game.gameType === null ? toStoredGameType(gameData.gameType) : undefined;
-    const fillsContentType = game.contentType === ContentType.Unknown && scalars.contentType !== ContentType.Unknown;
-    const data = {
-      ...emptyScalarsOnly(game, scalars),
-      ...(gameType !== undefined && { gameType }),
-      ...(fillsContentType && { contentType: scalars.contentType }),
-    };
+    const sentGameType = toStoredGameType(gameData.gameType);
+    const fillingOf = (stored: Pick<StoredGameSource['game'], 'contentType' | 'gameType' | keyof StoredScalars>) => ({
+      ...emptyScalarsOnly(stored, scalars),
+      ...(stored.gameType === null && sentGameType !== undefined && { gameType: sentGameType }),
+      ...(stored.contentType === ContentType.Unknown &&
+        scalars.contentType !== ContentType.Unknown && { contentType: scalars.contentType }),
+    });
 
-    if (Object.keys(data).length > 0) {
-      await this.db.game.update({ where: { id: game.id }, data });
+    if (Object.keys(fillingOf(game)).length === 0) {
+      return game.contentType;
     }
 
-    return fillsContentType ? scalars.contentType : game.contentType;
+    return this.db.$transaction(async (tx) => {
+      await lockGame(tx, game.id);
+      const stored = await tx.game.findUniqueOrThrow({
+        where: { id: game.id },
+        select: { ...FILLABLE_SCALARS, contentType: true, gameType: true },
+      });
+
+      const data = fillingOf(stored);
+      if (Object.keys(data).length > 0) {
+        await tx.game.update({ where: { id: game.id }, data });
+      }
+
+      return data.contentType ?? stored.contentType;
+    }, IMPORT_TRANSACTION_OPTIONS);
   }
 
   /**

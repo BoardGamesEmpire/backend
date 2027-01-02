@@ -303,45 +303,78 @@ describe('PlatformUpsertService', () => {
 
   describe('upsertReleases through a DataGateway that is not the first of the game (#927)', () => {
     const platformGameMap: PlatformGameMap = new Map([['platform-pc', 'pg-pc']]);
-    const release = {
-      externalId: '',
-      platform: pcPlatformData(),
-      status: proto.ReleaseStatus.RELEASE_STATUS_RELEASED,
-      localizations: [],
-      languages: [{ ietfTag: 'en', name: 'English' }],
-    };
-    const keep = () => service.upsertReleases(platformGameMap, [release], 'gw-steam', { keepExisting: true });
+    const release = (overrides: Partial<proto.GameReleaseData> = {}) =>
+      ({
+        externalId: '',
+        platform: pcPlatformData(),
+        status: proto.ReleaseStatus.RELEASE_STATUS_RELEASED,
+        localizations: [],
+        languages: [{ ietfTag: 'en', name: 'English' }],
+        ...overrides,
+      }) as proto.GameReleaseData;
+    const keep = (...releases: proto.GameReleaseData[]) =>
+      service.upsertReleases(platformGameMap, releases, 'gw-steam', { keepExisting: true });
+    const inRegion = (regionCode: string) => [{ region: { externalId: regionCode, name: regionCode, regionCode } }];
 
     beforeEach(() => {
       stubPlatformResolution('platform-pc');
       languageLinks.resolveLanguageData.mockResolvedValue('language-en');
     });
 
+    // The insert, not a look before it, says whether the release is this
+    // import's: another import can store it in between.
     it('leaves a release the platform game has as it is, languages included', async () => {
-      db.gameRelease.findUnique.mockResolvedValue({ id: 'release-1', _count: { languages: 1 } } as never);
+      db.gameRelease.createManyAndReturn.mockResolvedValue([]);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'release-1', _count: { languages: 1 } } as never);
 
-      await keep();
+      await keep(release());
 
       expect(db.gameRelease.upsert).not.toHaveBeenCalled();
       expect(db.gameReleaseLanguage.upsert).not.toHaveBeenCalled();
     });
 
     it('gives a release without languages the ones sent', async () => {
-      db.gameRelease.findUnique.mockResolvedValue({ id: 'release-1', _count: { languages: 0 } } as never);
+      db.gameRelease.createManyAndReturn.mockResolvedValue([]);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'release-1', _count: { languages: 0 } } as never);
 
-      await keep();
+      await keep(release());
 
       expect(db.gameRelease.upsert).not.toHaveBeenCalled();
       expect(db.gameReleaseLanguage.upsert).toHaveBeenCalledTimes(1);
     });
 
-    it('creates a release the platform game lacks, and updates none created meanwhile', async () => {
-      db.gameRelease.findUnique.mockResolvedValue(null);
-      db.gameRelease.upsert.mockResolvedValue({ id: 'release-1' } as never);
+    it('creates a release the platform game lacks, with its languages', async () => {
+      db.gameRelease.createManyAndReturn.mockResolvedValue([{ id: 'release-1' }] as never);
 
-      await keep();
+      await keep(release({ editionName: 'Deluxe' }));
 
-      expect(db.gameRelease.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: {} }));
+      expect(db.gameRelease.createManyAndReturn).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ editionKey: 'default', editionName: 'Deluxe', platformGameId: 'pg-pc' })],
+        select: { id: true },
+        skipDuplicates: true,
+      });
+      expect(db.gameRelease.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(db.gameReleaseLanguage.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    // A release is its edition key and its region.
+    it('gives a parent to the region it creates of an edition, and not to the one it keeps', async () => {
+      db.gameRelease.createManyAndReturn
+        .mockResolvedValueOnce([{ id: 'parent' }] as never)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'child-eu' }] as never);
+      db.gameRelease.findUniqueOrThrow.mockResolvedValue({ id: 'child-us', _count: { languages: 1 } } as never);
+      const child = { externalId: 'child', parentEditionExternalId: 'parent' };
+
+      await keep(
+        release({ externalId: 'parent' }),
+        release({ ...child, localizations: inRegion('us') }),
+        release({ ...child, localizations: inRegion('eu') }),
+      );
+
+      expect(db.gameRelease.update.mock.calls).toEqual([
+        [{ where: { id: 'child-eu' }, data: { parentReleaseId: 'parent' } }],
+      ]);
     });
   });
 
@@ -788,6 +821,38 @@ describe('PlatformUpsertService', () => {
         where: { id: 'release-child' },
         data: { parentReleaseId: 'release-parent' },
       });
+    });
+
+    it('links each region of an edition to the parent of its own region, or to the last one sent (#927)', async () => {
+      const map: PlatformGameMap = new Map([['platform-tabletop', 'pg-1']]);
+      stubPlatformResolution('platform-tabletop');
+      db.gameRelease.upsert.mockImplementation((({ create }: { create: { editionKey: string; region: string } }) =>
+        Promise.resolve({ id: `${create.editionKey}-${create.region}` })) as never);
+      const edition = (externalId: string, regionCode: string, parentEditionExternalId?: string) =>
+        bggReleaseData({
+          externalId,
+          parentEditionExternalId,
+          localizations: [{ region: { externalId: regionCode, name: regionCode, regionCode } }],
+        } as Partial<proto.GameReleaseData>);
+
+      await service.upsertReleases(
+        map,
+        [
+          edition('parent', 'us'),
+          edition('parent', 'eu'),
+          edition('child', 'us', 'parent'),
+          edition('child', 'eu', 'parent'),
+          edition('child', 'jp', 'parent'),
+        ],
+        GATEWAY_ID,
+        UPDATE,
+      );
+
+      expect(db.gameRelease.update.mock.calls.map(([{ data, where }]) => [where.id, data.parentReleaseId])).toEqual([
+        ['child-NorthAmerica', 'parent-NorthAmerica'],
+        ['child-Europe', 'parent-Europe'],
+        ['child-Japan', 'parent-Europe'],
+      ]);
     });
 
     it('does not call update when no parent references are present', async () => {

@@ -34,15 +34,17 @@ export async function lockGameIdentities(
  * - a match, so that no other import links the game meanwhile. The caller then
  *   looks for the match again, and sees any link an import that held the lock
  *   before it stored.
+ * - the game's empty fields, so that one the DataGateway that brought the game
+ *   has just stored isn't filled over.
  * - the game's lists, so that a DataGateway that fills them and the one that
  *   brought the game don't both write.
  * - the claim to announce the game, so that a link stored meanwhile can't be
  *   left out of it.
  *
- * It can't deadlock. An import takes it after every id lock, and a transaction
- * locks one game, and nothing that writes a game waits for an id lock. Storing a row that
- * names a game takes a key-share lock on the game, which this mode lets
- * through; an update or a deletion of the game waits.
+ * It can't deadlock. An import takes it after every id lock, a transaction
+ * locks one game, and nothing that writes a game waits for an id lock. Storing
+ * a row that names a game takes a key-share lock on the game, which this mode
+ * lets through; an update or a deletion of the game waits.
  *
  * NOTE: raw SQL because Prisma exposes no row-locking clause.
  */

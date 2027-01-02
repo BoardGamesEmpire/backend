@@ -1,4 +1,4 @@
-import type { DatabaseService } from '@bge/database';
+import type { DatabaseService, Prisma } from '@bge/database';
 import { AuthType, ContentType, InitiatorType, JobStatus, JobType, Upstream } from '@bge/database';
 import {
   BaseGameLinkService,
@@ -380,6 +380,138 @@ describe('a game two DataGateways bring (#927)', () => {
       expect(imported.filter((result) => result.gameId === gameId)).toHaveLength(1);
       expect(await db.client.game.count()).toBe(2 * (round + 1));
     }
+  });
+
+  /**
+   * Runs `importing` while another transaction has written and not committed,
+   * and commits once the import waits for it: what the import read before that
+   * is then out of date.
+   */
+  const whileItWaits = async (
+    write: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    importing: () => Promise<unknown>,
+  ) => {
+    let running: Promise<unknown> = Promise.resolve();
+    await db.client.$transaction(
+      async (tx) => {
+        await write(tx);
+        running = importing();
+        // Awaited below; this only keeps an early failure from going unhandled.
+        running.catch(() => undefined);
+
+        for (let look = 0; look < 200; look += 1) {
+          const [{ waiting }] = await db.client.$queryRaw<[{ waiting: number }]>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (waiting > 0) {
+            return;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+
+        throw new Error('The import never waited for the other transaction');
+      },
+      { timeout: 15_000 },
+    );
+
+    await running;
+  };
+
+  it('fills no field its first DataGateway stored after the second read the game', async () => {
+    const { gameId } = await games.upsert(fromIgdb('620', { description: undefined }), igdb, null);
+    await games.upsert({ ...fromSteam(), description: undefined }, steam, null);
+
+    await whileItWaits(
+      (tx) => tx.game.update({ where: { id: gameId }, data: { description: 'From IGDB' } }),
+      () => importSteam(),
+    );
+
+    expect(await catalog()).toMatchObject([{ description: 'From IGDB' }]);
+  });
+
+  it('leaves a release its first DataGateway stored after the second began as it is', async () => {
+    const { gameId } = await importIgdb();
+    await importSteam();
+    const { id: platformGameId } = await db.client.platformGame.findFirstOrThrow({ where: { gameId } });
+    const [english, french] = await Promise.all(
+      ['en', 'fr'].map((tag) => db.client.languageTag.findFirstOrThrow({ where: { tag }, select: { id: true } })),
+    );
+    await db.client.gameRelease.create({ data: { platformGameId, editionKey: 'theirs' } });
+    const release = (overrides: Partial<proto.GameReleaseData>) =>
+      ({
+        platform: platforms[0],
+        localizations: [],
+        languages: [{ externalId: 'fr', name: 'French', ietfTag: 'fr' }],
+        ...overrides,
+      }) as unknown as proto.GameReleaseData;
+
+    await whileItWaits(
+      (tx) =>
+        tx.gameRelease.create({
+          data: { platformGameId, editionKey: 'shared', languages: { create: { languageTagId: english.id } } },
+        }),
+      () =>
+        games.upsert(
+          {
+            ...fromSteam(),
+            releases: [
+              release({ externalId: 'theirs' }),
+              release({ externalId: 'shared', parentEditionExternalId: 'theirs' }),
+            ],
+          },
+          steam,
+          null,
+        ),
+    );
+
+    expect(
+      await db.client.gameRelease.findMany({
+        select: { editionKey: true, parentReleaseId: true, languages: { select: { languageTagId: true } } },
+        orderBy: { editionKey: 'asc' },
+      }),
+    ).toEqual([
+      { editionKey: 'shared', parentReleaseId: null, languages: [{ languageTagId: english.id }] },
+      // It had no language, so it was given the one sent.
+      { editionKey: 'theirs', parentReleaseId: null, languages: [{ languageTagId: french.id }] },
+    ]);
+  });
+
+  it('finds a platform game and a language its first DataGateway stored after the second began', async () => {
+    const { gameId } = await games.upsert(fromIgdb('620', { platforms: [] }), igdb, null);
+    const { id: platformId } = await db.client.platform.findFirstOrThrow({
+      where: { name: platforms[0].name },
+      select: { id: true },
+    });
+    const { id: languageTagId } = await db.client.languageTag.findUniqueOrThrow({ where: { tag: 'fr' } });
+    const sent = {
+      ...fromSteam(),
+      releases: [
+        {
+          externalId: 'theirs',
+          platform: platforms[0],
+          localizations: [],
+          languages: [{ externalId: 'fr', name: 'French', ietfTag: 'fr' }],
+        },
+      ],
+    } as unknown as proto.GameData;
+
+    await whileItWaits(
+      (tx) => tx.platformGame.create({ data: { gameId, platformId, supportsSolo: true } }),
+      () => games.upsert({ ...sent, releases: [] }, steam, null),
+    );
+    const platformGames = await db.client.platformGame.findMany({ select: { id: true, supportsSolo: true } });
+    expect(platformGames).toEqual([{ id: expect.any(String), supportsSolo: true }]);
+
+    const [{ id: platformGameId }] = platformGames;
+    const { id: releaseId } = await db.client.gameRelease.create({ data: { platformGameId, editionKey: 'theirs' } });
+    await whileItWaits(
+      (tx) => tx.gameReleaseLanguage.create({ data: { releaseId, languageTagId } }),
+      () => games.upsert(sent, steam, null),
+    );
+    expect(await db.client.gameReleaseLanguage.findMany({ select: { languageTagId: true } })).toEqual([
+      { languageTagId },
+    ]);
   });
 
   // Each replaces the whole set, so the second has to find what the first
