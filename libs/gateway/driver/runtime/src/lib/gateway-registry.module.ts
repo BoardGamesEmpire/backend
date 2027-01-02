@@ -7,8 +7,8 @@ import { RemoteGatewayDriverFactory } from './drivers/remote-gateway-driver.fact
 import { GatewayConfigEventsModule } from './gateway-config-events.module';
 import { GatewayInterviewScheduler } from './gateway-interview.scheduler';
 import { GatewayInterviewService } from './gateway-interview.service';
-import { GatewayRegistryBootstrapService } from './gateway-registry.bootstrap.service';
 import { GatewayRegistryService } from './gateway-registry.service';
+import { GatewayRegistryStartupConnectService } from './gateway-registry.startup-connect.service';
 import { GatewayNotificationListener } from './listeners/gateway-notification.listener';
 import { VocabularySectionQueueModule } from './vocabulary-section-queue.module';
 
@@ -21,7 +21,7 @@ import { VocabularySectionQueueModule } from './vocabulary-section-queue.module'
  *   - `GatewayInterviewScheduler`: the interview's hourly backstop
  *   - `RemoteGatewayDriverFactory`: ping-verified gRPC transport adapter
  *   - `GatewayCredentialsFactory`: auth-type-based ChannelCredentials
- *   - `GatewayRegistryBootstrapService`: eager-connect at app startup
+ *   - `GatewayRegistryStartupConnectService`: eager-connect at app startup
  *   - `GatewayNotificationListener`: tells the server admins of an
  *     auto-disable and of lost capabilities (#763)
  *   - `VocabularySectionQueueModule`: queues the list jobs an interview
@@ -53,7 +53,7 @@ import { VocabularySectionQueueModule } from './vocabulary-section-queue.module'
     GatewayInterviewScheduler,
     GatewayInterviewService,
     GatewayNotificationListener,
-    GatewayRegistryBootstrapService,
+    GatewayRegistryStartupConnectService,
     GatewayRegistryService,
     RemoteGatewayDriverFactory,
   ],

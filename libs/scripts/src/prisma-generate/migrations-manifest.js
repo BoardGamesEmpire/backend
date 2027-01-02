@@ -70,7 +70,7 @@ function renderMigrationsManifest(names) {
     '',
     '/**',
     ' * Every migration in `prisma/migrations/` at the time this build was generated,',
-    ' * in apply order. The boot sequence compares it with `_prisma_migrations` to',
+    ' * in apply order. Bootstrap compares it with `_prisma_migrations` to',
     ' * decide whether the database is behind, ahead of, or in sync with this code',
     ' * (#236).',
     ' */',

@@ -1,7 +1,7 @@
 import type { PinoLike } from './nest-logger';
 import { nestLoggerFromPino } from './nest-logger';
 
-// The boot sequence logs through a Nest `Logger` inside its own application
+// Bootstrap logs through a Nest `Logger` inside its own application
 // context; `main.ts` owns a pino instance. This adapter is the bridge, and
 // what it must preserve is the context and the structured summary fields.
 

@@ -31,7 +31,7 @@ x-bge: &bge
   profiles: [split]
   restart: unless-stopped
   # Node runs as PID 1 otherwise, and PID 1 ignores SIGTERM until a handler
-  # exists. The roles register theirs after the boot sequence, so a container
+  # exists. The roles register theirs after bootstrap, so a container
   # stopped while it waits for the schema would sit out the stop timeout.
   init: true
   depends_on:

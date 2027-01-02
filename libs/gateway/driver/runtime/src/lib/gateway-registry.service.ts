@@ -271,11 +271,11 @@ export const DRIVER_DISPOSE_TIMEOUT_MS = 5_000;
  * is stale by then, and it leaves the newer install's driver, cached or
  * still being built, alone.
  *
- * State authority for DataGateway rows lives in the coordinator. Other
- * processes treat this service as a read-side: they react to config-update
- * events via Redis pub/sub, but never mutate gateway state except for
- * auto-disable triggered by their own repeated-failure observations, and the
- * answers of the interviews they run.
+ * The api writes DataGateway records, and the coordinator carries live
+ * traffic. Every process running this service reads the rows and reacts to
+ * config-update events via Redis pub/sub, and writes a DataGateway's row only
+ * to auto-disable it after its own repeated-failure observations, or to
+ * record the answers of the interviews it runs.
  *
  * Failure tracking is per-process and in-memory. When N consecutive failures
  * accumulate within a time window, this service disables the gateway in the
@@ -497,7 +497,7 @@ export class GatewayRegistryService implements OnModuleInit, OnModuleDestroy, On
     }
 
     // Last write wins, but never silently: a driver losing the cache slot to a
-    // racing connect (eager bootstrap vs. lazy resolve for the same gateway)
+    // racing connect (startup connect vs. lazy resolve for the same gateway)
     // must have its transport torn down, or its gRPC channel leaks. Skip when
     // re-registering the identical instance.
     const existing = this.clients.get(gatewayId);

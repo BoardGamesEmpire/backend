@@ -2,7 +2,7 @@
 --
 -- `_prisma_migrations` records schema changes and nothing recorded data work,
 -- so a backfill either re-ran with every seed or was run by hand and left no
--- trace. The api's boot sequence applies each entry of the registry in
+-- trace. The api's bootstrap applies each entry of the registry in
 -- `@bge/database` (`DATA_MIGRATIONS`) exactly once, under the bootstrap lock,
 -- and writes its row here in the same transaction as the entry's own writes;
 -- an applied entry whose code revision is above its row's refuses the boot,

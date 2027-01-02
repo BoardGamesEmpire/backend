@@ -17,8 +17,8 @@ import { GatewayRoutingRefusedError } from './errors/gateway-routing-refused.err
 import { GatewayDisabledEvent } from './events/gateway-registry.events';
 import { GatewayConfigEventsService } from './gateway-config-events.service';
 import { GatewayInterviewService } from './gateway-interview.service';
-import { GatewayRegistryBootstrapService } from './gateway-registry.bootstrap.service';
 import { GatewayRegistryService } from './gateway-registry.service';
+import { GatewayRegistryStartupConnectService } from './gateway-registry.startup-connect.service';
 import type { GatewayConfigEvent } from './interfaces';
 import type { PluginDriverSource, RoutedPlugin } from './plugin-driver-source';
 import { PLUGIN_DRIVER_SOURCE } from './plugin-driver-source';
@@ -69,7 +69,7 @@ const servedPlugin = (overrides: Partial<RoutedPlugin> = {}): RoutedPlugin => ({
 
 describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
   let service: GatewayRegistryService;
-  let bootstrap: GatewayRegistryBootstrapService;
+  let startupConnect: GatewayRegistryStartupConnectService;
   let emitter: EventEmitter2;
   let table: FakeDataGatewayTable;
   let factory: { create: jest.Mock };
@@ -89,7 +89,7 @@ describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
     return Test.createTestingModule({
       providers: [
         GatewayRegistryService,
-        GatewayRegistryBootstrapService,
+        GatewayRegistryStartupConnectService,
         GatewayInterviewService,
         GatewayConfigEventsService,
         EventEmitter2,
@@ -127,7 +127,7 @@ describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
 
     const module = await moduleWith(source);
     service = module.get(GatewayRegistryService);
-    bootstrap = module.get(GatewayRegistryBootstrapService);
+    startupConnect = module.get(GatewayRegistryStartupConnectService);
     emitter = module.get(EventEmitter2);
   });
 
@@ -1008,16 +1008,16 @@ describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
     });
   });
 
-  describe('GatewayRegistryBootstrapService', () => {
-    it('leaves plugin rows out of the boot connect', async () => {
+  describe('GatewayRegistryStartupConnectService', () => {
+    it('leaves plugin rows out of the startup connect', async () => {
       table.seed({ id: 'remote' });
       table.seed({ id: GW, plugin: servedPlugin() });
       factory.create.mockResolvedValue(makeDriver());
       const read = jest.spyOn(table.delegate, 'findMany');
 
-      await bootstrap.onApplicationBootstrap();
+      await startupConnect.onApplicationBootstrap();
 
-      // The boot connect doesn't so much as read a plugin's row: a plugin
+      // The startup connect doesn't so much as read a plugin's row: a plugin
       // DataGateway connects on first use, once the plugin loader has run.
       await expect(read.mock.results[0].value).resolves.toEqual([expect.objectContaining({ id: 'remote' })]);
       expect(service.connectedGatewayIds()).toEqual(['remote']);
@@ -1025,14 +1025,14 @@ describe("The gateway registry and a plugin DataGateway's row (#1083)", () => {
     });
 
     // The table's CHECK forbids the row. If one turns up all the same, the
-    // boot connect says which, as the lazy connect does by throwing.
+    // startup connect says which, as the lazy connect does by throwing.
     it('names a remote row with no connection fields instead of skipping it in silence, and connects the rest', async () => {
       table.seed({ id: 'broken', name: 'Broken', connectionUrl: null });
       table.seed({ id: 'remote' });
       factory.create.mockResolvedValue(makeDriver());
       const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
-      await bootstrap.onApplicationBootstrap();
+      await startupConnect.onApplicationBootstrap();
 
       expect(logged).toHaveBeenCalledWith(expect.stringContaining("'Broken' (broken) has no connection fields"));
       expect(service.connectedGatewayIds()).toEqual(['remote']);

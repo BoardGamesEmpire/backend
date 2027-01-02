@@ -154,7 +154,7 @@ function recordingLogger(): BootstrapLogger & { lines: string[] } {
   return { lines, log: push('log'), warn: push('warn') };
 }
 
-describe('the boot sequence', () => {
+describe('bootstrap', () => {
   let logger: ReturnType<typeof recordingLogger>;
   let lock: FakeLock;
   let seeder: FakeSeeder;

@@ -98,7 +98,7 @@ export class PermissionsService {
 
   /**
    * Cache key for an API key's resolved scope graph; the same single source of
-   * truth as {@link userGraphCacheKey}. The boot sequence's flush (#236) scans
+   * truth as {@link userGraphCacheKey}. Bootstrap's flush (#236) scans
    * both formats, with the cache store's namespace in front.
    */
   static apiKeyScopeCacheKey(apiKeyId: string): string {
@@ -108,7 +108,7 @@ export class PermissionsService {
   /**
    * Key of the version token that guards `cacheKey`'s entry: an eviction
    * writes a fresh token here, and a cached entry counts as a hit only while
-   * it carries the current one. The boot sequence's flush (#236) removes these
+   * it carries the current one. Bootstrap's flush (#236) removes these
    * with the entries they guard.
    */
   static cacheVersionKey(cacheKey: string): string {

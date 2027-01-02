@@ -5,8 +5,8 @@ import { GatewayRegistryService } from './gateway-registry.service';
 import { remoteConnectionOptions } from './utils/remote-connection-options';
 
 /**
- * Eagerly connects to all enabled remote DataGateways once the application
- * is fully bootstrapped. Uses OnApplicationBootstrap (not OnModuleInit) so
+ * Eagerly connects to all enabled remote DataGateways once every module has
+ * initialised. Uses OnApplicationBootstrap (not OnModuleInit) so
  * that Test.createTestingModule().compile() does NOT trigger gateway
  * connection attempts — only real app starts via app.init() / app.listen() do.
  *
@@ -18,8 +18,8 @@ import { remoteConnectionOptions } from './utils/remote-connection-options';
  * on first use, once the plugin loader has run (#1083).
  */
 @Injectable()
-export class GatewayRegistryBootstrapService implements OnApplicationBootstrap {
-  private readonly logger = new Logger(GatewayRegistryBootstrapService.name);
+export class GatewayRegistryStartupConnectService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(GatewayRegistryStartupConnectService.name);
 
   constructor(
     private readonly db: DatabaseService,
@@ -31,7 +31,7 @@ export class GatewayRegistryBootstrapService implements OnApplicationBootstrap {
       where: { enabled: true, deletedAt: null, pluginId: null },
     });
 
-    this.logger.log(`Seeding gateway registry with ${gateways.length} enabled remote DataGateway(s)`);
+    this.logger.log(`Connecting to ${gateways.length} enabled remote DataGateway(s)`);
 
     for (const gateway of gateways) {
       // Every row read is a remote DataGateway's, and the table's CHECK gives
@@ -40,7 +40,7 @@ export class GatewayRegistryBootstrapService implements OnApplicationBootstrap {
       const options = remoteConnectionOptions(gateway);
       if (!options) {
         this.logger.error(
-          `DataGateway '${gateway.name}' (${gateway.id}) has no connection fields; not connected during bootstrap`,
+          `DataGateway '${gateway.name}' (${gateway.id}) has no connection fields; not connected at start`,
         );
         continue;
       }
@@ -48,12 +48,12 @@ export class GatewayRegistryBootstrapService implements OnApplicationBootstrap {
       try {
         await this.registry.connect(options);
 
-        this.logger.log(`Successfully connected gateway '${gateway.name}' (${gateway.id}) during bootstrap`);
+        this.logger.log(`Successfully connected gateway '${gateway.name}' (${gateway.id}) at start`);
       } catch (error) {
-        logFailure(this.logger, `Failed to connect gateway '${gateway.name}' (${gateway.id}) during bootstrap`, error);
+        logFailure(this.logger, `Failed to connect gateway '${gateway.name}' (${gateway.id}) at start`, error);
       }
     }
 
-    this.logger.log(`Registry seeded. Connected: [${this.registry.connectedGatewayIds().join(', ')}]`);
+    this.logger.log(`Connected: [${this.registry.connectedGatewayIds().join(', ')}]`);
   }
 }

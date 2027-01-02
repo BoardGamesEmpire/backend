@@ -836,7 +836,7 @@ describe('GatewayRegistryService', () => {
     });
   });
 
-  // Regression: an eager bootstrap connect and a job-triggered lazy resolve for
+  // Regression: a startup connect and a job-triggered lazy resolve for
   // the same gateway race. Neither should leak — whichever driver loses the
   // cache slot must be disposed. Ordering-agnostic on purpose (last write by
   // completion order wins; we assert only the no-leak invariant).

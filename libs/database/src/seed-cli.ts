@@ -13,7 +13,7 @@ import { runSeeds } from './lib/seeds';
  * It lives inside `@bge/database` rather than under `prisma/` so the lib's
  * `typecheck` covers it (#433): `tsx` strips types without checking them, and
  * a file outside every TypeScript project is compiled by nobody. The seed set
- * and the loop are `./lib/seeds`, the same `runSeeds` the boot sequence runs;
+ * and the loop are `./lib/seeds`, the same `runSeeds` bootstrap runs;
  * the client is `./cli-client`, shared with `plan-cli.ts`.
  */
 async function seed(): Promise<void> {

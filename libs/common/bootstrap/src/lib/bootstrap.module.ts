@@ -11,7 +11,7 @@ import { BOOTSTRAP_OPTIONS, CACHE_FLUSH } from './bootstrap-options';
 import { BootstrapService } from './bootstrap.service';
 
 /**
- * The standalone context the boot sequence runs in, before the application
+ * The standalone context bootstrap runs in, before the application
  * module exists (#236). Deliberately small: configuration for the database
  * URL, the database, and the service; with a cache (the api), the same Redis
  * connection config its `CacheModule` will use and the flush over a client of

@@ -36,7 +36,7 @@ export interface FlushClient {
  *
  * It has two callers, which differ in the client they hand it:
  *
- * - The boot sequence's flush after a reconcile of the permission catalog
+ * - Bootstrap's flush after a reconcile of the permission catalog
  *   that wrote rows, or a data migration that applied (#236), composed by
  *   `BootstrapModule`. It satisfies bootstrap's `CacheFlush` port
  *   structurally, since this lib cannot import that port. The client is the

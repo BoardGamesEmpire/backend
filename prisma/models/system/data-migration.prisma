@@ -1,6 +1,6 @@
 /// The ledger of one-time data migrations (#236): the backfills, remaps and
 /// corrective deltas a declarative manifest cannot express. The entries live
-/// in code, `DATA_MIGRATIONS` in `@bge/database`, and the api's boot sequence
+/// in code, `DATA_MIGRATIONS` in `@bge/database`, and the api's bootstrap
 /// applies each pending one once, under the bootstrap lock, writing its row
 /// here in the same transaction as the entry's own writes. Prisma's
 /// `_prisma_migrations` is the schema half of the same idea; this is the data
