@@ -161,13 +161,13 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
   },
   {
     code: ManifestErrorCode.OWN_TABLE_DUPLICATE,
-    manifest: buildPluginManifest({ storage: { ownTables: ['plugin_demo_sink_a', 'plugin_demo_sink_a'] } }),
-    params: { name: 'plugin_demo_sink_a' },
+    manifest: buildPluginManifest({ storage: { ownTables: ['digests', 'digests'] } }),
+    params: { name: 'digests' },
   },
   {
-    code: ManifestErrorCode.OWN_TABLE_PREFIX,
-    manifest: buildPluginManifest({ storage: { ownTables: ['digests'] } }),
-    params: { name: 'digests', prefix: 'plugin_demo_sink_' },
+    code: ManifestErrorCode.OWN_TABLE_NAME_INVALID,
+    manifest: buildPluginManifest({ storage: { ownTables: ['My-Digests'] } }),
+    params: { name: 'My-Digests' },
   },
   {
     code: ManifestErrorCode.PERMISSION_CHECK_DUPLICATE,

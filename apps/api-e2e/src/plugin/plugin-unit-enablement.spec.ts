@@ -631,7 +631,6 @@ describe('plugin unit enablement + feature state (#323)', () => {
       slug,
       events: { emits: [`plugin.${slug}.digest-sent`], subscribes: ['feedback.created'] },
       jobs: { queues: [`plugin.${slug}.digest`] },
-      storage: { ownTables: [`plugin_${slug.replace(/-/g, '_')}_digests`] },
     });
 
     const readInventoryUnit = async (actor: SessionActor, householdId: string, slug: string) => {

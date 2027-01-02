@@ -87,7 +87,7 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
     ],
     network: { outboundDomains: ['api.example.com'] },
     storage: {
-      ownTables: ['plugin_demo_sink_digests'],
+      ownTables: ['digests'],
       readsCore: ['Feedback'],
       writesCore: [],
     },

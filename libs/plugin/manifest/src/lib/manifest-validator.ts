@@ -7,12 +7,11 @@ import {
   IDENTIFIER_PATTERN,
   isRequiredAtUnitConsentScope,
   LOW_EFFORT_REASON_PATTERN,
-  OWN_TABLE_SUFFIX_PATTERN,
+  OWN_TABLE_NAME_PATTERN,
   PLUGIN_SECRET_NAME_PATTERN,
   PLUGIN_SETTINGS_PARTS,
   pluginEmitPrefix,
   pluginQueuePrefix,
-  pluginTablePrefix,
   RESERVED_PLUGIN_SLUGS,
 } from './constants.js';
 import type { DiagnosticParams, ManifestIssue, ManifestWarning } from './errors.js';
@@ -801,17 +800,13 @@ export const validatePluginManifest = (
   );
 
   // ── storage (declaration-only at MVP, but shape-enforced now) ─────────
-  const tablePrefix = pluginTablePrefix(manifest.slug);
-
   manifest.storage.ownTables.forEach((table, index) => {
-    const suffix = table.startsWith(tablePrefix) ? table.slice(tablePrefix.length) : null;
-
-    if (suffix === null || !OWN_TABLE_SUFFIX_PATTERN.test(suffix)) {
+    if (!OWN_TABLE_NAME_PATTERN.test(table)) {
       push(
-        ManifestErrorCode.OWN_TABLE_PREFIX,
+        ManifestErrorCode.OWN_TABLE_NAME_INVALID,
         `storage.ownTables[${index}]`,
-        `'${table}' must be snake_case and prefixed with '${tablePrefix}'`,
-        { name: table, prefix: tablePrefix },
+        `'${table}' must be a bare snake_case name: a lowercase letter, then at most 62 lowercase letters, digits and underscores`,
+        { name: table },
       );
     }
   });

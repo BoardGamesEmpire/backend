@@ -74,7 +74,6 @@ describe('server consent acts (#1336)', () => {
       bgeCompat: '>=0.0.0',
       events: { emits: [`plugin.${slug}.digest-sent`] },
       jobs: { queues: [`plugin.${slug}.digest`] },
-      storage: { ownTables: [`plugin_${slug.replace(/-/g, '_')}_digests`] },
       permissions: { checks: [...checks] },
     });
   };

@@ -826,7 +826,6 @@ describe('PluginInventoryService', () => {
           slug: 'idle-sink',
           events: { emits: ['plugin.idle-sink.digest-sent'] },
           jobs: { queues: ['plugin.idle-sink.digest'] },
-          storage: { ownTables: ['plugin_idle_sink_digests'] },
         }),
       });
       db.plugin.findMany.mockResolvedValue([row(), idle] as never);
@@ -1352,13 +1351,12 @@ describe('PluginInventoryService', () => {
     });
 
     it('a household settings schema the server cannot use makes its own row unavailable and leaves the page to resolve (#1151, #581)', async () => {
-      // A readable manifest of its own: the slug namespaces its events, tables
-      // and queues, so those follow it.
+      // A readable manifest of its own: the slug namespaces its events and
+      // queues, so those follow it.
       const unusable = buildPluginManifest({
         scope: 'household',
         slug: 'broken-schema',
         events: { emits: ['plugin.broken-schema.digest-sent'] },
-        storage: { ownTables: ['plugin_broken_schema_digests'] },
         jobs: { queues: ['plugin.broken-schema.digest'] },
         config: { ...householdSettings, household: { schema: { type: 'no-such-type' }, required: false } },
       });

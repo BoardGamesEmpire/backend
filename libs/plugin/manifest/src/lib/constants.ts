@@ -164,8 +164,13 @@ export const TOPIC_NAME_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 /** Core model names referenced by `storage.readsCore` / `storage.writesCore` (Prisma model PascalCase). */
 export const CORE_MODEL_NAME_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
 
-/** Snake-case remainder after the enforced `plugin_<slug>_` table prefix. */
-export const OWN_TABLE_SUFFIX_PATTERN = /^[a-z][a-z0-9_]*$/;
+/**
+ * A plugin-owned table as `storage.ownTables` lists it (#1856): a bare
+ * snake_case name. The server builds the table's real name, which keeps two
+ * plugins' tables apart (#204). PostgreSQL cuts an identifier off at 63 bytes
+ * without an error, so no name here is longer.
+ */
+export const OWN_TABLE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** Charset guard for cron fields; full parse happens at schedule registration (Phase C). */
 export const CRON_FIELD_PATTERN = /^[0-9*,/\-LW?#A-Za-z]+$/;
@@ -187,7 +192,8 @@ export const PLUGIN_MANIFEST_JSON_SCHEMA_ID = 'https://boardgamesempire.dev/sche
 /**
  * Prefix helpers keep the namespacing rules in one place. Permission slugs
  * are deliberately absent: their envelope is GENERATED, never author-written
- * — see `plugin-permission-slug.ts`.
+ * — see `plugin-permission-slug.ts`. Plugin-owned tables are absent too: a
+ * manifest lists them by bare name (#1856).
  *
  * A manifest names each queue `plugin.<slug>.<queue>`, the queue part
  * kebab-case. Dots, not colons: BullMQ refuses a queue name that contains a
@@ -204,4 +210,3 @@ export const PLUGIN_MANIFEST_JSON_SCHEMA_ID = 'https://boardgamesempire.dev/sche
  */
 export const pluginQueuePrefix = (slug: string): string => `plugin.${slug}.`;
 export const pluginEmitPrefix = (slug: string): string => `plugin.${slug}.`;
-export const pluginTablePrefix = (slug: string): string => `plugin_${slug.replace(/-/g, '_')}_`;

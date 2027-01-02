@@ -78,11 +78,6 @@ describe('a data-gateway plugin’s DataGateway row (#1083)', () => {
       bgeCompat: '>=0.0.0',
       permissions: { declares: ['manage:digest'], checks: manageDigest === undefined ? [] : [manageDigest] },
       events: { subscribes: ['feedback.created'], emits: [`plugin.${slug}.digest-sent`] },
-      storage: {
-        ownTables: [`plugin_${slug.replaceAll('-', '_')}_digests`],
-        readsCore: ['Feedback'],
-        writesCore: [],
-      },
       jobs: { queues: [`plugin.${slug}.digest`], schedules: [{ name: 'weekly-digest', cron: '0 9 * * 1' }] },
       ...overrides,
     });

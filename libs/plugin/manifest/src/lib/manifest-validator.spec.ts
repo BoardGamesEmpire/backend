@@ -579,29 +579,31 @@ describe('validatePluginManifest', () => {
   });
 
   describe('storage declarations (shape-enforced, execution-inert)', () => {
-    it('rejects an own table missing the plugin_<slug>_ prefix', () => {
-      expectRejection(
-        manifest({ storage: { ownTables: ['digests'], readsCore: [], writesCore: [] } }),
-        ManifestErrorCode.OWN_TABLE_PREFIX,
-      );
+    it('accepts a bare table name: the server builds the real one (#1856)', () => {
+      const input = manifest({ storage: { ownTables: ['digests'], readsCore: [], writesCore: [] } });
+
+      expect(validatePluginManifest(input, options).manifest.storage.ownTables).toEqual(['digests']);
     });
 
-    it('rejects an own table with a non-snake-case suffix', () => {
-      expectRejection(
-        manifest({ storage: { ownTables: ['plugin_demo_sink_MyDigests'], readsCore: [], writesCore: [] } }),
-        ManifestErrorCode.OWN_TABLE_PREFIX,
-      );
+    it.each(['a', 'a'.repeat(63)])("accepts '%s', at a limit of a table name's length (#1856)", (name) => {
+      const input = manifest({ storage: { ownTables: [name], readsCore: [], writesCore: [] } });
+
+      expect(validatePluginManifest(input, options).manifest.storage.ownTables).toEqual([name]);
     });
+
+    it.each(['MyDigests', '1_digests', 'my-digests', 'a'.repeat(64)])(
+      "refuses '%s' as a table name (#1856)",
+      (name) => {
+        expectRejection(
+          manifest({ storage: { ownTables: [name], readsCore: [], writesCore: [] } }),
+          ManifestErrorCode.OWN_TABLE_NAME_INVALID,
+        );
+      },
+    );
 
     it('rejects duplicate own tables', () => {
       expectRejection(
-        manifest({
-          storage: {
-            ownTables: ['plugin_demo_sink_digests', 'plugin_demo_sink_digests'],
-            readsCore: [],
-            writesCore: [],
-          },
-        }),
+        manifest({ storage: { ownTables: ['digests', 'digests'], readsCore: [], writesCore: [] } }),
         ManifestErrorCode.OWN_TABLE_DUPLICATE,
       );
     });
@@ -1045,11 +1047,6 @@ describe('validatePluginManifest', () => {
         },
         events: { subscribes: [], emits: [`plugin.${slug}.digest-sent`] },
         jobs: { queues: [`plugin.${slug}.digest`], schedules: [] },
-        storage: {
-          ownTables: [`plugin_${slug.replace(/-/g, '_')}_digests`],
-          readsCore: [],
-          writesCore: [],
-        },
       });
 
     it.each(['installed', 'load-failed', 'consent-given', 'config-updated'])(

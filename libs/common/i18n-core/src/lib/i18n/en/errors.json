@@ -826,7 +826,7 @@
     "outbound_domain_setting_secret": "The plugin takes a host it connects to from the secret '{name}'. A host must come from an ordinary server setting.",
     "outbound_domain_setting_undeclared": "The plugin takes a host it connects to from the server setting '{name}', but it has no such setting.",
     "own_table_duplicate": "The plugin lists the database table '{name}' more than once.",
-    "own_table_prefix": "The plugin names a database table '{name}'. The name must be '{prefix}' followed by lowercase letters, digits and underscores, starting with a letter.",
+    "own_table_name_invalid": "The plugin names a database table '{name}'. The name must be at most 63 lowercase letters, digits and underscores, starting with a letter.",
     "permission_check_duplicate": "The plugin asks for the permission '{slug}' more than once.",
     "permission_check_shape_malformed": "The plugin asks for the permission '{slug}', which isn't written as a permission is, such as read:game.",
     "permission_check_shape_old_prefix": "The plugin asks for the permission '{slug}', which starts with 'plugin:'. A plugin asks for its own permissions without that, and can't ask for another plugin's.",
