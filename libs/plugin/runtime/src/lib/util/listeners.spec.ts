@@ -36,11 +36,11 @@ describe('Listeners (#197)', () => {
     });
     listeners.add((slug) => heard.push(slug));
 
-    expect(() => listeners.tell('demo-sink')).not.toThrow();
+    expect(() => listeners.tell('acme.demo-sink')).not.toThrow();
 
-    expect(heard).toEqual(['demo-sink']);
+    expect(heard).toEqual(['acme.demo-sink']);
     expect(log.error).toHaveBeenCalledWith(
-      "A listener for the refresh of plugin 'demo-sink' failed: push failed",
+      "A listener for the refresh of plugin 'acme.demo-sink' failed: push failed",
       expect.stringContaining('push failed'),
     );
   });

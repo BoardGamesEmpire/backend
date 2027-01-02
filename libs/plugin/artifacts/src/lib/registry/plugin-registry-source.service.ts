@@ -7,7 +7,7 @@ import {
   PluginInstallAuthorityError,
   sameChannels,
 } from '@bge/plugin';
-import { PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
+import { PLUGIN_REGISTRY_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { carriesCredentials } from '../receive/plugin-artifact.receiver';
@@ -240,7 +240,7 @@ export class PluginRegistrySourceService {
    * through them from sending Postgres a NUL byte, which it refuses in text.
    */
   private assertPossibleSlug(registrySlug: string): void {
-    if (!PLUGIN_SLUG_PATTERN.test(registrySlug)) {
+    if (!PLUGIN_REGISTRY_SLUG_PATTERN.test(registrySlug)) {
       throw new PluginRegistrySourceNotFoundError(registrySlug);
     }
   }

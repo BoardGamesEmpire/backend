@@ -47,13 +47,13 @@ describe('PluginDirectoryResolverService', () => {
   });
 
   it('resolves <pluginsRoot>/<slug>/<sha256> and reports the checksum (#224)', async () => {
-    await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json']);
-    const rootDir = join(pluginsRoot, 'demo-sink', SHA_A);
+    await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json']);
+    const rootDir = join(pluginsRoot, 'acme.demo-sink', SHA_A);
 
-    const resolved = await resolver.resolve('demo-sink', SHA_A);
+    const resolved = await resolver.resolve('acme.demo-sink', SHA_A);
 
     expect(resolved).toStrictEqual({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       sha256: SHA_A,
       rootDir,
       manifestPath: join(rootDir, 'manifest.json'),
@@ -64,11 +64,11 @@ describe('PluginDirectoryResolverService', () => {
   it('resolves each artifact of a slug by its own checksum (#224)', async () => {
     // An installed artifact and a staged one sit side by side under the slug;
     // the checksum alone says which directory is meant.
-    await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json'], SHA_A);
-    await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json'], SHA_B);
+    await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json'], SHA_A);
+    await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json'], SHA_B);
 
-    await expect(resolver.resolve('demo-sink', SHA_B)).resolves.toEqual(
-      expect.objectContaining({ sha256: SHA_B, rootDir: join(pluginsRoot, 'demo-sink', SHA_B) }),
+    await expect(resolver.resolve('acme.demo-sink', SHA_B)).resolves.toEqual(
+      expect.objectContaining({ sha256: SHA_B, rootDir: join(pluginsRoot, 'acme.demo-sink', SHA_B) }),
     );
   });
 
@@ -78,7 +78,7 @@ describe('PluginDirectoryResolverService', () => {
     const diskless = new PluginDirectoryResolverService({ ...options(), pluginsRoot: join(pluginsRoot, 'missing') });
 
     for (const refused of ['A'.repeat(64), 'a'.repeat(63), '../' + 'a'.repeat(61), randomUUID()]) {
-      const failure = await diskless.resolve('demo-sink', refused).catch((err: unknown) => err);
+      const failure = await diskless.resolve('acme.demo-sink', refused).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginDirectoryLayoutError);
       expect((failure as Error).message).toMatch(/checksum fails .* and cannot be a path segment/);
@@ -87,37 +87,37 @@ describe('PluginDirectoryResolverService', () => {
 
   it('reports a missing artifact directory as not found, naming slug and checksum (#224)', async () => {
     // The slug has a directory, but not for this artifact.
-    await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json'], SHA_B);
+    await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json'], SHA_B);
 
-    const failure = await resolver.resolve('demo-sink', SHA_A).catch((err: unknown) => err);
+    const failure = await resolver.resolve('acme.demo-sink', SHA_A).catch((err: unknown) => err);
 
     expect(failure).toBeInstanceOf(PluginDirectoryNotFoundError);
-    expect(failure).toMatchObject({ slug: 'demo-sink', expectedPath: join(pluginsRoot, 'demo-sink', SHA_A) });
+    expect(failure).toMatchObject({ slug: 'acme.demo-sink', expectedPath: join(pluginsRoot, 'acme.demo-sink', SHA_A) });
   });
 
   it('throws PluginDirectoryNotFoundError when the slug has no directory at all (#224)', async () => {
-    await expect(resolver.resolve('absent', SHA_A)).rejects.toBeInstanceOf(PluginDirectoryNotFoundError);
+    await expect(resolver.resolve('acme.absent', SHA_A)).rejects.toBeInstanceOf(PluginDirectoryNotFoundError);
   });
 
   it('throws PluginDirectoryLayoutError when manifest.json is missing', async () => {
-    await scaffold(pluginsRoot, 'no-manifest', ['package.json']);
+    await scaffold(pluginsRoot, 'acme.no-manifest', ['package.json']);
 
-    await expect(resolver.resolve('no-manifest', SHA_A)).rejects.toThrow(/manifest\.json .* is missing or not/);
+    await expect(resolver.resolve('acme.no-manifest', SHA_A)).rejects.toThrow(/manifest\.json .* is missing or not/);
   });
 
   it('throws PluginDirectoryLayoutError when package.json is missing', async () => {
-    await scaffold(pluginsRoot, 'no-descriptor', ['manifest.json']);
+    await scaffold(pluginsRoot, 'acme.no-descriptor', ['manifest.json']);
 
-    await expect(resolver.resolve('no-descriptor', SHA_A)).rejects.toThrow(/package\.json .* is missing or not/);
+    await expect(resolver.resolve('acme.no-descriptor', SHA_A)).rejects.toThrow(/package\.json .* is missing or not/);
   });
 
   it('rejects a DIRECTORY named manifest.json rather than deferring to an opaque read error', async () => {
-    const dir = join(pluginsRoot, 'manifest-is-a-dir', SHA_A);
+    const dir = join(pluginsRoot, 'acme.manifest-is-a-dir', SHA_A);
     await mkdir(join(dir, 'manifest.json'), { recursive: true });
     await writeFile(join(dir, 'package.json'), '{}');
 
-    await expect(resolver.resolve('manifest-is-a-dir', SHA_A)).rejects.toBeInstanceOf(PluginDirectoryLayoutError);
-    await expect(resolver.resolve('manifest-is-a-dir', SHA_A)).rejects.toThrow(/not a regular file/);
+    await expect(resolver.resolve('acme.manifest-is-a-dir', SHA_A)).rejects.toBeInstanceOf(PluginDirectoryLayoutError);
+    await expect(resolver.resolve('acme.manifest-is-a-dir', SHA_A)).rejects.toThrow(/not a regular file/);
   });
 
   it('rejects a slug that fails the manifest slug pattern before touching the filesystem', async () => {
@@ -127,13 +127,13 @@ describe('PluginDirectoryResolverService', () => {
 
   describe('symlink containment', () => {
     it('accepts a layout file symlinked to another location inside the plugin directory', async () => {
-      const dir = await scaffold(pluginsRoot, 'inner-link', ['manifest.json']);
+      const dir = await scaffold(pluginsRoot, 'acme.inner-link', ['manifest.json']);
       await mkdir(join(dir, 'meta'), { recursive: true });
       await writeFile(join(dir, 'meta', 'real-package.json'), '{}');
       await symlink(join(dir, 'meta', 'real-package.json'), join(dir, 'package.json'));
 
-      await expect(resolver.resolve('inner-link', SHA_A)).resolves.toEqual(
-        expect.objectContaining({ slug: 'inner-link', rootDir: dir }),
+      await expect(resolver.resolve('acme.inner-link', SHA_A)).resolves.toEqual(
+        expect.objectContaining({ slug: 'acme.inner-link', rootDir: dir }),
       );
     });
 
@@ -143,10 +143,10 @@ describe('PluginDirectoryResolverService', () => {
       await writeFile(hostFile, '{"main":"whatever"}');
 
       try {
-        const dir = await scaffold(pluginsRoot, 'escaping-descriptor', ['manifest.json']);
+        const dir = await scaffold(pluginsRoot, 'acme.escaping-descriptor', ['manifest.json']);
         await symlink(hostFile, join(dir, 'package.json'));
 
-        await expect(resolver.resolve('escaping-descriptor', SHA_A)).rejects.toThrow(
+        await expect(resolver.resolve('acme.escaping-descriptor', SHA_A)).rejects.toThrow(
           /package\.json resolves outside the plugin directory/,
         );
       } finally {
@@ -159,10 +159,10 @@ describe('PluginDirectoryResolverService', () => {
       await writeFile(join(outside, 'host.json'), '{}');
 
       try {
-        const dir = await scaffold(pluginsRoot, 'escaping-manifest', ['package.json']);
+        const dir = await scaffold(pluginsRoot, 'acme.escaping-manifest', ['package.json']);
         await symlink(join(outside, 'host.json'), join(dir, 'manifest.json'));
 
-        await expect(resolver.resolve('escaping-manifest', SHA_A)).rejects.toThrow(
+        await expect(resolver.resolve('acme.escaping-manifest', SHA_A)).rejects.toThrow(
           /manifest\.json resolves outside the plugin directory/,
         );
       } finally {
@@ -176,10 +176,10 @@ describe('PluginDirectoryResolverService', () => {
       await writeFile(join(outside, 'package.json'), '{}');
 
       try {
-        await mkdir(join(pluginsRoot, 'demo-sink'), { recursive: true });
-        await symlink(outside, join(pluginsRoot, 'demo-sink', SHA_A));
+        await mkdir(join(pluginsRoot, 'acme.demo-sink'), { recursive: true });
+        await symlink(outside, join(pluginsRoot, 'acme.demo-sink', SHA_A));
 
-        const failure = await resolver.resolve('demo-sink', SHA_A).catch((err: unknown) => err);
+        const failure = await resolver.resolve('acme.demo-sink', SHA_A).catch((err: unknown) => err);
 
         expect(failure).toBeInstanceOf(PluginDirectoryLayoutError);
         expect((failure as Error).message).toMatch(/resolves outside the configured plugin root/);
@@ -195,9 +195,9 @@ describe('PluginDirectoryResolverService', () => {
       await writeFile(join(outside, SHA_A, 'package.json'), '{}');
 
       try {
-        await symlink(outside, join(pluginsRoot, 'demo-sink'));
+        await symlink(outside, join(pluginsRoot, 'acme.demo-sink'));
 
-        const failure = await resolver.resolve('demo-sink', SHA_A).catch((err: unknown) => err);
+        const failure = await resolver.resolve('acme.demo-sink', SHA_A).catch((err: unknown) => err);
 
         expect(failure).toBeInstanceOf(PluginDirectoryLayoutError);
         expect((failure as Error).message).toMatch(/resolves outside the configured plugin root/);
@@ -208,25 +208,25 @@ describe('PluginDirectoryResolverService', () => {
 
     it("refuses an artifact directory linked to another slug's artifact inside the root (#224)", async () => {
       // Both stay inside the root, so containment alone would pass, and
-      // plugin-b's code would load under plugin-a's row.
-      await scaffold(pluginsRoot, 'plugin-b', ['manifest.json', 'package.json'], SHA_B);
-      await mkdir(join(pluginsRoot, 'plugin-a'), { recursive: true });
-      await symlink(join(pluginsRoot, 'plugin-b', SHA_B), join(pluginsRoot, 'plugin-a', SHA_A));
+      // acme.plugin-b's code would load under acme.plugin-a's row.
+      await scaffold(pluginsRoot, 'acme.plugin-b', ['manifest.json', 'package.json'], SHA_B);
+      await mkdir(join(pluginsRoot, 'acme.plugin-a'), { recursive: true });
+      await symlink(join(pluginsRoot, 'acme.plugin-b', SHA_B), join(pluginsRoot, 'acme.plugin-a', SHA_A));
 
-      const failure = await resolver.resolve('plugin-a', SHA_A).catch((err: unknown) => err);
+      const failure = await resolver.resolve('acme.plugin-a', SHA_A).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginDirectoryLayoutError);
-      expect((failure as Error).message).toMatch(/is a link to .*plugin-b/);
+      expect((failure as Error).message).toMatch(/is a link to .*acme\.plugin-b/);
     });
 
     it("refuses a slug directory linked to another slug's directory inside the root (#224)", async () => {
-      await scaffold(pluginsRoot, 'plugin-b', ['manifest.json', 'package.json'], SHA_A);
-      await symlink(join(pluginsRoot, 'plugin-b'), join(pluginsRoot, 'plugin-a'));
+      await scaffold(pluginsRoot, 'acme.plugin-b', ['manifest.json', 'package.json'], SHA_A);
+      await symlink(join(pluginsRoot, 'acme.plugin-b'), join(pluginsRoot, 'acme.plugin-a'));
 
-      const failure = await resolver.resolve('plugin-a', SHA_A).catch((err: unknown) => err);
+      const failure = await resolver.resolve('acme.plugin-a', SHA_A).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginDirectoryLayoutError);
-      expect((failure as Error).message).toMatch(/is a link to .*plugin-b/);
+      expect((failure as Error).message).toMatch(/is a link to .*acme\.plugin-b/);
     });
 
     it('rejects when the configured root itself cannot be resolved', async () => {
@@ -234,7 +234,7 @@ describe('PluginDirectoryResolverService', () => {
         buildPluginModuleOptions({ pluginsRoot: join(pluginsRoot, 'does-not-exist') }),
       );
 
-      await expect(missingRootResolver.resolve('demo-sink', SHA_A)).rejects.toThrow(
+      await expect(missingRootResolver.resolve('acme.demo-sink', SHA_A)).rejects.toThrow(
         /configured plugin root .* cannot be resolved/,
       );
     });
@@ -242,8 +242,8 @@ describe('PluginDirectoryResolverService', () => {
 
   describe('confirm', () => {
     it('returns the resolved directory for the one its slug and checksum name (#224)', async () => {
-      await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json']);
-      const resolved = await resolver.resolve('demo-sink', SHA_A);
+      await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json']);
+      const resolved = await resolver.resolve('acme.demo-sink', SHA_A);
 
       await expect(resolver.confirm({ ...resolved })).resolves.toStrictEqual(resolved);
     });
@@ -255,23 +255,23 @@ describe('PluginDirectoryResolverService', () => {
       const linkParent = await realpath(await mkdtemp(join(tmpdir(), 'bge-plugins-link-')));
 
       try {
-        await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json']);
+        await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json']);
         const linkedRoot = join(linkParent, 'plugins');
         await symlink(pluginsRoot, linkedRoot);
         const linkedResolver = new PluginDirectoryResolverService({ ...options(), pluginsRoot: linkedRoot });
-        const spelled = join(linkedRoot, 'demo-sink', SHA_A);
-        const realDir = join(pluginsRoot, 'demo-sink', SHA_A);
+        const spelled = join(linkedRoot, 'acme.demo-sink', SHA_A);
+        const realDir = join(pluginsRoot, 'acme.demo-sink', SHA_A);
 
         await expect(
           linkedResolver.confirm({
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             sha256: SHA_A,
             rootDir: spelled,
             manifestPath: join(spelled, 'manifest.json'),
             packageJsonPath: join(spelled, 'package.json'),
           }),
         ).resolves.toStrictEqual({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           sha256: SHA_A,
           rootDir: realDir,
           manifestPath: join(realDir, 'manifest.json'),
@@ -283,7 +283,7 @@ describe('PluginDirectoryResolverService', () => {
     });
 
     it('refuses a directory that is not where its checksum names, such as a temporary extraction directory (#224)', async () => {
-      await scaffold(pluginsRoot, 'demo-sink', ['manifest.json', 'package.json']);
+      await scaffold(pluginsRoot, 'acme.demo-sink', ['manifest.json', 'package.json']);
       // A real directory holding the same files, so the refusal is about
       // where it is, not that its path fails to resolve.
       const elsewhere = join(pluginsRoot, '.incoming', randomUUID());
@@ -293,7 +293,7 @@ describe('PluginDirectoryResolverService', () => {
 
       const failure = await resolver
         .confirm({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           sha256: SHA_A,
           rootDir: elsewhere,
           manifestPath: join(elsewhere, 'manifest.json'),
@@ -306,11 +306,11 @@ describe('PluginDirectoryResolverService', () => {
     });
 
     it('refuses a checksum that is not 64 lowercase hex characters (#224)', async () => {
-      const rootDir = join(pluginsRoot, 'demo-sink', SHA_A);
+      const rootDir = join(pluginsRoot, 'acme.demo-sink', SHA_A);
 
       await expect(
         resolver.confirm({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           sha256: `sha256:${'A'.repeat(64)}` as unknown as PluginArtifactSha256,
           rootDir,
           manifestPath: join(rootDir, 'manifest.json'),

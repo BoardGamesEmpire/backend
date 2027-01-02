@@ -40,8 +40,8 @@ describe('the IGDB plugin manifest', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('names the slug data-gateway-igdb (#1084)', () => {
-    expect(manifest.slug).toBe('data-gateway-igdb');
+  it('names the slug boardgamesempire.data-gateway-igdb (#1084)', () => {
+    expect(manifest.slug).toBe('boardgamesempire.data-gateway-igdb');
   });
 
   it('declares api.igdb.com and id.twitch.tv as its only outbound domains (#1084)', () => {

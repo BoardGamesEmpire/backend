@@ -990,13 +990,13 @@ describe('PluginExceptionFilter', () => {
     it.each(['packages', 'skip-required', 'skip-not-needed'] as const)(
       'renders an advisory confirmation refused for %s as 409 with what is expected (#1095)',
       (problem) => {
-        filter.catch(new PluginAdvisoryConfirmationError('demo-sink', problem, ['left-pad'], ['minimist']), host);
+        filter.catch(new PluginAdvisoryConfirmationError('acme.demo-sink', problem, ['left-pad'], ['minimist']), host);
 
         expect(rendered().getStatus()).toBe(Http.Conflict);
         expect(body()).toMatchObject({
           code: 'PLUGIN_ADVISORY_CONFIRMATION',
           message: `t:errors.plugin.advisory_confirmation_${problem.replaceAll('-', '_')}`,
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           problem,
           expectedPackages: ['left-pad'],
           receivedPackages: ['minimist'],
@@ -1005,17 +1005,17 @@ describe('PluginExceptionFilter', () => {
     );
 
     it("renders another plugin's artifact named for an update as 409, naming both plugins (#1096)", () => {
-      filter.catch(new PluginArtifactBelongsToAnotherPluginError('demo-sink', 'other-sink', 'c'.repeat(64)), host);
+      filter.catch(new PluginArtifactBelongsToAnotherPluginError('acme.demo-sink', 'other-sink', 'c'.repeat(64)), host);
 
       expect(rendered().getStatus()).toBe(Http.Conflict);
       expect(body()['code']).toBe('PLUGIN_ARTIFACT_BELONGS_TO_ANOTHER_PLUGIN');
       expect(body()['message']).toBe('t:errors.plugin.artifact_belongs_to_another_plugin');
-      expect(body()['slug']).toBe('demo-sink');
+      expect(body()['slug']).toBe('acme.demo-sink');
       expect(body()['artifactSlug']).toBe('other-sink');
       expect(body()['sha256']).toBe('c'.repeat(64));
       expect(translate).toHaveBeenCalledWith(
         expect.stringContaining('errors.plugin.artifact_belongs_to_another_plugin'),
-        expect.objectContaining({ args: { slug: 'demo-sink', artifactSlug: 'other-sink' } }),
+        expect.objectContaining({ args: { slug: 'acme.demo-sink', artifactSlug: 'other-sink' } }),
       );
     });
 
@@ -1222,7 +1222,7 @@ describe('PluginExceptionFilter', () => {
       filter.catch(
         new PluginRegistryEntryChecksumMismatchError(
           'bge-official',
-          'demo-sink',
+          'acme.demo-sink',
           '1.2.0',
           'a'.repeat(64),
           'b'.repeat(64),
@@ -1235,7 +1235,7 @@ describe('PluginExceptionFilter', () => {
       expect(body()['message']).toBe('t:errors.plugin.registry_entry_checksum_mismatch');
       expect(body()).toMatchObject({
         registrySlug: 'bge-official',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         version: '1.2.0',
         sentSha256: 'a'.repeat(64),
         listedSha256: 'b'.repeat(64),

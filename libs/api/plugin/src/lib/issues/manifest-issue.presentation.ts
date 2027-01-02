@@ -69,7 +69,7 @@ const MANIFEST_ISSUE_COPY: Readonly<Record<ManifestErrorCode, DiagnosticCopy>> =
   [ManifestErrorCode.OUTBOUND_DOMAIN_INVALID]: 'errors.plugin_manifest.outbound_domain_invalid',
   [ManifestErrorCode.OUTBOUND_DOMAIN_SETTING_INVALID]: outboundDomainSettingCopy,
   [ManifestErrorCode.OWN_TABLE_DUPLICATE]: 'errors.plugin_manifest.own_table_duplicate',
-  [ManifestErrorCode.OWN_TABLE_PREFIX]: 'errors.plugin_manifest.own_table_prefix',
+  [ManifestErrorCode.OWN_TABLE_NAME_INVALID]: 'errors.plugin_manifest.own_table_name_invalid',
   [ManifestErrorCode.PERMISSION_CHECK_DUPLICATE]: 'errors.plugin_manifest.permission_check_duplicate',
   [ManifestErrorCode.PERMISSION_CHECK_SHAPE]: permissionCheckShapeCopy,
   [ManifestErrorCode.PERMISSION_DECLARE_DUPLICATE]: 'errors.plugin_manifest.permission_declare_duplicate',

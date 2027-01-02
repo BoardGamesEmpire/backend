@@ -176,10 +176,11 @@ Messages are in English for now (#1514).
 
 ## The plugin artifact and its checksum file
 
-- **The plugin artifact** is `<slug>-<version>.tgz`: a gzip-compressed tar
-  whose one top-level folder is `<slug>-<version>/`. One larger than the
-  server's compressed-size cap (100 MiB, `PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES`
-  in `@boardgamesempire/plugin-manifest`) is reported as `ARTIFACT_TOO_LARGE`
+- **The plugin artifact** is `<slug>-<version>.tgz`, such as
+  `alice.s3-storage-1.2.0.tgz`: a gzip-compressed tar whose one top-level
+  folder is `<slug>-<version>/`. One larger than the server's compressed-size
+  cap (100 MiB, `PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES` in
+  `@boardgamesempire/plugin-manifest`) is reported as `ARTIFACT_TOO_LARGE`
   and not written. A slug and version so long that
   `<slug>-<version>.tgz.sha256` passes 255 bytes, the longest file name most
   filesystems allow, is reported as `ARTIFACT_NAME_TOO_LONG` by `build` and

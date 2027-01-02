@@ -6,7 +6,7 @@ import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
 import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
-const SLUG = 'not-a-factory-gateway';
+const SLUG = 'e2e.not-a-factory-gateway';
 
 /**
  * A data-gateway plugin's factory returns a driver factory, the function the

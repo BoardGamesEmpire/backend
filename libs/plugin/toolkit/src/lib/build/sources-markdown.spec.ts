@@ -1,6 +1,6 @@
 import { renderSourcesMarkdown } from './sources-markdown.js';
 
-const ROOT_PACKAGE = { '': { name: 'demo-sink', version: '1.2.0' } };
+const ROOT_PACKAGE = { '': { name: 'acme.demo-sink', version: '1.2.0' } };
 
 const everythingVendored = (): boolean => true;
 

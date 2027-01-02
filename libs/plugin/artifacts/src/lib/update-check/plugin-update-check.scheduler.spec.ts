@@ -33,17 +33,18 @@ const MINUTE = 60 * 1000;
 const AUTHOR_URL = 'https://updates.example.test/demo.json';
 
 /** A manifest that asks its author, rewritten for `slug`, which it names throughout. */
-const authored = (pollIntervalHours?: number, slug = 'demo-sink'): Plugin['manifestJson'] =>
+const authored = (pollIntervalHours?: number, slug = 'acme.demo-sink'): Plugin['manifestJson'] =>
   JSON.parse(
-    JSON.stringify(buildPluginManifest({ updateCheck: { url: AUTHOR_URL, pollIntervalHours } }))
-      .replaceAll('demo-sink', slug)
-      .replaceAll('demo_sink', slug.replaceAll('-', '_')),
+    JSON.stringify(buildPluginManifest({ updateCheck: { url: AUTHOR_URL, pollIntervalHours } })).replaceAll(
+      'acme.demo-sink',
+      slug,
+    ),
   ) as Plugin['manifestJson'];
 
 const pluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
   ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -257,26 +258,26 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
     });
 
     it('goes on with the others when one check fails', async () => {
-      rows = [1, 2, 3].map((n) => pluginRow({ id: `plugin-${n}`, slug: `demo-${n}` }));
+      rows = [1, 2, 3].map((n) => pluginRow({ id: `plugin-${n}`, slug: `acme.demo-${n}` }));
       ask.mockImplementation((_url: string, slug: string) =>
-        slug === 'demo-2' ? Promise.reject(new TypeError('a defect')) : Promise.resolve(offering()),
+        slug === 'acme.demo-2' ? Promise.reject(new TypeError('a defect')) : Promise.resolve(offering()),
       );
 
       await expect(scheduler().runDue(NOW)).resolves.toEqual({ checked: 2 });
 
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('demo-2'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('acme.demo-2'));
     });
 
     // `isDue` reads the manifest, so a defect there is one plugin's too.
     it('goes on with the others when one plugin cannot even be judged due', async () => {
       const lastUpdateCheckAt = new Date(NOW.getTime() - 48 * HOUR);
-      rows = [1, 2].map((n) => pluginRow({ id: `plugin-${n}`, slug: `demo-${n}`, lastUpdateCheckAt }));
+      rows = [1, 2].map((n) => pluginRow({ id: `plugin-${n}`, slug: `acme.demo-${n}`, lastUpdateCheckAt }));
       const readManifest = PluginUpdateChecker.prototype.manifestOf;
       jest.spyOn(PluginUpdateChecker.prototype, 'manifestOf').mockImplementation(function (
         this: PluginUpdateChecker,
         plugin: Plugin,
       ) {
-        if (plugin.slug === 'demo-1') {
+        if (plugin.slug === 'acme.demo-1') {
           throw new TypeError('a defect');
         }
 
@@ -285,12 +286,12 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
 
       await expect(scheduler().runDue(NOW)).resolves.toEqual({ checked: 1 });
 
-      expect(checkedSlugs()).toEqual(['demo-2']);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('demo-1'));
+      expect(checkedSlugs()).toEqual(['acme.demo-2']);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('acme.demo-1'));
     });
 
     it('checks no more than four plugins at once', async () => {
-      rows = [1, 2, 3, 4, 5].map((n) => pluginRow({ id: `plugin-${n}`, slug: `demo-${n}` }));
+      rows = [1, 2, 3, 4, 5].map((n) => pluginRow({ id: `plugin-${n}`, slug: `acme.demo-${n}` }));
       const held = gate();
       ask.mockImplementation(() => held.opened.then(offering));
 
@@ -323,7 +324,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
   describe('a check that fails after its claim', () => {
     const previous = new Date(NOW.getTime() - 48 * HOUR);
     const failing = () => Promise.reject(new TypeError('a defect'));
-    const checkNow = () => scheduler().checkNow({ actorId: ADMIN, slug: 'demo-sink' });
+    const checkNow = () => scheduler().checkNow({ actorId: ADMIN, slug: 'acme.demo-sink' });
 
     beforeEach(() => {
       rows = [pluginRow({ lastUpdateCheckAt: previous })];
@@ -355,7 +356,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
       ask.mockReset().mockImplementation(() => Promise.resolve(offering()));
       held.forEach(({ opened }) => ask.mockImplementationOnce(() => opened.then(failing)));
       const service = scheduler();
-      const failure = () => service.checkNow({ actorId: ADMIN, slug: 'demo-sink' }).catch((err: unknown) => err);
+      const failure = () => service.checkNow({ actorId: ADMIN, slug: 'acme.demo-sink' }).catch((err: unknown) => err);
       const earlier = failure();
       await settle();
       const later = failure();
@@ -446,7 +447,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
 
   describe('at shutdown', () => {
     it('starts no further check, and waits for those in flight', async () => {
-      rows = [1, 2, 3, 4, 5].map((n) => pluginRow({ id: `plugin-${n}`, slug: `demo-${n}` }));
+      rows = [1, 2, 3, 4, 5].map((n) => pluginRow({ id: `plugin-${n}`, slug: `acme.demo-${n}` }));
       const held = gate();
       ask.mockImplementation(() => held.opened.then(offering));
       const service = scheduler();
@@ -545,7 +546,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
   });
 
   describe('check now', () => {
-    const checkNow = (service = scheduler(), slug = 'demo-sink') => service.checkNow({ actorId: ADMIN, slug });
+    const checkNow = (service = scheduler(), slug = 'acme.demo-sink') => service.checkNow({ actorId: ADMIN, slug });
 
     it('checks a plugin at once, with the switch off, and answers what it left', async () => {
       rows = [pluginRow({ updateCheckEnabled: false, lastUpdateCheckAt: new Date(NOW.getTime() - MINUTE) })];
@@ -575,7 +576,7 @@ describe('PluginUpdateCheckScheduler (#1099)', () => {
     });
 
     it('refuses an unknown plugin and an uninstalled one', async () => {
-      await expect(checkNow(scheduler(), 'no-such-plugin')).rejects.toBeInstanceOf(PluginLifecycleNotFoundError);
+      await expect(checkNow(scheduler(), 'acme.no-such-plugin')).rejects.toBeInstanceOf(PluginLifecycleNotFoundError);
 
       rows = [pluginRow({ uninstalledAt: NOW })];
 

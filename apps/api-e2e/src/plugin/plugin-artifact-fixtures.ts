@@ -52,7 +52,7 @@ export interface ArtifactOptions {
    */
   readonly manifest?: PluginManifestOverrides;
 
-  /** Defaults to a fresh `ingress-` slug, so each call is its own plugin. */
+  /** Defaults to a fresh `e2e.ingress-` slug, so each call is its own plugin. */
   readonly slug?: string;
 }
 
@@ -65,8 +65,8 @@ export const DEV_ONLY_LOCKFILE = {
   packages: { '': { name: 'fixture' }, 'node_modules/jest': { version: '30.0.0', dev: true } },
 };
 
-/** A slug no other test uses. */
-export const freshPluginSlug = (prefix: string): string => `${prefix}-${randomBytes(6).toString('hex')}`;
+/** A slug no other test uses: the author name `e2e`, a dot, then `prefix` and a random suffix (#1102). */
+export const freshPluginSlug = (prefix: string): string => `e2e.${prefix}-${randomBytes(6).toString('hex')}`;
 
 /**
  * A plugin manifest the server accepts for `slug`. Every name that carries the
@@ -75,8 +75,8 @@ export const freshPluginSlug = (prefix: string): string => `${prefix}-${randomBy
  * widened to cover the server's build-time stamp.
  *
  * `overrides` merge as `buildPluginManifest` merges its own: a nested section
- * merges one level deep over this artifact's, so a partial `storage` keeps
- * the slug's table rather than the fixture's (#1096).
+ * merges one level deep over this artifact's, so a partial `jobs` keeps the
+ * slug's queue rather than the fixture's (#1096).
  */
 export const artifactManifest = (
   slug: string,
@@ -84,7 +84,7 @@ export const artifactManifest = (
   extraChecks: PluginManifest['permissions']['checks'] = [],
 ): PluginManifest => {
   const [manageDigest] = buildPluginManifest().permissions.checks;
-  const { permissions, events, storage, jobs, ...rest } = overrides;
+  const { permissions, events, jobs, ...rest } = overrides;
 
   return buildPluginManifest({
     slug,
@@ -96,12 +96,6 @@ export const artifactManifest = (
       ...permissions,
     },
     events: { subscribes: ['feedback.created'], emits: [`plugin.${slug}.digest-sent`], ...events },
-    storage: {
-      ownTables: [`plugin_${slug.replaceAll('-', '_')}_digests`],
-      readsCore: ['Feedback'],
-      writesCore: [],
-      ...storage,
-    },
     jobs: {
       queues: [`plugin.${slug}.digest`],
       schedules: [{ name: 'weekly-digest', cron: '0 9 * * 1' }],

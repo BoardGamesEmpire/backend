@@ -29,7 +29,7 @@ const EXPIRES = new Date('2026-11-12T00:00:00.000Z');
 const CHECKED_AT = new Date('2026-11-05T12:00:00.000Z');
 /** The inventory detail the install answers with, in its current shape (#197). */
 const INVENTORY_DETAIL = {
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
   notRunning: [],
 };
@@ -39,7 +39,7 @@ const INVENTORY_DETAIL = {
 const POLICY = new PluginExecutionPolicy(new Set([PluginCategory.DataGateway]), '26.14.0');
 
 const manifest = {
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   version: '1.2.0',
   bgeCompat: '>=1.0.0',
   category: 'integration',
@@ -54,10 +54,10 @@ const manifest = {
 const receipt = (state: 'none' | 'installed' | 'uninstalled' = 'none') => ({
   artifact: {
     sha256: SHA,
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     compressedBytes: 1234,
-    url: 'https://example.test/demo-sink.tgz',
+    url: 'https://example.test/acme.demo-sink.tgz',
     registrySlug: null,
     expiresAt: EXPIRES,
   },
@@ -125,7 +125,7 @@ const UPDATE = {
       userReconsentSlugs: [],
     },
     activatesAtOnce: false,
-    declares: { added: ['plugin|demo-sink|manage:digest'], removed: [] },
+    declares: { added: ['plugin|acme.demo-sink|manage:digest'], removed: [] },
     noLongerRequested: ['feedback:write'],
     dataGatewayNameConflict: null,
   },
@@ -171,7 +171,7 @@ describe('PluginArtifactsController (#1094)', () => {
       read: jest.fn().mockResolvedValue(receipt('installed')),
       recheckAdvisories: jest.fn().mockResolvedValue(receipt()),
     };
-    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: null } }) };
+    installer = { install: jest.fn().mockResolvedValue({ plugin: { slug: 'acme.demo-sink', registrySlug: null } }) };
     catalog = {
       outOfUse: jest.fn().mockResolvedValue(null),
       outOfUseAfterCommit: jest.fn().mockResolvedValue(null),
@@ -201,17 +201,19 @@ describe('PluginArtifactsController (#1094)', () => {
 
   describe('POST /plugins/artifacts', () => {
     it('downloads a posted link as the acting server admin and answers with what the artifact asks for (#1094)', async () => {
-      const result = await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA }));
+      const result = await firstValueFrom(
+        controller.post({ url: 'https://example.test/acme.demo-sink.tgz', sha256: SHA }),
+      );
 
       expect(receiver.receiveByLink).toHaveBeenCalledWith({
-        url: 'https://example.test/demo-sink.tgz',
+        url: 'https://example.test/acme.demo-sink.tgz',
         expectedSha256: SHA,
         actorId: MOCK_ACTING_USER_ID,
       });
       expect(receiver.receiveUpload).not.toHaveBeenCalled();
       expect(result).toEqual(
         expect.objectContaining({
-          artifact: expect.objectContaining({ sha256: SHA, slug: 'demo-sink', expiresAt: EXPIRES }),
+          artifact: expect.objectContaining({ sha256: SHA, slug: 'acme.demo-sink', expiresAt: EXPIRES }),
           criticalSlugsToReenter: ['manage:game'],
           forbiddenImportsToAccept: ['axios'],
           analysis: { findings: [], truncated: false, scannedFileCount: 3 },
@@ -236,7 +238,7 @@ describe('PluginArtifactsController (#1094)', () => {
       } as never);
 
       const result = await firstValueFrom(
-        controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA }, undefined),
+        controller.post({ url: 'https://example.test/acme.demo-sink.tgz', sha256: SHA }, undefined),
       );
 
       expect(result.warnings).toEqual([
@@ -264,7 +266,7 @@ describe('PluginArtifactsController (#1094)', () => {
       catalog.outOfUse.mockResolvedValue({ registrySlug: 'acme', state: 'switched_off' });
 
       const answers = [
-        await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA })),
+        await firstValueFrom(controller.post({ url: 'https://example.test/acme.demo-sink.tgz', sha256: SHA })),
         await firstValueFrom(controller.read(SHA)),
         await firstValueFrom(controller.recheckAdvisories(SHA)),
       ];
@@ -322,14 +324,14 @@ describe('PluginArtifactsController (#1094)', () => {
     });
 
     describe('from a registry entry (#1097)', () => {
-      const REGISTRY_ENTRY = { registrySlug: 'bge-official', slug: 'demo-sink', version: '1.2.0' };
+      const REGISTRY_ENTRY = { registrySlug: 'bge-official', slug: 'acme.demo-sink', version: '1.2.0' };
 
       it('passes a registry entry and the actor to receiveFromRegistry', async () => {
         await firstValueFrom(controller.post({ registry: REGISTRY_ENTRY }));
 
         expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
           registrySlug: 'bge-official',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           actorId: MOCK_ACTING_USER_ID,
         });
@@ -344,7 +346,7 @@ describe('PluginArtifactsController (#1094)', () => {
 
         expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
           registrySlug: 'bge-official',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           channel: 'beta',
           actorId: MOCK_ACTING_USER_ID,
@@ -356,7 +358,7 @@ describe('PluginArtifactsController (#1094)', () => {
 
         expect(receiver.receiveFromRegistry).toHaveBeenCalledWith({
           registrySlug: 'bge-official',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           expectedSha256: SHA,
           actorId: MOCK_ACTING_USER_ID,
@@ -558,7 +560,7 @@ describe('PluginArtifactsController (#1094)', () => {
           escalations: [ESCALATION],
           serverGating: true,
           deniedRequiredSlugs: ['feedback:read'],
-          declares: { added: ['plugin|demo-sink|manage:digest'], removed: [] },
+          declares: { added: ['plugin|acme.demo-sink|manage:digest'], removed: [] },
           noLongerRequested: ['feedback:write'],
           dataGatewayNameConflict: null,
         },
@@ -652,7 +654,9 @@ describe('PluginArtifactsController (#1094)', () => {
 
   describe("the artifact's advisory check (#1095)", () => {
     it('is part of what posting and reading answer (#1095)', async () => {
-      const posted = await firstValueFrom(controller.post({ url: 'https://example.test/demo-sink.tgz', sha256: SHA }));
+      const posted = await firstValueFrom(
+        controller.post({ url: 'https://example.test/acme.demo-sink.tgz', sha256: SHA }),
+      );
       const read = await firstValueFrom(controller.read(SHA));
 
       for (const answered of [posted, read]) {
@@ -754,7 +758,7 @@ describe('PluginArtifactsController (#1094)', () => {
       await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS, locale: 'de' }));
 
       expect(installer.install).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
-      expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'en');
+      expect(inventory.getBySlug).toHaveBeenCalledWith('acme.demo-sink', 'en');
     });
 
     it('refuses a locale the server does not support before anything is installed (#1301)', () => {
@@ -769,19 +773,19 @@ describe('PluginArtifactsController (#1094)', () => {
 
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
-      expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
+      expect(inventory.getBySlug).toHaveBeenCalledWith('acme.demo-sink', 'de');
       expect(result).toEqual({ plugin: INVENTORY_DETAIL, registryWarning: null });
     });
 
     // It may have been switched off after the server admin read the artifact,
     // so the install says so itself.
     it('warns when the registry the plugin came from is switched off or removed (#1101)', async () => {
-      installer.install.mockResolvedValue({ plugin: { slug: 'demo-sink', registrySlug: 'acme' } });
+      installer.install.mockResolvedValue({ plugin: { slug: 'acme.demo-sink', registrySlug: 'acme' } });
       catalog.outOfUseAfterCommit.mockResolvedValue({ registrySlug: 'acme', state: 'removed' });
 
       const result = await firstValueFrom(controller.install({ sha256: SHA, shownRisks: SHOWN_RISKS }));
 
-      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('acme.demo-sink', 'acme');
       expect(result.registryWarning).toMatchObject({ code: 'PLUGIN_REGISTRY_REMOVED', registrySlug: 'acme' });
     });
 
@@ -955,9 +959,9 @@ describe('PluginArtifactsController (#1094)', () => {
         await firstValueFrom(call());
         const [slug, ceiling] = inventory.existsUnderCeiling.mock.calls[0] ?? [];
 
-        expect(slug).toBe('demo-sink');
-        expect(ceiling?.({ slug: 'demo-sink' })).toEqual({ slug: 'demo-sink', AND: [{ id: 'p-1' }] });
-        expect(compose).toHaveBeenCalledWith(ResourceType.Plugin, Action.manage, { slug: 'demo-sink' });
+        expect(slug).toBe('acme.demo-sink');
+        expect(ceiling?.({ slug: 'acme.demo-sink' })).toEqual({ slug: 'acme.demo-sink', AND: [{ id: 'p-1' }] });
+        expect(compose).toHaveBeenCalledWith(ResourceType.Plugin, Action.manage, { slug: 'acme.demo-sink' });
       },
     );
   });

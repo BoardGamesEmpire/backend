@@ -78,11 +78,6 @@ describe('a data-gateway plugin’s DataGateway row (#1083)', () => {
       bgeCompat: '>=0.0.0',
       permissions: { declares: ['manage:digest'], checks: manageDigest === undefined ? [] : [manageDigest] },
       events: { subscribes: ['feedback.created'], emits: [`plugin.${slug}.digest-sent`] },
-      storage: {
-        ownTables: [`plugin_${slug.replaceAll('-', '_')}_digests`],
-        readsCore: ['Feedback'],
-        writesCore: [],
-      },
       jobs: { queues: [`plugin.${slug}.digest`], schedules: [{ name: 'weekly-digest', cron: '0 9 * * 1' }] },
       ...overrides,
     });
@@ -93,7 +88,7 @@ describe('a data-gateway plugin’s DataGateway row (#1083)', () => {
    * bytes, so a second artifact for the same slug has its own checksum.
    */
   const buildArtifact = async (
-    slug = `dg-row-${randomBytes(6).toString('hex')}`,
+    slug = `e2e.dg-row-${randomBytes(6).toString('hex')}`,
     indexJs = 'module.exports = () => ({});\n',
   ): Promise<BuiltArtifact> => {
     const displayName = `Row Life ${slug}`;
@@ -224,7 +219,7 @@ describe('a data-gateway plugin’s DataGateway row (#1083)', () => {
   describe('an update that moves the plugin into or out of the data-gateway category (#1083)', () => {
     /** A plugin installed in another category, as its row reads, with nothing staged. */
     const arrangePlugin = async (category: PluginManifest['category'] = 'feedback-sink') => {
-      const slug = `dg-move-${randomBytes(6).toString('hex')}`;
+      const slug = `e2e.dg-move-${randomBytes(6).toString('hex')}`;
       const displayName = `Moved ${slug}`;
       const plugin = await db.client.plugin.create({
         data: pluginRowData({

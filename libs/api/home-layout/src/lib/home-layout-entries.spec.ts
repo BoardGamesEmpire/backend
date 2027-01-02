@@ -26,12 +26,12 @@ describe('parseHomeLayoutEntries', () => {
     expect(
       parse([
         { id: 'core.upcoming_events', hidden: false },
-        { id: 'plugin.bgg-news.top-ten', hidden: true, settings: { n: 5 } },
+        { id: 'plugin.acme.bgg-news.top-ten', hidden: true, settings: { n: 5 } },
         { id: 'core.stats', hidden: false },
       ]),
     ).toStrictEqual([
       { id: 'core.upcoming_events', hidden: false },
-      { id: 'plugin.bgg-news.top-ten', hidden: true, settings: { n: 5 } },
+      { id: 'plugin.acme.bgg-news.top-ten', hidden: true, settings: { n: 5 } },
       { id: 'core.stats', hidden: false },
     ]);
   });
@@ -102,10 +102,11 @@ describe('parseHomeLayoutEntries', () => {
   it.each([
     ['an upper-case name', 'core.Stats'],
     ['an unknown family', 'shelf.x'],
-    ['a plugin slug shorter than three characters', 'plugin.ab.key'],
-    ['a plugin id with no key', 'plugin.bgg-news'],
+    ['a plugin slug with no author part', 'plugin.bgg-news.top-ten'],
+    ["a plugin's own name shorter than three characters", 'plugin.acme.ab.key'],
+    ['a plugin id with no key', 'plugin.acme.bgg-news'],
     ['a core id with no name', 'core.'],
-    ['a key with a dot in it', 'plugin.bgg-news.top.ten'],
+    ['a key with a dot in it', 'plugin.acme.bgg-news.top.ten'],
     ['a name that starts with a digit', 'core.1stats'],
   ])('refuses %s as an invalid id (#1830)', (_, id) => {
     expect(refusalOf([entry(id)])).toMatchObject({
@@ -114,15 +115,31 @@ describe('parseHomeLayoutEntries', () => {
     });
   });
 
-  it('refuses an id longer than 128 characters, naming the max (#1830)', () => {
-    const id = `core.${'a'.repeat(124)}`;
+  // A core name or a key must start with a letter; an author name needn't (#1102).
+  it.each(['plugin.4lice.bgg-news.top-ten', 'plugin.my-org.bgg-news.top-ten'])(
+    "accepts '%s', whose author name is a GitHub handle (#1102)",
+    (id) => {
+      expect(parse([entry(id)])).toStrictEqual([{ id, hidden: false }]);
+    },
+  );
 
-    expect(id).toHaveLength(129);
+  it('refuses an id longer than 168 characters, naming the max (#1830)', () => {
+    const id = `core.${'a'.repeat(164)}`;
+
+    expect(id).toHaveLength(169);
     expect(refusalOf([entry(id)])).toMatchObject({
       status: 400,
-      body: { code: 'HOME_LAYOUT_ID_TOO_LONG', index: 0, max: 128 },
+      body: { code: 'HOME_LAYOUT_ID_TOO_LONG', index: 0, max: 168 },
     });
-    expect(parse([entry(id.slice(0, 128))])).toHaveLength(1);
+    expect(parse([entry(id.slice(0, 168))])).toHaveLength(1);
+  });
+
+  it('leaves the longest plugin slug room for a key of 56 characters (#1102)', () => {
+    const slug = `${'a'.repeat(39)}.${'b'.repeat(64)}`;
+    const id = `plugin.${slug}.${'k'.repeat(56)}`;
+
+    expect(id).toHaveLength(168);
+    expect(parse([entry(id)])).toStrictEqual([{ id, hidden: false }]);
   });
 
   it('refuses an id listed twice, naming the second (#1830)', () => {

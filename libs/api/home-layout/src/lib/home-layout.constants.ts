@@ -6,8 +6,12 @@
  */
 export const HOME_LAYOUT_MAX_ENTRIES = 100;
 
-/** The longest a home section's id may be, in characters (#1830). */
-export const HOME_SECTION_ID_MAX_LENGTH = 128;
+/**
+ * The longest a home section's id may be, in characters (#1830). A plugin's
+ * home section id holds the plugin's slug, which takes up to 104 of them
+ * (#1102), so a key always has at least 56.
+ */
+export const HOME_SECTION_ID_MAX_LENGTH = 168;
 
 /**
  * The most a home section's settings may take, in UTF-8 bytes of their JSON

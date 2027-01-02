@@ -24,8 +24,8 @@ export const PLUGIN_ARTIFACT_URL_MAX_LENGTH = 2048;
 
 /**
  * The registry lookup quotes the registry and the plugin back in its refusals,
- * so each is capped at the edge too (#1097). Well past any plugin slug, which
- * is at most 64 characters.
+ * so each is capped at the edge too (#1097). Past any plugin slug, which is at
+ * most 104 characters (#1102).
  */
 export const PLUGIN_REGISTRY_ENTRY_INPUT_MAX_LENGTH = 128;
 

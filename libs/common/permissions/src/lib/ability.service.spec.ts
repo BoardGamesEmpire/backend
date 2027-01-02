@@ -389,7 +389,7 @@ describe('AbilityService', () => {
           trigger: { kind: 'system', reason: 'boot' },
         });
         permissionsService.getPluginGrantSnapshot.mockResolvedValue({
-          plugin: { id: 'plugin-1', slug: 'demo-plugin' },
+          plugin: { id: 'plugin-1', slug: 'acme.demo-plugin' },
           unit: { scopeType: 'Server' },
           servable: true,
           corePermissions: [],
@@ -518,7 +518,7 @@ describe('AbilityService', () => {
       };
 
       const snapshot = (overrides: Partial<PluginGrantSnapshot> = {}): PluginGrantSnapshot => ({
-        plugin: { id: 'plugin-1', slug: 'demo-plugin' },
+        plugin: { id: 'plugin-1', slug: 'acme.demo-plugin' },
         unit: { scopeType: 'Household', householdId: 'hh-1' },
         servable: true,
         corePermissions: [],
@@ -562,7 +562,7 @@ describe('AbilityService', () => {
           throw new PluginAbilityRenderRejectionError({
             reason: 'out-of-context-variable',
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-plugin',
+            pluginSlug: 'acme.demo-plugin',
             permissionSlug: 'read:household',
             variable: 'user.id',
             unit: { scopeType: 'Household', householdId: 'hh-1' },

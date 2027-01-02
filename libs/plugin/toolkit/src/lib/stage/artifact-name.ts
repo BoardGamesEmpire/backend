@@ -16,7 +16,7 @@ const CHECKSUM_FILE_SUFFIX = '.tgz.sha256';
 /**
  * Whether `name` gives file names past the 255 bytes a file name may have on
  * most filesystems, the limit the archive rules set for one path segment
- * (#1093). A slug of up to 64 characters and a version of up to 256 can pass
+ * (#1093). A slug of up to 104 characters and a version of up to 256 can pass
  * it, and the write would then fail with no code to report.
  */
 export const isArtifactNameTooLong = (name: string): boolean =>

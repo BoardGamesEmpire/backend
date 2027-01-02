@@ -164,7 +164,7 @@ describe('PluginArtifactsModule (#1094)', () => {
   it('runs the sweep once the host starts, in its own system actor scope, and registers its interval (#1094)', async () => {
     const pluginsRoot = await mkdtemp(join(tmpdir(), 'bge-sweep-module-'));
     // Nothing names it, and it was placed long ago.
-    const unnamed = join(pluginsRoot, 'demo-sink', buildPluginArtifactSha256('a'));
+    const unnamed = join(pluginsRoot, 'acme.demo-sink', buildPluginArtifactSha256('a'));
     await mkdir(unnamed, { recursive: true });
     await utimes(unnamed, new Date('2020-01-01T00:00:00.000Z'), new Date('2020-01-01T00:00:00.000Z'));
 

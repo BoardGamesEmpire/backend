@@ -47,7 +47,7 @@ describe('PluginLifecycleService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -183,7 +183,7 @@ describe('PluginLifecycleService', () => {
     it.each(['enable', 'disable', 'uninstall'] as const)('%s requires a server admin', async (method) => {
       authority.isServerAdmin.mockResolvedValue(false);
 
-      await expect(service[method]({ slug: 'demo-sink', actorId: 'intruder' })).rejects.toThrow(
+      await expect(service[method]({ slug: 'acme.demo-sink', actorId: 'intruder' })).rejects.toThrow(
         PluginLifecycleAuthorityError,
       );
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -193,7 +193,7 @@ describe('PluginLifecycleService', () => {
     it('updateConfig requires a server admin', async () => {
       authority.isServerAdmin.mockResolvedValue(false);
 
-      await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'intruder', config: {} })).rejects.toThrow(
+      await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'intruder', config: {} })).rejects.toThrow(
         PluginLifecycleAuthorityError,
       );
     });
@@ -207,7 +207,7 @@ describe('PluginLifecycleService', () => {
     it.each(['enable', 'disable', 'uninstall'] as const)('%s rejects a tombstoned plugin', async (method) => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }));
 
-      await expect(service[method]({ slug: 'demo-sink', actorId: 'admin-1' })).rejects.toThrow(
+      await expect(service[method]({ slug: 'acme.demo-sink', actorId: 'admin-1' })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true }));
 
-      const result = await service.enable({ slug: 'demo-sink', actorId: 'admin-1' });
+      const result = await service.enable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(result.enabled).toBe(true);
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
@@ -230,7 +230,7 @@ describe('PluginLifecycleService', () => {
 
       const event = emittedEvent<PluginUnitSwitchedOnEvent>(PluginEvent.UnitSwitchedOn);
       expect(event).toBeInstanceOf(PluginUnitSwitchedOnEvent);
-      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' });
+      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'acme.demo-sink' });
       expect(event.act).toBeNull();
       expect(event.before).toEqual(expect.objectContaining({ enabled: false }));
       expect(event.after).toEqual(expect.objectContaining({ enabled: true }));
@@ -240,12 +240,12 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: false }));
 
-      const result = await service.disable({ slug: 'demo-sink', actorId: 'admin-1' });
+      const result = await service.disable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(result.enabled).toBe(false);
       const event = emittedEvent<PluginUnitSwitchedOffEvent>(PluginEvent.UnitSwitchedOff);
       expect(event).toBeInstanceOf(PluginUnitSwitchedOffEvent);
-      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' });
+      expect(event.unit).toEqual({ scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'acme.demo-sink' });
       expect(event.before).toEqual(expect.objectContaining({ enabled: true }));
       expect(event.after).toEqual(expect.objectContaining({ enabled: false }));
     });
@@ -253,7 +253,7 @@ describe('PluginLifecycleService', () => {
     it('enable is idempotent: state already matches → no write, no event', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
 
-      const result = await service.enable({ slug: 'demo-sink', actorId: 'admin-1' });
+      const result = await service.enable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(result.enabled).toBe(true);
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -265,9 +265,9 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: false }));
 
-      await service.disable({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.disable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
-      expect(registry.setEnabled).toHaveBeenCalledWith('demo-sink', false);
+      expect(registry.setEnabled).toHaveBeenCalledWith('acme.demo-sink', false);
     });
 
     it('cold enable — the loader never registered the plugin, so serving needs a restart and the row says so', async () => {
@@ -275,7 +275,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true, restartRequired: true }));
 
-      await expect(service.enable({ slug: 'demo-sink', actorId: 'admin-1' })).resolves.toBeDefined();
+      await expect(service.enable({ slug: 'acme.demo-sink', actorId: 'admin-1' })).resolves.toBeDefined();
 
       expect(registry.setEnabled).not.toHaveBeenCalled();
       // The DB now says enabled but this process holds no instance — without
@@ -291,7 +291,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
       db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true }));
 
-      await service.enable({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.enable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
         where: { id: 'plugin-1', enabled: false, uninstalledAt: null },
@@ -399,7 +399,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
-      const result = await service.enable({ slug: 'demo-sink', actorId: 'admin-1' });
+      const result = await service.enable({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(result).toBeDefined();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -415,7 +415,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.update.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://new.example.test' } }));
 
       const result = await service.updateConfig({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         config: { webhookUrl: 'https://new.example.test' },
       });
@@ -445,7 +445,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.update.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://z.example.test' } }));
 
       await service.updateConfig({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         config: { webhookUrl: 'https://z.example.test' },
       });
@@ -465,7 +465,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUniqueOrThrow.mockResolvedValue(current);
 
       const result = await service.updateConfig({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         config: { retries: 2, webhookUrl: 'https://same.example.test' },
       });
@@ -490,7 +490,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true, config: { webhookUrl: 42 } }));
         db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: { webhookUrl: 42 } })] as never);
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: cure });
 
         expect(db.plugin.update).toHaveBeenCalledWith({
           where: { id: 'plugin-1' },
@@ -503,7 +503,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
         db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true })] as never);
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: cure });
 
         expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
       });
@@ -512,7 +512,7 @@ describe('PluginLifecycleService', () => {
         registry.has.mockReturnValue(false);
         db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: false }));
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: cure });
 
         expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
         expect(registry.has).not.toHaveBeenCalled();
@@ -525,7 +525,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true }));
         db.$queryRaw.mockResolvedValue([claimedRow({ enabled: false })] as never);
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: cure });
 
         expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { config: cure } });
       });
@@ -536,7 +536,7 @@ describe('PluginLifecycleService', () => {
         db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: cure })] as never);
         db.plugin.findUniqueOrThrow.mockResolvedValue(makePlugin({ enabled: true, config: cure }));
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: cure });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: cure });
 
         expect(db.plugin.update).not.toHaveBeenCalled();
       });
@@ -547,7 +547,11 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin());
 
         // A document other than the stored `{}`, which would write nothing (#903).
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } });
+        await service.updateConfig({
+          slug: 'acme.demo-sink',
+          actorId: 'admin-1',
+          config: { webhookUrl: 'https://x.test' },
+        });
 
         const [strings, ...values] = db.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
         expect(rawQueryText(strings)).toBe(
@@ -563,7 +567,7 @@ describe('PluginLifecycleService', () => {
         db.$queryRaw.mockResolvedValue([claimedRow({ manifest_matches: false })] as never);
 
         const refusal = await service
-          .updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })
+          .updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })
           .catch((err: unknown) => err);
 
         expect(refusal).toBeInstanceOf(PluginLifecyclePluginChangedError);
@@ -577,7 +581,7 @@ describe('PluginLifecycleService', () => {
         db.$queryRaw.mockResolvedValue([claimedRow({ version: '1.3.0', manifest_matches: false })] as never);
 
         const refusal = await service
-          .updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })
+          .updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })
           .catch((err: unknown) => err);
 
         expect(refusal).toBeInstanceOf(PluginLifecyclePluginChangedError);
@@ -590,7 +594,7 @@ describe('PluginLifecycleService', () => {
         db.$queryRaw.mockResolvedValue([claimedRow({ installed_at: new Date(1) })] as never);
 
         const refusal = await service
-          .updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })
+          .updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })
           .catch((err: unknown) => err);
 
         expect(refusal).toBeInstanceOf(PluginLifecyclePluginChangedError);
@@ -602,7 +606,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin());
         db.$queryRaw.mockResolvedValue([claimedRow({ uninstalled_at: new Date('2026-08-01T00:00:00Z') })] as never);
 
-        await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
+        await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
           PluginLifecycleTombstonedError,
         );
         expect(db.plugin.update).not.toHaveBeenCalled();
@@ -612,7 +616,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.findUnique.mockResolvedValue(makePlugin());
         db.$queryRaw.mockResolvedValue([] as never);
 
-        await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
+        await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
           PluginLifecycleNotFoundError,
         );
       });
@@ -627,12 +631,16 @@ describe('PluginLifecycleService', () => {
           .mockResolvedValueOnce([claimedRow({ manifest_matches: false })] as never)
           .mockResolvedValueOnce([claimedRow({ version: '1.3.0' })] as never);
 
-        await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
+        await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
           PluginLifecyclePluginChangedError,
         );
         expect(db.plugin.update).not.toHaveBeenCalled();
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } });
+        await service.updateConfig({
+          slug: 'acme.demo-sink',
+          actorId: 'admin-1',
+          config: { webhookUrl: 'https://x.test' },
+        });
 
         expect(db.plugin.update).toHaveBeenCalledTimes(1);
         const [, ...retryValues] = db.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
@@ -705,7 +713,7 @@ describe('PluginLifecycleService', () => {
 
       it('writes a secret alone without touching the document (#581)', async () => {
         const result = await service.updateConfig({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           secrets: { apiKey: API_KEY },
         });
@@ -724,7 +732,7 @@ describe('PluginLifecycleService', () => {
       it('a request that changes nothing writes and emits nothing (#903)', async () => {
         // The document it holds, and a clear of a secret that is not set.
         const result = await service.updateConfig({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           config: { retries: 1 },
           secrets: { webhookUrl: null },
@@ -742,8 +750,8 @@ describe('PluginLifecycleService', () => {
       it('a sent secret always writes and emits, even when the value is the same (#581)', async () => {
         rows = [{ name: 'apiKey', ciphertext: 'stored', updatedAt: STORED_AT }];
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
 
         // Values are never decrypted to compare: each sent value is a rotation.
         expect(db.pluginSecret.upsert).toHaveBeenCalledTimes(2);
@@ -755,7 +763,7 @@ describe('PluginLifecycleService', () => {
         db.plugin.update.mockResolvedValue(makePlugin({ config: { retries: 2 } }));
 
         await service.updateConfig({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           config: { retries: 2 },
           secrets: { apiKey: API_KEY },
@@ -764,13 +772,13 @@ describe('PluginLifecycleService', () => {
         const event = emittedEvent<PluginConfigUpdatedEvent>(PluginEvent.ConfigUpdated);
         expect(event.before).toEqual({
           id: 'plugin-1',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           config: { retries: 1 },
           secrets: { webhookUrl: STORED_AT.toISOString() },
         });
         expect(event.after).toEqual({
           id: 'plugin-1',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           config: { retries: 2 },
           secrets: { apiKey: WRITTEN_AT.toISOString(), webhookUrl: STORED_AT.toISOString() },
         });
@@ -781,7 +789,7 @@ describe('PluginLifecycleService', () => {
         rows = [{ name: 'webhookUrl', ciphertext: 'stored', updatedAt: STORED_AT }];
 
         const result = await service.updateConfig({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           secrets: { webhookUrl: null },
         });
@@ -797,7 +805,7 @@ describe('PluginLifecycleService', () => {
 
       it("refuses the document's and the secrets' issues together in one 422, before any transaction (#581)", async () => {
         const refused = service.updateConfig({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           config: { retries: 'many' },
           secrets: { apiKey: '', token: 'x', webhookUrl: 5 },
@@ -822,7 +830,7 @@ describe('PluginLifecycleService', () => {
         );
 
         await expect(
-          service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } }),
+          service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } }),
         ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }));
         expect(db.$transaction).not.toHaveBeenCalled();
       });
@@ -841,13 +849,13 @@ describe('PluginLifecycleService', () => {
         db.$queryRaw.mockResolvedValue([claimedRow({ enabled: true, config: { retries: 1 } })] as never);
         db.plugin.update.mockResolvedValue(makePlugin({ enabled: true, restartRequired: true }));
 
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
 
         expect(db.plugin.update).toHaveBeenCalledWith({ where: { id: 'plugin-1' }, data: { restartRequired: true } });
       });
 
       it('writes the secrets after the plugin-row claim, in its transaction (#581)', async () => {
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
 
         const claimAt = db.$queryRaw.mock.invocationCallOrder[0];
         const writeAt = db.pluginSecret.upsert.mock.invocationCallOrder[0];
@@ -855,7 +863,7 @@ describe('PluginLifecycleService', () => {
       });
 
       it("reads the secrets once before a changed write and once after: the event's after-snapshot comes from the status read (#581)", async () => {
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', secrets: { apiKey: API_KEY } });
 
         expect(db.pluginSecret.findMany).toHaveBeenCalledTimes(2);
         expect(emittedEvent<PluginConfigUpdatedEvent>(PluginEvent.ConfigUpdated).after.secrets).toEqual({
@@ -887,7 +895,7 @@ describe('PluginLifecycleService', () => {
           await expect(
             service.serverSecretStatus(makePlugin({ manifestJson: withSecrets as unknown as Prisma.JsonValue })),
           ).resolves.toBeNull();
-          expect(logged).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
+          expect(logged).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"), expect.any(String));
           logged.mockRestore();
         });
 
@@ -907,7 +915,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin());
 
       await expect(
-        service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 42 } }),
+        service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: { webhookUrl: 42 } }),
       ).rejects.toThrow(PluginConfigValidationError);
 
       expect(db.plugin.update).not.toHaveBeenCalled();
@@ -918,7 +926,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin());
 
       try {
-        await service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 42 } });
+        await service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: { webhookUrl: 42 } });
         fail('expected PluginConfigValidationError');
       } catch (err) {
         expect(err).toBeInstanceOf(PluginConfigValidationError);
@@ -936,7 +944,7 @@ describe('PluginLifecycleService', () => {
       );
 
       await expect(
-        service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } }),
+        service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: { webhookUrl: 'https://x.test' } }),
       ).rejects.toEqual(expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }));
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
@@ -946,7 +954,7 @@ describe('PluginLifecycleService', () => {
     it('treats an unreadable stored manifest as corrupted server state, never a payload problem', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ manifestJson: { not: 'a manifest' } }));
 
-      await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
+      await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
         PluginLifecycleManifestError,
       );
       expect(db.plugin.update).not.toHaveBeenCalled();
@@ -955,7 +963,7 @@ describe('PluginLifecycleService', () => {
     it('rejects a tombstoned plugin before validating anything', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }));
 
-      await expect(service.updateConfig({ slug: 'demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
+      await expect(service.updateConfig({ slug: 'acme.demo-sink', actorId: 'admin-1', config: {} })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
     });
@@ -989,7 +997,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(withSecretsRow());
       db.pluginSecret.findMany.mockResolvedValue([{ name: 'webhookUrl', updatedAt: STORED_AT }] as never);
 
-      const settings = await service.readServerSettings('demo-sink', 'admin-1');
+      const settings = await service.readServerSettings('acme.demo-sink', 'admin-1');
 
       expect(settings).toEqual({
         schema: SCHEMA,
@@ -1025,12 +1033,12 @@ describe('PluginLifecycleService', () => {
         makePlugin({ manifestJson: manifest as unknown as Prisma.JsonValue, config });
 
       db.plugin.findUnique.mockResolvedValueOnce(row({ address: 'http://nas:8000/base' }));
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toMatchObject({
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).resolves.toMatchObject({
         outboundHosts: ['api.example.com', 'nas:8000'],
       });
 
       db.plugin.findUnique.mockResolvedValueOnce(row(null));
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toMatchObject({
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).resolves.toMatchObject({
         outboundHosts: ['api.example.com'],
       });
     });
@@ -1039,8 +1047,8 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(withSecretsRow());
       db.pluginSecret.findMany.mockResolvedValue([]);
 
-      const german = await service.readServerSettings('demo-sink', 'admin-1', 'de');
-      const french = await service.readServerSettings('demo-sink', 'admin-1', 'fr');
+      const german = await service.readServerSettings('acme.demo-sink', 'admin-1', 'de');
+      const french = await service.readServerSettings('acme.demo-sink', 'admin-1', 'fr');
 
       expect(german.secrets.map((secret) => secret.label)).toEqual(['API-Schlüssel', 'Webhook URL']);
       expect(french.secrets.map((secret) => secret.label)).toEqual(['API key', 'Webhook URL']);
@@ -1049,7 +1057,9 @@ describe('PluginLifecycleService', () => {
     it('requires a server admin before reading anything', async () => {
       authority.isServerAdmin.mockResolvedValue(false);
 
-      await expect(service.readServerSettings('demo-sink', 'intruder')).rejects.toThrow(PluginLifecycleAuthorityError);
+      await expect(service.readServerSettings('acme.demo-sink', 'intruder')).rejects.toThrow(
+        PluginLifecycleAuthorityError,
+      );
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
       expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
@@ -1063,7 +1073,9 @@ describe('PluginLifecycleService', () => {
     it('refuses an uninstalled plugin, as the write does', async () => {
       db.plugin.findUnique.mockResolvedValue(withSecretsRow({ uninstalledAt: new Date('2026-08-01T00:00:00Z') }));
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toThrow(PluginLifecycleTombstonedError);
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).rejects.toThrow(
+        PluginLifecycleTombstonedError,
+      );
       expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
     });
 
@@ -1074,7 +1086,7 @@ describe('PluginLifecycleService', () => {
         }),
       );
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toEqual(
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).rejects.toEqual(
         expect.objectContaining({ constructor: PluginSettingsUndeclaredError, part: 'server' }),
       );
     });
@@ -1082,7 +1094,7 @@ describe('PluginLifecycleService', () => {
     it('runs no secrets query for a server part that declares no secret', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ config: { webhookUrl: 'https://x.test' } }));
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual(
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).resolves.toEqual(
         expect.objectContaining({ config: { webhookUrl: 'https://x.test' }, secrets: [] }),
       );
       expect(db.pluginSecret.findMany).not.toHaveBeenCalled();
@@ -1091,14 +1103,16 @@ describe('PluginLifecycleService', () => {
     it('treats an unreadable stored manifest as corrupted server state', async () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ manifestJson: { not: 'a manifest' } }));
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).rejects.toThrow(PluginLifecycleManifestError);
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).rejects.toThrow(
+        PluginLifecycleManifestError,
+      );
     });
 
     it('reads a stored document that is not an object as an empty one', async () => {
       db.plugin.findUnique.mockResolvedValue(withSecretsRow({ config: null }));
       db.pluginSecret.findMany.mockResolvedValue([]);
 
-      await expect(service.readServerSettings('demo-sink', 'admin-1')).resolves.toEqual(
+      await expect(service.readServerSettings('acme.demo-sink', 'admin-1')).resolves.toEqual(
         expect.objectContaining({ config: {} }),
       );
     });
@@ -1113,7 +1127,7 @@ describe('PluginLifecycleService', () => {
     });
 
     it('tombstones with force-disable, restartRequired, and the staged update cleared — one guarded write', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
         where: { id: 'plugin-1', uninstalledAt: null },
@@ -1139,7 +1153,7 @@ describe('PluginLifecycleService', () => {
       ['without purge', undefined],
       ['with purge', true],
     ])("every uninstall clears the plugin's extra release channels, %s (#1099)", async (_label, purgeData) => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ extraReleaseChannels: [] }) }),
@@ -1151,7 +1165,7 @@ describe('PluginLifecycleService', () => {
       ['without purge', undefined],
       ['with purge', true],
     ])('every uninstall turns the update check off and clears what it found, %s (#1099)', async (_label, purgeData) => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1161,7 +1175,7 @@ describe('PluginLifecycleService', () => {
     });
 
     it('purges every grant (durable denials included) and the declared-permission catalog — reinstall is fresh consent', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.pluginGrant.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
       expect(db.pluginPermission.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
@@ -1171,7 +1185,7 @@ describe('PluginLifecycleService', () => {
       ['without purge', undefined],
       ['with purge', true],
     ])("every uninstall deletes the plugin's secrets at every unit, %s (#581)", async (_label, purgeData) => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData });
 
       // Every unit: the where names the plugin and no scope.
       expect(db.pluginSecret.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
@@ -1193,14 +1207,14 @@ describe('PluginLifecycleService', () => {
         .mockResolvedValueOnce(makePlugin({ enabled: true }))
         .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
 
-      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' })).rejects.toThrow(
+      await expect(service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
       expect(db.pluginSecret.deleteMany).not.toHaveBeenCalled();
     });
 
     it('purge resets Plugin.config to an empty document (#581)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
         where: { id: 'plugin-1', uninstalledAt: null },
@@ -1209,7 +1223,7 @@ describe('PluginLifecycleService', () => {
     });
 
     it('a plain uninstall keeps Plugin.config for a reinstall (#697)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       const [{ data }] = db.plugin.updateMany.mock.calls[0] as [{ data: Record<string, unknown> }];
       expect(data).not.toHaveProperty('config');
@@ -1219,7 +1233,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ enabled: true, category: PluginCategory.DataGateway }));
       db.dataGateway.updateMany.mockResolvedValue({ count: 1 });
 
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       // Only the flag moves: the row keeps its id and everything on it,
       // because the game sources imported through it hang on it.
@@ -1241,14 +1255,14 @@ describe('PluginLifecycleService', () => {
         .mockResolvedValueOnce(makePlugin({ enabled: true, category: PluginCategory.DataGateway }))
         .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
 
-      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' })).rejects.toThrow(
+      await expect(service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
       expect(db.dataGateway.updateMany).not.toHaveBeenCalled();
     });
 
     it('asks the same of a plugin of another category, which has no row to match (#1083)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.dataGateway.updateMany).toHaveBeenCalledWith({
         where: { pluginId: 'plugin-1' },
@@ -1257,14 +1271,14 @@ describe('PluginLifecycleService', () => {
     });
 
     it('retains household/user config rows by default — they are what the tombstone preserves', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.householdPlugin.deleteMany).not.toHaveBeenCalled();
       expect(db.userPlugin.deleteMany).not.toHaveBeenCalled();
     });
 
     it('purgeData: true deletes the unit config rows too', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       expect(db.householdPlugin.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
       expect(db.userPlugin.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
@@ -1273,13 +1287,13 @@ describe('PluginLifecycleService', () => {
     // Plugin activity is history: a plain uninstall keeps it, so a reinstall
     // finds it, and a purge takes it with the unit rows (#67).
     it('keeps the plugin activity buckets on a plain uninstall (#67)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(db.pluginActivityBucket.deleteMany).not.toHaveBeenCalled();
     });
 
     it('purgeData: true deletes the plugin activity buckets in the uninstall transaction (#67)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       expect(db.pluginActivityBucket.deleteMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1' } });
       // After the claim, inside the transaction: a lost uninstall race deletes nothing.
@@ -1294,14 +1308,14 @@ describe('PluginLifecycleService', () => {
         .mockResolvedValueOnce(makePlugin({ enabled: true }))
         .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
 
-      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true })).rejects.toThrow(
+      await expect(service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
       expect(db.pluginActivityBucket.deleteMany).not.toHaveBeenCalled();
     });
 
     it('switches every household and user unit enablement off, after reading the affected units, and keeps their configuration (#1328)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       // Only `enabled` moves: each unit keeps its configuration, and a
       // reinstall finds every unit off, so switching on again is a consent
@@ -1327,14 +1341,14 @@ describe('PluginLifecycleService', () => {
     });
 
     it('switches nothing off under purgeData, which deletes the unit enablements (#1328)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       expect(db.householdPlugin.updateMany).not.toHaveBeenCalled();
       expect(db.userPlugin.updateMany).not.toHaveBeenCalled();
     });
 
     it('snapshots the units AFTER the tombstone claim — a first enable racing this must not be purged unannounced', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       // The claim's row lock is what orders a concurrent unit writer (whose
       // path reads the plugin row FOR SHARE) against this snapshot; read
@@ -1358,7 +1372,7 @@ describe('PluginLifecycleService', () => {
       db.householdPlugin.findMany.mockResolvedValue([{ householdId: 'hh_1' }] as never);
       db.userPlugin.findMany.mockResolvedValue([{ userId: 'usr_1' }] as never);
 
-      const result = await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1', purgeData: true });
+      const result = await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1', purgeData: true });
 
       expect(db.householdPlugin.findMany).toHaveBeenCalledWith({
         where: { pluginId: 'plugin-1', enabled: true },
@@ -1378,11 +1392,11 @@ describe('PluginLifecycleService', () => {
       const event = emittedEvent<PluginUninstalledEvent>(PluginEvent.Uninstalled);
       expect(event).toBeInstanceOf(PluginUninstalledEvent);
       expect(event.affectedUnits).toEqual(expectedUnits);
-      expect(event.before).toEqual({ id: 'plugin-1', slug: 'demo-sink', version: '1.2.0' });
+      expect(event.before).toEqual({ id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0' });
     });
 
     it('emits only the uninstalled event — the forced switch-off rides it, not a second switch-off event (#1153)', async () => {
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
       expect(emitter.emit).toHaveBeenCalledTimes(1);
       expect(emitter.emit.mock.calls[0][0]).toBe(PluginEvent.Uninstalled);
@@ -1399,10 +1413,10 @@ describe('PluginLifecycleService', () => {
           }),
       );
 
-      const uninstalling = service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      const uninstalling = service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      expect(registry.drop).toHaveBeenCalledWith('demo-sink');
+      expect(registry.drop).toHaveBeenCalledWith('acme.demo-sink');
       // The copy is gone and disposed before anything hears the plugin is uninstalled.
       expect(emitter.emit).not.toHaveBeenCalled();
 
@@ -1415,9 +1429,9 @@ describe('PluginLifecycleService', () => {
     it('uninstall asks the registry to drop a never-loaded plugin too: dropping an absent slug is its no-op (#1686)', async () => {
       registry.has.mockReturnValue(false);
 
-      await service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' });
+      await service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' });
 
-      expect(registry.drop).toHaveBeenCalledWith('demo-sink');
+      expect(registry.drop).toHaveBeenCalledWith('acme.demo-sink');
     });
 
     it('a concurrent uninstall surfaces as the tombstone error, not a partial second purge', async () => {
@@ -1426,7 +1440,7 @@ describe('PluginLifecycleService', () => {
         .mockResolvedValueOnce(makePlugin({ enabled: true }))
         .mockResolvedValueOnce(makePlugin({ uninstalledAt: new Date('2026-08-16T01:00:00Z') }));
 
-      await expect(service.uninstall({ slug: 'demo-sink', actorId: 'admin-1' })).rejects.toThrow(
+      await expect(service.uninstall({ slug: 'acme.demo-sink', actorId: 'admin-1' })).rejects.toThrow(
         PluginLifecycleTombstonedError,
       );
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1461,7 +1475,7 @@ describe('PluginLifecycleService', () => {
       arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
 
       const result = await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1481,10 +1495,10 @@ describe('PluginLifecycleService', () => {
 
       const event = emittedEvent<PluginExecutionModeChangedEvent>(PluginEvent.ExecutionModeChanged);
       expect(event).toBeInstanceOf(PluginExecutionModeChangedEvent);
-      expect(event.before).toEqual({ id: 'plugin-1', slug: 'demo-sink', executionModeOverride: null });
+      expect(event.before).toEqual({ id: 'plugin-1', slug: 'acme.demo-sink', executionModeOverride: null });
       expect(event.after).toEqual({
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         executionModeOverride: PluginExecutionMode.InProcess,
       });
       expect(event.subjectId).toBe('plugin-1');
@@ -1497,7 +1511,7 @@ describe('PluginLifecycleService', () => {
       arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess });
 
       await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1514,7 +1528,7 @@ describe('PluginLifecycleService', () => {
       arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
 
       await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1528,7 +1542,7 @@ describe('PluginLifecycleService', () => {
       const loads = fakePluginLoadRecords();
       loads.rows = [
         {
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           processRole: 'coordinator',
           installedAt: new Date(0),
           ready: true,
@@ -1542,7 +1556,7 @@ describe('PluginLifecycleService', () => {
       arrange(plugin, { executionModeOverride: PluginExecutionMode.InProcess, restartRequired: true });
 
       await apiService.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1559,7 +1573,7 @@ describe('PluginLifecycleService', () => {
       arrange(plugin, { executionModeOverride: PluginExecutionMode.SeparateProcess });
 
       await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.SeparateProcess,
       });
@@ -1571,12 +1585,12 @@ describe('PluginLifecycleService', () => {
       const plugin = gateway({ enabled: true, executionModeOverride: PluginExecutionMode.InProcess });
       arrange(plugin, { executionModeOverride: null, restartRequired: true });
 
-      await service.setExecutionModeOverride({ slug: 'demo-sink', actorId: 'admin-1', mode: null });
+      await service.setExecutionModeOverride({ slug: 'acme.demo-sink', actorId: 'admin-1', mode: null });
 
       expect(write()?.data).toEqual({ executionModeOverride: null, restartRequired: true });
       expect(emittedEvent<PluginExecutionModeChangedEvent>(PluginEvent.ExecutionModeChanged).after).toEqual({
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         executionModeOverride: null,
       });
     });
@@ -1585,13 +1599,13 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(makePlugin({ category: PluginCategory.FeedbackSink, enabled: true }));
 
       const refusal = service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.SeparateProcess,
       });
 
       await expect(refusal).rejects.toThrow(PluginExecutionModeUnsupportedError);
-      await expect(refusal).rejects.toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      await expect(refusal).rejects.toMatchObject({ slug: 'acme.demo-sink', category: 'feedback-sink' });
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -1603,7 +1617,7 @@ describe('PluginLifecycleService', () => {
 
       await expect(
         service.setExecutionModeOverride({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           mode: PluginExecutionMode.SeparateProcess,
         }),
@@ -1617,7 +1631,7 @@ describe('PluginLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(plugin);
 
       const result = await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1635,7 +1649,7 @@ describe('PluginLifecycleService', () => {
       ] as never);
 
       const result = await service.setExecutionModeOverride({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: 'admin-1',
         mode: PluginExecutionMode.InProcess,
       });
@@ -1650,7 +1664,7 @@ describe('PluginLifecycleService', () => {
 
       await expect(
         service.setExecutionModeOverride({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           mode: PluginExecutionMode.InProcess,
         }),
@@ -1668,7 +1682,7 @@ describe('PluginLifecycleService', () => {
 
       await expect(
         service.setExecutionModeOverride({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           actorId: 'admin-1',
           mode: PluginExecutionMode.InProcess,
         }),
@@ -1681,7 +1695,7 @@ describe('PluginLifecycleService', () => {
       authority.isServerAdmin.mockResolvedValue(false);
 
       await expect(
-        service.setExecutionModeOverride({ slug: 'demo-sink', actorId: 'intruder', mode: null }),
+        service.setExecutionModeOverride({ slug: 'acme.demo-sink', actorId: 'intruder', mode: null }),
       ).rejects.toThrow(PluginLifecycleAuthorityError);
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
     });

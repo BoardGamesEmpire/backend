@@ -40,7 +40,7 @@ const unasked = (outcome: 'NoLockfile' | 'NothingToCheck'): StoredAdvisoryCheck 
 
 const refusal = (check: StoredAdvisoryCheck, given: AdvisoryConfirmation): PluginAdvisoryConfirmationError => {
   try {
-    confirmAdvisoryCheck('demo-sink', check, given);
+    confirmAdvisoryCheck('acme.demo-sink', check, given);
   } catch (err) {
     if (err instanceof PluginAdvisoryConfirmationError) {
       return err;
@@ -92,7 +92,7 @@ describe('confirmAdvisoryCheck (#1095)', () => {
 
     expect(error).toMatchObject({
       name: 'PluginAdvisoryConfirmationError',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       problem,
       expectedPackages,
       receivedPackages,
@@ -100,7 +100,7 @@ describe('confirmAdvisoryCheck (#1095)', () => {
   });
 
   it('records a confirmed skip of a failed check, with its reason (#1095)', () => {
-    expect(confirmAdvisoryCheck('demo-sink', failed, { confirmAdvisorySkip: true })).toEqual({
+    expect(confirmAdvisoryCheck('acme.demo-sink', failed, { confirmAdvisorySkip: true })).toEqual({
       acknowledgedPackages: [],
       checkedAt: '2026-12-21T10:00:00.000Z',
       failure: 'UpstreamStatus',
@@ -119,7 +119,7 @@ describe('confirmAdvisoryCheck (#1095)', () => {
       finding('mild', 'moderate'),
     );
 
-    expect(confirmAdvisoryCheck('demo-sink', check, { acknowledgeAdvisoryPackages: ['zeta', 'a'] })).toEqual({
+    expect(confirmAdvisoryCheck('acme.demo-sink', check, { acknowledgeAdvisoryPackages: ['zeta', 'a'] })).toEqual({
       acknowledgedPackages: ['a', 'zeta'],
       checkedAt: '2026-12-21T10:00:00.000Z',
       failure: null,
@@ -136,7 +136,7 @@ describe('confirmAdvisoryCheck (#1095)', () => {
     ['no lockfile', unasked('NoLockfile'), null],
     ['nothing to check', unasked('NothingToCheck'), null],
   ])('asks for no confirmation with %s (#1095)', (_case, check, findings) => {
-    const record = confirmAdvisoryCheck('demo-sink', check, { confirmAdvisorySkip: false });
+    const record = confirmAdvisoryCheck('acme.demo-sink', check, { confirmAdvisorySkip: false });
 
     expect(record).toMatchObject({ acknowledgedPackages: [], findings, skipConfirmed: false });
   });

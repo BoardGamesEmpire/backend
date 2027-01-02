@@ -63,7 +63,7 @@ describe('PluginUnitLifecycleService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
@@ -160,7 +160,7 @@ describe('PluginUnitLifecycleService', () => {
     ...overrides,
   });
 
-  const enableInput = { slug: 'demo-sink', householdId: 'hh-1', actorId: 'admin-1' };
+  const enableInput = { slug: 'acme.demo-sink', householdId: 'hh-1', actorId: 'admin-1' };
 
   let db: MockDatabaseService;
   let authority: jest.Mocked<Pick<PluginGrantAuthorityService, 'householdAdminStanding'>>;
@@ -478,7 +478,7 @@ describe('PluginUnitLifecycleService', () => {
 
       expect(result).toEqual({ unit: makeHouseholdRow({ enabled: false }), secrets: null });
       expect(emittedEvents()).toHaveLength(1);
-      expect(logged).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"), expect.any(String));
       logged.mockRestore();
     });
 
@@ -607,7 +607,11 @@ describe('PluginUnitLifecycleService', () => {
       await expect(
         service.updateHouseholdConfig({ ...enableInput, config: { webhookUrl: 'https://z' } }),
       ).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'household' }),
+        expect.objectContaining({
+          constructor: PluginSettingsUndeclaredError,
+          slug: 'acme.demo-sink',
+          part: 'household',
+        }),
       );
       expect(db.$transaction).not.toHaveBeenCalled();
     });
@@ -959,7 +963,11 @@ describe('PluginUnitLifecycleService', () => {
       );
 
       await expect(service.readHouseholdSettings(enableInput)).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'household' }),
+        expect.objectContaining({
+          constructor: PluginSettingsUndeclaredError,
+          slug: 'acme.demo-sink',
+          part: 'household',
+        }),
       );
       expect(db.householdPlugin.findUnique).not.toHaveBeenCalled();
     });
@@ -1020,7 +1028,7 @@ describe('PluginUnitLifecycleService', () => {
     const STORED_AT = new Date('2026-12-01T09:00:00.000Z');
     const WRITTEN_AT = new Date('2026-12-05T10:00:00.000Z');
     const USER_SCHEMA = { type: 'object', properties: { digestDay: { type: 'string' } } };
-    const userInput = { slug: 'demo-sink', userId: 'user-1', actorId: 'user-1' };
+    const userInput = { slug: 'acme.demo-sink', userId: 'user-1', actorId: 'user-1' };
 
     /**
      * A user-scope check: a manifest with a user part must request one, or no
@@ -1222,7 +1230,7 @@ describe('PluginUnitLifecycleService', () => {
       db.plugin.findUnique.mockResolvedValue(withUserPart(undefined, true));
 
       await expect(service.updateUserConfig({ ...userInput, config: { digestDay: 'monday' } })).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'user' }),
+        expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'acme.demo-sink', part: 'user' }),
       );
       expect(db.$transaction).not.toHaveBeenCalled();
     });
@@ -1254,7 +1262,7 @@ describe('PluginUnitLifecycleService', () => {
     });
 
     describe('readUserSettings (#228)', () => {
-      const readInput = { slug: 'demo-sink', userId: 'user-1', actorId: 'user-1' };
+      const readInput = { slug: 'acme.demo-sink', userId: 'user-1', actorId: 'user-1' };
 
       it("reads the user part's schema, required, the user's document and each declared secret, never a value", async () => {
         db.pluginSecret.findMany.mockResolvedValue([{ name: 'personalToken', updatedAt: STORED_AT }] as never);
@@ -1339,7 +1347,7 @@ describe('PluginUnitLifecycleService', () => {
   });
 
   describe('user switch-off', () => {
-    const userInput = { slug: 'demo-sink', userId: 'user-1' };
+    const userInput = { slug: 'acme.demo-sink', userId: 'user-1' };
 
     it('disables under the plugin row share lock, writing only the enabled flag, and emits PluginUnitSwitchedOffEvent for the user (#1149, #1152, #1153)', async () => {
       const before = makeUserRow();

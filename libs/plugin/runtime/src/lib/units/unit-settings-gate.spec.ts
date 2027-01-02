@@ -8,7 +8,7 @@ import { assertHeldSettingsSatisfyGate } from './unit-settings-gate';
 import { PluginServerSettingsRequiredError, PluginUnitConfigRequiredError, PluginUnitScopeError } from './unit.errors';
 
 describe('unit settings gate', () => {
-  const plugin = { slug: 'demo-sink', version: '1.2.0' };
+  const plugin = { slug: 'acme.demo-sink', version: '1.2.0' };
   /** Fails ajv's meta-schema, so it cannot compile. */
   const unusableSchema = { type: 'no-such-type' };
   const requiringSchema = {
@@ -140,7 +140,7 @@ describe('unit settings gate', () => {
   const violations = (keyword: string) =>
     expect.objectContaining({
       constructor: PluginUnitConfigRequiredError,
-      pluginSlug: 'demo-sink',
+      pluginSlug: 'acme.demo-sink',
       issues: expect.arrayContaining([expect.objectContaining({ keyword })]),
     });
 
@@ -250,7 +250,7 @@ describe('unit settings gate', () => {
       const switchOn = gate(makeHouseholdRow({ config: {} }), { schema: unusableSchema });
 
       expect(switchOn).toThrow(
-        expect.objectContaining({ constructor: PluginConfigSchemaUnusableError, slug: 'demo-sink' }),
+        expect.objectContaining({ constructor: PluginConfigSchemaUnusableError, slug: 'acme.demo-sink' }),
       );
       expect(switchOn).not.toThrow(PluginServerSettingsRequiredError);
     });
@@ -338,7 +338,7 @@ describe('unit settings gate', () => {
       const conforming = makeHouseholdRow({ config: { webhookUrl: 'https://retained.test' } });
 
       expect(gate(conforming, parts)).toThrow(
-        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'acme.demo-sink' }),
       );
       expect(gate(conforming, parts, 'household', {}, { serverSecrets: ['token'] })).toThrow(
         PluginUnitConfigRequiredError,
@@ -357,7 +357,7 @@ describe('unit settings gate', () => {
 
     for (const existing of [null, makeHouseholdRow({ enabled: true, config: { webhookUrl: 42 } })]) {
       expect(gate(existing, { serverSchema: unusableSchema }, 'server')).toThrow(
-        expect.objectContaining({ constructor: PluginUnitScopeError, pluginSlug: 'demo-sink', scope: 'server' }),
+        expect.objectContaining({ constructor: PluginUnitScopeError, pluginSlug: 'acme.demo-sink', scope: 'server' }),
       );
     }
 
@@ -379,7 +379,7 @@ describe('unit settings gate', () => {
 
     const serverRefusal = expect.objectContaining({
       constructor: PluginServerSettingsRequiredError,
-      pluginSlug: 'demo-sink',
+      pluginSlug: 'acme.demo-sink',
     });
 
     it('refuses a switch-on while the server document fails, before the household document is judged (#697)', () => {
@@ -580,7 +580,9 @@ describe('unit settings gate', () => {
       expect(userGate(makeUserRow(), { user: { schema: unusableSchema } })).toThrow(PluginConfigSchemaUnusableError);
       expect(
         userGate(makeUserRow(), { serverSchema: requiringSchema, user: { schema: {} } }, 'household', {}, {}),
-      ).toThrow(expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }));
+      ).toThrow(
+        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'acme.demo-sink' }),
+      );
     });
 
     it("judges a user's settings under a server-scope manifest, which a household could not switch on (#225, #228)", () => {

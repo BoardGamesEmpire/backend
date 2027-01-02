@@ -49,7 +49,7 @@ describe('PluginLoadRecorder', () => {
     db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 0 });
     db.$transaction.mockImplementation((cb) => cb(db));
     // The plugin row still names what is being recorded, unless a spec says otherwise.
-    db.plugin.findFirst.mockResolvedValue({ id: 'demo-sink-id' } as never);
+    db.plugin.findFirst.mockResolvedValue({ id: 'acme.demo-sink-id' } as never);
     recorder = new PluginLoadRecorder(
       db as unknown as DatabaseService,
       scope as unknown as SystemActorScope,
@@ -73,15 +73,15 @@ describe('PluginLoadRecorder', () => {
   });
 
   it('records the artifact a plugin was loaded from, with this process and its role (#1094)', async () => {
-    await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+    await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
 
     expect(db.pluginProcessLoad.upsert).toHaveBeenCalledTimes(1);
     expect(db.pluginProcessLoad.upsert).toHaveBeenCalledWith({
-      where: { processId_slug: { processId: recorder.processId, slug: 'demo-sink' } },
+      where: { processId_slug: { processId: recorder.processId, slug: 'acme.demo-sink' } },
       create: {
         processId: recorder.processId,
         processRole: 'api',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         sha256: sha('a'),
         installedAt,
         ready: false,
@@ -119,7 +119,7 @@ describe('PluginLoadRecorder', () => {
       }) as never);
       db.plugin.findFirst.mockImplementation((() => {
         seen.push('ask plugin');
-        return Promise.resolve({ id: 'demo-sink-id' });
+        return Promise.resolve({ id: 'acme.demo-sink-id' });
       }) as never);
       db.pluginProcessLoad.upsert.mockImplementation((() => {
         seen.push('upsert');
@@ -132,14 +132,14 @@ describe('PluginLoadRecorder', () => {
     it.each<[string, () => Promise<unknown>, string[]]>([
       [
         'record()',
-        () => recorder.record(loadOf('demo-sink', sha('a'))),
+        () => recorder.record(loadOf('acme.demo-sink', sha('a'))),
         ['begin', lock, 'ask plugin', 'upsert', 'commit'],
       ],
       [
         'recordNotRunning()',
         () =>
           recorder.recordNotRunning(
-            'demo-sink',
+            'acme.demo-sink',
             sha('a'),
             installedAt,
             PluginNotRunningReason.SeparateProcessUnavailable,
@@ -149,16 +149,16 @@ describe('PluginLoadRecorder', () => {
       [
         'markReady()',
         async () => {
-          await recorder.record(loadOf('demo-sink', sha('a')));
+          await recorder.record(loadOf('acme.demo-sink', sha('a')));
           seen.length = 0;
-          await recorder.markReady('demo-sink');
+          await recorder.markReady('acme.demo-sink');
         },
         ['begin', lock, 'upsert', 'commit'],
       ],
       [
         'a heartbeat rewrite',
         async () => {
-          await recorder.record(loadOf('demo-sink', sha('a')));
+          await recorder.record(loadOf('acme.demo-sink', sha('a')));
           seen.length = 0;
           await recorder.heartbeat();
         },
@@ -175,10 +175,10 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('records a load while the plugin row still names it (#1180)', async () => {
-      await expect(recorder.record(loadOf('demo-sink', sha('a')))).resolves.toBe(true);
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('a')))).resolves.toBe(true);
 
       expect(db.plugin.findFirst).toHaveBeenCalledWith({
-        where: { id: 'demo-sink-id', enabled: true, uninstalledAt: null, installedSha256: sha('a'), installedAt },
+        where: { id: 'acme.demo-sink-id', enabled: true, uninstalledAt: null, installedSha256: sha('a'), installedAt },
         select: { id: true },
       });
       expect(seen).toContain('upsert');
@@ -187,9 +187,9 @@ describe('PluginLoadRecorder', () => {
     it('refuses a load whose plugin row has moved on, and no heartbeat records it later (#1180)', async () => {
       db.plugin.findFirst.mockResolvedValue(null);
 
-      await expect(recorder.record(loadOf('demo-sink', sha('a')))).resolves.toBe(false);
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('a')))).resolves.toBe(false);
       await recorder.heartbeat();
-      await recorder.markReady('demo-sink');
+      await recorder.markReady('acme.demo-sink');
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
     });
@@ -198,7 +198,7 @@ describe('PluginLoadRecorder', () => {
       let getLock!: () => void;
       db.$executeRaw.mockImplementationOnce((() => new Promise((resolve) => (getLock = () => resolve(0)))) as never);
       db.plugin.findFirst.mockResolvedValue(null);
-      const recording = recorder.record(loadOf('demo-sink', sha('a')));
+      const recording = recorder.record(loadOf('acme.demo-sink', sha('a')));
       await settle();
 
       await recorder.heartbeat();
@@ -211,9 +211,9 @@ describe('PluginLoadRecorder', () => {
     });
 
     it("a refused record leaves the plugin's earlier record in place (#1180)", async () => {
-      await recorder.record(loadOf('demo-sink', sha('a')));
+      await recorder.record(loadOf('acme.demo-sink', sha('a')));
       db.plugin.findFirst.mockResolvedValue(null);
-      await expect(recorder.record(loadOf('demo-sink', sha('b')))).resolves.toBe(false);
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('b')))).resolves.toBe(false);
       db.pluginProcessLoad.upsert.mockClear();
 
       await recorder.heartbeat();
@@ -223,7 +223,7 @@ describe('PluginLoadRecorder', () => {
 
     it('a record that fails before its write is still written by the next heartbeat, though every row refreshes (#1180)', async () => {
       db.$transaction.mockRejectedValueOnce(new Error('timed out waiting for the lock'));
-      await expect(recorder.record(loadOf('demo-sink', sha('a')))).rejects.toThrow('timed out');
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('a')))).rejects.toThrow('timed out');
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
 
       await recorder.heartbeat();
@@ -234,7 +234,7 @@ describe('PluginLoadRecorder', () => {
     it('answers true once shutdown has begun, and writes nothing (#1180)', async () => {
       await recorder.beforeApplicationShutdown();
 
-      await expect(recorder.record(loadOf('demo-sink', sha('a')))).resolves.toBe(true);
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('a')))).resolves.toBe(true);
 
       expect(seen).toEqual([]);
     });
@@ -327,35 +327,35 @@ describe('PluginLoadRecorder', () => {
     const readiness = () => db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.ready);
 
     it('records a load as not ready, and ready once the loader says so (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
 
       expect(readiness()).toEqual([false, true]);
       expect(db.pluginProcessLoad.upsert).toHaveBeenLastCalledWith({
-        where: { processId_slug: { processId: recorder.processId, slug: 'demo-sink' } },
-        create: expect.objectContaining({ slug: 'demo-sink', sha256: sha('a'), installedAt, ready: true }),
+        where: { processId_slug: { processId: recorder.processId, slug: 'acme.demo-sink' } },
+        create: expect.objectContaining({ slug: 'acme.demo-sink', sha256: sha('a'), installedAt, ready: true }),
         update: expect.objectContaining({ sha256: sha('a'), installedAt, ready: true }),
       });
     });
 
     it('keeps the original load time when it marks a load ready (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
 
       const [recorded, marked] = db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.loadedAt);
       expect(marked).toBe(recorded);
     });
 
     it('writes nothing for a plugin it never recorded (#1083)', async () => {
-      await recorder.markReady('demo-sink');
+      await recorder.markReady('acme.demo-sink');
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
     });
 
     it('a failed readiness write rejects, and the next heartbeat writes it again though every row refreshes (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.markReady('demo-sink')).rejects.toThrow('db blip');
+      await expect(recorder.markReady('acme.demo-sink')).rejects.toThrow('db blip');
       db.pluginProcessLoad.upsert.mockClear();
       // The row is there, holding the `ready: false` the record wrote.
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
@@ -366,9 +366,9 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('rewrites only once after a failed write, while every row refreshes (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.markReady('demo-sink')).rejects.toThrow('db blip');
+      await expect(recorder.markReady('acme.demo-sink')).rejects.toThrow('db blip');
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
       await recorder.heartbeat();
       db.pluginProcessLoad.upsert.mockClear();
@@ -379,7 +379,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a load marked ready while a rewrite is writing its row is written again by the next heartbeat (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
       // The row has gone missing, so this heartbeat rewrites it; its write
       // is held open, carrying the `ready: false` memory held when it began.
@@ -392,7 +392,7 @@ describe('PluginLoadRecorder', () => {
       expect(readiness()).toEqual([false]);
 
       // The ready write lands first, then the held rewrite lands over it.
-      await recorder.markReady('demo-sink');
+      await recorder.markReady('acme.demo-sink');
       release();
       await rewriting;
       db.pluginProcessLoad.upsert.mockClear();
@@ -404,7 +404,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a rewrite that reaches a record after it was marked ready writes it ready (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
       // markReady sets memory before its write, which is held open; a
       // rewrite starting then reads the record from memory.
@@ -412,7 +412,7 @@ describe('PluginLoadRecorder', () => {
       db.pluginProcessLoad.upsert.mockImplementationOnce(
         () => new Promise((resolve) => (release = () => resolve(undefined as never))) as never,
       );
-      const marking = recorder.markReady('demo-sink');
+      const marking = recorder.markReady('acme.demo-sink');
 
       await recorder.heartbeat();
       release();
@@ -422,9 +422,9 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a failed rewrite of a failed write is tried again by the next heartbeat (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.markReady('demo-sink')).rejects.toThrow('db blip');
+      await expect(recorder.markReady('acme.demo-sink')).rejects.toThrow('db blip');
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db down'));
@@ -438,7 +438,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a tick that finds a rewrite under way refreshes the heartbeat and skips the rewrite (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       const release = holdNextUpsert();
@@ -461,7 +461,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it("a tick still refreshes the heartbeat while an earlier tick's rewrite never settles (#1083)", async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       // A rewrite stuck on a half-open connection.
       db.pluginProcessLoad.upsert.mockImplementationOnce(() => new Promise(() => undefined) as never);
@@ -480,7 +480,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a rewrite needed while one is under way runs on a later tick once the first has finished (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
       try {
@@ -505,13 +505,13 @@ describe('PluginLoadRecorder', () => {
 
     it('a load recorded again while a rewrite is writing its row is written again by the next heartbeat (#1083)', async () => {
       const reinstalledAt = new Date('2026-11-02T00:00:00Z');
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       // The rewrite's write of the first record is held open.
       const release = holdNextUpsert();
       const rewriting = recorder.heartbeat();
       await settle();
 
-      await recorder.record(loadOf('demo-sink', sha('b'), reinstalledAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('b'), reinstalledAt));
       release();
       await rewriting;
       db.pluginProcessLoad.upsert.mockClear();
@@ -534,18 +534,18 @@ describe('PluginLoadRecorder', () => {
     const readiness = () => db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.ready);
 
     it('marks a ready load not ready, and ready again once the loader or the supervisor says so', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
-      await recorder.markNotReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
+      await recorder.markNotReady('acme.demo-sink');
 
       expect(readiness()).toEqual([false, true, false]);
       expect(db.pluginProcessLoad.upsert).toHaveBeenLastCalledWith({
-        where: { processId_slug: { processId: recorder.processId, slug: 'demo-sink' } },
-        create: expect.objectContaining({ slug: 'demo-sink', sha256: sha('a'), installedAt, ready: false }),
+        where: { processId_slug: { processId: recorder.processId, slug: 'acme.demo-sink' } },
+        create: expect.objectContaining({ slug: 'acme.demo-sink', sha256: sha('a'), installedAt, ready: false }),
         update: expect.objectContaining({ sha256: sha('a'), installedAt, ready: false, notRunningReason: null }),
       });
 
-      await recorder.markReady('demo-sink');
+      await recorder.markReady('acme.demo-sink');
 
       expect(readiness()).toEqual([false, true, false, true]);
     });
@@ -553,36 +553,36 @@ describe('PluginLoadRecorder', () => {
     // The plugin was loaded once, and stays so: its artifact directory is
     // kept by the same record throughout.
     it('keeps the original load time when it marks a load not ready', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
-      await recorder.markNotReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
+      await recorder.markNotReady('acme.demo-sink');
 
       const loadedAt = db.pluginProcessLoad.upsert.mock.calls.map(([args]) => args.create.loadedAt);
       expect(loadedAt[2]).toBe(loadedAt[0]);
     });
 
     it('writes nothing for a plugin it never recorded', async () => {
-      await recorder.markNotReady('demo-sink');
+      await recorder.markNotReady('acme.demo-sink');
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
     });
 
     it('writes nothing once shutdown has begun', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       await recorder.withdrawLoadRecords();
       db.pluginProcessLoad.upsert.mockClear();
 
-      await recorder.markNotReady('demo-sink');
+      await recorder.markNotReady('acme.demo-sink');
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
     });
 
     it('a failed not-ready write rejects, and the next heartbeat writes it again though every row refreshes', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.markNotReady('demo-sink')).rejects.toThrow('db blip');
+      await expect(recorder.markNotReady('acme.demo-sink')).rejects.toThrow('db blip');
       db.pluginProcessLoad.upsert.mockClear();
       // The row is there, holding the `ready: true` written before.
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
@@ -596,10 +596,10 @@ describe('PluginLoadRecorder', () => {
     // process has gone, saying ready until the first can be written (#197).
     it("a heartbeat rewrite goes on past a row it can't write, and writes the not-ready rows after it", async () => {
       await recorder.record(loadOf('first-sink', sha('a'), installedAt));
-      await recorder.record(loadOf('demo-sink', sha('b'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('b'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.markNotReady('demo-sink')).rejects.toThrow('db blip');
+      await expect(recorder.markNotReady('acme.demo-sink')).rejects.toThrow('db blip');
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.upsert.mockImplementation((async (args: { create: { slug: string } }) => {
         if (args.create.slug === 'first-sink') {
@@ -615,16 +615,16 @@ describe('PluginLoadRecorder', () => {
 
       expect(db.pluginProcessLoad.upsert.mock.calls.map(([args]) => [args.create.slug, args.create.ready])).toEqual([
         ['first-sink', false],
-        ['demo-sink', false],
+        ['acme.demo-sink', false],
       ]);
       expect(error).toHaveBeenCalledWith(expect.stringContaining('first-sink'), expect.stringContaining('row locked'));
       error.mockRestore();
     });
 
     it('a heartbeat rewrite that reaches a record marked not ready writes it not ready', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
-      await recorder.markNotReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
+      await recorder.markNotReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockClear();
       // The row has gone missing, so the heartbeat writes it again.
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 0 });
@@ -639,15 +639,15 @@ describe('PluginLoadRecorder', () => {
     // writes of one row can land in either order, and the later one in the
     // database need not be the later one asked for.
     it('a write of a record while another of it is still in flight is written again by the next heartbeat', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockClear();
       // The not-ready write is held open, and lands after the ready one.
       const release = holdNextUpsert();
-      const markingNotReady = recorder.markNotReady('demo-sink');
+      const markingNotReady = recorder.markNotReady('acme.demo-sink');
       await settle();
 
-      await recorder.markReady('demo-sink');
+      await recorder.markReady('acme.demo-sink');
       release();
       await markingNotReady;
       expect(readiness()).toEqual([false, true]);
@@ -665,10 +665,10 @@ describe('PluginLoadRecorder', () => {
     });
 
     it("writes of different plugins' records in flight together need no rewrite", async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       await recorder.record(loadOf('other-sink', sha('b'), installedAt));
       const release = holdNextUpsert();
-      const first = recorder.markReady('demo-sink');
+      const first = recorder.markReady('acme.demo-sink');
       await settle();
 
       await recorder.markReady('other-sink');
@@ -699,16 +699,16 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('writes a load marked ready as not ready until the host serves (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
 
       expect(readiness()).toEqual([false, false]);
       expect(updatedReadiness()).toEqual([false, false]);
     });
 
     it('writes the loads already marked ready as ready once the host serves, and no other (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       await recorder.record(loadOf('half-loaded', sha('b'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
 
@@ -717,7 +717,7 @@ describe('PluginLoadRecorder', () => {
       expect(db.pluginProcessLoad.upsert).toHaveBeenCalledTimes(1);
       expect(db.pluginProcessLoad.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { processId_slug: { processId: recorder.processId, slug: 'demo-sink' } },
+          where: { processId_slug: { processId: recorder.processId, slug: 'acme.demo-sink' } },
           create: expect.objectContaining({ ready: true }),
           update: expect.objectContaining({ ready: true }),
         }),
@@ -726,15 +726,15 @@ describe('PluginLoadRecorder', () => {
 
     it('writes a load marked ready after the host serves as ready at once (#1083)', async () => {
       await recorder.markServing();
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
 
       expect(readiness()).toEqual([false, true]);
     });
 
     it('a heartbeat rewrite before the host serves keeps a ready load not ready, and one after writes it ready (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 0 });
 
@@ -750,14 +750,14 @@ describe('PluginLoadRecorder', () => {
 
     it('logs a failed write and resolves, and the next heartbeat writes it again (#1083)', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
 
       await expect(recorder.markServing()).resolves.toBeUndefined();
       // Through logFailure, so the record keeps the stack (#1426).
       expect(error).toHaveBeenCalledWith(
-        expect.stringContaining("plugin 'demo-sink' is served"),
+        expect.stringContaining("plugin 'acme.demo-sink' is served"),
         expect.stringContaining('Error: db blip'),
       );
 
@@ -770,8 +770,8 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('writes nothing once the records are withdrawn (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       await recorder.withdrawLoadRecords();
       db.pluginProcessLoad.upsert.mockClear();
 
@@ -781,8 +781,8 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('writes nothing on a second call (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       await recorder.markServing();
       db.pluginProcessLoad.upsert.mockClear();
 
@@ -793,8 +793,8 @@ describe('PluginLoadRecorder', () => {
   });
 
   it('a host that says nothing of when it serves writes a load ready as soon as it is marked, and markServing() writes nothing (#1083)', async () => {
-    await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-    await recorder.markReady('demo-sink');
+    await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+    await recorder.markReady('acme.demo-sink');
     db.pluginProcessLoad.upsert.mockClear();
 
     await recorder.markServing();
@@ -826,7 +826,7 @@ describe('PluginLoadRecorder', () => {
 
     it('is written again by the heartbeat, with its original load time, when fewer rows refresh than were recorded', async () => {
       const otherInstalledAt = new Date('2026-10-02T00:00:00Z');
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       await recorder.record(loadOf('other-sink', sha('b'), otherInstalledAt));
       await recorder.markReady('other-sink');
       const [first, second] = rewrites();
@@ -839,7 +839,7 @@ describe('PluginLoadRecorder', () => {
       // The install marker and readiness come back with the row (#1083).
       expect(rewrites()).toEqual([
         {
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           sha256: sha('a'),
           installedAt,
           ready: false,
@@ -865,14 +865,14 @@ describe('PluginLoadRecorder', () => {
 
     it('is written by the next heartbeat when its first write failed', async () => {
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db blip'));
-      await expect(recorder.record(loadOf('demo-sink', sha('a'), installedAt))).rejects.toThrow('db blip');
+      await expect(recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt))).rejects.toThrow('db blip');
 
       await recorder.heartbeat();
 
       expect(rewrites()).toEqual([
         expect.anything(),
         {
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           sha256: sha('a'),
           installedAt,
           ready: false,
@@ -883,7 +883,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('is not written again while every row refreshes', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.updateMany.mockResolvedValue({ count: 1 });
 
@@ -893,7 +893,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('is not written again once shutdown has deleted the rows', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       await recorder.beforeApplicationShutdown();
       db.pluginProcessLoad.upsert.mockClear();
 
@@ -903,7 +903,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('a failed rewrite is swallowed, and the next heartbeat tries again', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       db.pluginProcessLoad.upsert.mockClear();
       db.pluginProcessLoad.upsert.mockRejectedValueOnce(new Error('db down'));
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
@@ -940,7 +940,7 @@ describe('PluginLoadRecorder', () => {
   // its gRPC server before the shutdown hooks run; the hook then runs too.
   describe('withdrawing the load records ahead of shutdown (#1083)', () => {
     it("deletes this process's records once, however often it is called, the shutdown hook included (#1083)", async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
 
       await recorder.withdrawLoadRecords();
       await recorder.withdrawLoadRecords();
@@ -952,12 +952,12 @@ describe('PluginLoadRecorder', () => {
     });
 
     it('writes nothing after the records are withdrawn (#1083)', async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       await recorder.withdrawLoadRecords();
       db.pluginProcessLoad.upsert.mockClear();
 
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
       await recorder.heartbeat();
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
@@ -1012,7 +1012,7 @@ describe('PluginLoadRecorder', () => {
 
     it("waits for a record's write in flight before it deletes the rows, so none outlives a clean shutdown (#1083)", async () => {
       const release = holdAndNote();
-      const recording = recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      const recording = recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       const stopping = recorder.beforeApplicationShutdown();
       await settle();
       expect(seen).toEqual([]);
@@ -1025,7 +1025,7 @@ describe('PluginLoadRecorder', () => {
     });
 
     it("waits for a heartbeat's rewrite in flight before it deletes the rows (#1083)", async () => {
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
       const release = holdAndNote();
       const ticking = recorder.heartbeat();
       await settle();
@@ -1043,8 +1043,8 @@ describe('PluginLoadRecorder', () => {
     it('writes nothing for a record() or markReady() after shutdown began (#1083)', async () => {
       await recorder.beforeApplicationShutdown();
 
-      await recorder.record(loadOf('demo-sink', sha('a'), installedAt));
-      await recorder.markReady('demo-sink');
+      await recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
+      await recorder.markReady('acme.demo-sink');
 
       expect(db.pluginProcessLoad.upsert).not.toHaveBeenCalled();
     });
@@ -1061,7 +1061,7 @@ describe('PluginLoadRecorder', () => {
       jest.useFakeTimers();
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       db.pluginProcessLoad.upsert.mockImplementationOnce(() => new Promise(() => undefined) as never);
-      void recorder.record(loadOf('demo-sink', sha('a'), installedAt));
+      void recorder.record(loadOf('acme.demo-sink', sha('a'), installedAt));
 
       try {
         const stopping = recorder.beforeApplicationShutdown();

@@ -65,7 +65,7 @@ describe('server consent acts (#1336)', () => {
    * widened to this workspace's build stamp.
    */
   const manifestWith = (checks: readonly Check[]): PluginManifest => {
-    const slug = `srv-${randomUUID().slice(0, 8)}`;
+    const slug = `e2e.srv-${randomUUID().slice(0, 8)}`;
 
     return buildPluginManifest({
       slug,
@@ -74,7 +74,6 @@ describe('server consent acts (#1336)', () => {
       bgeCompat: '>=0.0.0',
       events: { emits: [`plugin.${slug}.digest-sent`] },
       jobs: { queues: [`plugin.${slug}.digest`] },
-      storage: { ownTables: [`plugin_${slug.replace(/-/g, '_')}_digests`] },
       permissions: { checks: [...checks] },
     });
   };

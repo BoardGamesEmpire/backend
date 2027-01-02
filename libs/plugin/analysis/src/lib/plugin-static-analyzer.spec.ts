@@ -21,7 +21,7 @@ describe('PluginStaticAnalyzer', () => {
   let rootDir: string;
 
   const codeRoot = (): PluginCodeRoot => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     rootDir,
     packageJsonPath: join(rootDir, 'package.json'),
   });
@@ -39,7 +39,7 @@ describe('PluginStaticAnalyzer', () => {
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'bge-static-analysis-'));
-    await write('package.json', JSON.stringify({ name: 'demo-sink', version: '1.2.0', main: 'index.js' }));
+    await write('package.json', JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', main: 'index.js' }));
   });
 
   afterEach(async () => {
@@ -239,7 +239,11 @@ describe('PluginStaticAnalyzer', () => {
   it('screens package.json dependencies by name: a forbidden dependency gates without scanning vendored source', async () => {
     await write(
       'package.json',
-      JSON.stringify({ name: 'demo-sink', version: '1.2.0', dependencies: { axios: '^1.7.0', lodash: '^4.17.21' } }),
+      JSON.stringify({
+        name: 'acme.demo-sink',
+        version: '1.2.0',
+        dependencies: { axios: '^1.7.0', lodash: '^4.17.21' },
+      }),
     );
     await write('index.js', 'export const ok = true;\n');
 
@@ -259,7 +263,10 @@ describe('PluginStaticAnalyzer', () => {
 
   // npm reads both files past a byte order mark, so the scan must too, or the mark hides what they name.
   it('screens a package.json and a package-lock.json that start with a byte order mark (#1855)', async () => {
-    await write('package.json', `\uFEFF${JSON.stringify({ name: 'demo-sink', dependencies: { axios: '^1.7.0' } })}`);
+    await write(
+      'package.json',
+      `\uFEFF${JSON.stringify({ name: 'acme.demo-sink', dependencies: { axios: '^1.7.0' } })}`,
+    );
     await write(
       'package-lock.json',
       `\uFEFF${JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/undici': { version: '7.0.0' } } })}`,
@@ -319,7 +326,7 @@ describe('PluginStaticAnalyzer', () => {
         JSON.stringify({
           lockfileVersion: 3,
           packages: {
-            '': { name: 'demo-sink' },
+            '': { name: 'acme.demo-sink' },
             'node_modules/lodash': { version: '4.17.21' },
             'node_modules/some-lib/node_modules/@bge/database': { version: '0.0.1' },
           },
@@ -344,13 +351,13 @@ describe('PluginStaticAnalyzer', () => {
     it('does not gate a DEV-only package that appears in the lockfile', async () => {
       await write(
         'package.json',
-        JSON.stringify({ name: 'demo-sink', version: '1.2.0', devDependencies: { axios: '^1.7.0' } }),
+        JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', devDependencies: { axios: '^1.7.0' } }),
       );
       await write(
         'package-lock.json',
         JSON.stringify({
           lockfileVersion: 3,
-          packages: { '': { name: 'demo-sink' }, 'node_modules/axios': { version: '1.7.0', dev: true } },
+          packages: { '': { name: 'acme.demo-sink' }, 'node_modules/axios': { version: '1.7.0', dev: true } },
         }),
       );
 
@@ -368,7 +375,7 @@ describe('PluginStaticAnalyzer', () => {
         JSON.stringify({
           lockfileVersion: 3,
           packages: {
-            '': { name: 'demo-sink' },
+            '': { name: 'acme.demo-sink' },
             'node_modules/some-sdk': { version: '2.0.0' },
             'node_modules/some-sdk/node_modules/axios': { version: '1.7.0' },
           },
@@ -386,13 +393,13 @@ describe('PluginStaticAnalyzer', () => {
     it('still gates when the same package is DECLARED directly', async () => {
       await write(
         'package.json',
-        JSON.stringify({ name: 'demo-sink', version: '1.2.0', dependencies: { axios: '^1.7.0' } }),
+        JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', dependencies: { axios: '^1.7.0' } }),
       );
       await write(
         'package-lock.json',
         JSON.stringify({
           lockfileVersion: 3,
-          packages: { '': { name: 'demo-sink' }, 'node_modules/axios': { version: '1.7.0' } },
+          packages: { '': { name: 'acme.demo-sink' }, 'node_modules/axios': { version: '1.7.0' } },
         }),
       );
 
@@ -565,7 +572,7 @@ describe('PluginStaticAnalyzer', () => {
 
       expect(report.truncated).toBe(true);
       expect(logger.warn).toHaveBeenCalledTimes(1);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"));
       // The default logger is a no-op: a plugin author's tool gets no log noise it did not ask for.
       await expect(analyzer.analyze(codeRoot(), { deepScan: false })).resolves.toMatchObject({ truncated: true });
     });
@@ -576,7 +583,7 @@ describe('PluginStaticAnalyzer', () => {
       await write(
         'package.json',
         JSON.stringify({
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           version: '1.2.0',
           optionalDependencies: { axios: '^1.7.0' },
           peerDependencies: { '@prisma/client': '^6.0.0' },
@@ -595,7 +602,7 @@ describe('PluginStaticAnalyzer', () => {
     it('screens devDependencies at WARNING severity — not installed in a production tree', async () => {
       await write(
         'package.json',
-        JSON.stringify({ name: 'demo-sink', version: '1.2.0', devDependencies: { axios: '^1.7.0' } }),
+        JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', devDependencies: { axios: '^1.7.0' } }),
       );
 
       const report = await analyze();
@@ -609,7 +616,7 @@ describe('PluginStaticAnalyzer', () => {
     it('screens bundleDependencies, which ship inside the tarball', async () => {
       await write(
         'package.json',
-        JSON.stringify({ name: 'demo-sink', version: '1.2.0', bundleDependencies: ['undici', 'lodash'] }),
+        JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', bundleDependencies: ['undici', 'lodash'] }),
       );
 
       const report = await analyze();
@@ -620,7 +627,7 @@ describe('PluginStaticAnalyzer', () => {
     it('resolves an npm: alias range — a rename must not defeat name screening', async () => {
       await write(
         'package.json',
-        JSON.stringify({ name: 'demo-sink', version: '1.2.0', dependencies: { 'my-http': 'npm:axios@^1.7.0' } }),
+        JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', dependencies: { 'my-http': 'npm:axios@^1.7.0' } }),
       );
       await write('index.js', "const http = require('my-http');\nmodule.exports = http;\n");
 
@@ -639,7 +646,7 @@ describe('PluginStaticAnalyzer', () => {
         JSON.stringify({
           lockfileVersion: 3,
           packages: {
-            '': { name: 'demo-sink' },
+            '': { name: 'acme.demo-sink' },
             'node_modules/my-http': { name: 'axios', version: '1.19.0' },
           },
         }),
@@ -672,7 +679,7 @@ describe('PluginStaticAnalyzer', () => {
       await write(
         'package.json',
         JSON.stringify({
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           version: '1.2.0',
           devDependencies: { axios: '^1.7.0' },
           bundleDependencies: ['axios'],
@@ -693,7 +700,7 @@ describe('PluginStaticAnalyzer', () => {
       await write(
         'package.json',
         JSON.stringify({
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           version: '1.2.0',
           bundleDependencies: ['axios'],
           devDependencies: { axios: '^1.7.0' },
@@ -709,7 +716,7 @@ describe('PluginStaticAnalyzer', () => {
       await write(
         'package.json',
         JSON.stringify({
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           version: '1.2.0',
           devDependencies: { 'my-http': 'npm:axios@^1.7.0' },
           bundleDependencies: ['my-http', 42],
@@ -729,7 +736,7 @@ describe('PluginStaticAnalyzer', () => {
       await write(
         'package.json',
         JSON.stringify({
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           version: '1.2.0',
           dependencies: { axios: '^1.7.0' },
           bundleDependencies: ['axios'],

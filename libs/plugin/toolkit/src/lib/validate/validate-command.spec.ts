@@ -41,14 +41,19 @@ const exists = (path: string): Promise<boolean> =>
   );
 
 const MANIFEST = JSON.stringify(buildPluginManifest({ bgeCompat: '>=0.0.0' }));
-const PACKAGE_JSON = JSON.stringify({ main: 'dist/index.js', name: 'demo-sink', type: 'module', version: '1.2.0' });
+const PACKAGE_JSON = JSON.stringify({
+  main: 'dist/index.js',
+  name: 'acme.demo-sink',
+  type: 'module',
+  version: '1.2.0',
+});
 
-/** The entries of a plugin artifact that passes every check, under `demo-sink-1.2.0/`. */
+/** The entries of a plugin artifact that passes every check, under `acme.demo-sink-1.2.0/`. */
 const PLUGIN_ENTRIES: readonly PluginTarballEntry[] = [
-  { name: 'demo-sink-1.2.0/', type: 'directory' },
-  { content: 'export const activate = () => undefined;\n', name: 'demo-sink-1.2.0/dist/index.js' },
-  { content: MANIFEST, name: 'demo-sink-1.2.0/manifest.json' },
-  { content: PACKAGE_JSON, name: 'demo-sink-1.2.0/package.json' },
+  { name: 'acme.demo-sink-1.2.0/', type: 'directory' },
+  { content: 'export const activate = () => undefined;\n', name: 'acme.demo-sink-1.2.0/dist/index.js' },
+  { content: MANIFEST, name: 'acme.demo-sink-1.2.0/manifest.json' },
+  { content: PACKAGE_JSON, name: 'acme.demo-sink-1.2.0/package.json' },
 ];
 
 /** `PLUGIN_ENTRIES` with `content` as the text of its `file`. */
@@ -88,7 +93,7 @@ describe('runValidate (#1093)', () => {
   });
 
   const writeArtifact = async (entries: readonly PluginTarballEntry[]): Promise<string> => {
-    const path = join(await mkdtemp(join(root, 'artifact-')), 'demo-sink-1.2.0.tgz');
+    const path = join(await mkdtemp(join(root, 'artifact-')), 'acme.demo-sink-1.2.0.tgz');
     await writeFile(path, await buildPluginTarball(entries));
 
     return path;
@@ -148,7 +153,7 @@ describe('runValidate (#1093)', () => {
             'package-lock.json': JSON.stringify({
               lockfileVersion: 3,
               packages: {
-                '': { name: 'demo-sink', version: '1.2.0' },
+                '': { name: 'acme.demo-sink', version: '1.2.0' },
                 'node_modules/dep': {
                   resolved: 'http://alice:s3cr3t@registry.example/dep-1.0.0.tgz',
                   version: '1.0.0',
@@ -232,7 +237,7 @@ describe('runValidate (#1093)', () => {
       async (_field, manifest, issue) => {
         const pluginDir = await writePluginFixture(root, {
           manifest,
-          packageJson: { name: 'demo-sink', version: '1.2.0' },
+          packageJson: { name: 'acme.demo-sink', version: '1.2.0' },
         });
 
         const report = await runValidate(pluginDir, OPTIONS);
@@ -274,7 +279,7 @@ describe('runValidate (#1093)', () => {
       'stays quiet about earlier plugin artifacts in the default build output folder',
       async () => {
         const pluginDir = await writePluginFixture(root, {
-          files: { 'bge-artifacts/demo-sink-1.1.0.tgz': 'not really gzip\n' },
+          files: { 'bge-artifacts/acme.demo-sink-1.1.0.tgz': 'not really gzip\n' },
           packageJson: { files: ['dist', 'bge-artifacts'] },
         });
 
@@ -307,7 +312,7 @@ describe('runValidate (#1093)', () => {
         const packageJson = {
           files: ['dist'],
           main: 'dist/index.js',
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           type: 'module',
           version: '1.3.0',
         };
@@ -370,7 +375,7 @@ describe('runValidate (#1093)', () => {
       const report = await runValidate(
         await writeArtifact([
           ...PLUGIN_ENTRIES,
-          { content: "import axios from 'axios';\n", name: 'demo-sink-1.2.0/dist/http.js' },
+          { content: "import axios from 'axios';\n", name: 'acme.demo-sink-1.2.0/dist/http.js' },
         ]),
         OPTIONS,
       );
@@ -383,10 +388,14 @@ describe('runValidate (#1093)', () => {
     it.each<[string, PluginTarballEntry, string]>([
       [
         'a symbolic link',
-        { linkname: '/etc/passwd', name: 'demo-sink-1.2.0/dist/link.js', type: 'symlink' },
+        { linkname: '/etc/passwd', name: 'acme.demo-sink-1.2.0/dist/link.js', type: 'symlink' },
         'entry-type',
       ],
-      ['a name that climbs out of the folder', { content: 'x', name: 'demo-sink-1.2.0/../escape.js' }, 'unsafe-path'],
+      [
+        'a name that climbs out of the folder',
+        { content: 'x', name: 'acme.demo-sink-1.2.0/../escape.js' },
+        'unsafe-path',
+      ],
       ['a second top-level folder', { content: 'x', name: 'other-1.0.0/index.js' }, 'top-level'],
     ])('refuses %s with the archive rule the server applies', async (_name, entry, rule) => {
       const report = await runValidate(await writeArtifact([...PLUGIN_ENTRIES, entry]), OPTIONS);
@@ -452,7 +461,7 @@ describe('runValidate (#1093)', () => {
       });
       const current = await writeArtifact([
         ...PLUGIN_ENTRIES.filter((entry) => !entry.name.endsWith('manifest.json')),
-        { content: JSON.stringify(next), name: 'demo-sink-1.2.0/manifest.json' },
+        { content: JSON.stringify(next), name: 'acme.demo-sink-1.2.0/manifest.json' },
       ]);
 
       const report = await runValidate(current, { ...OPTIONS, against: previous });
@@ -465,7 +474,7 @@ describe('runValidate (#1093)', () => {
     it('reports one the server would refuse as AGAINST_UNREADABLE, naming the archive rule', async () => {
       const previous = await writeArtifact([
         ...PLUGIN_ENTRIES,
-        { linkname: '/etc/passwd', name: 'demo-sink-1.2.0/dist/link.js', type: 'symlink' },
+        { linkname: '/etc/passwd', name: 'acme.demo-sink-1.2.0/dist/link.js', type: 'symlink' },
       ]);
 
       const report = await runValidate(await writeArtifact(PLUGIN_ENTRIES), { ...OPTIONS, against: previous });

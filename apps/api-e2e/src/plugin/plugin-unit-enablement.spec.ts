@@ -328,9 +328,13 @@ describe('plugin unit enablement + feature state (#323)', () => {
       const gone = await sendSwitchOn(baseUrl, owner, { householdId: household.id }, plugin.slug, body).expect(410);
       expect(gone.body.code).toBe('PLUGIN_UNIT_PLUGIN_TOMBSTONED');
 
-      const missing = await sendSwitchOn(baseUrl, owner, { householdId: household.id }, 'no-such-plugin', body).expect(
-        404,
-      );
+      const missing = await sendSwitchOn(
+        baseUrl,
+        owner,
+        { householdId: household.id },
+        'e2e.no-such-plugin',
+        body,
+      ).expect(404);
       expect(missing.body.code).toBe('PLUGIN_UNIT_PLUGIN_NOT_FOUND');
     });
   });
@@ -612,7 +616,7 @@ describe('plugin unit enablement + feature state (#323)', () => {
       const plugin = await arrangePlugin();
 
       await readHouseholdFeatures(otherOwner, household.id, plugin.slug).expect(403);
-      await readHouseholdFeatures(owner, household.id, 'no-such-plugin').expect(404);
+      await readHouseholdFeatures(owner, household.id, 'e2e.no-such-plugin').expect(404);
 
       await db.client.plugin.update({ where: { id: plugin.id }, data: { uninstalledAt: new Date() } });
       const gone = await readHouseholdFeatures(owner, household.id, plugin.slug).expect(410);
@@ -626,12 +630,11 @@ describe('plugin unit enablement + feature state (#323)', () => {
    * it where a client does: the household inventory and feature state.
    */
   describe('dormancy on the wire (#1151)', () => {
-    /** The manifest fields that carry the slug, for a second plugin beside the fixture's `demo-sink`. */
+    /** The manifest fields that carry the slug, for a second plugin beside the fixture's `acme.demo-sink`. */
     const slugFields = (slug: string): Parameters<typeof buildPluginManifest>[0] => ({
       slug,
       events: { emits: [`plugin.${slug}.digest-sent`], subscribes: ['feedback.created'] },
       jobs: { queues: [`plugin.${slug}.digest`] },
-      storage: { ownTables: [`plugin_${slug.replace(/-/g, '_')}_digests`] },
     });
 
     const readInventoryUnit = async (actor: SessionActor, householdId: string, slug: string) => {
@@ -649,10 +652,10 @@ describe('plugin unit enablement + feature state (#323)', () => {
       // The same arrangement twice, differing only in the schema: switched on,
       // the required household decision Granted, holding `{}`.
       const broken = await arrangePlugin({
-        ...slugFields('demo-sink-broken'),
+        ...slugFields('e2e.demo-sink-broken'),
         config: { household: { schema: { type: 'no-such-type' }, required: false } },
       });
-      const usable = await arrangePlugin(slugFields('demo-sink-usable'));
+      const usable = await arrangePlugin(slugFields('e2e.demo-sink-usable'));
 
       for (const plugin of [broken, usable]) {
         await arrangeHouseholdDecision(household.id, plugin.id, HOUSEHOLD_CHECK.slug, PluginGrantStatus.Granted);

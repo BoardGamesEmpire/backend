@@ -122,7 +122,7 @@ const MESSAGES: Readonly<Record<MessageCode, string>> = {
   'entry-count': `The plugin artifact creates more than ${PLUGIN_ARCHIVE_MAX_ENTRIES.toLocaleString('en')} files and folders, and passes that limit at {entry}.`,
   'extracted-size': `The plugin artifact unpacks to more than ${mebibytes(PLUGIN_ARCHIVE_MAX_EXTRACTED_BYTES)}.`,
   'required-file': 'The plugin artifact has no {entry} in its top-level folder, and every plugin needs one.',
-  'manifest-slug': "The plugin artifact's manifest.json does not give a usable slug.",
+  'manifest-slug': "The plugin artifact's manifest.json does not give a usable slug, such as 'alice.s3-storage'.",
   'manifest-size': `The plugin artifact's manifest.json is larger than ${mebibytes(PLUGIN_ARCHIVE_MAX_MANIFEST_BYTES)}.`,
 
   'esm-import': 'The code imports {specifier}, a forbidden import.',

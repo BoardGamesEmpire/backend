@@ -21,8 +21,9 @@ export class PutHomeLayoutDto {
   @ApiProperty({
     description:
       'The home sections in order, each `{ id, hidden, settings? }`. An id is `core.<name>` for the app’s own ' +
-      'home sections or `plugin.<plugin slug>.<key>` for a plugin’s, where a name or key is a lower-case letter then ' +
-      `lower-case letters, digits, \`_\` or \`-\`, at most ${HOME_SECTION_ID_MAX_LENGTH} characters in all. ` +
+      'home sections or `plugin.<plugin slug>.<key>` for a plugin’s, such as `plugin.alice.bgg-news.top-ten`, where ' +
+      'a name or key is a lower-case letter then lower-case letters, digits, `_` or `-`, at most ' +
+      `${HOME_SECTION_ID_MAX_LENGTH} characters in all. ` +
       `At most ${HOME_LAYOUT_MAX_ENTRIES} home sections, none twice, and at least one: remove the layout instead to ` +
       `follow the default, or, for the default itself, the app’s built-in order. \`hidden\` is a boolean. \`settings\`, if present, is an object of at most ` +
       `${HOME_SECTION_SETTINGS_MAX_BYTES} bytes as JSON with finite numbers, and comes back equal in value, not ` +

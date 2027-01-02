@@ -8,7 +8,7 @@ import {
 } from './post-plugin-artifact.dto';
 
 const SHA = 'a'.repeat(64);
-const ENTRY = { registrySlug: 'bge-official', slug: 'demo-sink', version: '1.2.0' };
+const ENTRY = { registrySlug: 'bge-official', slug: 'acme.demo-sink', version: '1.2.0' };
 
 describe('PostPluginArtifactDto', () => {
   // Mirrors the global pipe (apps/api/src/main.ts), which converts implicitly.
@@ -19,8 +19,10 @@ describe('PostPluginArtifactDto', () => {
     (await validate(toDto(plain))).map((error) => error.property);
 
   it('a link still needs sha256 (#1097)', async () => {
-    await expect(invalidProperties({ url: 'https://example.test/demo-sink.tgz' })).resolves.toEqual(['sha256']);
-    await expect(invalidProperties({ url: 'https://example.test/demo-sink.tgz', sha256: SHA })).resolves.toEqual([]);
+    await expect(invalidProperties({ url: 'https://example.test/acme.demo-sink.tgz' })).resolves.toEqual(['sha256']);
+    await expect(invalidProperties({ url: 'https://example.test/acme.demo-sink.tgz', sha256: SHA })).resolves.toEqual(
+      [],
+    );
   });
 
   // The multipart half: a file arrives beside the body, which then holds only the checksum.
@@ -102,7 +104,7 @@ describe('PostPluginArtifactDto', () => {
   });
 
   it('refuses a registry entry that is not an object (#1097)', async () => {
-    await expect(invalidProperties({ registry: 'bge-official/demo-sink@1.2.0' })).resolves.toEqual(['registry']);
+    await expect(invalidProperties({ registry: 'bge-official/acme.demo-sink@1.2.0' })).resolves.toEqual(['registry']);
   });
 
   // @ValidateNested checks an array's elements and passes the array itself, so

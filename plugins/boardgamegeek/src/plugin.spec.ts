@@ -26,7 +26,7 @@ function fakeContext(secrets: Record<string, string>) {
     logger: { debug: record, error: record, info: record, warn: record },
     pluginId: 'plugin-id',
     secrets: { current: () => secrets, unit: async () => secrets },
-    slug: 'data-gateway-boardgamegeek',
+    slug: 'boardgamesempire.data-gateway-boardgamegeek',
   } satisfies PluginContext;
 
   return { context, fetch, logged };

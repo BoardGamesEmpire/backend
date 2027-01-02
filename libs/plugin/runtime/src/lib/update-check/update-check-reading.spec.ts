@@ -21,7 +21,7 @@ const row = (overrides: Partial<UpdateCheckRow> = {}): UpdateCheckRow => ({
   lastUpdateCheckAt: CHECKED_AT,
   latestKnownVersion: '1.3.0',
   latestKnownChannel: PluginReleaseChannel.Stable,
-  latestKnownUrl: 'https://example.test/demo-sink-1.3.0.tgz',
+  latestKnownUrl: 'https://example.test/acme.demo-sink-1.3.0.tgz',
   latestKnownSha256: 'b'.repeat(64),
   latestKnownRegistrySlug: 'community',
   latestKnownReleaseNotes: 'Fixes.',
@@ -32,7 +32,7 @@ const row = (overrides: Partial<UpdateCheckRow> = {}): UpdateCheckRow => ({
   ...overrides,
 });
 
-const manifest = buildPluginManifest({ updateCheck: { url: 'https://updates.example.test:8443/demo-sink.json' } });
+const manifest = buildPluginManifest({ updateCheck: { url: 'https://updates.example.test:8443/acme.demo-sink.json' } });
 
 const settings = (overrides: Partial<OfferSettings> = {}): OfferSettings => ({
   bgeVersion: '0.2.0',

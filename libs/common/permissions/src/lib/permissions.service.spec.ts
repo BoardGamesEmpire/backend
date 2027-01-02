@@ -882,7 +882,7 @@ describe('PermissionsService', () => {
 
     const pluginRow = (overrides: Partial<{ config: unknown; enabled: boolean; uninstalledAt: Date | null }> = {}) => ({
       id: 'plugin-1',
-      slug: 'demo-plugin',
+      slug: 'acme.demo-plugin',
       version: '1.0.0',
       manifestJson: {},
       enabled: true,
@@ -1072,18 +1072,18 @@ describe('PermissionsService', () => {
 
     describe('grant → snapshot split and guards', () => {
       it('splits surviving grants into core permissions and own-namespace slugs', async () => {
-        grantRows([grantRow('read:game', RiskLevel.Medium), grantRow('plugin|demo-plugin|manage:digest')]);
+        grantRows([grantRow('read:game', RiskLevel.Medium), grantRow('plugin|acme.demo-plugin|manage:digest')]);
         db.permission.findMany.mockResolvedValue([
           makePermission({ slug: 'read:game', riskLevel: RiskLevel.Medium }),
         ] as never);
         db.pluginPermission.findMany.mockResolvedValue([
-          { slug: 'plugin|demo-plugin|manage:digest', riskLevel: RiskLevel.Low },
+          { slug: 'plugin|acme.demo-plugin|manage:digest', riskLevel: RiskLevel.Low },
         ] as never);
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
         expect(snapshot?.corePermissions.map((permission) => permission.slug)).toEqual(['read:game']);
-        expect(snapshot?.ownGrantSlugs).toEqual(['plugin|demo-plugin|manage:digest']);
+        expect(snapshot?.ownGrantSlugs).toEqual(['plugin|acme.demo-plugin|manage:digest']);
         expect(db.pluginPermission.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
             where: expect.objectContaining({ pluginId: 'plugin-1' }),
@@ -1126,22 +1126,22 @@ describe('PermissionsService', () => {
         // Not through grantRows: no valid manifest can request another
         // plugin's namespace, so the corruption must be caught before the
         // manifest bound would quietly drop the row (#577).
-        db.pluginGrant.findMany.mockResolvedValue([grantRow('plugin|other-plugin|manage:digest')] as never);
+        db.pluginGrant.findMany.mockResolvedValue([grantRow('plugin|acme.other-plugin|manage:digest')] as never);
 
         await expect(service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT)).rejects.toThrow(
           expect.objectContaining({
             reason: 'foreign-namespace-slug',
-            permissionSlug: 'plugin|other-plugin|manage:digest',
-            pluginSlug: 'demo-plugin',
+            permissionSlug: 'plugin|acme.other-plugin|manage:digest',
+            pluginSlug: 'acme.demo-plugin',
           }),
         );
       });
 
       it('throws the typed rejection (not a raw RangeError) for an enveloped-but-unparseable grant slug', async () => {
-        db.pluginGrant.findMany.mockResolvedValue([grantRow('plugin|demo-plugin')] as never);
+        db.pluginGrant.findMany.mockResolvedValue([grantRow('plugin|acme.demo-plugin')] as never);
 
         await expect(service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT)).rejects.toThrow(
-          expect.objectContaining({ reason: 'malformed-slug', permissionSlug: 'plugin|demo-plugin' }),
+          expect.objectContaining({ reason: 'malformed-slug', permissionSlug: 'plugin|acme.demo-plugin' }),
         );
       });
 
@@ -1313,7 +1313,7 @@ describe('PermissionsService', () => {
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
         expect(snapshot).toMatchObject({ servable: true, corePermissions: [], ownGrantSlugs: [] });
-        expect(reader.read).toHaveBeenCalledWith({ slug: 'demo-plugin', version: '1.0.0', manifestJson: {} });
+        expect(reader.read).toHaveBeenCalledWith({ slug: 'acme.demo-plugin', version: '1.0.0', manifestJson: {} });
       });
 
       it('confers nothing for a decision at a scope the manifest no longer requests the permission at', async () => {
@@ -1355,20 +1355,22 @@ describe('PermissionsService', () => {
 
       it('confers a decision on a declared permission only while the active manifest requests it', async () => {
         db.pluginGrant.findMany.mockResolvedValue([
-          grantRow('plugin|demo-plugin|manage:digest'),
-          grantRow('plugin|demo-plugin|manage:archive'),
+          grantRow('plugin|acme.demo-plugin|manage:digest'),
+          grantRow('plugin|acme.demo-plugin|manage:archive'),
         ] as never);
         db.pluginPermission.findMany.mockResolvedValue([
-          { slug: 'plugin|demo-plugin|manage:digest', riskLevel: RiskLevel.Low },
-          { slug: 'plugin|demo-plugin|manage:archive', riskLevel: RiskLevel.Low },
+          { slug: 'plugin|acme.demo-plugin|manage:digest', riskLevel: RiskLevel.Low },
+          { slug: 'plugin|acme.demo-plugin|manage:archive', riskLevel: RiskLevel.Low },
         ] as never);
         reader.read.mockReturnValue(
-          activeManifestReading([{ slug: 'plugin|demo-plugin|manage:digest', scopeType: PluginGrantScope.Server }]),
+          activeManifestReading([
+            { slug: 'plugin|acme.demo-plugin|manage:digest', scopeType: PluginGrantScope.Server },
+          ]),
         );
 
         const snapshot = await service.getPluginGrantSnapshot('plugin-1', HOUSEHOLD_UNIT);
 
-        expect(snapshot?.ownGrantSlugs).toEqual(['plugin|demo-plugin|manage:digest']);
+        expect(snapshot?.ownGrantSlugs).toEqual(['plugin|acme.demo-plugin|manage:digest']);
       });
 
       it('rejects when the stored manifest fails re-validation', async () => {
@@ -1383,7 +1385,7 @@ describe('PermissionsService', () => {
         expect(failure).toMatchObject({
           reason: 'invalid-stored-manifest',
           permissionSlug: null,
-          pluginSlug: 'demo-plugin',
+          pluginSlug: 'acme.demo-plugin',
           detail: 'x',
         });
       });

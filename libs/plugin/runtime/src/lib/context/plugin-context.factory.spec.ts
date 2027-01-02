@@ -12,7 +12,7 @@ import { PluginContextFactory } from './plugin-context.factory';
 import type { PluginUnitSettingsReader } from './plugin-unit-settings.reader';
 
 describe('PluginContextFactory', () => {
-  const slug = 'demo-sink';
+  const slug = 'acme.demo-sink';
   const pluginId = 'plugin-1';
   const installedAt = new Date('2026-01-01T00:00:00.000Z');
   const declaredEvent = `plugin.${slug}.digest-sent`;

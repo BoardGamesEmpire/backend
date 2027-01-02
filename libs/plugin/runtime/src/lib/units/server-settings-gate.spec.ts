@@ -64,7 +64,7 @@ describe("the server's settings gate (#697)", () => {
   it('refuses a switch-on while the active schema rejects the server document, naming the plugin (#697)', () => {
     for (const serverConfig of [{}, { webhookUrl: 42 }]) {
       expect(gate(requiringSchema, serverConfig)).toThrow(
-        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+        expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'acme.demo-sink' }),
       );
     }
   });
@@ -112,7 +112,7 @@ describe("the server's settings gate (#697)", () => {
 
     expect(serverUnitDormancyOf(configSchema, requiringToken, {}, NONE)).toBe('needs_configuration');
     expect(() => assertServerSettingsAdmitSwitchOn(configSchema, requiringToken, {}, NONE)).toThrow(
-      expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'demo-sink' }),
+      expect.objectContaining({ constructor: PluginServerSettingsRequiredError, pluginSlug: 'acme.demo-sink' }),
     );
     expect(() => assertServerSettingsAdmitSwitchOn(configSchema, requiringToken, {}, new Set(['token']))).not.toThrow();
   });
@@ -147,7 +147,7 @@ describe("the server's settings gate (#697)", () => {
       expect(() => throwConfigSchemaUnusable(configSchema, validatedWith({ type: 'no-such-type' }), 'server')).toThrow(
         expect.objectContaining({
           constructor: PluginConfigSchemaUnusableError,
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           // The compiler's own reason, not the fallback sentence.
           detail: expect.not.stringContaining('the config schema cannot be used'),
         }),

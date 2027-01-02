@@ -36,7 +36,7 @@ function fakeContext(secrets: Record<string, string>, options: FakeOptions = {})
     logger: { debug: record, error: record, info: record, warn: record },
     pluginId: 'plugin-id',
     secrets: { current: () => secrets, unit: async () => secrets },
-    slug: 'data-gateway-igdb',
+    slug: 'boardgamesempire.data-gateway-igdb',
   } satisfies PluginContext;
 
   return { context, fetch, logged };

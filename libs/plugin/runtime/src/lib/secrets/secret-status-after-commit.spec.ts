@@ -9,16 +9,18 @@ describe('secretStatusAfterCommit (#581)', () => {
   it('answers the status the read answers', async () => {
     const status = [{ name: 'apiKey', set: false, updatedAt: null }];
 
-    await expect(secretStatusAfterCommit(logger, 'demo-sink', () => Promise.resolve(status))).resolves.toBe(status);
+    await expect(secretStatusAfterCommit(logger, 'acme.demo-sink', () => Promise.resolve(status))).resolves.toBe(
+      status,
+    );
   });
 
   it('answers null and logs the slug when the read fails, since the write it describes has already committed (#581)', async () => {
     const error = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
 
     await expect(
-      secretStatusAfterCommit(logger, 'demo-sink', () => Promise.reject(new Error('connection lost'))),
+      secretStatusAfterCommit(logger, 'acme.demo-sink', () => Promise.reject(new Error('connection lost'))),
     ).resolves.toBeNull();
-    expect(error).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"), expect.any(String));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"), expect.any(String));
     expect(error.mock.calls[0][0]).toContain('connection lost');
   });
 
@@ -26,7 +28,7 @@ describe('secretStatusAfterCommit (#581)', () => {
     const error = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
 
     await expect(
-      secretStatusAfterCommit(logger, 'demo-sink', () => Promise.reject('connection lost')),
+      secretStatusAfterCommit(logger, 'acme.demo-sink', () => Promise.reject('connection lost')),
     ).resolves.toBeNull();
 
     expect(error).toHaveBeenCalledTimes(1);
@@ -38,7 +40,7 @@ describe('secretStatusAfterCommit (#581)', () => {
     jest.spyOn(logger, 'error').mockImplementation(() => undefined);
 
     await expect(
-      secretStatusAfterCommit(logger, 'demo-sink', () => {
+      secretStatusAfterCommit(logger, 'acme.demo-sink', () => {
         throw new Error('stored manifest failed re-validation');
       }),
     ).resolves.toBeNull();

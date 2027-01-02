@@ -13,9 +13,8 @@ import { canReadServerPlugins, serverPluginCeiling } from './policies/read-serve
  * The plugin activity snapshot (#67): every installed plugin with its last day
  * of activity and whether it is degraded.
  *
- * A controller of its own rather than `GET /plugins/activity`, which a plugin
- * slugged `activity` would own: `GET /plugins/:slug` answers for any one
- * segment under `/plugins`.
+ * A controller of its own rather than `GET /plugins/activity`:
+ * `GET /plugins/:slug` answers for any one segment under `/plugins`.
  *
  * It reads what the server list reads, so it is gated and bounded as the list
  * is: {@link canReadServerPlugins}, and the list's ceiling,

@@ -32,13 +32,13 @@ export interface PluginManifestOverrides extends Partial<
 }
 
 /**
- * A fully valid baseline manifest (slug `demo-sink`) exercising every
+ * A fully valid baseline manifest (slug `acme.demo-sink`) exercising every
  * section. Specs and later phases mutate from here; keeping the happy path
  * in ONE place means a rule change breaks exactly one fixture.
  */
 export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): PluginManifest => {
   const base: PluginManifest = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     bgeCompat: '>=0.1.0',
     category: 'feedback-sink',
@@ -54,7 +54,7 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
       },
     ],
     permissions: {
-      // Bare form — the plugin|demo-sink|… envelope is generated.
+      // Bare form — the plugin|acme.demo-sink|… envelope is generated.
       declares: ['manage:digest'],
       checks: [
         {
@@ -74,7 +74,7 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
     },
     events: {
       subscribes: ['feedback.created', 'feedback.*'],
-      emits: ['plugin.demo-sink.digest-sent'],
+      emits: ['plugin.acme.demo-sink.digest-sent'],
     },
     topics: [
       {
@@ -87,12 +87,12 @@ export const buildPluginManifest = (overrides: PluginManifestOverrides = {}): Pl
     ],
     network: { outboundDomains: ['api.example.com'] },
     storage: {
-      ownTables: ['plugin_demo_sink_digests'],
+      ownTables: ['digests'],
       readsCore: ['Feedback'],
       writesCore: [],
     },
     jobs: {
-      queues: ['plugin.demo-sink.digest'],
+      queues: ['plugin.acme.demo-sink.digest'],
       schedules: [{ name: 'weekly-digest', cron: '0 9 * * 1' }],
     },
     config: {

@@ -74,14 +74,17 @@ const HOST = 'artifacts.example.test';
 const BLOCKED_HOST = 'internal.example.test';
 /** A hostname nobody registered: the fake resolver answers NXDOMAIN, as for a typo. */
 const UNRESOLVABLE_HOST = 'typo.example.test';
-const PATH = '/demo-sink-1.2.0.tgz';
+const PATH = '/acme.demo-sink-1.2.0.tgz';
 const LINK = `https://${HOST}${PATH}`;
-const MANIFEST = { slug: 'demo-sink', version: '1.2.0' };
+const MANIFEST = { slug: 'acme.demo-sink', version: '1.2.0' };
 const REGISTRY = 'bge-official';
 
 const ENTRIES: PluginTarballEntry[] = [
   { name: 'package/manifest.json', content: JSON.stringify(MANIFEST) },
-  { name: 'package/package.json', content: JSON.stringify({ name: 'demo-sink', version: '1.2.0', main: 'index.js' }) },
+  {
+    name: 'package/package.json',
+    content: JSON.stringify({ name: 'acme.demo-sink', version: '1.2.0', main: 'index.js' }),
+  },
   { name: 'package/index.js', content: 'module.exports = () => ({});\n' },
 ];
 
@@ -294,11 +297,11 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
   const origin = () => mockAgent.get(`https://${HOST}`);
 
-  /** The release the registry lists for demo-sink 1.2.0: the served bytes, on stable. */
+  /** The release the registry lists for acme.demo-sink 1.2.0: the served bytes, on stable. */
   const listed = (
     overrides: Partial<Pick<ResolvedRegistryRelease, 'slug'>> & Partial<ResolvedRegistryRelease['release']> = {},
   ): ResolvedRegistryRelease => {
-    const { slug = 'demo-sink', ...release } = overrides;
+    const { slug = 'acme.demo-sink', ...release } = overrides;
 
     return {
       registrySlug: REGISTRY,
@@ -325,7 +328,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
   const fromRegistry = (overrides: Partial<Parameters<PluginArtifactReceiver['receiveFromRegistry']>[0]> = {}) =>
     receiver.receiveFromRegistry({
       registrySlug: REGISTRY,
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.2.0',
       actorId: ADMIN,
       ...overrides,
@@ -339,7 +342,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
   /** What is left under `<root>/.incoming`; none at all when it was never created. */
   const incoming = (): Promise<string[]> => readdir(join(root, '.incoming')).catch(() => []);
 
-  const placedAt = async (): Promise<string> => join(await realpath(root), 'demo-sink', sha256);
+  const placedAt = async (): Promise<string> => join(await realpath(root), 'acme.demo-sink', sha256);
 
   describe('receiveByLink', () => {
     it('downloads the artifact, places it at <root>/<slug>/<sha256>, assesses it and records the link (#1094)', async () => {
@@ -355,7 +358,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
         timeoutMs: 15 * 60 * 1000,
       });
       expect(receipt.directory).toEqual({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         sha256,
         rootDir,
         manifestPath: join(rootDir, 'manifest.json'),
@@ -367,7 +370,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(store.recordReceived).toHaveBeenCalledWith(
         {
           sha256,
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           compressedBytes: bytes.length,
           url: LINK,
@@ -402,7 +405,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
       expect(err).toMatchObject({ expectedSha256: expected, actualSha256: sha256 });
       expect(await incoming()).toEqual([]);
-      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
       expect(store.recordReceived).not.toHaveBeenCalled();
     });
 
@@ -700,7 +703,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(store.recordReceived).toHaveBeenCalledWith(
         {
           sha256,
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           compressedBytes: bytes.length,
           url: null,
@@ -723,7 +726,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
       expect(err).toMatchObject({ expectedSha256: expected, actualSha256: sha256 });
       expect(await incoming()).toEqual([]);
-      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
       expect(store.recordReceived).not.toHaveBeenCalled();
     });
 
@@ -771,7 +774,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(err).toBeInstanceOf(PluginArtifactTooLargeError);
       expect(err).toMatchObject({ limitBytes: PLUGIN_ARCHIVE_MAX_COMPRESSED_BYTES });
       expect(await incoming()).toEqual([]);
-      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
     });
 
     it('accepts an upload of exactly 100 MiB (#1094)', async () => {
@@ -794,7 +797,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(receipts[1]?.assessment).toEqual(receipts[0]?.assessment);
       expect(receipts[1]?.directory).toEqual(receipts[0]?.directory);
-      expect(await readdir(join(root, 'demo-sink'))).toEqual([sha256]);
+      expect(await readdir(join(root, 'acme.demo-sink'))).toEqual([sha256]);
       expect(await incoming()).toEqual([]);
       expect(store.recordReceived).toHaveBeenCalledTimes(2);
     });
@@ -803,7 +806,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
       await receiver.receiveUpload({ ...(await uploaded()), expectedSha256: sha256, actorId: ADMIN });
 
-      expect(await readdir(join(root, 'demo-sink'))).toEqual([sha256]);
+      expect(await readdir(join(root, 'acme.demo-sink'))).toEqual([sha256]);
       expect(await incoming()).toEqual([]);
       // Each placement took the lock.
       expect(db.$executeRaw).toHaveBeenCalledTimes(2);
@@ -818,7 +821,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(err).toBeInstanceOf(PluginArchiveRefusedError);
       expect(await incoming()).toEqual([]);
-      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
       expect(store.recordReceived).not.toHaveBeenCalled();
     });
 
@@ -868,7 +871,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
         expect((err as Error).constructor).toBe(Error);
         expect(await readFile(archivePath)).toEqual(bytes);
         expect((await incoming()).filter((entry) => entry !== 'nested')).toEqual([]);
-        expect(await exists(join(root, 'demo-sink'))).toBe(false);
+        expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
         expect(installer.assess).not.toHaveBeenCalled();
         expect(store.recordReceived).not.toHaveBeenCalled();
       });
@@ -904,7 +907,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       await fromRegistry({ channel: 'beta' });
 
-      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0', 'beta');
+      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'acme.demo-sink', '1.2.0', 'beta');
     });
 
     it('records the registry an artifact was received from (#1097)', async () => {
@@ -912,12 +915,12 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       const receipt = await fromRegistry();
 
-      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'demo-sink', '1.2.0', undefined);
+      expect(catalog.resolveRelease).toHaveBeenCalledWith(REGISTRY, 'acme.demo-sink', '1.2.0', undefined);
       expect(receipt.directory.rootDir).toBe(await placedAt());
       expect(store.recordReceived).toHaveBeenCalledWith(
         {
           sha256,
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           compressedBytes: bytes.length,
           url: LINK,
@@ -957,7 +960,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(err).toBeInstanceOf(PluginArtifactChecksumMismatchError);
       expect(err).toMatchObject({ expectedSha256: entrySha256, actualSha256: sha256, source: 'registry-entry' });
-      expect(await exists(join(root, 'demo-sink'))).toBe(false);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(false);
       expect(await incoming()).toEqual([]);
       expect(store.recordReceived).not.toHaveBeenCalled();
     });
@@ -987,7 +990,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
       expect(err).toBeInstanceOf(PluginRegistryEntryChecksumMismatchError);
       expect(err).toMatchObject({
         registrySlug: REGISTRY,
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         version: '1.2.0',
         sentSha256: sent,
         listedSha256: sha256,
@@ -1018,7 +1021,12 @@ describe('PluginArtifactReceiver (#1094)', () => {
       const err = await failure(fromRegistry({ slug: 'other-sink' }));
 
       expect(err).toBeInstanceOf(PluginRegistryReleaseMismatchError);
-      expect(err).toMatchObject({ registrySlug: REGISTRY, field: 'slug', listed: 'other-sink', actual: 'demo-sink' });
+      expect(err).toMatchObject({
+        registrySlug: REGISTRY,
+        field: 'slug',
+        listed: 'other-sink',
+        actual: 'acme.demo-sink',
+      });
       // Refused before placement: nothing under either slug, and the scratch files are gone.
       expect(await readdir(root)).toEqual(['.incoming']);
       expect(await incoming()).toEqual([]);
@@ -1047,7 +1055,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
     // link or an upload would be (#1097).
     it('leaves a manifest with no version to the assessment rather than calling it a version mismatch (#1097)', async () => {
       const versionless = await buildPluginTarball([
-        { name: 'package/manifest.json', content: JSON.stringify({ slug: 'demo-sink' }) },
+        { name: 'package/manifest.json', content: JSON.stringify({ slug: 'acme.demo-sink' }) },
         { name: 'package/package.json', content: '{}' },
       ]);
       origin().intercept({ path: PATH, method: 'GET' }).reply(200, versionless);
@@ -1074,7 +1082,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
     });
 
     it('an entry the registry no longer lists downloads nothing (#1097)', async () => {
-      const gone = new PluginRegistryEntryNotFoundError(REGISTRY, 'demo-sink');
+      const gone = new PluginRegistryEntryNotFoundError(REGISTRY, 'acme.demo-sink');
       catalog.resolveRelease.mockRejectedValue(gone);
       const download = jest.spyOn(http, 'download');
 
@@ -1167,7 +1175,9 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
   describe('after placement', () => {
     it('a manifest that fails validation leaves its placed directory for the sweep and no row (#1094)', async () => {
-      installer.assess.mockRejectedValue(new PluginInstallManifestError('demo-sink', 'manifest validation failed'));
+      installer.assess.mockRejectedValue(
+        new PluginInstallManifestError('acme.demo-sink', 'manifest validation failed'),
+      );
 
       const err = await failure(byUpload());
 
@@ -1178,7 +1188,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
     });
 
     it('a directory the resolver refuses is left for the sweep, unassessed and with no row (#1094)', async () => {
-      const refusal = new PluginDirectoryLayoutError('demo-sink', 'refused for the test');
+      const refusal = new PluginDirectoryLayoutError('acme.demo-sink', 'refused for the test');
       jest.spyOn(resolver, 'confirm').mockRejectedValue(refusal);
 
       await expect(byUpload()).rejects.toBe(refusal);
@@ -1261,7 +1271,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
         artifactRow(
           {
             sha256: sha256 as RecordReceivedArtifactInput['sha256'],
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             compressedBytes: bytes.length,
             url: LINK,
@@ -1324,6 +1334,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
           version: '1.0.0',
           uninstalledAt: new Date('2026-11-01T00:00:00.000Z'),
           executionModeOverride: PluginExecutionMode.SeparateProcess,
+          registrySlug: null,
         },
         {
           state: 'uninstalled',
@@ -1340,7 +1351,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
 
       expect(receipt.installedPlugin).toEqual(expected);
       expect(db.plugin.findUnique).toHaveBeenCalledWith({
-        where: { slug: 'demo-sink' },
+        where: { slug: 'acme.demo-sink' },
         select: { version: true, uninstalledAt: true, executionModeOverride: true, registrySlug: true },
       });
     });
@@ -1352,8 +1363,24 @@ describe('PluginArtifactReceiver (#1094)', () => {
       ['another registry', 'a', 'b', null, { registrySlug: 'a', registryChanged: true }],
       ['the same registry', 'a', 'a', null, { registrySlug: 'a', registryChanged: false }],
       ['a plugin installed from no registry', null, 'b', null, { registrySlug: null, registryChanged: false }],
-      ['an artifact from no registry', 'a', null, null, { registrySlug: 'a', registryChanged: false }],
-      ['a plugin that was uninstalled', 'a', 'b', new Date(0), { registrySlug: null, registryChanged: false }],
+      ['an artifact from no registry', 'a', null, null, { registrySlug: 'a', registryChanged: true }],
+      // An uninstalled plugin's kept settings go to whatever is reinstalled
+      // under its slug, so its registry still counts (#1102).
+      [
+        'an uninstalled plugin, from another registry',
+        'a',
+        'b',
+        new Date(0),
+        { registrySlug: 'a', registryChanged: true },
+      ],
+      [
+        'an uninstalled plugin, from the same registry',
+        'a',
+        'a',
+        new Date(0),
+        { registrySlug: 'a', registryChanged: false },
+      ],
+      ['an uninstalled plugin, from no registry', 'a', null, new Date(0), { registrySlug: 'a', registryChanged: true }],
     ])('compares the registries for %s (#1101)', async (_, installed, stored, uninstalledAt, expected) => {
       db.plugin.findUnique.mockResolvedValue({
         version: '1.1.0',

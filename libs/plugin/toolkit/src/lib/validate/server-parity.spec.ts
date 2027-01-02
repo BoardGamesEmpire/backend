@@ -32,7 +32,7 @@ interface ServerVerdict {
  */
 const serverVerdict = async (pluginDir: string): Promise<ServerVerdict> => {
   const report = await new PluginStaticAnalyzer().analyze(
-    { packageJsonPath: join(pluginDir, 'package.json'), rootDir: pluginDir, slug: 'demo-sink' },
+    { packageJsonPath: join(pluginDir, 'package.json'), rootDir: pluginDir, slug: 'acme.demo-sink' },
     { deepScan: false },
   );
   let issues: readonly ManifestIssue[] = [];

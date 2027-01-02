@@ -15,7 +15,7 @@ model PluginPermission {
   pluginId String @map("plugin_id")
   plugin   Plugin @relation(fields: [pluginId], references: [id], onDelete: Cascade)
 
-  /// Canonical full slug, e.g. `plugin|demo-sink|manage:digest`.
+  /// Canonical full slug, e.g. `plugin|acme.demo-sink|manage:digest`.
   slug String @unique
 
   /// Consent-surface risk classification. NO schema default on purpose —

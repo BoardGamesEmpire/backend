@@ -39,7 +39,7 @@ jest.mock('@boardgamesempire/plugin-manifest', () => ({
 describe('PluginLoaderService — restart-required and tombstones', () => {
   // The fields the boot check of the server's settings reads (#697).
   const manifest = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.3.0',
     scope: 'server',
     config: { server: { schema: { type: 'object' }, secrets: [] } },
@@ -79,14 +79,14 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   const makePluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     ({
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.3.0',
       category: PluginCategory.FeedbackSink,
       scope: PluginScope.Server,
       enabled: true,
       installedSha256: sha('a'),
       installedAt: INSTALLED_AT,
-      manifestJson: { slug: 'demo-sink' },
+      manifestJson: { slug: 'acme.demo-sink' },
       config: {},
       loadFailed: false,
       loadError: null,
@@ -184,11 +184,11 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   it('clears restartRequired on the boot that loads the matching disk version', async () => {
     const plugin = makePluginRow({ restartRequired: true });
     db.plugin.findMany.mockResolvedValue([plugin]);
-    directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+    directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
 
     await loader.loadAllEnabled();
 
-    expect(registry.has('demo-sink')).toBe(true);
+    expect(registry.has('acme.demo-sink')).toBe(true);
     expect(db.plugin.updateMany).toHaveBeenCalledWith({
       where: loadedAs,
       data: { restartRequired: false },
@@ -200,7 +200,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   it('clears the restart notice and the stale failure each under a guard of its own (#1180)', async () => {
     const plugin = makePluginRow({ restartRequired: true, loadFailed: true, loadError: 'old failure' });
     db.plugin.findMany.mockResolvedValue([plugin]);
-    directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+    directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
 
     await loader.loadAllEnabled();
 
@@ -228,12 +228,12 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
       db.plugin.updateMany.mockImplementation((async ({ data }: { data: object }) => ({
         count: kept in data ? 0 : 1,
       })) as never);
-      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
 
       await loader.loadAllEnabled();
 
-      expect(registry.has('demo-sink')).toBe(true);
+      expect(registry.has('acme.demo-sink')).toBe(true);
       expect(log).toHaveBeenCalledWith(expect.stringContaining(said));
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining(unsaid));
       log.mockRestore();
@@ -251,7 +251,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
     'clears restartRequired only while the row names what this process loaded, with the override %s (#1180)',
     async (executionModeOverride, sameMode) => {
       db.plugin.findMany.mockResolvedValue([makePluginRow({ restartRequired: true, executionModeOverride })]);
-      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
       separateProcess.start.mockResolvedValue({ product: {}, dispose: jest.fn() });
 
       await loader.loadAllEnabled();
@@ -265,23 +265,23 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
   it('says nothing was cleared when the row moved on during the load (#1180)', async () => {
     db.plugin.findMany.mockResolvedValue([makePluginRow({ restartRequired: true })]);
     db.plugin.updateMany.mockResolvedValue({ count: 0 });
-    directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+    directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
 
     await loader.loadAllEnabled();
 
-    expect(registry.has('demo-sink')).toBe(true);
+    expect(registry.has('acme.demo-sink')).toBe(true);
     expect(log).not.toHaveBeenCalledWith(expect.stringContaining('restartRequired cleared'));
     log.mockRestore();
   });
 
   it('writes nothing after a clean load with neither flag set', async () => {
     db.plugin.findMany.mockResolvedValue([makePluginRow()]);
-    directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.3.0'));
+    directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.3.0'));
 
     await loader.loadAllEnabled();
 
-    expect(registry.has('demo-sink')).toBe(true);
+    expect(registry.has('acme.demo-sink')).toBe(true);
     expect(db.plugin.update).not.toHaveBeenCalled();
     expect(db.plugin.updateMany).not.toHaveBeenCalled();
   });
@@ -304,12 +304,12 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     it('quarantines when the artifact directory holds another version, without importing it', async () => {
       db.plugin.findMany.mockResolvedValue([makePluginRow({ version: '1.1.0', restartRequired: true })]);
-      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '1.0.0'));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '1.0.0'));
 
       await loader.loadAllEnabled();
 
       expect(importer.importModule).not.toHaveBeenCalled();
-      expect(registry.has('demo-sink')).toBe(false);
+      expect(registry.has('acme.demo-sink')).toBe(false);
       expect(switchOffGuard()).toEqual(expect.objectContaining({ id: 'plugin-1', enabled: true }));
       expect(quarantineWrite()?.data).toEqual({
         loadFailed: true,
@@ -320,7 +320,7 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     it('quarantines when the on-disk manifest is unreadable', async () => {
       db.plugin.findMany.mockResolvedValue([makePluginRow({ restartRequired: true })]);
-      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', null));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', null));
 
       await loader.loadAllEnabled();
 
@@ -333,8 +333,8 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     it('quarantines when the on-disk manifest names no version string', async () => {
       db.plugin.findMany.mockResolvedValue([makePluginRow()]);
-      const directory = await scaffoldDirectory('demo-sink', '1.3.0');
-      await writeFile(directory.manifestPath, JSON.stringify({ slug: 'demo-sink', version: 130 }));
+      const directory = await scaffoldDirectory('acme.demo-sink', '1.3.0');
+      await writeFile(directory.manifestPath, JSON.stringify({ slug: 'acme.demo-sink', version: 130 }));
       directories.resolve.mockResolvedValue(directory);
 
       await loader.loadAllEnabled();
@@ -347,12 +347,12 @@ describe('PluginLoaderService — restart-required and tombstones', () => {
 
     it('quarantines a mismatch even when restartRequired is false', async () => {
       db.plugin.findMany.mockResolvedValue([makePluginRow()]);
-      directories.resolve.mockResolvedValue(await scaffoldDirectory('demo-sink', '9.9.9'));
+      directories.resolve.mockResolvedValue(await scaffoldDirectory('acme.demo-sink', '9.9.9'));
 
       await loader.loadAllEnabled();
 
       expect(importer.importModule).not.toHaveBeenCalled();
-      expect(registry.has('demo-sink')).toBe(false);
+      expect(registry.has('acme.demo-sink')).toBe(false);
       expect(quarantineWrite()?.data).toEqual(expect.objectContaining({ loadFailed: true }));
       expect(switchOffGuard()).toEqual(expect.objectContaining({ enabled: true }));
     });

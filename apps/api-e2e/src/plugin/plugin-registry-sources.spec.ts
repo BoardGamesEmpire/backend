@@ -30,7 +30,7 @@ import { ARTIFACTS_PATH, artifactRoutes, buildArtifact } from './plugin-artifact
  */
 describe('registry sources and the read of every registry (#1101)', () => {
   const baseUrl = requireBaseUrl(process.env);
-  const { install, readBack } = artifactRoutes(baseUrl);
+  const { install, readBack, upload } = artifactRoutes(baseUrl);
   const REGISTRIES_PATH = '/api/plugin-registries';
   const OFFICIAL: string = OFFICIAL_REGISTRY_SOURCE.slug;
   const FIRST = 'e2e-first';
@@ -386,11 +386,12 @@ describe('registry sources and the read of every registry (#1101)', () => {
     expect(unnamed.body.artifact.sha256).toBe(stable.sha256);
   });
 
-  it("says when an artifact comes from another registry than the installed version's", async () => {
+  it("says when an artifact comes from another registry than the installed version's, or from none (#1102)", async () => {
     const admin = await actors.admin();
     await addBoth(admin);
     const installed = await buildArtifact({ manifest: { version: '1.0.0' } });
     const newer = await buildArtifact({ slug: installed.slug, manifest: { version: '1.1.0' } });
+    const byHand = await buildArtifact({ slug: installed.slug, manifest: { version: '1.2.0' } });
     serveAs(first, FIRST, [entryOf(installed, { stable: releaseOf(first, installed) })]);
     serveAs(second, SECOND, [entryOf(newer, { stable: releaseOf(second, newer) })]);
     const fromFirst = { registrySlug: FIRST, slug: installed.slug, version: installed.version };
@@ -407,6 +408,21 @@ describe('registry sources and the read of every registry (#1101)', () => {
     expect(other.body.artifact.registrySlug).toBe(SECOND);
     expect(other.body.installedPlugin).toMatchObject({
       state: 'installed',
+      version: installed.version,
+      registrySlug: FIRST,
+      registryChanged: true,
+    });
+
+    const uploaded = await upload(admin, byHand).expect(200);
+    expect(uploaded.body.artifact.registrySlug).toBeNull();
+    expect(uploaded.body.installedPlugin).toMatchObject({ registrySlug: FIRST, registryChanged: true });
+
+    // An uninstall keeps the settings, and a reinstall hands them to whatever
+    // has the slug, so the notice outlives the uninstall.
+    await request(baseUrl).post(`/api/plugins/${installed.slug}/uninstall`).set(admin.headers).send({}).expect(200);
+    const afterUninstall = await readBack(admin, byHand.sha256).expect(200);
+    expect(afterUninstall.body.installedPlugin).toMatchObject({
+      state: 'uninstalled',
       version: installed.version,
       registrySlug: FIRST,
       registryChanged: true,

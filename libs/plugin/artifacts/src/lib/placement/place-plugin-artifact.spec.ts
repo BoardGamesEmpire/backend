@@ -48,10 +48,10 @@ describe('placePluginArtifact (#1094)', () => {
     // the root, unloadable and never swept.
     const elsewhere = await mkdtemp(join(tmpdir(), 'bge-place-elsewhere-'));
     try {
-      await symlink(elsewhere, join(root, 'demo-sink'));
+      await symlink(elsewhere, join(root, 'acme.demo-sink'));
       const dir = await extracted('one', 'first');
 
-      await expect(placePluginArtifact(dir, root, 'demo-sink', sha256)).rejects.toThrow('symbolic link');
+      await expect(placePluginArtifact(dir, root, 'acme.demo-sink', sha256)).rejects.toThrow('symbolic link');
 
       expect(await readdir(elsewhere)).toEqual([]);
       expect(await exists(dir)).toBe(true);
@@ -63,9 +63,9 @@ describe('placePluginArtifact (#1094)', () => {
   it('places an extracted artifact at <root>/<slug>/<sha256> (#1094)', async () => {
     const dir = await extracted('one', 'first');
 
-    await expect(placePluginArtifact(dir, root, 'demo-sink', sha256)).resolves.toBe('placed');
+    await expect(placePluginArtifact(dir, root, 'acme.demo-sink', sha256)).resolves.toBe('placed');
 
-    expect(await readFile(join(root, 'demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('first');
+    expect(await readFile(join(root, 'acme.demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('first');
     expect(await exists(dir)).toBe(false);
   });
 
@@ -74,24 +74,24 @@ describe('placePluginArtifact (#1094)', () => {
     const second = await extracted('two', 'same');
 
     const answers = await Promise.all([
-      placePluginArtifact(first, root, 'demo-sink', sha256),
-      placePluginArtifact(second, root, 'demo-sink', sha256),
+      placePluginArtifact(first, root, 'acme.demo-sink', sha256),
+      placePluginArtifact(second, root, 'acme.demo-sink', sha256),
     ]);
 
     expect([...answers].sort()).toEqual(['already-present', 'placed']);
     const loser = answers[0] === 'already-present' ? first : second;
     // Deleted by whoever extracted it, once the lock is released.
     expect(await exists(loser)).toBe(true);
-    expect(await readFile(join(root, 'demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('same');
+    expect(await readFile(join(root, 'acme.demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('same');
   });
 
   it('touches an already-present directory so the sweep spares it (#1094)', async () => {
-    await placePluginArtifact(await extracted('one', 'same'), root, 'demo-sink', sha256);
-    const target = join(root, 'demo-sink', sha256);
+    await placePluginArtifact(await extracted('one', 'same'), root, 'acme.demo-sink', sha256);
+    const target = join(root, 'acme.demo-sink', sha256);
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
     await utimes(target, twoHoursAgo, twoHoursAgo);
 
-    await expect(placePluginArtifact(await extracted('two', 'same'), root, 'demo-sink', sha256)).resolves.toBe(
+    await expect(placePluginArtifact(await extracted('two', 'same'), root, 'acme.demo-sink', sha256)).resolves.toBe(
       'already-present',
     );
 
@@ -102,13 +102,13 @@ describe('placePluginArtifact (#1094)', () => {
     const dir = await extracted('one', 'first');
     jest.mocked(rename).mockImplementationOnce(async (from, to) => {
       // Something else, such as a manual rmdir, removes the slug directory between the mkdir and the rename.
-      await actualRmdir(join(root, 'demo-sink'));
+      await actualRmdir(join(root, 'acme.demo-sink'));
       return actualRename(from, to);
     });
 
-    await expect(placePluginArtifact(dir, root, 'demo-sink', sha256)).resolves.toBe('placed');
+    await expect(placePluginArtifact(dir, root, 'acme.demo-sink', sha256)).resolves.toBe('placed');
 
-    expect(await readFile(join(root, 'demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('first');
+    expect(await readFile(join(root, 'acme.demo-sink', sha256, 'manifest.json'), 'utf8')).toBe('first');
     expect(await exists(dir)).toBe(false);
     expect(rename).toHaveBeenCalledTimes(2);
   });
@@ -118,12 +118,12 @@ describe('placePluginArtifact (#1094)', () => {
     try {
       const dir = await extracted('one', 'first');
       jest.mocked(rename).mockImplementationOnce(async () => {
-        await actualRmdir(join(root, 'demo-sink'));
-        await symlink(elsewhere, join(root, 'demo-sink'));
+        await actualRmdir(join(root, 'acme.demo-sink'));
+        await symlink(elsewhere, join(root, 'acme.demo-sink'));
         throw Object.assign(new Error('no such directory'), { code: 'ENOENT' });
       });
 
-      await expect(placePluginArtifact(dir, root, 'demo-sink', sha256)).rejects.toThrow('symbolic link');
+      await expect(placePluginArtifact(dir, root, 'acme.demo-sink', sha256)).rejects.toThrow('symbolic link');
 
       expect(await readdir(elsewhere)).toEqual([]);
       expect(await exists(dir)).toBe(true);
@@ -135,17 +135,17 @@ describe('placePluginArtifact (#1094)', () => {
   it('lets a second failure of the rename propagate (#1094)', async () => {
     // Nothing was extracted there, so both attempts fail.
     await expect(
-      placePluginArtifact(join(root, '.incoming', 'missing'), root, 'demo-sink', sha256),
+      placePluginArtifact(join(root, '.incoming', 'missing'), root, 'acme.demo-sink', sha256),
     ).rejects.toMatchObject({ code: 'ENOENT' });
 
     expect(rename).toHaveBeenCalledTimes(2);
   });
 
   it('keeps different checksums of one slug side by side (#1094)', async () => {
-    await placePluginArtifact(await extracted('one', 'a'), root, 'demo-sink', sha256);
+    await placePluginArtifact(await extracted('one', 'a'), root, 'acme.demo-sink', sha256);
 
     await expect(
-      placePluginArtifact(await extracted('two', 'b'), root, 'demo-sink', buildPluginArtifactSha256('b')),
+      placePluginArtifact(await extracted('two', 'b'), root, 'acme.demo-sink', buildPluginArtifactSha256('b')),
     ).resolves.toBe('placed');
   });
 
@@ -193,7 +193,7 @@ describe('placePluginArtifactUnderLock (#1180)', () => {
     });
 
     await expect(
-      placePluginArtifactUnderLock(db as unknown as DatabaseService, dir, root, 'demo-sink', sha256),
+      placePluginArtifactUnderLock(db as unknown as DatabaseService, dir, root, 'acme.demo-sink', sha256),
     ).resolves.toBe('placed');
 
     expect(order).toEqual([`lock bge:plugin-artifact:${sha256}`, 'rename', 'commit']);

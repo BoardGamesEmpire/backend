@@ -77,7 +77,7 @@ describe('PluginUpdateService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -248,7 +248,7 @@ describe('PluginUpdateService', () => {
   let setLockedUpdateCheck: (enabled: boolean) => void;
 
   const directory = (): PluginArtifactDirectory => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256: sha('b'),
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
@@ -288,7 +288,7 @@ describe('PluginUpdateService', () => {
   };
 
   /** The link a plugin artifact was fetched from, for the provenance cases (#1096). */
-  const LINK = 'https://registry.example/demo-sink-1.3.0.tgz';
+  const LINK = 'https://registry.example/acme.demo-sink-1.3.0.tgz';
 
   /**
    * Answers the DataGateway lookups as a server where another row holds the
@@ -357,7 +357,11 @@ describe('PluginUpdateService', () => {
     db.permission.findMany.mockResolvedValue([feedbackRead]);
     db.pluginGrant.findMany.mockResolvedValue([
       makeGrant(),
-      makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low }),
+      makeGrant({
+        id: 'grant-2',
+        permissionSlug: 'plugin|acme.demo-sink|manage:digest',
+        decidedRiskLevel: RiskLevel.Low,
+      }),
     ]);
     db.householdPlugin.findMany.mockResolvedValue([]);
     db.userPlugin.findMany.mockResolvedValue([]);
@@ -427,7 +431,9 @@ describe('PluginUpdateService', () => {
 
   describe('stage() gates', () => {
     it('refuses a directory the loader could not resolve at the next boot, and records nothing (#224)', async () => {
-      directories.confirm.mockRejectedValue(new PluginDirectoryLayoutError('demo-sink', 'checksum fails the pattern'));
+      directories.confirm.mockRejectedValue(
+        new PluginDirectoryLayoutError('acme.demo-sink', 'checksum fails the pattern'),
+      );
       await writeManifest(nextManifest());
 
       await expect(
@@ -481,7 +487,7 @@ describe('PluginUpdateService', () => {
     });
 
     it('rejects a manifest whose slug does not match the installed plugin', async () => {
-      await writeManifest(nextManifest({ slug: 'other-plugin' }));
+      await writeManifest(nextManifest({ slug: 'acme.other-plugin' }));
 
       await expect(service.stage(input())).rejects.toThrow(PluginUpdateManifestError);
     });
@@ -517,7 +523,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', category: 'feedback-sink' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -814,7 +820,7 @@ describe('PluginUpdateService', () => {
         const failure = await service.stage(input()).catch((err: unknown) => err);
 
         expect(failure).toBeInstanceOf(PluginUpdateDataGatewayNameConflictError);
-        expect(failure).toMatchObject({ slug: 'demo-sink', dataGatewayName: 'Demo Sink' });
+        expect(failure).toMatchObject({ slug: 'acme.demo-sink', dataGatewayName: 'Demo Sink' });
         // Thrown inside the transaction's callback, so the claim goes back with it.
         expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(db.dataGateway.create).not.toHaveBeenCalled();
@@ -832,7 +838,7 @@ describe('PluginUpdateService', () => {
         const failure = await service.stage(input()).catch((err: unknown) => err);
 
         expect(failure).toBeInstanceOf(PluginUpdateDataGatewayNameConflictError);
-        expect(failure).toMatchObject({ slug: 'demo-sink', dataGatewayName: 'Demo Sink' });
+        expect(failure).toMatchObject({ slug: 'acme.demo-sink', dataGatewayName: 'Demo Sink' });
         expect(analyzer.analyze).not.toHaveBeenCalled();
         expect(db.$transaction).not.toHaveBeenCalled();
         expect(emitter.emit).not.toHaveBeenCalled();
@@ -937,7 +943,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateVersionConflictError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', version: '1.3.0' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', version: '1.3.0' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -952,7 +958,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateActiveArtifactMovedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', comparedVersion: '1.2.0', activeVersion: '1.4.0' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', comparedVersion: '1.2.0', activeVersion: '1.4.0' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -967,7 +973,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdatePendingConflictError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', pendingVersion: 'unknown' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', pendingVersion: 'unknown' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -986,7 +992,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateActiveArtifactMovedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', comparedVersion: '1.2.0', activeVersion: '1.2.0' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', comparedVersion: '1.2.0', activeVersion: '1.2.0' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -1002,7 +1008,7 @@ describe('PluginUpdateService', () => {
       // and stops requesting it. The Server unit granted it.
       const declaredGrant = makeGrant({
         id: 'grant-2',
-        permissionSlug: 'plugin|demo-sink|manage:digest',
+        permissionSlug: 'plugin|acme.demo-sink|manage:digest',
         decidedRiskLevel: RiskLevel.Low,
       });
       db.pluginGrant.findMany.mockResolvedValue([makeGrant(), declaredGrant]);
@@ -1019,10 +1025,10 @@ describe('PluginUpdateService', () => {
 
       expect(result.activated).toBe(true);
       expect(db.pluginPermission.create).toHaveBeenCalledWith({
-        data: { pluginId: 'plugin-1', slug: 'plugin|demo-sink|manage:archive', riskLevel: RiskLevel.Low },
+        data: { pluginId: 'plugin-1', slug: 'plugin|acme.demo-sink|manage:archive', riskLevel: RiskLevel.Low },
       });
       expect(db.pluginPermission.deleteMany).toHaveBeenCalledWith({
-        where: { pluginId: 'plugin-1', slug: { in: ['plugin|demo-sink|manage:digest'] } },
+        where: { pluginId: 'plugin-1', slug: { in: ['plugin|acme.demo-sink|manage:digest'] } },
       });
       expect(db.pluginGrant.deleteMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.delete).not.toHaveBeenCalled();
@@ -1185,7 +1191,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateVersionConflictError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', version: '1.3.0' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', version: '1.3.0' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -1200,7 +1206,7 @@ describe('PluginUpdateService', () => {
       const failure = await service.stage(input()).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateActiveArtifactMovedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', comparedVersion: '1.2.0', activeVersion: '1.4.0' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', comparedVersion: '1.2.0', activeVersion: '1.4.0' });
       expect(emitter.emit).not.toHaveBeenCalled();
     });
 
@@ -1221,7 +1227,11 @@ describe('PluginUpdateService', () => {
       // approval may activate this update.
       db.pluginGrant.findMany.mockResolvedValue([
         makeGrant({ status: PluginGrantStatus.Denied, permissionSlug: 'feedback:read' }),
-        makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low }),
+        makeGrant({
+          id: 'grant-2',
+          permissionSlug: 'plugin|acme.demo-sink|manage:digest',
+          decidedRiskLevel: RiskLevel.Low,
+        }),
       ]);
       // feedback:read promoted to required — the denied slug becomes load-bearing.
       await writeManifest(
@@ -1258,7 +1268,11 @@ describe('PluginUpdateService', () => {
           },
         });
       const digest = (): PluginGrant =>
-        makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low });
+        makeGrant({
+          id: 'grant-2',
+          permissionSlug: 'plugin|acme.demo-sink|manage:digest',
+          decidedRiskLevel: RiskLevel.Low,
+        });
       const denied = (): PluginGrant => makeGrant({ status: PluginGrantStatus.Denied });
 
       it('stages the update instead, writing no act and no decision, when the read under the claim finds the denial', async () => {
@@ -1344,8 +1358,8 @@ describe('PluginUpdateService', () => {
   describe('the update-check host of an update (#1099)', () => {
     const asking = (url: string, base: (overrides: Parameters<typeof buildPluginManifest>[0]) => PluginManifest) =>
       base({ updateCheck: { url } });
-    const HERE = 'https://updates.example.test/demo-sink.json';
-    const THERE = 'https://elsewhere.example.test/demo-sink.json';
+    const HERE = 'https://updates.example.test/acme.demo-sink.json';
+    const THERE = 'https://elsewhere.example.test/acme.demo-sink.json';
     const moved = [{ kind: 'update-check-host-changed', host: 'elsewhere.example.test' }];
 
     /** The plugin runs a manifest that asks `url`, with its update check as given. */
@@ -1372,8 +1386,8 @@ describe('PluginUpdateService', () => {
 
     it.each([
       ['the check is off', HERE, THERE, false],
-      ['only the path changes', HERE, 'https://updates.example.test/v2/demo-sink.json', true],
-      ["only the port's spelling changes", HERE, 'https://updates.example.test:443/demo-sink.json', true],
+      ['only the path changes', HERE, 'https://updates.example.test/v2/acme.demo-sink.json', true],
+      ["only the port's spelling changes", HERE, 'https://updates.example.test:443/acme.demo-sink.json', true],
     ])('activates at once when %s', async (_name, from, to, enabled) => {
       running(from, enabled);
       await writeManifest(asking(to, nextManifest));
@@ -1448,7 +1462,7 @@ describe('PluginUpdateService', () => {
         }),
       );
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.comparison.escalations).toEqual(moved);
       expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
@@ -1469,14 +1483,14 @@ describe('PluginUpdateService', () => {
     it("an approval's event accepts nothing of its own: the staging's event holds it (#1095)", async () => {
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(approvedEvent().accepted).toBeNull();
     });
 
     it('refuses without a staged pending update', async () => {
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateNoPendingError);
     });
 
@@ -1486,7 +1500,7 @@ describe('PluginUpdateService', () => {
       // repeat, so the claim names it and nothing else.
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       const [claim] = db.plugin.updateMany.mock.calls[0];
       expect(claim.where).toEqual({
@@ -1506,11 +1520,11 @@ describe('PluginUpdateService', () => {
       setLockedOverride(PluginExecutionMode.SeparateProcess);
 
       const failure = await service
-        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+        .approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', category: 'feedback-sink' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1529,11 +1543,11 @@ describe('PluginUpdateService', () => {
       ]);
 
       const failure = await service
-        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+        .approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateExecutionModeOverrideUnsupportedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', category: 'feedback-sink' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', category: 'feedback-sink' });
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.$queryRaw).not.toHaveBeenCalled();
     });
@@ -1541,7 +1555,7 @@ describe('PluginUpdateService', () => {
     it('approval touches no plugin secret row (#581)', async () => {
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest()));
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expectNoSecretWrite();
     });
@@ -1551,7 +1565,7 @@ describe('PluginUpdateService', () => {
       // staged artifact becomes the installed one, and nothing on disk moves.
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest(), { pendingSha256: 'e'.repeat(64) }));
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ installedSha256: 'e'.repeat(64) }) }),
@@ -1564,7 +1578,7 @@ describe('PluginUpdateService', () => {
       // plugin artifact activates.
       db.plugin.findUnique.mockResolvedValue(
         pendingPlugin(nextManifest(), {
-          installedFromUrl: 'https://registry.example/demo-sink-1.2.0.tgz',
+          installedFromUrl: 'https://registry.example/acme.demo-sink-1.2.0.tgz',
           registrySlug: 'first-registry',
           pendingSha256: 'e'.repeat(64),
           pendingFromUrl: LINK,
@@ -1572,7 +1586,7 @@ describe('PluginUpdateService', () => {
         }),
       );
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       const [claim] = db.plugin.updateMany.mock.calls[0];
       expect(claim.data).toMatchObject({
@@ -1591,7 +1605,7 @@ describe('PluginUpdateService', () => {
       // must clear the first install's, which no longer describes the plugin.
       db.plugin.findUnique.mockResolvedValue(
         pendingPlugin(nextManifest(), {
-          installedFromUrl: 'https://registry.example/demo-sink-1.2.0.tgz',
+          installedFromUrl: 'https://registry.example/acme.demo-sink-1.2.0.tgz',
           registrySlug: 'first-registry',
           pendingSha256: 'e'.repeat(64),
           pendingFromUrl: null,
@@ -1599,7 +1613,7 @@ describe('PluginUpdateService', () => {
         }),
       );
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       const [claim] = db.plugin.updateMany.mock.calls[0];
       expect(claim.data).toMatchObject({ installedFromUrl: null, registrySlug: null });
@@ -1617,11 +1631,11 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest(), { pendingStagingId: 'staging-b' }));
 
       const failure = await service
-        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+        .approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateStagingReplacedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', stagingId: 'staging-a' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', stagingId: 'staging-a' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(db.pluginGrant.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1631,7 +1645,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(
         makePlugin({
           pendingVersion: '1.3.0',
-          pendingManifestJson: { slug: 'demo-sink', version: '1.3.0' }, // fails validation
+          pendingManifestJson: { slug: 'acme.demo-sink', version: '1.3.0' }, // fails validation
           pendingSha256: sha('b'),
           pendingSince: new Date(),
           pendingStagingId: 'current-staging',
@@ -1639,7 +1653,7 @@ describe('PluginUpdateService', () => {
       );
 
       const failure = await service
-        .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'stale-staging' })
+        .approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'stale-staging' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateStagingReplacedError);
@@ -1657,7 +1671,7 @@ describe('PluginUpdateService', () => {
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateStagingReplacedError);
       expect(db.pluginGrant.upsert).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1669,7 +1683,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest(), { pendingSha256: 'not-a-checksum' }));
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginDirectoryLayoutError);
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
@@ -1682,12 +1696,12 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(
         pendingPlugin(nextManifest(), {
           pendingSha256: 'not-a-checksum',
-          pendingManifestJson: { slug: 'demo-sink' } as unknown as Prisma.JsonValue,
+          pendingManifestJson: { slug: 'acme.demo-sink' } as unknown as Prisma.JsonValue,
         }),
       );
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginDirectoryLayoutError);
       expect(db.permission.findMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1700,7 +1714,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(pendingPlugin(nextManifest(), { pendingSha256: null }));
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateNoPendingError);
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -1720,7 +1734,7 @@ describe('PluginUpdateService', () => {
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateNoPendingError);
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith(
@@ -1747,7 +1761,7 @@ describe('PluginUpdateService', () => {
      */
     describe('the UpdateApprove consent act (#1336)', () => {
       const approveInput = (overrides: Partial<Parameters<PluginUpdateService['approve']>[0]> = {}) => ({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         approverId: 'admin-1',
         stagingId: 'staging-a',
         ...overrides,
@@ -1766,7 +1780,11 @@ describe('PluginUpdateService', () => {
 
       const deniedFeedbackRead = () => makeGrant({ status: PluginGrantStatus.Denied });
       const grantedDigest = () =>
-        makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low });
+        makeGrant({
+          id: 'grant-2',
+          permissionSlug: 'plugin|acme.demo-sink|manage:digest',
+          decidedRiskLevel: RiskLevel.Low,
+        });
 
       const upsertedSlugs = (): string[] =>
         (db.pluginGrant.upsert.mock.calls as [{ create: { permissionSlug: string } }][]).map(
@@ -1781,7 +1799,7 @@ describe('PluginUpdateService', () => {
           approveInput({
             shownRisks: [
               { permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium },
-              { permissionSlug: 'plugin|demo-sink|manage:digest', riskLevel: RiskLevel.Low },
+              { permissionSlug: 'plugin|acme.demo-sink|manage:digest', riskLevel: RiskLevel.Low },
             ],
           }),
         );
@@ -1800,7 +1818,7 @@ describe('PluginUpdateService', () => {
             approveInput({
               shownRisks: [
                 { permissionSlug: 'feedback:read', riskLevel: RiskLevel.Low },
-                { permissionSlug: 'plugin|demo-sink|manage:digest', riskLevel: RiskLevel.Low },
+                { permissionSlug: 'plugin|acme.demo-sink|manage:digest', riskLevel: RiskLevel.Low },
               ],
             }),
           )
@@ -1856,7 +1874,7 @@ describe('PluginUpdateService', () => {
         // Every decision the approval wrote, in permission order.
         expect(result.seededGrants.map((grant) => [grant.permissionSlug, grant.status, grant.actId])).toEqual([
           ['feedback:read', PluginGrantStatus.Granted, 'act-approve'],
-          ['plugin|demo-sink|manage:digest', PluginGrantStatus.Granted, 'act-approve'],
+          ['plugin|acme.demo-sink|manage:digest', PluginGrantStatus.Granted, 'act-approve'],
         ]);
       });
 
@@ -1892,9 +1910,11 @@ describe('PluginUpdateService', () => {
 
         const result = await service.approve(approveInput());
 
-        expect(result.seededGrants.map((grant) => grant.permissionSlug)).toContain('plugin|demo-sink|manage:digest');
+        expect(result.seededGrants.map((grant) => grant.permissionSlug)).toContain(
+          'plugin|acme.demo-sink|manage:digest',
+        );
         expect(approvedEvent().grantedPermissions.map((granted) => granted.slug)).toContain(
-          'plugin|demo-sink|manage:digest',
+          'plugin|acme.demo-sink|manage:digest',
         );
         expect(approvedEvent().changedDecisions).toEqual([]);
       });
@@ -1908,7 +1928,7 @@ describe('PluginUpdateService', () => {
         expect(db.pluginConsentAct.create).toHaveBeenCalledWith({
           data: {
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-sink',
+            pluginSlug: 'acme.demo-sink',
             scopeType: PluginGrantScope.Server,
             scopeId: '',
             kind: PluginConsentActKind.UpdateApprove,
@@ -1923,7 +1943,7 @@ describe('PluginUpdateService', () => {
               // manifest; feedback:read is optional and already decided, so
               // the approval does not answer it.
               checks: [
-                expect.objectContaining({ slug: 'plugin|demo-sink|manage:digest', outcome: 'granted' }),
+                expect.objectContaining({ slug: 'plugin|acme.demo-sink|manage:digest', outcome: 'granted' }),
                 expect.objectContaining({ slug: 'feedback:read', outcome: 'unanswered' }),
               ],
             },
@@ -1948,13 +1968,15 @@ describe('PluginUpdateService', () => {
 
         const result = await service.approve(approveInput());
 
-        expect(upsertedSlugs()).toEqual(['plugin|demo-sink|manage:digest']);
+        expect(upsertedSlugs()).toEqual(['plugin|acme.demo-sink|manage:digest']);
         expect(db.pluginGrant.upsert).toHaveBeenCalledWith(
           expect.objectContaining({
             update: expect.objectContaining({ decidedRiskLevel: RiskLevel.Low, actId: 'act-approve' }),
           }),
         );
-        expect(result.seededGrants.map((grant) => grant.permissionSlug)).toEqual(['plugin|demo-sink|manage:digest']);
+        expect(result.seededGrants.map((grant) => grant.permissionSlug)).toEqual([
+          'plugin|acme.demo-sink|manage:digest',
+        ]);
       });
 
       it('approval leaves an optional decision granted at a risk that has since risen alone, and asks no Critical confirmation for it (#1336)', async () => {
@@ -1973,7 +1995,7 @@ describe('PluginUpdateService', () => {
         const result = await service.approve(approveInput({ confirmCriticalSlugs: [] }));
 
         expect(result.comparison.serverRiskEscalatedSlugs).toEqual(['feedback:read']);
-        expect(upsertedSlugs()).toEqual(['plugin|demo-sink|manage:digest']);
+        expect(upsertedSlugs()).toEqual(['plugin|acme.demo-sink|manage:digest']);
       });
 
       it('the Critical retype names a denied permission the update makes required, and not one already granted at a covering risk (#1336)', async () => {
@@ -2060,7 +2082,7 @@ describe('PluginUpdateService', () => {
 
         const result = await service.approve(approveInput());
 
-        expect(upsertedSlugs()).toEqual(['feedback:read', 'plugin|demo-sink|manage:digest']);
+        expect(upsertedSlugs()).toEqual(['feedback:read', 'plugin|acme.demo-sink|manage:digest']);
         expect(result.seededGrants.every((grant) => grant.status === PluginGrantStatus.Granted)).toBe(true);
       });
 
@@ -2073,11 +2095,11 @@ describe('PluginUpdateService', () => {
 
         await service.approve(approveInput());
 
-        expect(upsertedSlugs()).toEqual(['plugin|demo-sink|manage:digest']);
+        expect(upsertedSlugs()).toEqual(['plugin|acme.demo-sink|manage:digest']);
         expect(emitter.emit).toHaveBeenCalledWith(
           PluginUpdateApprovedEvent.eventName,
           expect.objectContaining({
-            grantedPermissions: [expect.objectContaining({ slug: 'plugin|demo-sink|manage:digest' })],
+            grantedPermissions: [expect.objectContaining({ slug: 'plugin|acme.demo-sink|manage:digest' })],
           }),
         );
       });
@@ -2166,7 +2188,7 @@ describe('PluginUpdateService', () => {
         db.pluginGrant.upsert.mockRejectedValueOnce(victim);
 
         await expect(
-          service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+          service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
         ).rejects.toBe(victim);
         expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
         expect(db.pluginConsentAct.create).toHaveBeenCalledTimes(1);
@@ -2197,7 +2219,7 @@ describe('PluginUpdateService', () => {
       db.pluginGrant.findMany.mockResolvedValueOnce([makeGrant()]); // compare(): the rows the expectation is judged on
 
       await expect(
-        service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
+        service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateCriticalConfirmationError);
       expect(db.pluginConsentAct.create).not.toHaveBeenCalled();
     });
@@ -2241,7 +2263,7 @@ describe('PluginUpdateService', () => {
         makeGrant(),
         makeGrant({
           id: 'grant-2',
-          permissionSlug: 'plugin|demo-sink|manage:digest',
+          permissionSlug: 'plugin|acme.demo-sink|manage:digest',
           decidedRiskLevel: RiskLevel.Low,
         }),
       ];
@@ -2253,7 +2275,7 @@ describe('PluginUpdateService', () => {
       db.householdPlugin.findMany.mockResolvedValue([makeUnit()]);
 
       const result = await service.approve({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         approverId: 'admin-1',
         stagingId: 'staging-a',
         confirmCriticalSlugs: ['user:impersonate'],
@@ -2262,7 +2284,7 @@ describe('PluginUpdateService', () => {
       // The two required server checks, in permission order; the optional
       // feedback:read was decided at install and is left as it stands.
       expect(result.seededGrants.map((grant) => [grant.permissionSlug, grant.decidedRiskLevel])).toEqual([
-        ['plugin|demo-sink|manage:digest', RiskLevel.Low],
+        ['plugin|acme.demo-sink|manage:digest', RiskLevel.Low],
         ['user:impersonate', RiskLevel.Critical],
       ]);
       expect(db.pluginGrant.upsert).toHaveBeenCalledTimes(2);
@@ -2315,7 +2337,7 @@ describe('PluginUpdateService', () => {
         PluginUpdateApprovedEvent.eventName,
         expect.objectContaining({
           grantedPermissions: [
-            expect.objectContaining({ slug: 'plugin|demo-sink|manage:digest', consentScope: 'server' }),
+            expect.objectContaining({ slug: 'plugin|acme.demo-sink|manage:digest', consentScope: 'server' }),
             expect.objectContaining({ slug: 'user:impersonate', consentScope: 'server' }),
           ],
         }),
@@ -2358,7 +2380,7 @@ describe('PluginUpdateService', () => {
           makeUnit({ id: 'hp-2', householdId: 'household-2', config: { webhookUrl: 'https://example.test/hook' } }),
         ]);
 
-        await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(db.householdPlugin.updateMany).not.toHaveBeenCalled();
         expect(db.householdPlugin.update).not.toHaveBeenCalled();
@@ -2399,7 +2421,7 @@ describe('PluginUpdateService', () => {
         makeUnit({ id: 'hp-2', householdId: 'household-2', config: { webhookUrl: 'https://example.test/hook' } }),
       ]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       // The re-consent read ran: both households owe the new permission.
       expect(result.reconsentHouseholdUnits).toHaveLength(2);
@@ -2432,7 +2454,7 @@ describe('PluginUpdateService', () => {
         ),
       );
 
-      await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       // The activation claim is the write that promotes the staged manifest.
       const claim = (db.plugin.updateMany.mock.calls as [{ data: Record<string, unknown> }][])
@@ -2474,7 +2496,7 @@ describe('PluginUpdateService', () => {
           makeGrant(),
           makeGrant({
             id: 'grant-2',
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             decidedRiskLevel: RiskLevel.Low,
           }),
         ]);
@@ -2482,7 +2504,7 @@ describe('PluginUpdateService', () => {
 
       it('demands the Critical confirmation even though no permission is new', async () => {
         const failure = await service
-          .approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
+          .approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' })
           .catch((e: unknown) => e);
 
         expect(failure).toBeInstanceOf(PluginUpdateCriticalConfirmationError);
@@ -2492,7 +2514,7 @@ describe('PluginUpdateService', () => {
 
       it('re-writes the existing decision at the new risk and approver, under the act', async () => {
         await service.approve({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           approverId: 'admin-2',
           stagingId: 'staging-a',
           confirmCriticalSlugs: ['feedback:read'],
@@ -2559,7 +2581,7 @@ describe('PluginUpdateService', () => {
       // server scope)
       db.pluginGrant.findMany.mockResolvedValueOnce([staleHouseholdGrant]).mockResolvedValueOnce([]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.comparison.escalations).toEqual([
         expect.objectContaining({ kind: 'consent-scope-changed', from: 'household', to: 'server' }),
@@ -2594,7 +2616,7 @@ describe('PluginUpdateService', () => {
       });
       const keptGrant = makeGrant({
         id: 'grant-2',
-        permissionSlug: 'plugin|demo-sink|manage:digest',
+        permissionSlug: 'plugin|acme.demo-sink|manage:digest',
         decidedRiskLevel: RiskLevel.Low,
       });
       db.plugin.findUnique.mockResolvedValue(
@@ -2602,13 +2624,13 @@ describe('PluginUpdateService', () => {
       );
       db.pluginGrant.findMany.mockResolvedValue([makeGrant(), keptGrant]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.comparison.escalations).toEqual([
-        expect.objectContaining({ kind: 'new-permission', slug: 'plugin|demo-sink|manage:digest' }),
+        expect.objectContaining({ kind: 'new-permission', slug: 'plugin|acme.demo-sink|manage:digest' }),
       ]);
       expect(db.pluginPermission.create).toHaveBeenCalledWith({
-        data: { pluginId: 'plugin-1', slug: 'plugin|demo-sink|manage:digest', riskLevel: RiskLevel.Low },
+        data: { pluginId: 'plugin-1', slug: 'plugin|acme.demo-sink|manage:digest', riskLevel: RiskLevel.Low },
       });
       expect(db.pluginGrant.upsert).not.toHaveBeenCalled();
       expect(db.pluginGrant.create).not.toHaveBeenCalled();
@@ -2661,7 +2683,7 @@ describe('PluginUpdateService', () => {
         .mockResolvedValueOnce([staleGrant]);
       db.householdPlugin.findMany.mockResolvedValue([makeUnit()]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(db.householdPlugin.updateMany).not.toHaveBeenCalled();
       expect(householdReconsentEvents()).toEqual([
@@ -2698,11 +2720,11 @@ describe('PluginUpdateService', () => {
       // compare() → the server read inside the transaction → the grouped household read
       db.pluginGrant.findMany
         .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([makeGrant({ permissionSlug: 'plugin|demo-sink|manage:digest' })])
+        .mockResolvedValueOnce([makeGrant({ permissionSlug: 'plugin|acme.demo-sink|manage:digest' })])
         .mockResolvedValueOnce([]);
       db.householdPlugin.findMany.mockResolvedValue([makeUnit(), makeUnit({ id: 'hp-2', householdId: 'household-2' })]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       // One announcement per unit, and the result names exactly the units and
       // slugs the events do (#321, #1149).
@@ -2756,7 +2778,7 @@ describe('PluginUpdateService', () => {
         .mockResolvedValueOnce([coveringGrant]);
       db.householdPlugin.findMany.mockResolvedValue([makeUnit()]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(householdReconsentEvents()).toEqual([]);
       expect(result.reconsentHouseholdUnits).toEqual([]);
@@ -2805,7 +2827,7 @@ describe('PluginUpdateService', () => {
         .mockResolvedValueOnce([preConsent]);
       db.householdPlugin.findMany.mockResolvedValue([makeUnit(), makeUnit({ id: 'hp-2', householdId: 'household-2' })]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.reconsentHouseholdUnits).toEqual([{ householdId: 'household-2', outstanding: ['calendar:read'] }]);
       expect(householdReconsentEvents()).toEqual([
@@ -2853,7 +2875,7 @@ describe('PluginUpdateService', () => {
           [switchedOff].filter((unit) => args.where?.enabled === undefined || unit.enabled === args.where.enabled),
         )) as never);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(db.householdPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
       expect(result.reconsentHouseholdUnits).toEqual([]);
@@ -2917,8 +2939,8 @@ describe('PluginUpdateService', () => {
       it('does not announce a household unit with no consent decision on an optional permission whose risk rose (#1369)', async () => {
         stageRisenCalendar(false);
 
-        const description = await service.describePending('demo-sink');
-        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        const description = await service.describePending('acme.demo-sink');
+        const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(result.reconsentHouseholdUnits).toEqual([
           { householdId: 'household-1', outstanding: ['calendar:read'] },
@@ -2934,7 +2956,7 @@ describe('PluginUpdateService', () => {
       it('still announces a unit with no decision on a required permission whose risk rose (#1369)', async () => {
         stageRisenCalendar(true);
 
-        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(result.reconsentHouseholdUnits).toEqual([
           { householdId: 'household-1', outstanding: ['calendar:read'] },
@@ -3075,7 +3097,7 @@ describe('PluginUpdateService', () => {
           makeGrant(),
           makeGrant({
             id: 'grant-2',
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             decidedRiskLevel: RiskLevel.Low,
           }),
           makeGrant({
@@ -3087,7 +3109,7 @@ describe('PluginUpdateService', () => {
           }),
         ]);
 
-        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(householdReconsentEvents().map((event) => [event.subjectId, event.outstandingPermissionSlugs])).toEqual([
           ['hp-1', ['calendar:read']],
@@ -3157,7 +3179,7 @@ describe('PluginUpdateService', () => {
             makeGrant(),
             makeGrant({
               id: 'grant-2',
-              permissionSlug: 'plugin|demo-sink|manage:digest',
+              permissionSlug: 'plugin|acme.demo-sink|manage:digest',
               decidedRiskLevel: RiskLevel.Low,
             }),
             makeGrant({
@@ -3171,7 +3193,11 @@ describe('PluginUpdateService', () => {
         });
 
         it('asks the unit with no covering decision to re-consent, naming the permission, and sends it no updated event (#1153)', async () => {
-          const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+          const result = await service.approve({
+            slug: 'acme.demo-sink',
+            approverId: 'admin-1',
+            stagingId: 'staging-a',
+          });
 
           // The update's own comparison names nothing for households.
           expect(result.comparison.householdReconsentSlugs).toEqual([]);
@@ -3185,14 +3211,14 @@ describe('PluginUpdateService', () => {
         });
 
         it('still tells a unit covered on every required permission that it was updated (#1153)', async () => {
-          await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+          await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
           expect(householdUpdatedEvents().map((event) => event.subjectId)).toEqual(['hp-1']);
           expect(householdReconsentEvents().map((event) => event.subjectId)).not.toContain('hp-1');
         });
 
         it('the staged-update read counts the unit with no covering decision as owing (#1153, #1336)', async () => {
-          const description = await service.describePending('demo-sink');
+          const description = await service.describePending('acme.demo-sink');
 
           expect(description.unitCoverage.household).toEqual({ switchedOn: 2, covered: 1 });
         });
@@ -3232,7 +3258,7 @@ describe('PluginUpdateService', () => {
           makeGrant(),
           makeGrant({
             id: 'grant-2',
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             decidedRiskLevel: RiskLevel.Low,
           }),
           makeGrant({
@@ -3244,7 +3270,7 @@ describe('PluginUpdateService', () => {
           }),
         ]);
 
-        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(householdReconsentEvents().map((event) => [event.subjectId, event.outstandingPermissionSlugs])).toEqual([
           ['hp-1', ['calendar:read']],
@@ -3318,7 +3344,7 @@ describe('PluginUpdateService', () => {
           makeGrant(),
           makeGrant({
             id: 'grant-2',
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             decidedRiskLevel: RiskLevel.Low,
           }),
         ]) // compare()
@@ -3384,7 +3410,7 @@ describe('PluginUpdateService', () => {
           }),
         ]);
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.reconsentUserUnits).toEqual([{ userId: 'user-1', outstanding: ['read:user_digest'] }]);
       expect(result.reconsentHouseholdUnits).toEqual([]);
@@ -3404,7 +3430,7 @@ describe('PluginUpdateService', () => {
           makeGrant(),
           makeGrant({
             id: 'grant-2',
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             decidedRiskLevel: RiskLevel.Low,
           }),
         ]) // compare()
@@ -3508,8 +3534,8 @@ describe('PluginUpdateService', () => {
       routeGrantsByScope([makeGrant(), lowDecision]);
       db.userPlugin.findMany.mockResolvedValue([makeUserUnit(), makeUserUnit({ id: 'up-2', userId: 'user-2' })]);
 
-      const description = await service.describePending('demo-sink');
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const description = await service.describePending('acme.demo-sink');
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
       expect(result.reconsentUserUnits).toEqual([{ userId: 'user-1', outstanding: ['read:user_digest'] }]);
       expect(userReconsentEvents()).toEqual([
@@ -3591,7 +3617,7 @@ describe('PluginUpdateService', () => {
         pendingStagingId: 'staging-a',
       });
 
-    const ref = { pluginSlug: 'demo-sink', pluginName: 'Digest Sender', version: '1.3.0' };
+    const ref = { pluginSlug: 'acme.demo-sink', pluginName: 'Digest Sender', version: '1.3.0' };
 
     /** The notifier is called without being awaited, so its calls land after the caller resolves. */
     const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -3616,7 +3642,11 @@ describe('PluginUpdateService', () => {
       // household-1 and user-1 never answered.
       routeGrantsByScope([
         makeGrant(),
-        makeGrant({ id: 'grant-2', permissionSlug: 'plugin|demo-sink|manage:digest', decidedRiskLevel: RiskLevel.Low }),
+        makeGrant({
+          id: 'grant-2',
+          permissionSlug: 'plugin|acme.demo-sink|manage:digest',
+          decidedRiskLevel: RiskLevel.Low,
+        }),
         makeGrant({
           id: 'grant-hh-2',
           scopeType: PluginGrantScope.Household,
@@ -3651,7 +3681,7 @@ describe('PluginUpdateService', () => {
       // The approval surface's count reads the same units as owing, so the
       // people told and the count shown to the server admin cannot disagree.
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(gatedConsentManifest()));
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
       expect(description.unitCoverage).toEqual({
         household: { switchedOn: 2, covered: 1 },
         user: { switchedOn: 2, covered: 1 },
@@ -3673,7 +3703,7 @@ describe('PluginUpdateService', () => {
     it('activation tells owing units review is pending and settled units the update landed (#1645)', async () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(consentManifest()));
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
       await settle();
 
       expect(consentNotifier.notifyActivated).toHaveBeenCalledTimes(1);
@@ -3706,7 +3736,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(consentManifest()));
       jest.mocked(Logger.prototype.error).mockClear();
 
-      const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+      const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
       await settle();
 
       expect(result.reconsentHouseholdUnits).toEqual([{ householdId: 'household-1', outstanding: ['calendar:read'] }]);
@@ -3714,11 +3744,11 @@ describe('PluginUpdateService', () => {
       expect(createMany).toHaveBeenCalledTimes(2);
       expect(Logger.prototype.error).toHaveBeenCalledTimes(2);
       expect(Logger.prototype.error).toHaveBeenCalledWith(
-        expect.stringMatching(/review-pending.*demo-sink.*notifications write refused/),
+        expect.stringMatching(/review-pending.*acme.demo-sink.*notifications write refused/),
         expect.stringContaining('Error: notifications write refused'),
       );
       expect(Logger.prototype.error).toHaveBeenCalledWith(
-        expect.stringMatching(/update-activated.*demo-sink.*notifications write refused/),
+        expect.stringMatching(/update-activated.*acme.demo-sink.*notifications write refused/),
         expect.stringContaining('Error: notifications write refused'),
       );
     });
@@ -3759,7 +3789,7 @@ describe('PluginUpdateService', () => {
       expect(consentNotifier.notifyStaged).not.toHaveBeenCalled();
       expect(Logger.prototype.error).toHaveBeenCalledTimes(1);
       expect(Logger.prototype.error).toHaveBeenCalledWith(
-        "Failed to work out which consent units to tell that demo-sink 1.3.0 is staged: [Object: null prototype] { code: 'ECONNRESET' }",
+        "Failed to work out which consent units to tell that acme.demo-sink 1.3.0 is staged: [Object: null prototype] { code: 'ECONNRESET' }",
       );
     });
   });
@@ -3805,7 +3835,7 @@ describe('PluginUpdateService', () => {
       });
       db.pluginGrant.findMany.mockResolvedValue([householdPreConsent, userPreConsent]);
 
-      await service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
+      await service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
 
       // The acts that answered this staging, by the id the rejection was sent
       // with, then exactly the decisions those acts wrote: a decision given
@@ -3866,7 +3896,7 @@ describe('PluginUpdateService', () => {
     it('reject deletes nothing and lists no pre-consent when nobody pre-consented (#1150, #1153)', async () => {
       db.plugin.findUnique.mockResolvedValue(staged());
 
-      await service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
+      await service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
 
       // No staged review names the staging, so no decision is read either (#1152).
       expect(db.pluginGrant.findMany).not.toHaveBeenCalled();
@@ -3881,7 +3911,7 @@ describe('PluginUpdateService', () => {
       // The acts say which decisions answered the staging, so no manifest is
       // read to tell a pre-consent from a decision in force: an active
       // manifest that no longer validates blocks nothing.
-      db.plugin.findUnique.mockResolvedValue(staged({ manifestJson: { slug: 'demo-sink' } as Prisma.JsonValue }));
+      db.plugin.findUnique.mockResolvedValue(staged({ manifestJson: { slug: 'acme.demo-sink' } as Prisma.JsonValue }));
       db.pluginConsentAct.findMany.mockResolvedValue([{ id: 'act-hh' }] as never);
       db.pluginGrant.findMany.mockResolvedValue([
         makeGrant({
@@ -3893,7 +3923,7 @@ describe('PluginUpdateService', () => {
         }),
       ]);
 
-      await service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
+      await service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
 
       expect(db.plugin.updateMany).toHaveBeenCalledTimes(1);
       expect(db.pluginGrant.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['grant-hh'] } } });
@@ -3919,7 +3949,7 @@ describe('PluginUpdateService', () => {
         }),
       );
 
-      await service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
+      await service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' });
 
       expect(db.plugin.updateMany).toHaveBeenCalledWith({
         where: { id: 'plugin-1', pendingVersion: '1.3.0', pendingStagingId: 'staging-a', uninstalledAt: null },
@@ -3941,7 +3971,7 @@ describe('PluginUpdateService', () => {
 
     it('refuses without a pending update', async () => {
       await expect(
-        service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
+        service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateNoPendingError);
     });
 
@@ -3951,11 +3981,11 @@ describe('PluginUpdateService', () => {
       );
 
       const failure = await service
-        .reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' })
+        .reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateStagingReplacedError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', stagingId: 'staging-a' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', stagingId: 'staging-a' });
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -3971,7 +4001,7 @@ describe('PluginUpdateService', () => {
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(
-        service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
+        service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateStagingReplacedError);
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -3989,7 +4019,7 @@ describe('PluginUpdateService', () => {
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(
-        service.reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
+        service.reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' }),
       ).rejects.toThrow(PluginUpdateNoPendingError);
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -4004,7 +4034,7 @@ describe('PluginUpdateService', () => {
       db.plugin.updateMany.mockResolvedValue({ count: 0 });
 
       const failure = await service
-        .reject({ slug: 'demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' })
+        .reject({ slug: 'acme.demo-sink', rejectorId: 'admin-1', stagingId: 'staging-a' })
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginUpdateTombstonedError);
@@ -4074,8 +4104,8 @@ describe('PluginUpdateService', () => {
         expect.arrayContaining([{ kind: 'writes-core-added', model: 'GameNight' }]),
       );
       expect(assessment?.changes?.declares).toEqual({
-        added: ['plugin|demo-sink|manage:archive'],
-        removed: ['plugin|demo-sink|manage:digest'],
+        added: ['plugin|acme.demo-sink|manage:archive'],
+        removed: ['plugin|acme.demo-sink|manage:digest'],
       });
       expect(assessment?.changes?.noLongerRequested).toEqual(['feedback:read']);
     });
@@ -4337,11 +4367,11 @@ describe('PluginUpdateService', () => {
         stagedPlugin(nextManifest(), { uninstalledAt: new Date('2026-08-01T00:00:00Z') }),
       );
 
-      await expect(service.describePending('demo-sink')).rejects.toThrow(PluginUpdateTombstonedError);
+      await expect(service.describePending('acme.demo-sink')).rejects.toThrow(PluginUpdateTombstonedError);
     });
 
     it('throws the no-pending error when nothing is staged', async () => {
-      await expect(service.describePending('demo-sink')).rejects.toThrow(PluginUpdateNoPendingError);
+      await expect(service.describePending('acme.demo-sink')).rejects.toThrow(PluginUpdateNoPendingError);
     });
 
     // The staging service answers a repeated staging from the row it read, so
@@ -4368,7 +4398,7 @@ describe('PluginUpdateService', () => {
       // Refusing it here would hide a staging the server admin may want to reject.
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(nextManifest(), { pendingSha256: 'not-a-checksum' }));
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.plugin.pendingStagingId).toBe('staging-a');
       expect(description.plugin.pendingVersion).toBe('1.3.0');
@@ -4396,7 +4426,7 @@ describe('PluginUpdateService', () => {
         { slug: 'user:impersonate', subject: 'user', riskLevel: RiskLevel.Critical } as Permission,
       ]);
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.plugin.pendingVersion).toBe('1.3.0');
       expect(description.pendingSince).toEqual(pendingSince);
@@ -4430,18 +4460,18 @@ describe('PluginUpdateService', () => {
         ),
       );
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.declares).toEqual({
-        added: ['plugin|demo-sink|manage:archive'],
-        removed: ['plugin|demo-sink|manage:digest'],
+        added: ['plugin|acme.demo-sink|manage:archive'],
+        removed: ['plugin|acme.demo-sink|manage:digest'],
       });
     });
 
     it('reports an empty declares[] diff when the update leaves the catalog alone', async () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(nextManifest()));
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       // Empty, not absent: a client rendering "no catalog changes" should not
       // have to distinguish an omitted field from an unchanged catalog.
@@ -4465,7 +4495,7 @@ describe('PluginUpdateService', () => {
         ),
       );
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.noLongerRequested).toEqual(['feedback:read']);
       expect(description.declares).toEqual({ added: [], removed: [] });
@@ -4483,9 +4513,9 @@ describe('PluginUpdateService', () => {
         ),
       );
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
-      expect(description.declares.removed).toEqual(['plugin|demo-sink|manage:digest']);
+      expect(description.declares.removed).toEqual(['plugin|acme.demo-sink|manage:digest']);
       expect(description.noLongerRequested).toEqual([]);
     });
 
@@ -4501,7 +4531,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(next));
       db.pluginGrant.findMany.mockResolvedValue([makeGrant({ status: PluginGrantStatus.Denied })]);
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.comparison.deniedRequiredSlugs).toEqual(['feedback:read']);
       expect(description.comparison.serverGating).toBe(true);
@@ -4561,14 +4591,14 @@ describe('PluginUpdateService', () => {
       });
 
       it('counts three switched-on households, one of which accepted the staged update ahead of time, as one covered (#1336)', async () => {
-        const description = await service.describePending('demo-sink');
+        const description = await service.describePending('acme.demo-sink');
 
         expect(description.unitCoverage.household).toEqual({ switchedOn: 3, covered: 1 });
         expect(db.householdPlugin.findMany).toHaveBeenCalledWith({ where: { pluginId: 'plugin-1', enabled: true } });
       });
 
       it('counts every switched-on user as covered when the staged update asks users for no permission (#1336, #1153)', async () => {
-        const description = await service.describePending('demo-sink');
+        const description = await service.describePending('acme.demo-sink');
 
         expect(description.unitCoverage.user).toEqual({ switchedOn: 2, covered: 2 });
         // A count, not a row read: there is nothing to judge per user.
@@ -4577,7 +4607,7 @@ describe('PluginUpdateService', () => {
       });
 
       it('activation counts no units while it holds the plugin row, and reads the switched-on users once to tell them of the update (#1336, #1153)', async () => {
-        await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(db.userPlugin.count).not.toHaveBeenCalled();
         expect(db.householdPlugin.count).not.toHaveBeenCalled();
@@ -4591,8 +4621,8 @@ describe('PluginUpdateService', () => {
       });
 
       it('names, on approval, exactly the households the read left uncovered (#1336)', async () => {
-        const description = await service.describePending('demo-sink');
-        const result = await service.approve({ slug: 'demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
+        const description = await service.describePending('acme.demo-sink');
+        const result = await service.approve({ slug: 'acme.demo-sink', approverId: 'admin-1', stagingId: 'staging-a' });
 
         expect(result.reconsentHouseholdUnits).toEqual([
           { householdId: 'household-2', outstanding: ['calendar:read'] },
@@ -4614,7 +4644,7 @@ describe('PluginUpdateService', () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(nextManifest({ category: 'data-gateway' })));
       dataGatewayNameHeld();
 
-      const description = await service.describePending('demo-sink');
+      const description = await service.describePending('acme.demo-sink');
 
       expect(description.dataGatewayNameConflict).toBe('Demo Sink');
     });
@@ -4622,7 +4652,7 @@ describe('PluginUpdateService', () => {
     it('enforces bgeCompat on the stored pending manifest, mirroring approve() — the 422 names the pending source', async () => {
       db.plugin.findUnique.mockResolvedValue(stagedPlugin(nextManifest({ bgeCompat: '>=99.0.0' })));
 
-      await expect(service.describePending('demo-sink')).rejects.toMatchObject({
+      await expect(service.describePending('acme.demo-sink')).rejects.toMatchObject({
         name: 'PluginUpdateManifestError',
         source: 'pending',
       });

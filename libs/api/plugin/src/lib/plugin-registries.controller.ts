@@ -51,9 +51,9 @@ const cutSlug = (registrySlug: string): string => cutText(registrySlug, PLUGIN_R
  * sources there are, what they offer on their enabled release channels, and a
  * server admin's adding, changing and removing of them.
  *
- * A controller of its own rather than routes under `/plugins`, which a plugin
- * slugged `registries` would own: `GET /plugins/:slug` answers for any one
- * segment under `/plugins`, as `plugin-activity` found.
+ * A controller of its own rather than routes under `/plugins`:
+ * `GET /plugins/:slug` answers for any one segment under `/plugins`, as
+ * `plugin-activity` found.
  *
  * The edge gates the reads on `manage:plugin`, and the changes on managing
  * every plugin, since a registry source belongs to none. The catalog and the

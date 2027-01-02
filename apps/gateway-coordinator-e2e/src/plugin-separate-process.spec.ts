@@ -52,12 +52,12 @@ interface WhereItRuns {
 
 /** Each plugin the coordinator runs here: its slug, and the fixture entry it is built from. */
 const PLUGINS = {
-  apart: { slug: 'apart-gateway', entry: 'index' },
-  crashOnce: { slug: 'crash-once-gateway', entry: 'crash-on-search' },
-  crashBeside: { slug: 'crash-beside-gateway', entry: 'crash-on-search' },
-  crashThrice: { slug: 'crash-thrice-gateway', entry: 'crash-on-search' },
-  hanging: { slug: 'hanging-gateway', entry: 'hang-on-fetch' },
-  hoarding: { slug: 'hoarding-gateway', entry: 'exhaust-memory' },
+  apart: { slug: 'e2e.apart-gateway', entry: 'index' },
+  crashOnce: { slug: 'e2e.crash-once-gateway', entry: 'crash-on-search' },
+  crashBeside: { slug: 'e2e.crash-beside-gateway', entry: 'crash-on-search' },
+  crashThrice: { slug: 'e2e.crash-thrice-gateway', entry: 'crash-on-search' },
+  hanging: { slug: 'e2e.hanging-gateway', entry: 'hang-on-fetch' },
+  hoarding: { slug: 'e2e.hoarding-gateway', entry: 'exhaust-memory' },
 } as const satisfies Record<string, { readonly entry: FixtureEntry; readonly slug: string }>;
 
 type PluginKey = keyof typeof PLUGINS;

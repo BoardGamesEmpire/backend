@@ -14,7 +14,7 @@ describe('disposePlugin', () => {
 
     await expect(
       disposePlugin({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         product: {
           dispose: () => {
             throw new Error('close failed');
@@ -25,7 +25,7 @@ describe('disposePlugin', () => {
       }),
     ).resolves.toBeUndefined();
 
-    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"));
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"));
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('close failed'));
   });
 
@@ -33,7 +33,7 @@ describe('disposePlugin', () => {
     const log = logger();
 
     await disposePlugin({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       product: { dispose: () => Promise.reject(new Error('async close failed')) },
       asPlugin: inline,
       logger: log as unknown as Logger,
@@ -48,7 +48,7 @@ describe('disposePlugin', () => {
     let settled = false;
 
     const done = disposePlugin({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       product: { dispose: () => new Promise<void>(() => undefined) },
       asPlugin: inline,
       logger: log as unknown as Logger,
@@ -80,7 +80,7 @@ describe('disposePlugin', () => {
     let insideScope = false;
 
     await disposePlugin({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       product: {
         dispose: () => {
           insideScope = entered.at(-1) === 'enter:plugin-dispose';
@@ -102,7 +102,7 @@ describe('disposePlugin', () => {
     };
 
     await expect(
-      disposePlugin({ slug: 'demo-sink', product, asPlugin: inline, logger: log as unknown as Logger }),
+      disposePlugin({ slug: 'acme.demo-sink', product, asPlugin: inline, logger: log as unknown as Logger }),
     ).resolves.toBeUndefined();
 
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('getter exploded'));
@@ -129,7 +129,7 @@ describe('disposePlugin', () => {
       },
     };
 
-    await disposePlugin({ slug: 'demo-sink', product, asPlugin, logger: logger() as unknown as Logger });
+    await disposePlugin({ slug: 'acme.demo-sink', product, asPlugin, logger: logger() as unknown as Logger });
 
     expect(readInScope).toBe(true);
   });
@@ -161,7 +161,7 @@ describe('disposePlugin', () => {
     });
 
     await disposePlugin({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       product: {
         dispose: () => {
           throw thrown;
@@ -179,7 +179,7 @@ describe('disposePlugin', () => {
   it('logs nothing for a product with no hook', async () => {
     const log = logger();
 
-    await disposePlugin({ slug: 'demo-sink', product: {}, asPlugin: inline, logger: log as unknown as Logger });
+    await disposePlugin({ slug: 'acme.demo-sink', product: {}, asPlugin: inline, logger: log as unknown as Logger });
 
     expect(log.warn).not.toHaveBeenCalled();
   });

@@ -24,7 +24,7 @@ import { PluginUpdateChecker, RegistryReads } from './plugin-update-checker';
 const INSTALLED_AT = new Date('2026-12-01T00:00:00.000Z');
 const CHECKED_BEFORE = new Date('2026-12-26T10:00:00.000Z');
 const STAMP = new Date('2026-12-27T10:00:00.000Z');
-const AUTHOR_URL = 'https://updates.example.test/demo-sink.json';
+const AUTHOR_URL = 'https://updates.example.test/acme.demo-sink.json';
 const SHA = 'a'.repeat(64);
 
 const manifest = buildPluginManifest();
@@ -32,7 +32,7 @@ const authoredManifest = buildPluginManifest({ updateCheck: { url: AUTHOR_URL } 
 
 const release = (version: string, overrides: Record<string, unknown> = {}) => ({
   version,
-  tarballUrl: `https://example.test/demo-sink-${version}.tgz`,
+  tarballUrl: `https://example.test/acme.demo-sink-${version}.tgz`,
   sha256: SHA,
   ...overrides,
 });
@@ -40,7 +40,7 @@ const release = (version: string, overrides: Record<string, unknown> = {}) => ({
 const pluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
   ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -103,7 +103,7 @@ const sourceRow = (overrides: Partial<PluginRegistrySource> = {}): PluginRegistr
   ...overrides,
 });
 
-const entry = (releases: RegistryEntry['releases'], slug = 'demo-sink') =>
+const entry = (releases: RegistryEntry['releases'], slug = 'acme.demo-sink') =>
   ({ slug, releases }) as unknown as RegistryEntry;
 
 describe('PluginUpdateChecker (#1099)', () => {
@@ -187,7 +187,7 @@ describe('PluginUpdateChecker (#1099)', () => {
         expect.objectContaining({
           latestKnownVersion: '1.3.0',
           latestKnownChannel: PluginReleaseChannel.Stable,
-          latestKnownUrl: 'https://example.test/demo-sink-1.3.0.tgz',
+          latestKnownUrl: 'https://example.test/acme.demo-sink-1.3.0.tgz',
           latestKnownSha256: SHA,
           latestKnownRegistrySlug: 'community',
           latestKnownReleaseNotes: 'Fixes.',
@@ -215,7 +215,7 @@ describe('PluginUpdateChecker (#1099)', () => {
 
       await check();
 
-      expect(ask).toHaveBeenCalledWith(AUTHOR_URL, 'demo-sink');
+      expect(ask).toHaveBeenCalledWith(AUTHOR_URL, 'acme.demo-sink');
       expect(row.latestKnownVersion).toBe('1.4.0');
       expect(row.latestKnownRegistrySlug).toBeNull();
     });
@@ -461,7 +461,7 @@ describe('PluginUpdateChecker (#1099)', () => {
     const skippedRelease = (
       channel: string,
       reason: 'malformed' | 'unknown-channel' | 'version-not-canonical' = 'malformed',
-      slug = 'demo-sink',
+      slug = 'acme.demo-sink',
     ): RegistrySkip => ({ kind: 'release', slug, channel, reason });
     const skippedEntry = (slug: string): RegistrySkip => ({ kind: 'entry', position: 0, slug, issues: ['bad'] });
     const lists = (releases: RegistryEntry['releases'] | null, ...skipped: RegistrySkip[]) =>
@@ -472,7 +472,7 @@ describe('PluginUpdateChecker (#1099)', () => {
 
     it("reports a registry's unreadable entry as that, and keeps the release it gave before", async () => {
       row = rowWithFound();
-      lists(null, skippedEntry('demo-sink'));
+      lists(null, skippedEntry('acme.demo-sink'));
 
       await check();
 
@@ -604,7 +604,7 @@ describe('PluginUpdateChecker (#1099)', () => {
       expect(event?.updateAvailable).toBe(true);
       expect(event?.before).toEqual({
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         lastUpdateCheckAt: CHECKED_BEFORE,
         latestKnownVersion: null,
         latestKnownChannel: null,
@@ -613,7 +613,7 @@ describe('PluginUpdateChecker (#1099)', () => {
       });
       expect(event?.after).toEqual({
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         lastUpdateCheckAt: STAMP,
         latestKnownVersion: '1.3.0',
         latestKnownChannel: PluginReleaseChannel.Stable,
@@ -685,7 +685,7 @@ describe('PluginUpdateChecker (#1099)', () => {
       await check();
 
       expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), [LEAK]);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'acme.demo-sink' }), [LEAK]);
       expect(emit.mock.invocationCallOrder[0]).toBeLessThan(notify.mock.invocationCallOrder[0] as number);
     });
 
@@ -703,7 +703,7 @@ describe('PluginUpdateChecker (#1099)', () => {
 
       expect(emit).not.toHaveBeenCalled();
       expect(notify).toHaveBeenCalledTimes(1);
-      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), [LEAK]);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'acme.demo-sink' }), [LEAK]);
     });
 
     it('passes the advisory of a release that a newer one is offered over, and stores it with no link', async () => {
@@ -723,7 +723,7 @@ describe('PluginUpdateChecker (#1099)', () => {
           knownAdvisories: known,
         }),
       );
-      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'demo-sink' }), known);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ slug: 'acme.demo-sink' }), known);
     });
 
     it('keeps that advisory while its registry is unreachable, and drops it when the registry is switched off', async () => {

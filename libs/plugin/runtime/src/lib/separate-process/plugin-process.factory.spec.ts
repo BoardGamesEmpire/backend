@@ -21,11 +21,11 @@ describe('PluginProcessFactory (#197)', () => {
 
   /** What the factory hands `PluginProcess.start` of its input: all but the category. */
   const startInput: Omit<PluginProcessFactoryInput, 'category'> = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     pluginId: 'plg_demo_sink',
-    rootDir: '/var/lib/bge/plugins/demo-sink/0f3a',
-    entrypoint: '/var/lib/bge/plugins/demo-sink/0f3a/dist/index.js',
-    emits: ['plugin.demo-sink.digest-sent'],
+    rootDir: '/var/lib/bge/plugins/acme.demo-sink/0f3a',
+    entrypoint: '/var/lib/bge/plugins/acme.demo-sink/0f3a/dist/index.js',
+    emits: ['plugin.acme.demo-sink.digest-sent'],
     serverContext: {} as PluginContext,
     runAsPlugin: (_reason, work) => work(),
     signal: new AbortController().signal,

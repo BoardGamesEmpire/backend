@@ -24,9 +24,7 @@ import { Test } from '@nestjs/testing';
 import { ClsModule } from 'nestjs-cls';
 import { I18nService } from 'nestjs-i18n';
 import { PluginExceptionFilter } from './filters/plugin-exception.filter';
-import { PluginArtifactsController } from './plugin-artifacts.controller';
 import { PluginsApiModule } from './plugins-api.module';
-import { PluginsController } from './plugins.controller';
 
 /**
  * Stand-ins for the app's global modules, visible everywhere exactly as the
@@ -114,13 +112,6 @@ describe('PluginsApiModule (DI wiring smoke test)', () => {
       .overrideProvider(DatabaseService)
       .useValue({})
       .compile();
-
-  it('lists PluginsController before PluginArtifactsController, so a plugin slugged artifacts keeps its routes (#1094)', () => {
-    const controllers = Reflect.getMetadata('controllers', PluginsApiModule) as unknown[];
-
-    expect(controllers.indexOf(PluginsController)).toBeGreaterThanOrEqual(0);
-    expect(controllers.indexOf(PluginsController)).toBeLessThan(controllers.indexOf(PluginArtifactsController));
-  });
 
   it('resolves the exception filter and its dependencies at compile time', async () => {
     const moduleRef = await compile(PluginsApiModule);

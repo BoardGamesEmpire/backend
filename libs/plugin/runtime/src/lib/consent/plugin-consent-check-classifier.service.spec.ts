@@ -54,7 +54,7 @@ describe('PluginConsentCheckClassifier', () => {
     ...overrides,
   });
 
-  const OWN_CANONICAL = 'plugin|demo-sink|read:digest';
+  const OWN_CANONICAL = 'plugin|acme.demo-sink|read:digest';
 
   let db: MockDatabaseService;
   let classifier: PluginConsentCheckClassifier;

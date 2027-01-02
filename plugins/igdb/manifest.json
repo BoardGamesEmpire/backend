@@ -1,5 +1,5 @@
 {
-  "slug": "data-gateway-igdb",
+  "slug": "boardgamesempire.data-gateway-igdb",
   "version": "0.1.0",
   "bgeCompat": ">=0.0.0 <1.0.0",
   "category": "data-gateway",

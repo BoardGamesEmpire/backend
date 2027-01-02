@@ -61,7 +61,7 @@ const entry = (slug: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const index = (plugins: unknown[] = [entry('digest')]) => ({
+const index = (plugins: unknown[] = [entry('acme.digest')]) => ({
   registrySchemaVersion: 1,
   slug: 'bge-official',
   name: 'Official',
@@ -98,14 +98,14 @@ describe('PluginRegistryClient (#1097)', () => {
     );
 
   it('reads the index with one request for JSON and returns it with what it skipped', async () => {
-    http.request.mockResolvedValue(answer(index([entry('digest'), { slug: 'broken' }])));
+    http.request.mockResolvedValue(answer(index([entry('acme.digest'), { slug: 'acme.broken' }])));
 
     const result = await client.fetchIndex(SOURCE);
 
     expect(http.request).toHaveBeenCalledTimes(1);
     expect(http.request).toHaveBeenCalledWith(SOURCE.indexUrl, expect.objectContaining({ responseType: 'json' }));
-    expect(result.index.entries.map((e) => e.slug)).toEqual(['digest']);
-    expect(result.skipped).toEqual([expect.objectContaining({ kind: 'entry', position: 1, slug: 'broken' })]);
+    expect(result.index.entries.map((e) => e.slug)).toEqual(['acme.digest']);
+    expect(result.skipped).toEqual([expect.objectContaining({ kind: 'entry', position: 1, slug: 'acme.broken' })]);
   });
 
   describe('a request the outbound HTTP policy or the network refuses', () => {
@@ -365,14 +365,14 @@ describe('PluginRegistryClient (#1097)', () => {
     http.request.mockResolvedValue(
       answer(
         index([
-          entry('digest', {
+          entry('acme.digest', {
             releases: {
               stable: { version: 'v1.0.0', tarballUrl: 'https://registry.example.test/a.tgz', sha256: SHA },
               operator: { version: '1.0.0', tarballUrl: 'https://registry.example.test/a.tgz', sha256: SHA },
             },
           }),
-          { slug: 'broken' },
-          entry('digest'),
+          { slug: 'acme.broken' },
+          entry('acme.digest'),
         ]),
       ),
     );
@@ -393,7 +393,7 @@ describe('PluginRegistryClient (#1097)', () => {
 
   // The registry decides how many entries it lists, and an update check reads it on a schedule (#1099).
   it('logs a bounded number of lines however many entries it skipped (#1099)', async () => {
-    http.request.mockResolvedValue(answer(index(Array.from({ length: 500 }, () => ({ slug: 'broken' })))));
+    http.request.mockResolvedValue(answer(index(Array.from({ length: 500 }, () => ({ slug: 'acme.broken' })))));
 
     await client.fetchIndex(SOURCE);
 

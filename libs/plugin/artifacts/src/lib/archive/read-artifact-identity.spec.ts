@@ -13,7 +13,7 @@ jest.mock('node:fs/promises', () => {
 });
 
 const VALID: PluginTarballEntry[] = [
-  { name: 'package/manifest.json', content: JSON.stringify({ slug: 'demo-sink' }) },
+  { name: 'package/manifest.json', content: JSON.stringify({ slug: 'acme.demo-sink' }) },
   { name: 'package/package.json', content: '{}' },
 ];
 
@@ -35,21 +35,21 @@ describe('readArtifactIdentity (#1094)', () => {
     await writeFile(archivePath, await buildPluginTarball(VALID));
     await extractPluginArchive(archivePath, intoDir);
 
-    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'demo-sink', version: null });
+    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'acme.demo-sink', version: null });
   });
 
   // The version as written: the manifest schema does not rewrite it, so this is
   // what the assessment reports, and a registry receipt can compare it before
   // placement (#1097).
   it.each([
-    ['a string, as written', '{"slug": "demo-sink", "version": "1.2.0-beta.1"}', '1.2.0-beta.1'],
-    ['null when it is not a string', '{"slug": "demo-sink", "version": 1}', null],
-    ['null when there is none', '{"slug": "demo-sink"}', null],
+    ['a string, as written', '{"slug": "acme.demo-sink", "version": "1.2.0-beta.1"}', '1.2.0-beta.1'],
+    ['null when it is not a string', '{"slug": "acme.demo-sink", "version": 1}', null],
+    ['null when there is none', '{"slug": "acme.demo-sink"}', null],
   ])('reads the version: %s (#1097)', async (_label, manifest, version) => {
     await mkdir(intoDir, { recursive: true });
     await writeFile(join(intoDir, 'manifest.json'), manifest);
 
-    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'demo-sink', version });
+    expect(await readArtifactIdentity(intoDir)).toEqual({ slug: 'acme.demo-sink', version });
   });
 
   it.each([
@@ -58,6 +58,8 @@ describe('readArtifactIdentity (#1094)', () => {
     ['no slug', '{}'],
     ['a slug that is not a string', '{"slug": 5}'],
     ['a slug that fails the pattern', '{"slug": "../evil"}'],
+    ['a slug with no author part (#1102)', '{"slug": "s3-storage"}'],
+    ['a slug whose author part has a capital (#1102)', '{"slug": "Alice.s3-storage"}'],
   ])('refuses %s as manifest-slug (#1094)', async (_label, manifest) => {
     await mkdir(intoDir, { recursive: true });
     await writeFile(join(intoDir, 'manifest.json'), manifest);
@@ -67,14 +69,14 @@ describe('readArtifactIdentity (#1094)', () => {
 
   it('reads a manifest of exactly the manifest cap and refuses one a byte over as manifest-size, the checker rule (#1094)', async () => {
     const manifestOf = (bytes: number): string => {
-      const empty = JSON.stringify({ slug: 'demo-sink', pad: '' });
-      return JSON.stringify({ slug: 'demo-sink', pad: 'x'.repeat(bytes - empty.length) });
+      const empty = JSON.stringify({ slug: 'acme.demo-sink', pad: '' });
+      return JSON.stringify({ slug: 'acme.demo-sink', pad: 'x'.repeat(bytes - empty.length) });
     };
 
     await mkdir(intoDir, { recursive: true });
 
     await writeFile(join(intoDir, 'manifest.json'), manifestOf(PLUGIN_ARCHIVE_MAX_MANIFEST_BYTES));
-    await expect(readArtifactIdentity(intoDir)).resolves.toMatchObject({ slug: 'demo-sink' });
+    await expect(readArtifactIdentity(intoDir)).resolves.toMatchObject({ slug: 'acme.demo-sink' });
 
     await writeFile(join(intoDir, 'manifest.json'), manifestOf(PLUGIN_ARCHIVE_MAX_MANIFEST_BYTES + 1));
     await expect(readArtifactIdentity(intoDir)).rejects.toMatchObject({
@@ -99,7 +101,7 @@ describe('readArtifactIdentity (#1094)', () => {
   // uploader as a refusal of their manifest.
   it.each(['EACCES', 'EIO'])('lets %s reading the manifest propagate as it is (#1094)', async (code) => {
     await mkdir(intoDir, { recursive: true });
-    await writeFile(join(intoDir, 'manifest.json'), JSON.stringify({ slug: 'demo-sink' }));
+    await writeFile(join(intoDir, 'manifest.json'), JSON.stringify({ slug: 'acme.demo-sink' }));
     const failure = Object.assign(new Error(code), { code, syscall: 'open' });
     (fsPromises.readFile as unknown as jest.Mock).mockRejectedValueOnce(failure);
 

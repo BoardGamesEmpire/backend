@@ -9,7 +9,7 @@ import type {
   RegistryIndex,
   RegistryRelease,
 } from '@boardgamesempire/plugin-manifest';
-import { listedReleases, offeredRelease, PLUGIN_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
+import { listedReleases, offeredRelease, PLUGIN_REGISTRY_SLUG_PATTERN } from '@boardgamesempire/plugin-manifest';
 import { Injectable, Logger } from '@nestjs/common';
 import { mapWithLimit } from '../util/map-with-limit';
 import { PluginRegistryClient } from './plugin-registry.client';
@@ -348,7 +348,7 @@ export class PluginRegistryCatalog {
     // A slug no source can have is not asked about (#1101): it may come from
     // the body of a post, or from a caller outside HTTP, and Postgres refuses a
     // NUL byte in text. A path's `%00` is refused before routing (#1504).
-    const source = PLUGIN_SLUG_PATTERN.test(registrySlug)
+    const source = PLUGIN_REGISTRY_SLUG_PATTERN.test(registrySlug)
       ? await this.db.pluginRegistrySource.findUnique({ where: { slug: registrySlug } })
       : null;
 

@@ -221,7 +221,7 @@ describe('describeNotification (#1608)', () => {
       NotificationType.PluginReviewPending,
     ])('%s: refuses a plugin consent payload whose consent scope is neither household nor user (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"server","permissionSlugs":[]}',
+        '{"pluginName":"Demo Sink","pluginSlug":"acme.demo-sink","version":"2.0.0","consentScope":"server","permissionSlugs":[]}',
       );
 
       expect(() => describeNotification(type, payload)).toThrow(
@@ -237,7 +237,7 @@ describe('describeNotification (#1608)', () => {
       NotificationType.PluginReviewPending,
     ])('%s: refuses a household plugin consent payload with no householdName (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"household",' +
+        '{"pluginName":"Demo Sink","pluginSlug":"acme.demo-sink","version":"2.0.0","consentScope":"household",' +
           '"householdId":"household-1","permissionSlugs":[]}',
       );
 
@@ -252,7 +252,7 @@ describe('describeNotification (#1608)', () => {
       NotificationType.PluginReviewPending,
     ])('%s: refuses a household plugin consent payload with no householdId (#1645)', (type) => {
       const payload: PluginConsentOwedPayload = JSON.parse(
-        '{"pluginName":"Demo Sink","pluginSlug":"demo-sink","version":"2.0.0","consentScope":"household",' +
+        '{"pluginName":"Demo Sink","pluginSlug":"acme.demo-sink","version":"2.0.0","consentScope":"household",' +
           '"householdName":"The Meeples","permissionSlugs":[]}',
       );
 

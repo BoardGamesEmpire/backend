@@ -49,7 +49,7 @@ jest.mock('node:fs/promises', () => {
   };
 });
 
-const TOP_LEVEL = 'demo-sink-1.2.0';
+const TOP_LEVEL = 'acme.demo-sink-1.2.0';
 const ARTIFACT = `${TOP_LEVEL}.tgz`;
 const SOURCE_DATE_EPOCH = '1700000000';
 
@@ -243,7 +243,7 @@ describe('runBuild (#1093)', () => {
     it('refuses a package.json holding a URL with a password, since it would ship in the plugin artifact, and never prints the password (#1093)', async () => {
       const pluginDir = await writePlugin({
         lockfile: true,
-        packageJson: { repository: { type: 'git', url: 'https://alice:s3cr3t@git.example/demo-sink.git' } },
+        packageJson: { repository: { type: 'git', url: 'https://alice:s3cr3t@git.example/acme.demo-sink.git' } },
       });
 
       const outcome = await runBuild(pluginDir, optionsFor(pluginDir));
@@ -264,9 +264,9 @@ describe('runBuild (#1093)', () => {
         join(pluginDir, 'package-lock.json'),
         JSON.stringify({
           lockfileVersion: 3,
-          name: 'demo-sink',
+          name: 'acme.demo-sink',
           packages: {
-            '': { dependencies: { dep: '1.0.0' }, name: 'demo-sink', version: '1.2.0' },
+            '': { dependencies: { dep: '1.0.0' }, name: 'acme.demo-sink', version: '1.2.0' },
             'node_modules/dep': { license: 'MIT', resolved, version: '1.0.0' },
           },
           requires: true,
@@ -294,9 +294,9 @@ describe('runBuild (#1093)', () => {
         files: {
           'npm-shrinkwrap.json': JSON.stringify({
             lockfileVersion: 3,
-            name: 'demo-sink',
+            name: 'acme.demo-sink',
             packages: {
-              '': { dependencies: { dep: '1.0.0' }, name: 'demo-sink', version: '1.2.0' },
+              '': { dependencies: { dep: '1.0.0' }, name: 'acme.demo-sink', version: '1.2.0' },
               'node_modules/dep': { resolved: 'https://registry.invalid/dep/-/dep-1.0.0.tgz', version: '1.0.0' },
             },
             requires: true,
@@ -354,7 +354,7 @@ describe('runBuild (#1093)', () => {
     });
 
     it.each([
-      ['from npm 6', `${JSON.stringify({ dependencies: {}, lockfileVersion: 1, name: 'demo-sink' })}\n`, 'npm 7'],
+      ['from npm 6', `${JSON.stringify({ dependencies: {}, lockfileVersion: 1, name: 'acme.demo-sink' })}\n`, 'npm 7'],
       ['that is not JSON', '{ "lockfileVersion": ', 'not valid JSON'],
     ])(
       "refuses a package-lock.json %s as LOCKFILE_UNSUPPORTED at that file, before running the plugin's build (#1093)",

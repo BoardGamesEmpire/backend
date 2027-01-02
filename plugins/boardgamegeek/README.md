@@ -1,4 +1,4 @@
-# data-gateway-boardgamegeek
+# boardgamesempire.data-gateway-boardgamegeek
 
 BoardGameGeek as an official plugin DataGateway (#1084). A server admin
 installs it from its plugin artifact, adds the BoardGameGeek API key, and the

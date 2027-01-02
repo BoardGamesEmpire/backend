@@ -1354,6 +1354,14 @@ _Avoid_: extension, integration; driver (a plugin may provide one)
 The person or group who writes and releases a plugin.
 _Avoid_: publisher (a game credit), vendor
 
+**Plugin slug**:
+A plugin's permanent name on every server: its author name, a dot and the plugin's own name, such as `alice.s3-storage`.
+_Avoid_: plugin id, plugin name (what people read is its display name)
+
+**Author name**:
+The first part of a plugin slug: the GitHub handle, in lowercase, of the account the plugin was first listed under. It stays when the account is renamed or the plugin changes hands.
+_Avoid_: publisher, scope, namespace
+
 **Plugin manifest**:
 A plugin's own description of itself, shipped with it: who it is, its category, its features, the permissions it requests and declares, the internet addresses it contacts, its events and the shape of its settings. Everything anyone is asked to consent to is read from it.
 _Avoid_: manifest on its own, metadata

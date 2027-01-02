@@ -13,7 +13,7 @@ import { SERVER_PLUGIN_COLUMN, SERVER_PLUGIN_LIST_SCOPE } from './policies/read-
 
 const SNAPSHOT: PluginActivitySnapshotEntry[] = [
   {
-    plugin: { id: 'plugin-1', slug: 'demo-sink' },
+    plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
     last24h: [{ counter: PluginActivityCounter.OutboundCall, count: 4, errors: 1 }],
     degraded: true,
     disabledFeatureCount: 1,

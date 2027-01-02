@@ -43,15 +43,15 @@ const AUTO_DISABLED = {
   lastError: 'connect ECONNREFUSED 127.0.0.1:50051',
   lastFailureAt: '2026-11-28T11:00:00.000Z',
 };
-const PLUGIN_REF = { pluginName: 'Demo Sink', pluginSlug: 'demo-sink', version: '2.0.0' };
+const PLUGIN_REF = { pluginName: 'Demo Sink', pluginSlug: 'acme.demo-sink', version: '2.0.0' };
 const PLUGIN_HOUSEHOLD = { ...HOUSEHOLD, consentScope: 'household' } as const;
 const PLUGIN_HOUSEHOLD_TARGET = {
   kind: 'pluginConsent',
-  pluginSlug: 'demo-sink',
+  pluginSlug: 'acme.demo-sink',
   consentScope: 'household',
   householdId: 'household-1',
 } as const;
-const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'demo-sink', consentScope: 'user' } as const;
+const PLUGIN_USER_TARGET = { kind: 'pluginConsent', pluginSlug: 'acme.demo-sink', consentScope: 'user' } as const;
 const CHAT_MESSAGE = {
   ...EVENT,
   authorId: 'user-1',
@@ -1235,7 +1235,7 @@ export const DESCRIBE_CASES: readonly AnyDescribeCase[] = [
           securityAdvisory: 'Fixes a token leak.\nUpdate soon.',
         }),
       },
-      target: { kind: 'plugin', pluginSlug: 'demo-sink' },
+      target: { kind: 'plugin', pluginSlug: 'acme.demo-sink' },
     },
     text: {
       title: 'A security fix is available for Demo Sink',

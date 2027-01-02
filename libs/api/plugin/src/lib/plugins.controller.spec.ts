@@ -64,7 +64,7 @@ import { pluginActivityQueryOf } from './dto';
 import { PluginsController } from './plugins.controller';
 import { SERVER_PLUGIN_COLUMN, SERVER_PLUGIN_LIST_SCOPE } from './policies/read-server-plugins.policy';
 
-const PLUGIN = { id: 'plugin-1', slug: 'demo-sink', enabled: true } as never;
+const PLUGIN = { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true } as never;
 // The server secrets' status as the settings write and the update approval
 // answer it beside the row's document (#581): names and times, no value.
 const SERVER_SECRETS = [
@@ -81,7 +81,7 @@ const SERVER_SETTINGS = {
 
 const APPROVED_PLUGIN = {
   id: 'plugin-1',
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   version: '1.3.0',
   category: PluginCategory.EventHook,
   restartRequired: true,
@@ -91,7 +91,7 @@ const ARTIFACT_SHA = 'a'.repeat(64);
 // restart owed, or found already running the checksum after the restart.
 const STAGED_ROW = {
   id: 'plugin-1',
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   version: '1.2.0',
   pendingVersion: '1.3.0',
   category: PluginCategory.EventHook,
@@ -99,7 +99,7 @@ const STAGED_ROW = {
 };
 const ACTIVATED_ROW = {
   id: 'plugin-1',
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   version: '1.3.0',
   pendingVersion: null,
   category: PluginCategory.DataGateway,
@@ -122,24 +122,24 @@ const APPROVE_ACT = {
 const RECONSENT_HOUSEHOLDS = [{ householdId: 'hh-1', outstanding: ['calendar:read'] }];
 const PENDING_PLUGIN = {
   id: 'plugin-1',
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   enabled: true,
   version: '1.2.0',
   pendingVersion: '1.3.0',
   pendingStagingId: 'staging-a',
 } as never;
-const DECLARES = { added: ['plugin|demo-sink|manage:digest'], removed: ['plugin|demo-sink|read:legacy'] };
+const DECLARES = { added: ['plugin|acme.demo-sink|manage:digest'], removed: ['plugin|acme.demo-sink|read:legacy'] };
 const NO_LONGER_REQUESTED = ['feedback:read'];
 const SHOWN_RISKS = [{ permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium }];
 const UNIT_COVERAGE = { household: { switchedOn: 3, covered: 1 }, user: { switchedOn: 2, covered: 2 } };
 const PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.3.0',
   source: 'staged',
   checks: [],
 } as unknown as PluginConsentPresentation;
 const ACTIVE_PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.2.0',
   source: 'active',
   checks: [],
@@ -153,18 +153,18 @@ const ANSWER = {
 const DECIDED_AT = new Date('2026-11-16T00:00:00Z');
 const ACT = { id: 'act-1', kind: 'Toggle', decidedAt: DECIDED_AT, presentation: {} } as never;
 const INVENTORY_PAGE = {
-  rows: [{ id: 'plugin-1', slug: 'demo-sink', displayName: 'Demo Sink', manifestUnreadable: false }],
+  rows: [{ id: 'plugin-1', slug: 'acme.demo-sink', displayName: 'Demo Sink', manifestUnreadable: false }],
   total: 1,
 };
 const DETAIL = {
   id: 'plugin-1',
-  slug: 'demo-sink',
+  slug: 'acme.demo-sink',
   executionMode: { effective: 'InProcess', requested: 'InProcess', override: null },
   notRunning: [],
   features: [],
 } as never;
 const FEATURE_STATE = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   unit: SERVER_PLUGIN_UNIT,
   served: true,
   serverEnabled: true,
@@ -179,12 +179,12 @@ const FEATURE_STATE = {
       state: 'active',
       reason: null,
       blockingSlugs: [],
-      perUnitSlugs: ['plugin|demo-sink|read:household'],
+      perUnitSlugs: ['plugin|acme.demo-sink|read:household'],
     },
   ],
 } as unknown as PluginFeatureUnitState;
 const ACTIVITY_REPORT: PluginActivityReport = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   from: new Date('2026-11-30T00:00:00Z'),
   to: new Date('2026-12-01T00:00:00Z'),
   resolution: PluginActivityResolution.Minute,
@@ -260,35 +260,35 @@ describe('PluginsController (delegation)', () => {
   const reads = [
     {
       route: 'getBySlug',
-      call: (): Observable<unknown> => controller.getBySlug('demo-sink'),
+      call: (): Observable<unknown> => controller.getBySlug('acme.demo-sink'),
       service: () => inventory.getBySlug,
       notFound: PluginInventoryNotFoundError,
       slugField: 'pluginSlug',
     },
     {
       route: 'consentPresentation',
-      call: (): Observable<unknown> => controller.consentPresentation('demo-sink'),
+      call: (): Observable<unknown> => controller.consentPresentation('acme.demo-sink'),
       service: () => presentation.presentForUnitBySlug,
       notFound: PluginConsentPresentationNotFoundError,
       slugField: 'pluginSlug',
     },
     {
       route: 'pendingUpdate',
-      call: (): Observable<unknown> => controller.pendingUpdate('demo-sink'),
+      call: (): Observable<unknown> => controller.pendingUpdate('acme.demo-sink'),
       service: () => updates.describePending,
       notFound: PluginUpdatePluginNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'featureStates',
-      call: (): Observable<unknown> => controller.featureStates('demo-sink'),
+      call: (): Observable<unknown> => controller.featureStates('acme.demo-sink'),
       service: () => featureState.resolveForUnitBySlug,
       notFound: PluginFeatureStateNotFoundError,
       slugField: 'pluginSlug',
     },
     {
       route: 'activity',
-      call: (): Observable<unknown> => controller.activity('demo-sink', {}),
+      call: (): Observable<unknown> => controller.activity('acme.demo-sink', {}),
       service: () => activity.readBySlug,
       notFound: PluginActivityNotFoundError,
       slugField: 'pluginSlug',
@@ -298,7 +298,8 @@ describe('PluginsController (delegation)', () => {
   const writes = [
     {
       route: 'toggleConsent',
-      call: (): Observable<unknown> => controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+      call: (): Observable<unknown> =>
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       service: () => serverConsentActs.toggle,
       notFound: PluginUnitPluginNotFoundError,
       slugField: 'pluginSlug',
@@ -306,28 +307,28 @@ describe('PluginsController (delegation)', () => {
     {
       route: 'reviewConsent',
       call: (): Observable<unknown> =>
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       service: () => serverConsentActs.review,
       notFound: PluginUnitPluginNotFoundError,
       slugField: 'pluginSlug',
     },
     {
       route: 'enable',
-      call: (): Observable<unknown> => controller.enable('demo-sink'),
+      call: (): Observable<unknown> => controller.enable('acme.demo-sink'),
       service: () => lifecycle.enable,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'disable',
-      call: (): Observable<unknown> => controller.disable('demo-sink'),
+      call: (): Observable<unknown> => controller.disable('acme.demo-sink'),
       service: () => lifecycle.disable,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'updateConfig',
-      call: (): Observable<unknown> => controller.updateConfig('demo-sink', { config: {} }),
+      call: (): Observable<unknown> => controller.updateConfig('acme.demo-sink', { config: {} }),
       service: () => lifecycle.updateConfig,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
@@ -336,7 +337,7 @@ describe('PluginsController (delegation)', () => {
     // only a server admin who may manage the plugin may see (#581).
     {
       route: 'readSettings',
-      call: (): Observable<unknown> => controller.readSettings('demo-sink'),
+      call: (): Observable<unknown> => controller.readSettings('acme.demo-sink'),
       service: () => lifecycle.readServerSettings,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
@@ -344,42 +345,42 @@ describe('PluginsController (delegation)', () => {
     {
       route: 'setExecutionMode',
       call: (): Observable<unknown> =>
-        controller.setExecutionMode('demo-sink', { mode: PluginExecutionMode.InProcess }),
+        controller.setExecutionMode('acme.demo-sink', { mode: PluginExecutionMode.InProcess }),
       service: () => lifecycle.setExecutionModeOverride,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'setReleaseChannels',
-      call: (): Observable<unknown> => controller.setReleaseChannels('demo-sink', { extraReleaseChannels: [] }),
+      call: (): Observable<unknown> => controller.setReleaseChannels('acme.demo-sink', { extraReleaseChannels: [] }),
       service: () => updateSettings.setExtraReleaseChannels,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'setUpdateCheck',
-      call: (): Observable<unknown> => controller.setUpdateCheck('demo-sink', { enabled: true }),
+      call: (): Observable<unknown> => controller.setUpdateCheck('acme.demo-sink', { enabled: true }),
       service: () => updateSettings.setUpdateCheckEnabled,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'checkForUpdate',
-      call: (): Observable<unknown> => controller.checkForUpdate('demo-sink'),
+      call: (): Observable<unknown> => controller.checkForUpdate('acme.demo-sink'),
       service: () => updateChecks.checkNow,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'uninstall',
-      call: (): Observable<unknown> => controller.uninstall('demo-sink', {}),
+      call: (): Observable<unknown> => controller.uninstall('acme.demo-sink', {}),
       service: () => lifecycle.uninstall,
       notFound: PluginLifecycleNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'stageUpdate',
-      call: (): Observable<unknown> => controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }),
+      call: (): Observable<unknown> => controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }),
       service: () => stager.stage,
       notFound: PluginUpdatePluginNotFoundError,
       slugField: 'slug',
@@ -387,14 +388,14 @@ describe('PluginsController (delegation)', () => {
     {
       route: 'approveUpdate',
       call: (): Observable<unknown> =>
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       service: () => updates.approve,
       notFound: PluginUpdatePluginNotFoundError,
       slugField: 'slug',
     },
     {
       route: 'rejectUpdate',
-      call: (): Observable<unknown> => controller.rejectUpdate('demo-sink', { stagingId: 'staging-a' }),
+      call: (): Observable<unknown> => controller.rejectUpdate('acme.demo-sink', { stagingId: 'staging-a' }),
       service: () => updates.reject,
       notFound: PluginUpdatePluginNotFoundError,
       slugField: 'slug',
@@ -489,11 +490,11 @@ describe('PluginsController (delegation)', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('enable resolves the actor from CLS and forwards slug + actorId, wrapping with a success message', async () => {
-    const result = await firstValueFrom(controller.enable('demo-sink'));
+    const result = await firstValueFrom(controller.enable('acme.demo-sink'));
 
-    expect(lifecycle.enable).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
+    expect(lifecycle.enable).toHaveBeenCalledWith({ slug: 'acme.demo-sink', actorId: MOCK_ACTING_USER_ID });
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'acme.demo-sink' } }),
       // The row carries the settings document, so it lists the server
       // secrets beside it (#581).
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
@@ -502,11 +503,11 @@ describe('PluginsController (delegation)', () => {
   });
 
   it('disable forwards slug + actorId, wrapping with a success message', async () => {
-    const result = await firstValueFrom(controller.disable('demo-sink'));
+    const result = await firstValueFrom(controller.disable('acme.demo-sink'));
 
-    expect(lifecycle.disable).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
+    expect(lifecycle.disable).toHaveBeenCalledWith({ slug: 'acme.demo-sink', actorId: MOCK_ACTING_USER_ID });
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'acme.demo-sink' } }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
   });
@@ -514,7 +515,7 @@ describe('PluginsController (delegation)', () => {
   it('a switch whose secret status could not be read after it committed answers the row without secrets, not an error (#581)', async () => {
     lifecycle.serverSecretStatus.mockResolvedValueOnce(null);
 
-    const result = await firstValueFrom(controller.enable('demo-sink'));
+    const result = await firstValueFrom(controller.enable('acme.demo-sink'));
 
     expect(result.plugin).toEqual(PLUGIN);
     expect(result.plugin).not.toHaveProperty('secrets');
@@ -523,16 +524,16 @@ describe('PluginsController (delegation)', () => {
   it('updateConfig unwraps the DTO envelope — the service receives the config object itself', async () => {
     const config = { webhookUrl: 'https://example.test/hook' };
 
-    const result = await firstValueFrom(controller.updateConfig('demo-sink', { config }));
+    const result = await firstValueFrom(controller.updateConfig('acme.demo-sink', { config }));
 
     expect(lifecycle.updateConfig).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       config,
       secrets: undefined,
     });
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'acme.demo-sink' } }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
   });
@@ -540,10 +541,10 @@ describe('PluginsController (delegation)', () => {
   it('updateConfig forwards the secrets as sent and lists their status inside the plugin, not beside it (#581)', async () => {
     const secrets = { apiKey: 'the-value', webhookUrl: null };
 
-    const result = await firstValueFrom(controller.updateConfig('demo-sink', { secrets }));
+    const result = await firstValueFrom(controller.updateConfig('acme.demo-sink', { secrets }));
 
     expect(lifecycle.updateConfig).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       config: undefined,
       secrets,
@@ -556,9 +557,9 @@ describe('PluginsController (delegation)', () => {
   it("readSettings answers the read for the acting admin in the request's locale, never a value (#581)", async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.readSettings('demo-sink'));
+    const result = await firstValueFrom(controller.readSettings('acme.demo-sink'));
 
-    expect(lifecycle.readServerSettings).toHaveBeenCalledWith('demo-sink', MOCK_ACTING_USER_ID, 'de');
+    expect(lifecycle.readServerSettings).toHaveBeenCalledWith('acme.demo-sink', MOCK_ACTING_USER_ID, 'de');
     expect(result).toEqual(SERVER_SETTINGS);
     expect(Object.keys(result.secrets[0] ?? {}).sort()).toEqual([
       'description',
@@ -582,16 +583,19 @@ describe('PluginsController (delegation)', () => {
     expect(Reflect.getMetadata('path', PluginsController.prototype.setExecutionMode)).toBe(':slug/execution-mode');
     expect(Reflect.getMetadata('method', PluginsController.prototype.setExecutionMode)).toBe(RequestMethod.PATCH);
 
-    const result = await firstValueFrom(controller.setExecutionMode('demo-sink', { mode: null }));
+    const result = await firstValueFrom(controller.setExecutionMode('acme.demo-sink', { mode: null }));
 
     // A null mode clears the override; the actor comes from CLS (#197, #579).
     expect(lifecycle.setExecutionModeOverride).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       mode: null,
     });
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.execution_mode_updated', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({
+        key: 'success.plugin.execution_mode_updated',
+        args: { slug: 'acme.demo-sink' },
+      }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
   });
@@ -609,32 +613,35 @@ describe('PluginsController (delegation)', () => {
     expect(Reflect.getMetadata('method', PluginsController.prototype.setReleaseChannels)).toBe(RequestMethod.PATCH);
 
     const result = await firstValueFrom(
-      controller.setReleaseChannels('demo-sink', { extraReleaseChannels: [PluginReleaseChannel.Beta] }),
+      controller.setReleaseChannels('acme.demo-sink', { extraReleaseChannels: [PluginReleaseChannel.Beta] }),
     );
 
     expect(updateSettings.setExtraReleaseChannels).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       channels: [PluginReleaseChannel.Beta],
     });
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.release_channels_updated', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({
+        key: 'success.plugin.release_channels_updated',
+        args: { slug: 'acme.demo-sink' },
+      }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
   });
 
   it('PATCH :slug/update-check switches the scheduled check and returns the row (#1099)', async () => {
-    const result = await firstValueFrom(controller.setUpdateCheck('demo-sink', { enabled: false }));
+    const result = await firstValueFrom(controller.setUpdateCheck('acme.demo-sink', { enabled: false }));
 
     expect(updateSettings.setUpdateCheckEnabled).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       enabled: false,
     });
     expect(result).toEqual({
       message: expect.objectContaining({
         key: 'success.plugin.update_check_setting_updated',
-        args: { slug: 'demo-sink' },
+        args: { slug: 'acme.demo-sink' },
       }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
     });
@@ -656,13 +663,14 @@ describe('PluginsController (delegation)', () => {
   ] as const)('POST :slug/update-check says when %s (#1099)', async (_label, outcome, updateCheck, key) => {
     updateChecks.checkNow.mockResolvedValue({ outcome, updateCheck });
 
-    const result = await firstValueFrom(controller.checkForUpdate('demo-sink'));
+    const result = await firstValueFrom(controller.checkForUpdate('acme.demo-sink'));
 
-    expect(updateChecks.checkNow).toHaveBeenCalledWith({ slug: 'demo-sink', actorId: MOCK_ACTING_USER_ID });
+    expect(updateChecks.checkNow).toHaveBeenCalledWith({ slug: 'acme.demo-sink', actorId: MOCK_ACTING_USER_ID });
     expect(result).toEqual({
       message: expect.objectContaining({
         key: `success.plugin.${key}`,
-        args: key === 'update_check_available' ? { slug: 'demo-sink', version: '1.3.0' } : { slug: 'demo-sink' },
+        args:
+          key === 'update_check_available' ? { slug: 'acme.demo-sink', version: '1.3.0' } : { slug: 'acme.demo-sink' },
       }),
       updateCheck,
     });
@@ -673,26 +681,26 @@ describe('PluginsController (delegation)', () => {
   });
 
   it('uninstall forwards purgeData and surfaces the affected units beside the tombstoned row', async () => {
-    const result = await firstValueFrom(controller.uninstall('demo-sink', { purgeData: true }));
+    const result = await firstValueFrom(controller.uninstall('acme.demo-sink', { purgeData: true }));
 
     expect(lifecycle.uninstall).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       purgeData: true,
     });
     // The row carries the secret status like every other row response (#581).
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.uninstalled', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.uninstalled', args: { slug: 'acme.demo-sink' } }),
       plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
       affectedUnits: AFFECTED_UNITS,
     });
   });
 
   it('an omitted purgeData stays undefined — the service owns the default', async () => {
-    await firstValueFrom(controller.uninstall('demo-sink', {}));
+    await firstValueFrom(controller.uninstall('acme.demo-sink', {}));
 
     expect(lifecycle.uninstall).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       actorId: MOCK_ACTING_USER_ID,
       purgeData: undefined,
     });
@@ -703,7 +711,7 @@ describe('PluginsController (delegation)', () => {
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.approveUpdate('demo-sink', {
+        controller.approveUpdate('acme.demo-sink', {
           stagingId: 'staging-a',
           shownRisks: SHOWN_RISKS,
           confirmCriticalSlugs: ['user:impersonate'],
@@ -711,7 +719,7 @@ describe('PluginsController (delegation)', () => {
       );
 
       expect(updates.approve).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         approverId: MOCK_ACTING_USER_ID,
         stagingId: 'staging-a',
         shownRisks: SHOWN_RISKS,
@@ -722,7 +730,7 @@ describe('PluginsController (delegation)', () => {
       expect(result).toEqual({
         message: expect.objectContaining({
           key: 'success.plugin.update_approved',
-          args: { slug: 'demo-sink', version: '1.3.0', processRole: 'api' },
+          args: { slug: 'acme.demo-sink', version: '1.3.0', processRole: 'api' },
         }),
         // The row carries the settings document, so it lists the server
         // secrets of the manifest the approval made active (#581).
@@ -750,7 +758,7 @@ describe('PluginsController (delegation)', () => {
       } as never);
 
       const result = await firstValueFrom(
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       );
 
       // A data-gateway plugin is the coordinator's to load, so the message
@@ -759,16 +767,18 @@ describe('PluginsController (delegation)', () => {
       expect(result.message).toEqual(
         expect.objectContaining({
           key: 'success.plugin.update_approved',
-          args: { slug: 'demo-sink', version: '1.3.0', processRole: 'coordinator' },
+          args: { slug: 'acme.demo-sink', version: '1.3.0', processRole: 'coordinator' },
         }),
       );
     });
 
     it('an omitted confirmation set and an absent locale stay undefined — the service owns the expectation and the default', async () => {
-      await firstValueFrom(controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }));
+      await firstValueFrom(
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+      );
 
       expect(updates.approve).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         approverId: MOCK_ACTING_USER_ID,
         stagingId: 'staging-a',
         shownRisks: SHOWN_RISKS,
@@ -783,7 +793,7 @@ describe('PluginsController (delegation)', () => {
       auditContext.getLocale.mockReturnValue('en');
 
       await firstValueFrom(
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS, locale: 'de' }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS, locale: 'de' }),
       );
 
       expect(updates.approve).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
@@ -792,22 +802,22 @@ describe('PluginsController (delegation)', () => {
     it('approveUpdate refuses a locale the server does not support before the service is called (#1301)', async () => {
       await expect(
         firstValueFrom(
-          controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS, locale: 'xx' }),
+          controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS, locale: 'xx' }),
         ),
       ).rejects.toBeInstanceOf(PluginConsentActLocaleError);
       expect(updates.approve).not.toHaveBeenCalled();
     });
 
     it('rejectUpdate forwards slug, actorId and the staging it answers, wrapping with a success message (#357)', async () => {
-      const result = await firstValueFrom(controller.rejectUpdate('demo-sink', { stagingId: 'staging-a' }));
+      const result = await firstValueFrom(controller.rejectUpdate('acme.demo-sink', { stagingId: 'staging-a' }));
 
       expect(updates.reject).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         rejectorId: MOCK_ACTING_USER_ID,
         stagingId: 'staging-a',
       });
       expect(result).toEqual({
-        message: expect.objectContaining({ key: 'success.plugin.update_rejected', args: { slug: 'demo-sink' } }),
+        message: expect.objectContaining({ key: 'success.plugin.update_rejected', args: { slug: 'acme.demo-sink' } }),
         plugin: { ...(PLUGIN as object), secrets: SERVER_SECRETS },
       });
     });
@@ -816,7 +826,7 @@ describe('PluginsController (delegation)', () => {
       lifecycle.serverSecretStatus.mockResolvedValueOnce(null);
 
       const result = await firstValueFrom(
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       );
 
       expect(result.plugin).toEqual(APPROVED_PLUGIN);
@@ -826,9 +836,9 @@ describe('PluginsController (delegation)', () => {
     it('pendingUpdate presents from the SAME row the description loaded — one snapshot, locale from CLS', async () => {
       auditContext.getLocale.mockReturnValue('en');
 
-      const result = await firstValueFrom(controller.pendingUpdate('demo-sink'));
+      const result = await firstValueFrom(controller.pendingUpdate('acme.demo-sink'));
 
-      expect(updates.describePending).toHaveBeenCalledWith('demo-sink');
+      expect(updates.describePending).toHaveBeenCalledWith('acme.demo-sink');
       // The row object itself, not a re-read by id: a re-read could observe
       // a replacement staging — possibly under the same version — and the
       // body would mix two updates.
@@ -870,7 +880,7 @@ describe('PluginsController (delegation)', () => {
         dataGatewayNameConflict: 'Demo Gateway',
       });
 
-      const result = await firstValueFrom(controller.pendingUpdate('demo-sink'));
+      const result = await firstValueFrom(controller.pendingUpdate('acme.demo-sink'));
 
       expect(result['dataGatewayNameConflict']).toBe('Demo Gateway');
     });
@@ -878,7 +888,7 @@ describe('PluginsController (delegation)', () => {
     it('an unresolved CLS locale is passed as undefined — the presentation falls back to the default locale', async () => {
       auditContext.getLocale.mockReturnValue(null);
 
-      await firstValueFrom(controller.pendingUpdate('demo-sink'));
+      await firstValueFrom(controller.pendingUpdate('acme.demo-sink'));
 
       expect(presentation.presentPendingFromRow).toHaveBeenCalledWith(PENDING_PLUGIN, SERVER_PLUGIN_UNIT, undefined);
     });
@@ -886,7 +896,9 @@ describe('PluginsController (delegation)', () => {
     it('maps a null presentation to the typed no-pending refusal, never a null body', async () => {
       presentation.presentPendingFromRow.mockResolvedValue(null);
 
-      await expect(firstValueFrom(controller.pendingUpdate('demo-sink'))).rejects.toThrow(PluginUpdateNoPendingError);
+      await expect(firstValueFrom(controller.pendingUpdate('acme.demo-sink'))).rejects.toThrow(
+        PluginUpdateNoPendingError,
+      );
     });
   });
 
@@ -913,14 +925,14 @@ describe('PluginsController (delegation)', () => {
     ])("the staging answer warns about the new version's registry when it is %s", async (_label, staging) => {
       stager.stage.mockResolvedValue({ ...staging, dataGatewayNameConflict: null, warnings: [] } as never);
 
-      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const result = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
-      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('acme.demo-sink', 'acme');
       expect(result.registryWarning).toEqual(WARNING);
 
       // The staging stands whether or not its registry can be read.
       catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
-      const unread = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const unread = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       expect(JSON.parse(JSON.stringify(unread))).not.toHaveProperty('registryWarning');
       expect(unread.activated).toBe(staging.activated);
@@ -932,7 +944,7 @@ describe('PluginsController (delegation)', () => {
         comparison: COMPARISON,
       } as never);
 
-      const result = await firstValueFrom(controller.pendingUpdate('demo-sink'));
+      const result = await firstValueFrom(controller.pendingUpdate('acme.demo-sink'));
 
       expect(catalog.outOfUse).toHaveBeenCalledWith('acme');
       expect(result['registryWarning']).toEqual(WARNING);
@@ -945,10 +957,10 @@ describe('PluginsController (delegation)', () => {
       } as never);
 
       const result = await firstValueFrom(
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       );
 
-      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('demo-sink', 'acme');
+      expect(catalog.outOfUseAfterCommit).toHaveBeenCalledWith('acme.demo-sink', 'acme');
       expect(result.registryWarning).toEqual(WARNING);
     });
 
@@ -958,7 +970,7 @@ describe('PluginsController (delegation)', () => {
       catalog.outOfUseAfterCommit.mockResolvedValue(undefined);
 
       const result = await firstValueFrom(
-        controller.approveUpdate('demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
+        controller.approveUpdate('acme.demo-sink', { stagingId: 'staging-a', shownRisks: SHOWN_RISKS }),
       );
 
       expect(result.registryWarning).toBeUndefined();
@@ -969,7 +981,7 @@ describe('PluginsController (delegation)', () => {
       const down = new Error('the database is down');
       catalog.outOfUse.mockRejectedValue(down);
 
-      await expect(firstValueFrom(controller.pendingUpdate('demo-sink'))).rejects.toBe(down);
+      await expect(firstValueFrom(controller.pendingUpdate('acme.demo-sink'))).rejects.toBe(down);
     });
   });
 
@@ -977,10 +989,10 @@ describe('PluginsController (delegation)', () => {
     it('stageUpdate resolves the slug under the manage ceiling before the staging service runs (#1096)', async () => {
       inventory.existsUnderCeiling.mockResolvedValue(false);
 
-      const refused = firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const refused = firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       await expect(refused).rejects.toBeInstanceOf(PluginUpdatePluginNotFoundError);
-      await expect(refused).rejects.toMatchObject({ slug: 'demo-sink' });
+      await expect(refused).rejects.toMatchObject({ slug: 'acme.demo-sink' });
       expect(stager.stage).not.toHaveBeenCalled();
       expect(inventory.getBySlug).not.toHaveBeenCalled();
     });
@@ -989,7 +1001,7 @@ describe('PluginsController (delegation)', () => {
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.stageUpdate('demo-sink', {
+        controller.stageUpdate('acme.demo-sink', {
           sha256: ARTIFACT_SHA,
           acknowledgeForbiddenImports: ['axios'],
           acknowledgeAdvisoryPackages: ['left-pad'],
@@ -999,7 +1011,7 @@ describe('PluginsController (delegation)', () => {
       );
 
       expect(stager.stage).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         sha256: ARTIFACT_SHA,
         actorId: MOCK_ACTING_USER_ID,
         acknowledgeForbiddenImports: ['axios'],
@@ -1007,7 +1019,7 @@ describe('PluginsController (delegation)', () => {
         confirmAdvisorySkip: true,
         deepScan: true,
       });
-      expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
+      expect(inventory.getBySlug).toHaveBeenCalledWith('acme.demo-sink', 'de');
       expect(result).toEqual({
         message: expect.anything(),
         activated: false,
@@ -1041,7 +1053,7 @@ describe('PluginsController (delegation)', () => {
         warnings: [warning],
       } as never);
 
-      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const result = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       expect(result.warnings).toEqual([
         { ...warning, message: expect.objectContaining({ key: 'errors.plugin_manifest.in_process_requested' }) },
@@ -1056,13 +1068,13 @@ describe('PluginsController (delegation)', () => {
         warnings: [],
       } as never);
 
-      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const result = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       expect(result.activated).toBe(true);
       expect(result.message).toEqual(
         expect.objectContaining({
           key: 'success.plugin.update_activated',
-          args: { slug: 'demo-sink', version: '1.3.0', processRole: 'coordinator' },
+          args: { slug: 'acme.demo-sink', version: '1.3.0', processRole: 'coordinator' },
         }),
       );
     });
@@ -1075,14 +1087,14 @@ describe('PluginsController (delegation)', () => {
         warnings: [],
       } as never);
 
-      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const result = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       expect(result.activated).toBe(false);
       expect(result.dataGatewayNameConflict).toBe('Demo Gateway');
       expect(result.message).toEqual(
         expect.objectContaining({
           key: 'success.plugin.update_staged',
-          args: { slug: 'demo-sink', version: '1.3.0' },
+          args: { slug: 'acme.demo-sink', version: '1.3.0' },
         }),
       );
     });
@@ -1098,13 +1110,13 @@ describe('PluginsController (delegation)', () => {
         warnings: [],
       } as never);
 
-      const result = await firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA }));
+      const result = await firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA }));
 
       expect(result.activated).toBe(true);
       expect(result.message).toEqual(
         expect.objectContaining({
           key: 'success.plugin.update_already_active',
-          args: { slug: 'demo-sink', version: '1.3.0' },
+          args: { slug: 'acme.demo-sink', version: '1.3.0' },
         }),
       );
     });
@@ -1113,10 +1125,12 @@ describe('PluginsController (delegation)', () => {
     // staging service's refusal for an uninstalled plugin reaches the caller
     // and that the inventory is not read.
     it("lets an uninstalled plugin's slug past the ceiling to the stager's own refusal (#1096)", async () => {
-      stager.stage.mockRejectedValue(new PluginUpdateTombstonedError('demo-sink', new Date('2026-11-01T00:00:00Z')));
+      stager.stage.mockRejectedValue(
+        new PluginUpdateTombstonedError('acme.demo-sink', new Date('2026-11-01T00:00:00Z')),
+      );
 
       await expect(
-        firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA })),
+        firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA })),
       ).rejects.toBeInstanceOf(PluginUpdateTombstonedError);
       expect(inventory.getBySlug).not.toHaveBeenCalled();
     });
@@ -1130,7 +1144,7 @@ describe('PluginsController (delegation)', () => {
       } as never);
 
       await expect(
-        firstValueFrom(controller.stageUpdate('demo-sink', { sha256: ARTIFACT_SHA })),
+        firstValueFrom(controller.stageUpdate('acme.demo-sink', { sha256: ARTIFACT_SHA })),
       ).rejects.toBeInstanceOf(PluginUpdateNoPendingError);
     });
 
@@ -1143,18 +1157,18 @@ describe('PluginsController (delegation)', () => {
     it('consentPresentation renders the Server unit from the slug entry point, locale from CLS', async () => {
       auditContext.getLocale.mockReturnValue('de');
 
-      const result = await firstValueFrom(controller.consentPresentation('demo-sink'));
+      const result = await firstValueFrom(controller.consentPresentation('acme.demo-sink'));
 
-      expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith('demo-sink', SERVER_PLUGIN_UNIT, 'de');
+      expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith('acme.demo-sink', SERVER_PLUGIN_UNIT, 'de');
       expect(result).toEqual({ presentation: ACTIVE_PRESENTATION });
     });
 
     it('an unresolved CLS locale is passed as undefined — the presentation falls back to the default locale', async () => {
       auditContext.getLocale.mockReturnValue(null);
 
-      await firstValueFrom(controller.consentPresentation('demo-sink'));
+      await firstValueFrom(controller.consentPresentation('acme.demo-sink'));
 
-      expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith('demo-sink', SERVER_PLUGIN_UNIT, undefined);
+      expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith('acme.demo-sink', SERVER_PLUGIN_UNIT, undefined);
     });
   });
 
@@ -1167,18 +1181,21 @@ describe('PluginsController (delegation)', () => {
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
       expect(serverConsentActs.toggle).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: MOCK_ACTING_USER_ID,
         manifestSha256: SHA,
         answers: [ANSWER],
         locale: 'de',
       });
       expect(result).toEqual({
-        message: expect.objectContaining({ key: 'success.plugin.server_consent_toggled', args: { slug: 'demo-sink' } }),
+        message: expect.objectContaining({
+          key: 'success.plugin.server_consent_toggled',
+          args: { slug: 'acme.demo-sink' },
+        }),
         changed: true,
         act: actBody,
       });
@@ -1186,11 +1203,11 @@ describe('PluginsController (delegation)', () => {
 
     it('review records the answers with the actor, the sha and the locale (#1336)', async () => {
       const result = await firstValueFrom(
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       );
 
       expect(serverConsentActs.review).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         actorId: MOCK_ACTING_USER_ID,
         manifestSha256: SHA,
         answers: [ANSWER],
@@ -1199,7 +1216,7 @@ describe('PluginsController (delegation)', () => {
       expect(result).toEqual({
         message: expect.objectContaining({
           key: 'success.plugin.server_consent_reviewed',
-          args: { slug: 'demo-sink' },
+          args: { slug: 'acme.demo-sink' },
         }),
         changed: true,
         act: actBody,
@@ -1210,7 +1227,7 @@ describe('PluginsController (delegation)', () => {
       serverConsentActs.toggle.mockResolvedValue({ act: null, changed: false });
 
       const result = await firstValueFrom(
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
       expect(result).toEqual(expect.objectContaining({ changed: false, act: null }));
@@ -1222,10 +1239,10 @@ describe('PluginsController (delegation)', () => {
       auditContext.getLocale.mockReturnValue('en');
 
       await firstValueFrom(
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
       );
       await firstValueFrom(
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
       );
 
       expect(serverConsentActs.toggle).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
@@ -1234,10 +1251,14 @@ describe('PluginsController (delegation)', () => {
 
     it('toggle and review refuse a locale the server does not support before the service is called (#1301)', async () => {
       await expect(
-        firstValueFrom(controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' })),
+        firstValueFrom(
+          controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' }),
+        ),
       ).rejects.toBeInstanceOf(PluginConsentActLocaleError);
       await expect(
-        firstValueFrom(controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' })),
+        firstValueFrom(
+          controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' }),
+        ),
       ).rejects.toBeInstanceOf(PluginConsentActLocaleError);
       expect(serverConsentActs.toggle).not.toHaveBeenCalled();
       expect(serverConsentActs.review).not.toHaveBeenCalled();
@@ -1248,24 +1269,24 @@ describe('PluginsController (delegation)', () => {
     it('renders the Server unit through the slug entry point, locale from CLS', async () => {
       auditContext.getLocale.mockReturnValue('de');
 
-      const result = await firstValueFrom(controller.featureStates('demo-sink'));
+      const result = await firstValueFrom(controller.featureStates('acme.demo-sink'));
 
-      expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith('demo-sink', SERVER_PLUGIN_UNIT, 'de');
+      expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith('acme.demo-sink', SERVER_PLUGIN_UNIT, 'de');
       expect(result).toEqual({ featureState: FEATURE_STATE });
     });
 
     it('an unresolved CLS locale is passed as undefined — the derivation falls back to the default locale', async () => {
       auditContext.getLocale.mockReturnValue(null);
 
-      await firstValueFrom(controller.featureStates('demo-sink'));
+      await firstValueFrom(controller.featureStates('acme.demo-sink'));
 
-      expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith('demo-sink', SERVER_PLUGIN_UNIT, undefined);
+      expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith('acme.demo-sink', SERVER_PLUGIN_UNIT, undefined);
     });
 
     it('surfaces perUnitSlugs — the field the server viewpoint exists to report', async () => {
-      const result = await firstValueFrom(controller.featureStates('demo-sink'));
+      const result = await firstValueFrom(controller.featureStates('acme.demo-sink'));
 
-      expect(result.featureState.features[0].perUnitSlugs).toEqual(['plugin|demo-sink|read:household']);
+      expect(result.featureState.features[0].perUnitSlugs).toEqual(['plugin|acme.demo-sink|read:household']);
     });
   });
 
@@ -1273,9 +1294,13 @@ describe('PluginsController (delegation)', () => {
     it('reads the server view with the mapped query, totalling each kind of consent unit and naming none', async () => {
       const query = { from: '2026-11-30T00:00:00Z', counter: PluginActivityCounter.Refusal };
 
-      const result = await firstValueFrom(controller.activity('demo-sink', query));
+      const result = await firstValueFrom(controller.activity('acme.demo-sink', query));
 
-      expect(activity.readBySlug).toHaveBeenCalledWith('demo-sink', { kind: 'server' }, pluginActivityQueryOf(query));
+      expect(activity.readBySlug).toHaveBeenCalledWith(
+        'acme.demo-sink',
+        { kind: 'server' },
+        pluginActivityQueryOf(query),
+      );
       expect(result).toEqual({ activity: ACTIVITY_REPORT });
     });
   });
@@ -1374,9 +1399,9 @@ describe('PluginsController (delegation)', () => {
     it('getBySlug takes no tombstone flag — 410 is unconditional there (D-CH)', async () => {
       auditContext.getLocale.mockReturnValue('de');
 
-      const result = await firstValueFrom(controller.getBySlug('demo-sink'));
+      const result = await firstValueFrom(controller.getBySlug('acme.demo-sink'));
 
-      expect(inventory.getBySlug).toHaveBeenCalledWith('demo-sink', 'de');
+      expect(inventory.getBySlug).toHaveBeenCalledWith('acme.demo-sink', 'de');
       expect(result).toEqual({ plugin: DETAIL });
     });
   });
@@ -1396,7 +1421,7 @@ describe('PluginsController (delegation)', () => {
         const refused = firstValueFrom(call());
 
         await expect(refused).rejects.toBeInstanceOf(notFound);
-        await expect(refused).rejects.toMatchObject({ [slugField]: 'demo-sink' });
+        await expect(refused).rejects.toMatchObject({ [slugField]: 'acme.demo-sink' });
         expect(service()).not.toHaveBeenCalled();
       },
     );
@@ -1410,12 +1435,12 @@ describe('PluginsController (delegation)', () => {
         await firstValueFrom(call());
         const [slug, ceiling] = inventory.existsUnderCeiling.mock.calls[0] ?? [];
 
-        expect(slug).toBe('demo-sink');
-        expect(ceiling?.({ slug: 'demo-sink' })).toEqual({ slug: 'demo-sink', AND: [{ id: 'p-1' }] });
+        expect(slug).toBe('acme.demo-sink');
+        expect(ceiling?.({ slug: 'acme.demo-sink' })).toEqual({ slug: 'acme.demo-sink', AND: [{ id: 'p-1' }] });
         expect(compose).toHaveBeenCalledWith(
           ResourceType.Plugin,
           Action.read,
-          { slug: 'demo-sink' },
+          { slug: 'acme.demo-sink' },
           SERVER_PLUGIN_COLUMN,
         );
       },
@@ -1436,7 +1461,7 @@ describe('PluginsController (delegation)', () => {
         const refused = firstValueFrom(call());
 
         await expect(refused).rejects.toBeInstanceOf(notFound);
-        await expect(refused).rejects.toMatchObject({ [slugField]: 'demo-sink' });
+        await expect(refused).rejects.toMatchObject({ [slugField]: 'acme.demo-sink' });
         expect(service()).not.toHaveBeenCalled();
       },
     );
@@ -1450,9 +1475,9 @@ describe('PluginsController (delegation)', () => {
       await firstValueFrom(call());
       const [slug, ceiling] = inventory.existsUnderCeiling.mock.calls[0] ?? [];
 
-      expect(slug).toBe('demo-sink');
-      expect(ceiling?.({ slug: 'demo-sink' })).toEqual({ slug: 'demo-sink', AND: [{ id: 'p-1' }] });
-      expect(compose).toHaveBeenCalledWith(ResourceType.Plugin, Action.manage, { slug: 'demo-sink' }, undefined);
+      expect(slug).toBe('acme.demo-sink');
+      expect(ceiling?.({ slug: 'acme.demo-sink' })).toEqual({ slug: 'acme.demo-sink', AND: [{ id: 'p-1' }] });
+      expect(compose).toHaveBeenCalledWith(ResourceType.Plugin, Action.manage, { slug: 'acme.demo-sink' }, undefined);
     });
   });
 

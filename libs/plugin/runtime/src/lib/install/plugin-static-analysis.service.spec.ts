@@ -34,7 +34,7 @@ describe('PluginStaticAnalysisService', () => {
   let rootDir: string;
 
   const directory = (): PluginArtifactDirectory => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256: sha('a'),
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
@@ -44,7 +44,11 @@ describe('PluginStaticAnalysisService', () => {
   beforeEach(async () => {
     parseImplementation = actualMeriyah.parse;
     rootDir = await mkdtemp(join(tmpdir(), 'bge-analysis-wrapper-'));
-    await writeFile(join(rootDir, 'package.json'), JSON.stringify({ name: 'demo-sink', version: '1.0.0' }), 'utf-8');
+    await writeFile(
+      join(rootDir, 'package.json'),
+      JSON.stringify({ name: 'acme.demo-sink', version: '1.0.0' }),
+      'utf-8',
+    );
     await writeFile(join(rootDir, 'index.js'), "const axios = require('axios');\nmodule.exports = axios;\n", 'utf-8');
   });
 

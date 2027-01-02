@@ -446,9 +446,9 @@ describe('plugin consent acts + consent surface (#322, #1150, #1336)', () => {
         answer: { permissionSlug, status: PluginGrantStatus.Granted, riskLevel: RiskLevel.Low },
       });
 
-      const missing = await sendToggle(baseUrl, admin, 'server', 'ghost-plugin', body).expect(404);
+      const missing = await sendToggle(baseUrl, admin, 'server', 'e2e.ghost-plugin', body).expect(404);
       expect(missing.body.code).toBe('PLUGIN_UNIT_PLUGIN_NOT_FOUND');
-      expect(missing.body.slug).toBe('ghost-plugin');
+      expect(missing.body.slug).toBe('e2e.ghost-plugin');
 
       const unrequested = await sendToggle(baseUrl, admin, 'server', plugin.slug, answering('read:game')).expect(422);
       expect(unrequested.body).toMatchObject({ code: 'PLUGIN_CONSENT_ACT_ANSWER', rule: 'not-requested' });
@@ -686,12 +686,12 @@ describe('plugin consent acts + consent surface (#322, #1150, #1336)', () => {
         decidableByUnit: true,
       });
 
-      const missing = await readUserConsent(user, 'ghost-plugin').expect(404);
+      const missing = await readUserConsent(user, 'e2e.ghost-plugin').expect(404);
       expect(missing.body.code).toBe('PLUGIN_CONSENT_PRESENTATION_NOT_FOUND');
-      expect(missing.body.slug).toBe('ghost-plugin');
+      expect(missing.body.slug).toBe('e2e.ghost-plugin');
 
       const tombstoned = await arrangePlugin(DEFAULT_CHECKS, {
-        slug: 'tombstoned-sink',
+        slug: 'e2e.tombstoned-sink',
         uninstalledAt: new Date('2026-08-10T00:00:00Z'),
       });
       const gone = await readUserConsent(user, tombstoned.slug).expect(410);

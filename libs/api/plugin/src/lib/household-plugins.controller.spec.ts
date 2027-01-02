@@ -38,13 +38,13 @@ import { pluginActivityQueryOf } from './dto';
 import { HouseholdPluginsController } from './household-plugins.controller';
 
 const PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.2.0',
   source: 'active',
   checks: [],
 } as unknown as PluginConsentPresentation;
 const STAGED_PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.3.0',
   source: 'staged',
   checks: [],
@@ -67,7 +67,7 @@ const INVENTORY_PAGE = {
   rows: [
     {
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       serverEnabled: true,
       unit: {
         anchored: true,
@@ -93,7 +93,7 @@ const INVENTORY_PAGE = {
   total: 1,
 };
 const FEATURE_STATE = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   unit: { scopeType: 'Household', householdId: 'hh-1' },
   served: true,
   serverEnabled: true,
@@ -115,7 +115,7 @@ const FEATURE_STATE = {
   features: [],
 } as unknown as PluginFeatureUnitState;
 const ACTIVITY_REPORT: PluginActivityReport = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   from: new Date('2026-11-30T00:00:00Z'),
   to: new Date('2026-12-01T00:00:00Z'),
   resolution: PluginActivityResolution.Minute,
@@ -192,10 +192,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   it('consentPresentation renders the route household as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.consentPresentation('hh-1', 'demo-sink'));
+    const result = await firstValueFrom(controller.consentPresentation('hh-1', 'acme.demo-sink'));
 
     expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'Household', householdId: 'hh-1' },
       'de',
     );
@@ -203,11 +203,13 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   });
 
   it('serves the staged consent surface when asked (#1150)', async () => {
-    const result = await firstValueFrom(controller.consentPresentation('hh-1', 'demo-sink', { manifest: 'staged' }));
+    const result = await firstValueFrom(
+      controller.consentPresentation('hh-1', 'acme.demo-sink', { manifest: 'staged' }),
+    );
 
     // The household pre-consents from the staged update's consent surface.
     expect(presentation.presentStagedForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'Household', householdId: 'hh-1' },
       undefined,
     );
@@ -226,7 +228,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.enable('hh-1', 'demo-sink', {
+        controller.enable('hh-1', 'acme.demo-sink', {
           manifestSha256: SHA,
           answers: [ANSWER],
           config: { webhookUrl: 'https://x' },
@@ -235,7 +237,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       );
 
       expect(consentActs.switchOn).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: MOCK_ACTING_USER_ID,
         manifestSha256: SHA,
@@ -247,7 +249,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       // The household secrets' status sits inside the unit, beside its
       // document, and no value comes back (#581).
       expect(result).toEqual({
-        message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
+        message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'acme.demo-sink' } }),
         changed: true,
         switchedOff: false,
         act: actBody,
@@ -260,11 +262,11 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.toggleConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+        controller.toggleConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
       expect(consentActs.toggle).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: MOCK_ACTING_USER_ID,
         manifestSha256: SHA,
@@ -273,7 +275,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       });
       expect(result).toEqual(
         expect.objectContaining({
-          message: expect.objectContaining({ key: 'success.plugin.consent_recorded', args: { slug: 'demo-sink' } }),
+          message: expect.objectContaining({
+            key: 'success.plugin.consent_recorded',
+            args: { slug: 'acme.demo-sink' },
+          }),
           changed: true,
         }),
       );
@@ -281,11 +286,11 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
 
     it('review records the answers with the unit, the actor, the sha and the locale (#1150)', async () => {
       const result = await firstValueFrom(
-        controller.reviewConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.reviewConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       );
 
       expect(consentActs.review).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: MOCK_ACTING_USER_ID,
         manifestSha256: SHA,
@@ -310,14 +315,14 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       });
 
       const result = await firstValueFrom(
-        controller.reviewConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.reviewConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       );
 
       expect(result).toEqual(
         expect.objectContaining({
           message: expect.objectContaining({
             key: 'success.plugin.consent_refused_switched_off',
-            args: { slug: 'demo-sink' },
+            args: { slug: 'acme.demo-sink' },
           }),
           switchedOff: true,
         }),
@@ -334,7 +339,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       });
 
       const result = await firstValueFrom(
-        controller.toggleConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+        controller.toggleConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
       expect(result).toEqual(
@@ -351,14 +356,14 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         throw new ForbiddenException();
       });
 
-      expect(() => controller.enable('hh-other', 'demo-sink', { manifestSha256: SHA, answers: [] })).toThrow(
-        ForbiddenException,
-      );
-      expect(() => controller.toggleConsent('hh-other', 'demo-sink', { manifestSha256: SHA, answer: ANSWER })).toThrow(
+      expect(() => controller.enable('hh-other', 'acme.demo-sink', { manifestSha256: SHA, answers: [] })).toThrow(
         ForbiddenException,
       );
       expect(() =>
-        controller.reviewConsent('hh-other', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.toggleConsent('hh-other', 'acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+      ).toThrow(ForbiddenException);
+      expect(() =>
+        controller.reviewConsent('hh-other', 'acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       ).toThrow(ForbiddenException);
 
       expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.HouseholdPlugin, {
@@ -374,12 +379,14 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     it('each act renders in the supported locale the body names, not the request locale (#1301)', async () => {
       auditContext.getLocale.mockReturnValue('en');
 
-      await firstValueFrom(controller.enable('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [], locale: 'de' }));
       await firstValueFrom(
-        controller.toggleConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
+        controller.enable('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [], locale: 'de' }),
       );
       await firstValueFrom(
-        controller.reviewConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
+        controller.toggleConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
+      );
+      await firstValueFrom(
+        controller.reviewConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
       );
 
       expect(consentActs.switchOn).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
@@ -388,14 +395,14 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     });
 
     it('each act refuses a locale the server does not support before the service is called (#1301)', () => {
-      expect(() => controller.enable('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [], locale: 'xx' })).toThrow(
-        PluginConsentActLocaleError,
-      );
       expect(() =>
-        controller.toggleConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' }),
+        controller.enable('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [], locale: 'xx' }),
       ).toThrow(PluginConsentActLocaleError);
       expect(() =>
-        controller.reviewConsent('hh-1', 'demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' }),
+        controller.toggleConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' }),
+      ).toThrow(PluginConsentActLocaleError);
+      expect(() =>
+        controller.reviewConsent('hh-1', 'acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' }),
       ).toThrow(PluginConsentActLocaleError);
       expect(consentActs.switchOn).not.toHaveBeenCalled();
       expect(consentActs.toggle).not.toHaveBeenCalled();
@@ -406,16 +413,16 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   it('a switch-off whose secret status could not be read after it committed answers the unit without secrets (#581)', async () => {
     units.disableHousehold.mockResolvedValueOnce({ unit: UNIT_ROW, secrets: null });
 
-    const disabled = await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
+    const disabled = await firstValueFrom(controller.disable('hh-1', 'acme.demo-sink'));
 
     expect(disabled.unit).toEqual(UNIT_ROW);
     expect(disabled.unit).not.toHaveProperty('secrets');
   });
 
   it('disable and settings PATCH delegate to the unit writer for the route household', async () => {
-    const disabled = await firstValueFrom(controller.disable('hh-1', 'demo-sink'));
+    const disabled = await firstValueFrom(controller.disable('hh-1', 'acme.demo-sink'));
     expect(units.disableHousehold).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
     });
@@ -424,10 +431,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     expect(disabled.unit).toEqual({ ...(UNIT_ROW as object), secrets: UNIT_SECRETS });
 
     const result = await firstValueFrom(
-      controller.updateConfig('hh-1', 'demo-sink', { config: { a: 1 }, secrets: { token: 'household-token' } }),
+      controller.updateConfig('hh-1', 'acme.demo-sink', { config: { a: 1 }, secrets: { token: 'household-token' } }),
     );
     expect(units.updateHouseholdConfig).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
       config: { a: 1 },
@@ -436,7 +443,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     // The household secrets' status sits inside the unit, beside its
     // document, and no value comes back (#581).
     expect(result).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'acme.demo-sink' } }),
       unit: { ...(UNIT_ROW as object), secrets: UNIT_SECRETS },
     });
     expect(JSON.stringify(result)).not.toContain('household-token');
@@ -445,10 +452,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   it("readSettings reads the route household's settings for the acting user and lists no value (#581)", async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.readSettings('hh-1', 'demo-sink'));
+    const result = await firstValueFrom(controller.readSettings('hh-1', 'acme.demo-sink'));
 
     expect(units.readHouseholdSettings).toHaveBeenCalledWith({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       householdId: 'hh-1',
       actorId: MOCK_ACTING_USER_ID,
       locale: 'de',
@@ -469,7 +476,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       throw new ForbiddenException();
     });
 
-    expect(() => controller.readSettings('hh-other', 'demo-sink')).toThrow(ForbiddenException);
+    expect(() => controller.readSettings('hh-other', 'acme.demo-sink')).toThrow(ForbiddenException);
 
     expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.HouseholdPlugin, {
       householdId: 'hh-other',
@@ -480,10 +487,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
   it('featureStates renders the route household as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.featureStates('hh-1', 'demo-sink'));
+    const result = await firstValueFrom(controller.featureStates('hh-1', 'acme.demo-sink'));
 
     expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'Household', householdId: 'hh-1' },
       'de',
     );
@@ -499,10 +506,10 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     it('reads the route household as the unit with the mapped query, and wraps the report', async () => {
       const query = { from: '2026-11-30T00:00:00Z', counter: PluginActivityCounter.Emit };
 
-      const result = await firstValueFrom(controller.activity('hh-1', 'demo-sink', query));
+      const result = await firstValueFrom(controller.activity('hh-1', 'acme.demo-sink', query));
 
       expect(activity.readBySlug).toHaveBeenCalledWith(
-        'demo-sink',
+        'acme.demo-sink',
         { kind: 'unit', unit: { scopeType: 'Household', householdId: 'hh-1' } },
         pluginActivityQueryOf(query),
       );
@@ -516,7 +523,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         throw new ForbiddenException();
       });
 
-      expect(() => controller.activity('hh-other', 'demo-sink', {})).toThrow(ForbiddenException);
+      expect(() => controller.activity('hh-other', 'acme.demo-sink', {})).toThrow(ForbiddenException);
       expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.manage, ResourceType.HouseholdPlugin, {
         householdId: 'hh-other',
       });
@@ -534,7 +541,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
    */
   describe('household instance gate', () => {
     it('checks the action against THIS household before delegating', async () => {
-      await firstValueFrom(controller.consentPresentation('hh-1', 'demo-sink'));
+      await firstValueFrom(controller.consentPresentation('hh-1', 'acme.demo-sink'));
 
       expect(abilityService.assertCurrentActorCan).toHaveBeenCalledWith(Action.read, ResourceType.HouseholdPlugin, {
         householdId: 'hh-1',
@@ -546,7 +553,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         throw new ForbiddenException();
       });
 
-      expect(() => controller.consentPresentation('hh-other', 'demo-sink')).toThrow(ForbiddenException);
+      expect(() => controller.consentPresentation('hh-other', 'acme.demo-sink')).toThrow(ForbiddenException);
       expect(presentation.presentForUnitBySlug).not.toHaveBeenCalled();
     });
 
@@ -555,12 +562,12 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
         throw new ForbiddenException();
       });
 
-      expect(() => controller.enable('hh-other', 'demo-sink', { manifestSha256: SHA, answers: [] })).toThrow(
+      expect(() => controller.enable('hh-other', 'acme.demo-sink', { manifestSha256: SHA, answers: [] })).toThrow(
         ForbiddenException,
       );
-      expect(() => controller.disable('hh-other', 'demo-sink')).toThrow(ForbiddenException);
-      expect(() => controller.updateConfig('hh-other', 'demo-sink', { config: {} })).toThrow(ForbiddenException);
-      expect(() => controller.featureStates('hh-other', 'demo-sink')).toThrow(ForbiddenException);
+      expect(() => controller.disable('hh-other', 'acme.demo-sink')).toThrow(ForbiddenException);
+      expect(() => controller.updateConfig('hh-other', 'acme.demo-sink', { config: {} })).toThrow(ForbiddenException);
+      expect(() => controller.featureStates('hh-other', 'acme.demo-sink')).toThrow(ForbiddenException);
 
       expect(consentActs.switchOn).not.toHaveBeenCalled();
       expect(units.disableHousehold).not.toHaveBeenCalled();
@@ -693,22 +700,23 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
     const reads = [
       {
         route: 'consentPresentation',
-        call: (householdId: string): Observable<unknown> => controller.consentPresentation(householdId, 'demo-sink'),
+        call: (householdId: string): Observable<unknown> =>
+          controller.consentPresentation(householdId, 'acme.demo-sink'),
         service: () => presentation.presentForUnitBySlug,
       },
       {
         route: 'featureStates',
-        call: (householdId: string): Observable<unknown> => controller.featureStates(householdId, 'demo-sink'),
+        call: (householdId: string): Observable<unknown> => controller.featureStates(householdId, 'acme.demo-sink'),
         service: () => featureState.resolveForUnitBySlug,
       },
       {
         route: 'activity',
-        call: (householdId: string): Observable<unknown> => controller.activity(householdId, 'demo-sink', {}),
+        call: (householdId: string): Observable<unknown> => controller.activity(householdId, 'acme.demo-sink', {}),
         service: () => activity.readBySlug,
       },
       {
         route: 'readSettings',
-        call: (householdId: string): Observable<unknown> => controller.readSettings(householdId, 'demo-sink'),
+        call: (householdId: string): Observable<unknown> => controller.readSettings(householdId, 'acme.demo-sink'),
         service: () => units.readHouseholdSettings,
       },
     ];
@@ -797,7 +805,7 @@ describe('HouseholdPluginsController (delegation + household instance gate)', ()
       const context = {
         getClass: () => HouseholdPluginsController,
         getHandler: () => HouseholdPluginsController.prototype[handler as keyof HouseholdPluginsController],
-        switchToHttp: () => ({ getRequest: () => ({ params: { householdId: 'hh-gone', slug: 'demo-sink' } }) }),
+        switchToHttp: () => ({ getRequest: () => ({ params: { householdId: 'hh-gone', slug: 'acme.demo-sink' } }) }),
       } as unknown as ExecutionContext;
 
       await expect(guard.canActivate(context)).rejects.toBeInstanceOf(NotFoundException);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PluginReleaseChannelValue, RegistrySchemaVersion } from './constants.js';
 import {
   PLUGIN_CATEGORIES,
+  PLUGIN_REGISTRY_SLUG_PATTERN,
   PLUGIN_RELEASE_CHANNELS,
   PLUGIN_SLUG_PATTERN,
   REGISTRY_SCHEMA_VERSIONS,
@@ -75,7 +76,7 @@ export type RegistryEntry = z.infer<typeof registryEntrySchema>;
 /** The registry-level fields, everything in the document but the list of entries. */
 const registryHeaderSchema = z.object({
   registrySchemaVersion: z.literal(REGISTRY_SCHEMA_VERSIONS),
-  slug: z.string().regex(PLUGIN_SLUG_PATTERN),
+  slug: z.string().regex(PLUGIN_REGISTRY_SLUG_PATTERN),
   name: z.string().min(1),
   description: z.string().min(1).optional(),
   generatedAt: z.string().min(1).optional(),

@@ -60,7 +60,7 @@ describe('plugin load records of a plugin a process skipped (#197)', () => {
   };
 
   it('reports a fresh skip and ignores a stale one or one from an older install (#197)', async () => {
-    const fresh = `skipped-${randomUUID()}`;
+    const fresh = `e2e.skipped-${randomUUID()}`;
     const stale = `stale-${randomUUID()}`;
     const reinstalled = `reinstalled-${randomUUID()}`;
     const loading = `loading-${randomUUID()}`;
@@ -94,7 +94,7 @@ describe('plugin load records of a plugin a process skipped (#197)', () => {
   });
 
   it('hasLivePluginLoad is false for a skipped row (#197)', async () => {
-    const slug = `skipped-${randomUUID()}`;
+    const slug = `e2e.skipped-${randomUUID()}`;
     await db.client.pluginProcessLoad.create({ data: skipRecord(slug) });
 
     await expect(hasLivePluginLoad(db.client, { slug, installedAt }, 'coordinator', now)).resolves.toBe(false);

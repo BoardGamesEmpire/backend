@@ -34,8 +34,8 @@ describe('PluginFeatureStateService', () => {
    *   plugin-origin catalog path.
    * - status-badge ← no bound checks (nothing to consent).
    */
-  const OWN_CANONICAL = 'plugin|demo-sink|read:digest';
-  const MANAGE_CANONICAL = 'plugin|demo-sink|manage:digest';
+  const OWN_CANONICAL = 'plugin|acme.demo-sink|read:digest';
+  const MANAGE_CANONICAL = 'plugin|acme.demo-sink|manage:digest';
 
   /** The schema both settings parts use in this spec: it types webhookUrl as a string (#581). */
   const WEBHOOK_SCHEMA = { type: 'object', properties: { webhookUrl: { type: 'string' } } };
@@ -128,7 +128,7 @@ describe('PluginFeatureStateService', () => {
     }> = {},
   ) => ({
     id: 'plg_1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     enabled: true,
     scope: PluginScope.Household,
@@ -240,26 +240,26 @@ describe('PluginFeatureStateService', () => {
 
   describe('resolveForUnitBySlug (the HTTP edge, #323)', () => {
     it('resolves the slug and hands back the id-addressed derivation', async () => {
-      const result = await service.resolveForUnitBySlug('demo-sink', HOUSEHOLD_UNIT, 'de');
+      const result = await service.resolveForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT, 'de');
 
       expect(db.plugin.findUnique).toHaveBeenCalledWith({
-        where: { slug: 'demo-sink' },
+        where: { slug: 'acme.demo-sink' },
         select: { id: true, scope: true, uninstalledAt: true },
       });
-      expect(result.plugin).toEqual({ id: 'plg_1', slug: 'demo-sink' });
+      expect(result.plugin).toEqual({ id: 'plg_1', slug: 'acme.demo-sink' });
       expect(result.served).toBe(true);
     });
 
     it('refuses a HOUSEHOLD viewpoint on a server-scope plugin — impossible unit state must not read as real', async () => {
       db.plugin.findUnique.mockResolvedValue(pluginRow({ scope: PluginScope.Server }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)).rejects.toBeInstanceOf(
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)).rejects.toBeInstanceOf(
         PluginUnitScopeError,
       );
 
       // The server viewpoint stays servable.
-      await expect(service.resolveForUnitBySlug('demo-sink', SERVER_UNIT)).resolves.toMatchObject({
-        plugin: { slug: 'demo-sink' },
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', SERVER_UNIT)).resolves.toMatchObject({
+        plugin: { slug: 'acme.demo-sink' },
       });
     });
 
@@ -270,8 +270,8 @@ describe('PluginFeatureStateService', () => {
       // leave them switching a unit whose blocked features they cannot see.
       db.plugin.findUnique.mockResolvedValue(pluginRow({ scope: PluginScope.Server }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', USER_UNIT)).resolves.toMatchObject({
-        plugin: { slug: 'demo-sink' },
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', USER_UNIT)).resolves.toMatchObject({
+        plugin: { slug: 'acme.demo-sink' },
         unit: USER_UNIT,
       });
     });
@@ -288,7 +288,7 @@ describe('PluginFeatureStateService', () => {
       const uninstalledAt = new Date('2026-08-01T00:00:00.000Z');
       db.plugin.findUnique.mockResolvedValue(pluginRow({ uninstalledAt }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)).rejects.toMatchObject({
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)).rejects.toMatchObject({
         constructor: PluginFeatureStateTombstonedError,
         uninstalledAt,
       });
@@ -310,7 +310,7 @@ describe('PluginFeatureStateService', () => {
         .mockResolvedValueOnce(pluginRow() as never)
         .mockResolvedValueOnce(pluginRow({ scope: PluginScope.Server }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)).rejects.toBeInstanceOf(
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)).rejects.toBeInstanceOf(
         PluginUnitScopeError,
       );
 
@@ -330,7 +330,7 @@ describe('PluginFeatureStateService', () => {
         .mockResolvedValueOnce(pluginRow() as never)
         .mockResolvedValueOnce(pluginRow({ uninstalledAt }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)).rejects.toMatchObject({
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)).rejects.toMatchObject({
         constructor: PluginFeatureStateTombstonedError,
         uninstalledAt,
       });
@@ -342,7 +342,7 @@ describe('PluginFeatureStateService', () => {
         .mockResolvedValueOnce(pluginRow() as never)
         .mockResolvedValueOnce(pluginRow({ scope: PluginScope.Server }) as never);
 
-      await expect(service.resolveForUnitBySlug('demo-sink', USER_UNIT)).resolves.toMatchObject({
+      await expect(service.resolveForUnitBySlug('acme.demo-sink', USER_UNIT)).resolves.toMatchObject({
         unit: USER_UNIT,
       });
     });

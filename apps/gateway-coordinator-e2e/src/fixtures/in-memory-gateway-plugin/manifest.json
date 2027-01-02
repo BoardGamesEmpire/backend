@@ -1,5 +1,5 @@
 {
-  "slug": "in-memory-gateway",
+  "slug": "e2e.in-memory-gateway",
   "version": "1.0.0",
   "bgeCompat": ">=0.0.0",
   "category": "data-gateway",

@@ -320,11 +320,14 @@ describe('plugin update consent (approve/reject/pending)', () => {
 
   /** The link and registry a first install recorded, and those of the staged plugin artifact (#1096). */
   const FIRST_INSTALL_PROVENANCE = {
-    installedFromUrl: 'https://plugins.example.test/demo-sink-1.2.0.tgz',
+    installedFromUrl: 'https://plugins.example.test/acme.demo-sink-1.2.0.tgz',
     registrySlug: 'first-registry',
   };
 
-  const STAGED_PROVENANCE = { url: 'https://mirror.example.test/demo-sink-1.3.0.tgz', registrySlug: 'second-registry' };
+  const STAGED_PROVENANCE = {
+    url: 'https://mirror.example.test/acme.demo-sink-1.3.0.tgz',
+    registrySlug: 'second-registry',
+  };
 
   /**
    * A staged plugin whose first install came from a link and a registry, and

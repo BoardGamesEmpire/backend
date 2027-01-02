@@ -22,13 +22,13 @@ describe('settings parts (#581)', () => {
 
   it("names each part's own schema as its target, under the plugin and its version", () => {
     expect(settingsSchemaTargetOf(manifest, 'server')).toEqual({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.2.0',
       schema: serverSchema,
       hostSettings: new Map(),
     });
     expect(settingsSchemaTargetOf(manifest, 'household')).toEqual({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.2.0',
       schema: householdSchema,
       hostSettings: new Map(),
@@ -60,13 +60,13 @@ describe('settings parts (#581)', () => {
     expect(() => writableSettingsPartOf(manifest, 'user')).toThrow(
       expect.objectContaining({
         constructor: PluginSettingsUndeclaredError,
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         part: 'user',
-        message: "Plugin 'demo-sink' has no user settings",
+        message: "Plugin 'acme.demo-sink' has no user settings",
       }),
     );
     expect(writableSettingsPartOf(manifest, 'household')).toEqual({
-      target: { slug: 'demo-sink', version: '1.2.0', schema: householdSchema, hostSettings: new Map() },
+      target: { slug: 'acme.demo-sink', version: '1.2.0', schema: householdSchema, hostSettings: new Map() },
       declared: [],
     });
   });

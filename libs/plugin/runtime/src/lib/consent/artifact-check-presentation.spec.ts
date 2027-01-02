@@ -47,7 +47,7 @@ describe('presentArtifactChecks', () => {
     );
 
     expect(presented.map((check) => [check.slug, check.riskLevel])).toEqual([
-      ['plugin|demo-sink|manage:digest', RiskLevel.Low],
+      ['plugin|acme.demo-sink|manage:digest', RiskLevel.Low],
       ['feedback:read', RiskLevel.High],
       ['read:ghost_table', null],
     ]);
@@ -69,7 +69,7 @@ describe('presentArtifactChecks', () => {
   });
 
   it('takes the catalog risk for a plugin-origin check that has a row, as the consent presentation does (#1094)', () => {
-    const declared = 'plugin|demo-sink|manage:digest';
+    const declared = 'plugin|acme.demo-sink|manage:digest';
 
     const presented = presentArtifactChecks(
       assessmentFor(new Map([[declared, { slug: declared, riskLevel: RiskLevel.High } as Permission]])),

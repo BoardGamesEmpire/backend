@@ -9,23 +9,47 @@
  * a spec so the two surfaces cannot drift silently.
  */
 
-/** Kebab-case, 3–64 chars, must start with a letter. */
-export const PLUGIN_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
+/**
+ * The author name, which is the first part of a plugin slug (#1102): a GitHub
+ * handle in lowercase. 1–39 letters, digits and hyphens, with no hyphen at
+ * either end and no two in a row. It may start with a digit, as a handle may.
+ */
+export const PLUGIN_AUTHOR_PATTERN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+
+/**
+ * A plugin slug, such as `alice.s3-storage` (#1102): the author name, a dot,
+ * then the plugin's own name, which is kebab-case, 3–64 chars, and must start
+ * with a letter. It has exactly one dot and at most 104 chars. Two authors can
+ * use one name, and a server can run both plugins.
+ */
+export const PLUGIN_SLUG_PATTERN = new RegExp(`^${PLUGIN_AUTHOR_PATTERN.source.slice(1, -1)}\\.[a-z][a-z0-9-]{2,63}$`);
+
+/** The author name of a slug that passed {@link PLUGIN_SLUG_PATTERN}: the part before its dot (#1102). */
+export const pluginAuthorOf = (slug: string): string => slug.split('.', 1)[0];
+
+/**
+ * A plugin registry's own slug, such as `bge-official`: kebab-case, 3–64
+ * chars, must start with a letter. It has no author part, since it only has to
+ * be unique on the one server whose admin added the registry (#1102).
+ */
+export const PLUGIN_REGISTRY_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
 
 // The plugin artifact checksum pattern lives in `@boardgamesempire/plugin-contract`
 // (`PLUGIN_ARTIFACT_SHA256_PATTERN`), beside the branded type it parses (#1117).
 
 /**
- * Slugs a plugin may NOT claim : the kebab-cased suffixes of the
- * lifecycle routing keys (`PluginEvent` in `@bge/plugin`). A plugin slugged
- * `installed` would emit under `plugin.installed.*`, making wildcard
- * listeners on the `plugin.` prefix ambiguous between lifecycle traffic and
- * plugin-emitted domain events. Maintained by hand here because this lib is
- * framework-free and `@bge/plugin` depends on it, not vice versa; the drift
- * spec in `@bge/plugin` (`reserved-slugs.spec.ts`) asserts exact equality
- * with the `PluginEvent` vocabulary so the two cannot diverge silently.
+ * Author names a plugin slug may NOT have (#1102): the kebab-cased suffixes of
+ * the lifecycle routing keys (`PluginEvent` in
+ * `@boardgamesempire/plugin-contract`). A plugin slugged `installed.digest`
+ * would emit under `plugin.installed.*`, making wildcard listeners on the
+ * `plugin.` prefix ambiguous between lifecycle traffic and plugin-emitted
+ * domain events. The plugin's own name comes after the author name, so any of
+ * these may be one. Maintained by hand here because this lib does not depend on
+ * that one; the drift spec in `@bge/plugin` (`reserved-slugs.spec.ts`) asserts
+ * exact equality with the `PluginEvent` vocabulary so the two cannot diverge
+ * silently.
  */
-export const RESERVED_PLUGIN_SLUGS: ReadonlySet<string> = new Set([
+export const RESERVED_PLUGIN_AUTHOR_NAMES: ReadonlySet<string> = new Set([
   'installed',
   'uninstalled',
   'config-updated',
@@ -145,11 +169,15 @@ export const BARE_PLUGIN_PERMISSION_SLUG_PATTERN = new RegExp(
 /** Feature / topic / schedule identifier segments, and a queue name after its prefix: kebab-case. */
 export const IDENTIFIER_PATTERN = /^[a-z][a-z0-9-]*$/;
 
-/** Dotted event names: `game.import.completed`. */
-export const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
+/**
+ * Dotted event names: `game.import.completed`. Every segment after the first
+ * may start with a digit: a plugin's events are named `plugin.<slug>.<event>`,
+ * and an author name may start with one (#1102).
+ */
+export const EVENT_NAME_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$/;
 
 /** Subscribe patterns additionally allow a trailing `.*` / `.**` wildcard segment. */
-export const EVENT_SUBSCRIBE_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*(\.\*{1,2})?$/;
+export const EVENT_SUBSCRIBE_PATTERN = /^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*(\.\*{1,2})?$/;
 
 /** Dotted topic names: `library.sync-completed`. */
 export const TOPIC_NAME_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
@@ -157,8 +185,13 @@ export const TOPIC_NAME_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 /** Core model names referenced by `storage.readsCore` / `storage.writesCore` (Prisma model PascalCase). */
 export const CORE_MODEL_NAME_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
 
-/** Snake-case remainder after the enforced `plugin_<slug>_` table prefix. */
-export const OWN_TABLE_SUFFIX_PATTERN = /^[a-z][a-z0-9_]*$/;
+/**
+ * A plugin-owned table as `storage.ownTables` lists it (#1856): a bare
+ * snake_case name. The server builds the table's real name, which keeps two
+ * plugins' tables apart (#204). PostgreSQL cuts an identifier off at 63 bytes
+ * without an error, so no name here is longer.
+ */
+export const OWN_TABLE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 
 /** Charset guard for cron fields; full parse happens at schedule registration (Phase C). */
 export const CRON_FIELD_PATTERN = /^[0-9*,/\-LW?#A-Za-z]+$/;
@@ -180,7 +213,8 @@ export const PLUGIN_MANIFEST_JSON_SCHEMA_ID = 'https://boardgamesempire.dev/sche
 /**
  * Prefix helpers keep the namespacing rules in one place. Permission slugs
  * are deliberately absent: their envelope is GENERATED, never author-written
- * — see `plugin-permission-slug.ts`.
+ * — see `plugin-permission-slug.ts`. Plugin-owned tables are absent too: a
+ * manifest lists them by bare name (#1856).
  *
  * A manifest names each queue `plugin.<slug>.<queue>`, the queue part
  * kebab-case. Dots, not colons: BullMQ refuses a queue name that contains a
@@ -197,4 +231,3 @@ export const PLUGIN_MANIFEST_JSON_SCHEMA_ID = 'https://boardgamesempire.dev/sche
  */
 export const pluginQueuePrefix = (slug: string): string => `plugin.${slug}.`;
 export const pluginEmitPrefix = (slug: string): string => `plugin.${slug}.`;
-export const pluginTablePrefix = (slug: string): string => `plugin_${slug.replace(/-/g, '_')}_`;

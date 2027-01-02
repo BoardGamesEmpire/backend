@@ -609,9 +609,9 @@ describe('plugin secrets over HTTP (#581)', () => {
     it('an unknown plugin is a 404 and an uninstalled one a 410, as the write answers (#581)', async () => {
       const arranged = await arrange();
 
-      await request(baseUrl).get(`${PLUGINS_PATH}/no-such-plugin/settings`).set(arranged.admin.headers).expect(404);
+      await request(baseUrl).get(`${PLUGINS_PATH}/e2e.no-such-plugin/settings`).set(arranged.admin.headers).expect(404);
       await request(baseUrl)
-        .get(`/api/households/${arranged.householdId}/plugins/no-such-plugin/settings`)
+        .get(`/api/households/${arranged.householdId}/plugins/e2e.no-such-plugin/settings`)
         .set(arranged.owner.headers)
         .expect(404);
 

@@ -71,7 +71,7 @@ describe('PluginLifecycleListener', () => {
   /** A staged plugin artifact's provenance, for the staged-update and update-approval rows (#1096). */
   const stagedProvenance: PluginProvenance = {
     sha256: sha('c'),
-    url: 'https://registry.example/demo-sink-1.3.0.tgz',
+    url: 'https://registry.example/acme.demo-sink-1.3.0.tgz',
     registrySlug: 'bge-official',
   };
 
@@ -121,14 +121,14 @@ describe('PluginLifecycleListener', () => {
 
   describe('registration and filtering', () => {
     it('ignores lifecycle routing keys carrying a non-MutationEvent payload', async () => {
-      emitter.emit(PluginEvent.UnitSwitchedOff, { id: 'plugin-1', slug: 'demo-sink' });
+      emitter.emit(PluginEvent.UnitSwitchedOff, { id: 'plugin-1', slug: 'acme.demo-sink' });
       await flush();
 
       expect(db.pluginLifecycleEvent.create).not.toHaveBeenCalled();
     });
 
     it('ignores MutationEvents on non-lifecycle routing keys (plugin-emitted domain events)', async () => {
-      emitter.emit('plugin.demo-sink.digest-sent', new UnrelatedMutationEvent({ id: 'x' }));
+      emitter.emit('plugin.acme.demo-sink.digest-sent', new UnrelatedMutationEvent({ id: 'x' }));
       await flush();
 
       expect(db.pluginLifecycleEvent.create).not.toHaveBeenCalled();
@@ -142,8 +142,8 @@ describe('PluginLifecycleListener', () => {
         new PluginUnitSwitchedOffEvent(
           {
             scopeType: 'Server',
-            before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-            after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+            before: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
+            after: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: false },
           },
           initiatedAt,
         ),
@@ -165,7 +165,7 @@ describe('PluginLifecycleListener', () => {
       const event = new PluginInstalledEvent(
         {
           id: 'plugin-1',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.3',
           category: 'FeedbackSink',
           scope: 'Server',
@@ -174,7 +174,7 @@ describe('PluginLifecycleListener', () => {
         {
           provenance,
           grantedPermissions: [
-            { slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
+            { slug: 'plugin.acme.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
           ],
           advisoryCheck: advisoryCheck([]),
           staticAnalysis: [],
@@ -190,7 +190,7 @@ describe('PluginLifecycleListener', () => {
       expect(createdRow()).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           event: PluginLifecycleEventType.Installed,
           actorKind: 'user',
           actorUserId: 'user-1',
@@ -218,13 +218,19 @@ describe('PluginLifecycleListener', () => {
 
     it('persists an UpdateApproved row carrying granted permissions, the decisions it changed and the act (#1336, #1153)', async () => {
       const event = new PluginUpdateApprovedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 'staging-1' },
-        { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+        {
+          id: 'plugin-1',
+          slug: 'acme.demo-sink',
+          version: '1.2.0',
+          pendingVersion: '1.3.0',
+          pendingStagingId: 'staging-1',
+        },
+        { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
         stagedProvenance,
-        [{ slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' }],
+        [{ slug: 'plugin.acme.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' }],
         [
           {
-            permissionSlug: 'plugin.demo-sink.send',
+            permissionSlug: 'plugin.acme.demo-sink.send',
             before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Low },
             after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
           },
@@ -240,17 +246,17 @@ describe('PluginLifecycleListener', () => {
       expect(createdRow()).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           event: PluginLifecycleEventType.UpdateApproved,
           payload: expect.objectContaining({
             grantedPermissions: [
-              { slug: 'plugin.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
+              { slug: 'plugin.acme.demo-sink.send', required: true, consentScope: 'server', reason: 'Send digests' },
             ],
             // A denial the approval overturned is recorded on the approval's
             // own row, as it stood and as the approval left it (#1153).
             changedDecisions: [
               {
-                permissionSlug: 'plugin.demo-sink.send',
+                permissionSlug: 'plugin.acme.demo-sink.send',
                 before: { status: PluginGrantStatus.Denied, decidedRiskLevel: RiskLevel.Low },
                 after: { status: PluginGrantStatus.Granted, decidedRiskLevel: RiskLevel.Low },
               },
@@ -272,7 +278,7 @@ describe('PluginLifecycleListener', () => {
         new PluginInstalledEvent(
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.3',
             category: 'FeedbackSink',
             scope: 'Server',
@@ -299,8 +305,8 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdateApproved,
         new PluginUpdateApprovedEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
           [],
@@ -321,8 +327,14 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdateApproved,
         new PluginUpdateApprovedEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 's-1' },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          {
+            id: 'plugin-1',
+            slug: 'acme.demo-sink',
+            version: '1.2.0',
+            pendingVersion: '1.3.0',
+            pendingStagingId: 's-1',
+          },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
           [],
@@ -340,10 +352,10 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdatePending,
         new PluginUpdatePendingEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
@@ -366,12 +378,12 @@ describe('PluginLifecycleListener', () => {
         new PluginUpdateApprovedEvent(
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-2',
           },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
           [],
@@ -393,12 +405,12 @@ describe('PluginLifecycleListener', () => {
         new PluginUpdateApprovedEvent(
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
           },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
           [],
@@ -421,10 +433,10 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdatePending,
         new PluginUpdatePendingEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
@@ -448,10 +460,10 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdatePending,
         new PluginUpdatePendingEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
@@ -479,12 +491,12 @@ describe('PluginLifecycleListener', () => {
         new PluginUpdateRejectedEvent(
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
           },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
           [],
           initiatedAt,
         ),
@@ -494,7 +506,7 @@ describe('PluginLifecycleListener', () => {
       expect(createdRow()).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           event: PluginLifecycleEventType.UpdateRejected,
           scopeType: null,
           scopeId: null,
@@ -528,12 +540,12 @@ describe('PluginLifecycleListener', () => {
         new PluginUpdateRejectedEvent(
           {
             id: 'plugin-1',
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             pendingVersion: '1.3.0',
             pendingStagingId: 'staging-1',
           },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0', pendingVersion: null, pendingStagingId: null },
           deletedPreConsents,
           initiatedAt,
         ),
@@ -553,8 +565,8 @@ describe('PluginLifecycleListener', () => {
 
     it('persists a LoadFailed row carrying the error detail', async () => {
       const event = new PluginLoadFailedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', loadFailed: false, loadError: null },
-        { id: 'plugin-1', slug: 'demo-sink', loadFailed: true, loadError: 'entrypoint missing' },
+        { id: 'plugin-1', slug: 'acme.demo-sink', loadFailed: false, loadError: null },
+        { id: 'plugin-1', slug: 'acme.demo-sink', loadFailed: true, loadError: 'entrypoint missing' },
         initiatedAt,
       );
 
@@ -564,7 +576,7 @@ describe('PluginLifecycleListener', () => {
       expect(createdRow()).toEqual(
         expect.objectContaining({
           event: PluginLifecycleEventType.LoadFailed,
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           payload: { loadError: 'entrypoint missing' },
         }),
       );
@@ -574,8 +586,8 @@ describe('PluginLifecycleListener', () => {
       // A server admin's override write (#197, #579): the row names the
       // plugin and carries the override as it was and as the write left it.
       const event = new PluginExecutionModeChangedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', executionModeOverride: null },
-        { id: 'plugin-1', slug: 'demo-sink', executionModeOverride: PluginExecutionMode.InProcess },
+        { id: 'plugin-1', slug: 'acme.demo-sink', executionModeOverride: null },
+        { id: 'plugin-1', slug: 'acme.demo-sink', executionModeOverride: PluginExecutionMode.InProcess },
         initiatedAt,
       );
 
@@ -586,7 +598,7 @@ describe('PluginLifecycleListener', () => {
         expect.objectContaining({
           event: PluginLifecycleEventType.ExecutionModeChanged,
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           scopeType: null,
           scopeId: null,
           manifestVersion: null,
@@ -645,7 +657,7 @@ describe('PluginLifecycleListener', () => {
     // A consent act's configuration write rides its consent-unit row, so a
     // ConfigUpdated row only ever records a write outside an act (#1153).
     it('persists a household config write outside a consent act with Household scope and no act (#1153)', async () => {
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+      db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
       emitter.emit(
         PluginEvent.ConfigUpdated,
@@ -679,7 +691,7 @@ describe('PluginLifecycleListener', () => {
     // at User scope with no act, and no reload, since the plugin reads a
     // unit's settings when it runs for that unit (#228).
     it('UserPluginConfigUpdatedEvent writes a User lifecycle row and publishes no reload (#228)', async () => {
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+      db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
       emitter.emit(
         PluginEvent.ConfigUpdated,
@@ -714,8 +726,8 @@ describe('PluginLifecycleListener', () => {
     it('persists a ReconsentRequested row with the outstanding slugs and manifest version (#1149)', async () => {
       const event = new HouseholdPluginReconsentRequestedEvent(
         { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', enabled: true },
-        ['plugin|demo-sink|update:calendar'],
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        ['plugin|acme.demo-sink|update:calendar'],
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
@@ -729,7 +741,7 @@ describe('PluginLifecycleListener', () => {
           scopeType: PluginGrantScope.Household,
           scopeId: 'household-1',
           manifestVersion: '1.3.0',
-          payload: { outstandingPermissionSlugs: ['plugin|demo-sink|update:calendar'] },
+          payload: { outstandingPermissionSlugs: ['plugin|acme.demo-sink|update:calendar'] },
         }),
       );
     });
@@ -738,7 +750,7 @@ describe('PluginLifecycleListener', () => {
       const event = new UserPluginReconsentRequestedEvent(
         { id: 'up-1', userId: 'user-1', pluginId: 'plugin-1', enabled: true },
         ['read:user_digest'],
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
@@ -783,7 +795,7 @@ describe('PluginLifecycleListener', () => {
       const userUnit = { id: 'up-1', userId: 'user-9', pluginId: 'plugin-1', enabled: true };
 
       it("persists a household act's ConsentGiven row with Household scope, the act's version and its outcome", async () => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+        db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
         emitter.emit(
           PluginEvent.ConsentGiven,
@@ -799,7 +811,7 @@ describe('PluginLifecycleListener', () => {
           expect.objectContaining({
             event: PluginLifecycleEventType.ConsentGiven,
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-sink',
+            pluginSlug: 'acme.demo-sink',
             scopeType: PluginGrantScope.Household,
             scopeId: 'household-1',
             manifestVersion: '1.2.0',
@@ -809,7 +821,7 @@ describe('PluginLifecycleListener', () => {
       });
 
       it("persists a user act's ConsentRefused row with User scope and the act's outcome", async () => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+        db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
         emitter.emit(
           PluginEvent.ConsentRefused,
@@ -835,8 +847,8 @@ describe('PluginLifecycleListener', () => {
           new PluginUnitSwitchedOnEvent(
             {
               scopeType: 'Server',
-              before: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
-              after: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+              before: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: false },
+              after: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
             },
             act,
             initiatedAt,
@@ -849,7 +861,7 @@ describe('PluginLifecycleListener', () => {
           expect.objectContaining({
             event: PluginLifecycleEventType.UnitSwitchedOn,
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-sink',
+            pluginSlug: 'acme.demo-sink',
             scopeType: PluginGrantScope.Server,
             scopeId: null,
             manifestVersion: '1.2.0',
@@ -859,7 +871,7 @@ describe('PluginLifecycleListener', () => {
       });
 
       it('persists a household switch-on no act caused with no manifest version and a null act id', async () => {
-        db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+        db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
         emitter.emit(
           PluginEvent.UnitSwitchedOn,
@@ -888,8 +900,8 @@ describe('PluginLifecycleListener', () => {
           new PluginUnitSwitchedOffEvent(
             {
               scopeType: 'Server',
-              before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-              after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+              before: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
+              after: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: false },
             },
             initiatedAt,
           ),
@@ -900,7 +912,7 @@ describe('PluginLifecycleListener', () => {
           expect.objectContaining({
             event: PluginLifecycleEventType.UnitSwitchedOff,
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-sink',
+            pluginSlug: 'acme.demo-sink',
             scopeType: PluginGrantScope.Server,
             scopeId: null,
             manifestVersion: null,
@@ -914,7 +926,7 @@ describe('PluginLifecycleListener', () => {
           PluginEvent.Updated,
           new HouseholdPluginUpdatedEvent(
             householdUnit,
-            { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+            { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
             initiatedAt,
           ),
         );
@@ -924,7 +936,7 @@ describe('PluginLifecycleListener', () => {
           expect.objectContaining({
             event: PluginLifecycleEventType.Updated,
             pluginId: 'plugin-1',
-            pluginSlug: 'demo-sink',
+            pluginSlug: 'acme.demo-sink',
             scopeType: PluginGrantScope.Household,
             scopeId: 'household-1',
             manifestVersion: '1.3.0',
@@ -939,7 +951,7 @@ describe('PluginLifecycleListener', () => {
       it('persists an Updated row for a user unit with User scope coordinates', async () => {
         emitter.emit(
           PluginEvent.Updated,
-          new UserPluginUpdatedEvent(userUnit, { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' }, initiatedAt),
+          new UserPluginUpdatedEvent(userUnit, { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' }, initiatedAt),
         );
         await flush();
 
@@ -958,7 +970,7 @@ describe('PluginLifecycleListener', () => {
     it('persists an UpdateCheckCompleted row with the updateAvailable flag', async () => {
       const snapshot = {
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         lastUpdateCheckAt: new Date(),
         latestKnownVersion: '2.0.0',
         latestKnownChannel: PluginReleaseChannel.Stable,
@@ -987,8 +999,8 @@ describe('PluginLifecycleListener', () => {
         new PluginUnitSwitchedOffEvent(
           {
             scopeType: 'Server',
-            before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-            after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+            before: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
+            after: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: false },
           },
           initiatedAt,
         ),
@@ -1011,7 +1023,7 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.Uninstalled,
         new PluginUninstalledEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0' },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0' },
           [
             { scopeType: 'Household', householdId: 'hh_1' },
             { scopeType: 'User', userId: 'usr_1' },
@@ -1024,7 +1036,7 @@ describe('PluginLifecycleListener', () => {
       expect(createdRow()).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           event: PluginLifecycleEventType.Uninstalled,
           manifestVersion: '1.2.0',
           payload: {
@@ -1041,29 +1053,29 @@ describe('PluginLifecycleListener', () => {
   describe('config reload publication', () => {
     it('publishes a reload for SERVER-scope config updates', async () => {
       const event = new PluginConfigUpdatedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 }, secrets: {} },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
 
       emitter.emit(PluginEvent.ConfigUpdated, event);
       await flush();
 
-      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('publishes the reload even when the provenance write fails — functional state over the record', async () => {
       db.pluginLifecycleEvent.create.mockRejectedValue(new Error('db down'));
       const event = new PluginConfigUpdatedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 2 }, secrets: {} },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
 
       emitter.emit(PluginEvent.ConfigUpdated, event);
       await flush();
 
-      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('publishes the slug alone for a change to secrets alone, which carries the same event (#581)', async () => {
@@ -1071,23 +1083,23 @@ describe('PluginLifecycleListener', () => {
       // channel still fires, so every process reads the secret again, and the
       // message names the plugin, never a secret.
       const event = new PluginConfigUpdatedEvent(
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: {} },
-        { id: 'plugin-1', slug: 'demo-sink', config: { a: 1 }, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 1 }, secrets: {} },
+        { id: 'plugin-1', slug: 'acme.demo-sink', config: { a: 1 }, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
         initiatedAt,
       );
 
       emitter.emit(PluginEvent.ConfigUpdated, event);
       await flush();
 
-      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('records a settings event on the lifecycle row with its payload as it was, naming no secret (#581)', async () => {
       emitter.emit(
         PluginEvent.ConfigUpdated,
         new PluginConfigUpdatedEvent(
-          { id: 'plugin-1', slug: 'demo-sink', config: {}, secrets: {} },
-          { id: 'plugin-1', slug: 'demo-sink', config: {}, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
+          { id: 'plugin-1', slug: 'acme.demo-sink', config: {}, secrets: {} },
+          { id: 'plugin-1', slug: 'acme.demo-sink', config: {}, secrets: { apiKey: '2026-12-05T10:00:00.000Z' } },
           initiatedAt,
         ),
       );
@@ -1102,13 +1114,13 @@ describe('PluginLifecycleListener', () => {
     it('publishes a reload on uninstall so every process drops the tombstoned plugin’s snapshot', async () => {
       emitter.emit(
         PluginEvent.Uninstalled,
-        new PluginUninstalledEvent({ id: 'plugin-1', slug: 'demo-sink', version: '1.2.0' }, [], initiatedAt),
+        new PluginUninstalledEvent({ id: 'plugin-1', slug: 'acme.demo-sink', version: '1.2.0' }, [], initiatedAt),
       );
       await flush();
 
       // The refresh finds a tombstone and evicts; without the message the
       // stale snapshot would live until the next backstop interval.
-      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     // An activation replaces the manifest, and with it the server secrets
@@ -1122,8 +1134,14 @@ describe('PluginLifecycleListener', () => {
       emitter.emit(
         PluginEvent.UpdateApproved,
         new PluginUpdateApprovedEvent(
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.2.0', pendingVersion: '1.3.0', pendingStagingId: 's-1' },
-          { id: 'plugin-1', slug: 'demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
+          {
+            id: 'plugin-1',
+            slug: 'acme.demo-sink',
+            version: '1.2.0',
+            pendingVersion: '1.3.0',
+            pendingStagingId: 's-1',
+          },
+          { id: 'plugin-1', slug: 'acme.demo-sink', version: '1.3.0', pendingVersion: null, pendingStagingId: null },
           stagedProvenance,
           [],
           [],
@@ -1134,7 +1152,7 @@ describe('PluginLifecycleListener', () => {
       );
       await flush();
 
-      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(configEvents.publish).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('does NOT publish for household-scope config updates sharing the routing key', async () => {
@@ -1143,7 +1161,7 @@ describe('PluginLifecycleListener', () => {
         { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-1', config: { a: 2 }, secrets: {} },
         initiatedAt,
       );
-      db.plugin.findUnique.mockResolvedValue({ slug: 'demo-sink' } as Plugin);
+      db.plugin.findUnique.mockResolvedValue({ slug: 'acme.demo-sink' } as Plugin);
 
       emitter.emit(PluginEvent.ConfigUpdated, event);
       await flush();
@@ -1163,8 +1181,8 @@ describe('PluginLifecycleListener', () => {
           new PluginUnitSwitchedOffEvent(
             {
               scopeType: 'Server',
-              before: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
-              after: { id: 'plugin-1', slug: 'demo-sink', enabled: false },
+              before: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
+              after: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: false },
             },
             initiatedAt,
           ),

@@ -32,7 +32,7 @@ describe('presentManifestIssues (#1173)', () => {
     ],
     [
       ManifestErrorCode.PERMISSION_CHECK_SHAPE,
-      { reason: 'prefixed', slug: 'plugin:demo-sink:read' },
+      { reason: 'prefixed', slug: 'plugin:acme.demo-sink:read' },
       'permission_check_shape_old_prefix',
     ],
     [ManifestErrorCode.PERMISSION_CHECK_SHAPE, { reason: 'malformed' }, 'permission_check_shape_malformed'],
