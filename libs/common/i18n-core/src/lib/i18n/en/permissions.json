@@ -263,6 +263,8 @@
   "delete:play_note:event": "Delete a note on a play at an event you help run or moderate, if you can see the play and the note is shared with everyone who can.",
   "delete:play_note:event:access": "Delete a note shared with the people on a play at an event you help run, if it was never played anywhere else or whoever recorded it is gone.",
   "delete:play_note:household": "Delete a note shared with the people on any of your household's plays.",
+  "create:play_flag": "Raise a flag on a play you are on, to say that something recorded about it is wrong.",
+  "read:play_flag:own": "View the play flags you raised, and what became of them.",
   "create:rule_variant": "Create a house rule.",
   "update:rule_variant": "Edit the house rules you created.",
   "delete:rule_variant": "Delete the house rules you created.",

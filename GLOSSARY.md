@@ -1009,6 +1009,10 @@ _Avoid_: audit log (what happened on the server), play notes
 Planned: what one person writes about a play they took part in or watched. It is private, read by its author alone, unless they share it. They can share it with their side, with the people on the play, which also shows it to whoever can see a play limited to them, or with everyone who can see the play.
 _Avoid_: comment; play log (for one person's own words)
 
+**Play flag**:
+Planned: what someone on a play says is wrong with what was recorded about it. It changes nothing by itself: whoever can edit the play settles it, by fixing the play or dismissing the flag.
+_Avoid_: report, dispute; feature flag; flag on its own, outside plays
+
 **Play audience**:
 Planned: who can see a play. The user who recorded it and the people on it always can. So can everyone at the events it was played at, the household's members and guests if it was recorded for one, and whoever its reach admits, measured from the players and game masters who accepted being on it. A play can be limited to the people on it. Then only they see it, with the user who recorded it, the hosts and organizers of the event it is at now, its chosen editors there, and its household's owners and admins.
 _Avoid_: reach (one part of it), visibility

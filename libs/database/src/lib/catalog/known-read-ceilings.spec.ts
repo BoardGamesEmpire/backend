@@ -246,6 +246,10 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     EventGuest: { 'read:play:event': 'binds eventId' },
     EventSpectator: { 'read:play:event': 'binds eventId' },
   },
+  // Whoever can edit a play reads its other flags through the play (#2012).
+  PlayFlag: {
+    User: { 'read:play_flag:own': 'binds user.id' },
+  },
   PlayLogEntry: {},
   // A note shared with the audience reads as its play does, and one shared with
   // the people on the play as a limited play does. The elevated users read every

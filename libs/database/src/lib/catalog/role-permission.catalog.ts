@@ -533,6 +533,10 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:play_note:own',
     'update:play_note:sharing',
 
+    // play flags: raising one, and reading what became of it (#2012).
+    'create:play_flag',
+    'read:play_flag:own',
+
     // media
     'create:media_contribution',
     'create:media_object',

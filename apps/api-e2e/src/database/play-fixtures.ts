@@ -1,4 +1,4 @@
-import type { PlayEditing, PlayNoteSharing, PrismaClient, Reach, User } from '@bge/database';
+import type { PlayEditing, PlayFlagStatus, PlayNoteSharing, PrismaClient, Reach, User } from '@bge/database';
 import { EventParticipationStatus, PlayRole, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
@@ -165,6 +165,26 @@ export async function arrangeNote(prisma: PrismaClient, given: NoteArranged): Pr
   });
   const { id } = await prisma.playNote.create({
     data: { platformGameId, text: 'Try the other door next time.', ...given },
+    select: { id: true },
+  });
+
+  return id;
+}
+
+export interface FlagArranged {
+  readonly authorId: string;
+  readonly dismissalReason?: string;
+  readonly playId: string;
+  readonly settledAt?: Date;
+  readonly settledById?: string;
+  readonly status?: PlayFlagStatus;
+  readonly text?: string;
+}
+
+/** A play flag as a create path will store it, open unless given a status (#2012). */
+export async function arrangeFlag(prisma: PrismaClient, given: FlagArranged): Promise<string> {
+  const { id } = await prisma.playFlag.create({
+    data: { text: 'The blue side had 42, not 24.', ...given },
     select: { id: true },
   });
 

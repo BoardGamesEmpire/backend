@@ -74,6 +74,19 @@ The rules are permission conditions, under Play notes in the permission catalog.
 - **Load a note to check with its `play`, as below, and its `side` with that side's `players`.**
 - **Move the notes when merging two sides.** A note stays with the side it was shared with, even when its author moves to another. Deleting that side makes the note private.
 
+## Play flags
+
+A play flag is what someone on a play says is wrong with what was recorded (#2012). The model is `PlayFlag`. Anyone on the play raises one, in any role, accepted or not, and at every editing level, so a locked play can still be corrected. Someone who can edit the play can raise one too, and a client offers them the edit instead.
+
+- **A flag is open, fixed or dismissed.** Settling it always records when. It records who as well, until that account is deleted. A dismissal can carry a reason, which whoever raised the flag sees.
+- **Raising or settling a flag never changes the play.** Whoever fixes the play edits it as usual, and settles the flag beside it.
+- **Settling a flag, and reading a play's other flags, are asked of the play:** `update` on the play, naming an edit field, as for its log. No permission on `PlayFlag` allows either, and nobody edits or deletes a flag.
+- **Whoever raised a flag goes on reading it,** with what became of it, after they are taken off the play. Nobody else on the play reads it unless they can edit the play.
+- **Staff read every flag and settle none,** because Admins and Moderators can't edit a play.
+- **A flag outlives the account that raised it,** without a name. Deleting the play deletes its flags.
+
+The routes come with #2123.
+
 ## Who can see and edit a play
 
 `GLOSSARY.md` defines the **play audience** and the **editing level**. The rules are permission conditions in `libs/database/src/lib/catalog/permission.catalog.ts`, under Plays (#2008). Code that checks a play has to do five things:
@@ -92,4 +105,4 @@ Deleting a household or an event keeps its row, so a play still names it. A play
 
 ## Tests
 
-`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`, the log by `play-log-schema.spec.ts`, and the notes by `play-note-schema.spec.ts`. Who can see and edit a play is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`. `play-note-access.spec.ts` and `play-note-conditions.spec.ts`, beside them, hold who reads, writes, shares and removes a note.
+`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`, the log by `play-log-schema.spec.ts`, the notes by `play-note-schema.spec.ts`, and the flags by `play-flag-schema.spec.ts`. Who can see and edit a play is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`. `play-note-access.spec.ts` and `play-note-conditions.spec.ts`, beside them, hold who reads, writes, shares and removes a note, and `play-flag-access.spec.ts` who raises, reads and settles a flag.

@@ -1,0 +1,51 @@
+/**
+ * Something a person on a play says is wrong with what was recorded, for whoever
+ * can edit it to fix (#2012). Anyone on the play raises one, so a locked play
+ * can still be corrected. CHECK constraints in the migration refuse a flag that
+ * says nothing, and keep the columns about settling it in step with its status.
+ * Raising one never changes the play.
+ */
+model PlayFlag {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // Deleting the account keeps the flag, without a name: the mistake is still
+  // there.
+  author   User?   @relation("PlayFlagsRaised", fields: [authorId], references: [id], onDelete: SetNull)
+  authorId String? @map("author_id")
+
+  text   String
+  status PlayFlagStatus @default(Open)
+
+  // Who settled it and when. The time is there on every settled flag and on no
+  // open one. The name can be missing from a settled flag, because deleting that
+  // account clears it.
+  settledBy   User?     @relation("PlayFlagsSettled", fields: [settledById], references: [id], onDelete: SetNull)
+  settledById String?   @map("settled_by_id")
+  settledAt   DateTime? @map("settled_at") @db.Timestamptz(3)
+
+  // Why it was dismissed, if whoever did it said. Whoever raised it sees this.
+  dismissalReason String? @map("dismissal_reason")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // A play's open flags.
+  @@index([playId, status])
+  @@index([authorId])
+  @@index([settledById])
+  @@map("play_flags")
+}
+
+/**
+ * Whether a play flag still waits for someone who can edit the play.
+ */
+enum PlayFlagStatus {
+  Open
+  Fixed // the play was corrected
+  Dismissed // the play was right as it was
+
+  @@map("play_flag_statuses")
+}

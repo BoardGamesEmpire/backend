@@ -3633,6 +3633,29 @@ export const PERMISSION_CATALOG = [
     reason: "Delete a note shared with the people on any of your household's plays",
   }),
 
+  // --- Play flags ---
+  // Anyone on a play says what is wrong with it, in any role, accepted or not,
+  // and at every editing level, so a locked play can still be corrected (#2012).
+  // They read their own flag back, on the play or off it, with what became of
+  // it. Reading the play's other flags and settling one have no permission here:
+  // they follow the edit right on the play, as the entries of its log do.
+  permission({
+    action: Action.create,
+    subject: ResourceType.PlayFlag,
+    conditions: { authorId: '{{ user.id }}', status: 'Open', play: { is: actingUserOnPlay } },
+    slug: 'create:play_flag',
+    riskLevel: RiskLevel.Low,
+    reason: 'Raise a flag on a play you are on',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayFlag,
+    conditions: { authorId: '{{ user.id }}' },
+    slug: 'read:play_flag:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the play flags you raised',
+  }),
+
   // --- Rule Variants ---
   // TODO: own rules vs admin/moderator
   permission({

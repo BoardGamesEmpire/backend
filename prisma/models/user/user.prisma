@@ -108,6 +108,11 @@ model User {
   // The play notes this user wrote (#2011). Deleting the account deletes them.
   playNotes PlayNote[]
 
+  // The play flags this user raised, and the ones they settled (#2012). Deleting
+  // the account keeps both, without the name.
+  playFlagsRaised  PlayFlag[] @relation("PlayFlagsRaised")
+  playFlagsSettled PlayFlag[] @relation("PlayFlagsSettled")
+
   loansGiven    GameLoan[] @relation("LoansGiven")
   loansReceived GameLoan[] @relation("LoansReceived")
 
