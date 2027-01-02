@@ -422,6 +422,132 @@ Next`,
       },
     );
 
+    it('numbers an olist (#929)', () => {
+      expect(convertToMarkdown('[olist][*]Roll[/*][*]Trade[/*][/olist]', ContentFormat.BBCode)).toBe(
+        '1. Roll\n2. Trade',
+      );
+    });
+
+    it('leaves the items of an olist that is never closed as written (#929)', () => {
+      const bbcode = '[olist][*]Wood[*]Brick';
+
+      expect(shownText(convertToMarkdown(bbcode, ContentFormat.BBCode))).toBe(bbcode);
+    });
+
+    it('converts a table whose first row is headings (#929)', () => {
+      const bbcode = '[table][tr][th]Mode[/th][th]Players[/th][/tr][tr][td]Co-op[/td][td]4[/td][/tr][/table]';
+
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe('| Mode | Players |\n| - | - |\n| Co-op | 4 |');
+    });
+
+    it.each([
+      ['[table][tr][td]Co-op[/td][td]4[/td][/tr][/table]', '| | |\n| - | - |\n| Co-op | 4 |'],
+      ['[table][tr][th]Co-op[/th][td]4[/td][/tr][/table]', '| | |\n| - | - |\n| Co-op | 4 |'],
+      [
+        '[table]\n[tr]\n[td]A[/td]\n[/tr]\n[tr]\n[td]B[/td]\n[td]C[/td]\n[/tr]\n[/table]',
+        '| | |\n| - | - |\n| A |\n| B | C |',
+      ],
+    ])(
+      'gives a table with no heading row an empty one, so no data is announced as a heading (#929): %j',
+      (bbcode, markdown) => {
+        expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+      },
+    );
+
+    // GitHub's tables drop the cells a row has past the heading row's.
+    it('keeps the cells of a row longer than the heading row (#929)', () => {
+      const bbcode = '[table][tr][th]A[/th][/tr][tr][td]B[/td][td]C[/td][/tr][/table]';
+
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe('| A | |\n| - | - |\n| B | C |');
+    });
+
+    it.each([
+      ['A\nB', 'A B'],
+      ['[p]A[/p][p]B[/p]', 'A B'],
+      ['[p]A[/p]\n[p]B[/p]', 'A B'],
+      ['[b]A\nB[/b]', '**A B**'],
+      ['[h2]A[/h2][list][*]B[/list]', 'A B'],
+      ['\nA\n', 'A'],
+      ['[code]\na\nb\n[/code]', '`a b`'],
+      ['a | b', String.raw`a \| b`],
+    ])('keeps a cell holding %j on one line (#929)', (cell, written) => {
+      expect(convertToMarkdown(`[table][tr][th]${cell}[/th][/tr][/table]`, ContentFormat.BBCode)).toBe(
+        `| ${written} |\n| - |`,
+      );
+    });
+
+    it.each([
+      ['[table]Scores [b]so far[/b][tr][td]A[/td][/tr][/table]', 'Scores **so far**\n\n| |\n| - |\n| A |'],
+      [
+        '[table]First[tr]Second[td]A[/td]Third[/tr]Fourth[/table]',
+        'First\n\nSecond\n\nThird\n\nFourth\n\n| |\n| - |\n| A |',
+      ],
+      ['[table][tr]Only[/tr][/table]', 'Only'],
+      ['[table][tr][/tr][tr][th]A[/th][/tr][/table]', '| A |\n| - |'],
+      ['[table][tr][/tr][/table]', ''],
+    ])('puts text outside a table’s cells before it, and drops a row with no cells (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it.each([
+      ['[b][table]\n[tr]\n[td]A[/td]\n[td]B[/td]\n[/tr]\n[tr][td]C[/td] [td][/td][/tr]\n[/table][/b]', '**A B\\\nC**'],
+      [
+        '[table][tr][th][table][tr][td]A[/td][td]B[/td][/tr][tr][td]C[/td][/tr][/table][/th][/tr][/table]',
+        '| A B C |\n| - |',
+      ],
+    ])('writes a table inside emphasis or another table as its text (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it.each([
+      ['[td][list][*]x[*]y[/list][/td]', '- x\n- y'],
+      ['[td]a\n\nb[/td]', 'a\n\nb'],
+      ['[tr][td][h2]A[/h2]b[/td][th]c[/th][/tr]', '## A\n\nb\n\nc'],
+      ['[table][tr][td][list][*]x[*]y[/list][/td][/tr]', String.raw`\[table\]` + '\n\n- x\n- y'],
+      ['[table][td][list][*]x[/list][/td][/table]', '- x'],
+    ])('keeps the structure in a row or cell that is in no table (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it.each([
+      [
+        '[table][tr][b][td]A[/td][td]B[/td][/b][/tr][tr][td]C[/td][/tr][/table]',
+        '| | |\n| - | - |\n| **A** | **B** |\n| C |',
+      ],
+      ['[table][b]\n[tr]\n[th]A[/th]\n[th][/th]\n[/tr]\n[/b][/table]', '| **A** | |\n| - | - |'],
+      ['[table][b][tr][i][th]A[/th][/i][th]B[/th][/tr][/b][/table]', '| **_A_** | **B** |\n| - | - |'],
+      ['[table][b][i][tr][th]A[/th][/tr][/i][/b][/table]', '| **_A_** |\n| - |'],
+      ['[table][b][tr][th][b]A[/b] b[/th][/tr][/b][/table]', '| **A b** |\n| - |'],
+      [
+        '[table][b]Scores [i]so far[/i] today[tr]by[th]A[/th][/tr][/b]end[/table]',
+        '**Scores *so far* today**\n\n**by**\n\nend\n\n| **A** |\n| - |',
+      ],
+    ])('keeps a row or cell inside formatting in its table, and formats each cell (#929): %j', (bbcode, markdown) => {
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toBe(markdown);
+    });
+
+    it('keeps the text of a table too uneven to write out (#929)', () => {
+      const wide = `[tr]${'[td]a[/td]'.repeat(400)}[/tr]`;
+      const bbcode = `[table]${wide}${'[tr][td]b[/td][/tr]'.repeat(500)}[/table]`;
+
+      // Refused before it's built. Written out and then measured, it would come
+      // to plain text all the same, after filling 200,000 cells.
+      expect(() => bbcodeTree(bbcode)).toThrow('too uneven');
+      // Read as plain text: its tags show as written.
+      expect(convertToMarkdown(bbcode, ContentFormat.BBCode)).toContain(String.raw`\[table\]`);
+    });
+
+    // The bound HTML's tables have: 24 cells, once filled out, for each row
+    // and cell written.
+    it('fills a table out only so far (#929)', () => {
+      const table = (shortRows: number) =>
+        `[table][tr]${'[td]a[/td]'.repeat(100)}[/tr]${'[tr][td]b[/td][/tr]'.repeat(shortRows)}[/table]`;
+
+      // 4,500 cells for 4,512 allowed, then 4,600 for 4,560.
+      expect(() => bbcodeTree(table(43))).not.toThrow();
+      expect(() => bbcodeTree(table(44))).toThrow('too uneven');
+    });
+
     it('reads a link address without a scheme as https', () => {
       expect(
         convertToMarkdown('[url=www.example.com]Site[/url] [url=//cdn.example]CDN[/url]', ContentFormat.BBCode),

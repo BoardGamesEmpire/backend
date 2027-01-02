@@ -1,4 +1,5 @@
-import type { BlockContent, PhrasingContent, Root } from 'mdast';
+import type { BlockContent, PhrasingContent, Root, TableRow } from 'mdast';
+import { fillsPastLimit } from './html-cost';
 import { collapseBreaks, joinText, trimAtBreaks, trimPhrasing, wrap } from './phrasing';
 import { toParagraphs, withBreaks } from './plain-text';
 import { isSafeUrl, withScheme } from './url';
@@ -57,6 +58,11 @@ const KNOWN_TAGS: ReadonlySet<string> = new Set([
   'quote',
   'code',
   'list',
+  'olist',
+  'table',
+  'tr',
+  'th',
+  'td',
   'p',
   'h1',
   'h2',
@@ -64,6 +70,15 @@ const KNOWN_TAGS: ReadonlySet<string> = new Set([
   'hr',
   'img',
 ]);
+
+/** The tags whose `[*]`s are list items. */
+const LIST_TAGS: ReadonlySet<string> = new Set(['list', 'olist']);
+
+/** The tags that only format the text in them. */
+const FORMATTING_TAGS: ReadonlySet<string> = new Set(['b', 'i', 'u', 's', 'strike']);
+
+const ROW_TAGS: ReadonlySet<string> = new Set(['tr']);
+const CELL_TAGS: ReadonlySet<string> = new Set(['th', 'td']);
 
 /** The tags whose contents are shown as written, tags and all, up to their closing tag. */
 const RAW_TAGS: ReadonlySet<string> = new Set(['code', 'noparse']);
@@ -117,11 +132,15 @@ interface OpenElement extends BbElement {
 /**
  * BBCode as a Markdown tree. Bold, italic, underline (as emphasis, since
  * Markdown has no underline), strikethrough, links, quotes, code, lists,
- * paragraphs, headings and rules convert to their Markdown equivalents; an
- * image leaves only its alt text, `[noparse]` shows what it holds, and any
- * other tag, such as `[color=red]`, is reduced to its text. A tag counts only
- * when it's closed, so an unclosed `[b]` or a bracketed `[sic]` stays as
- * written. Text is escaped and its line breaks kept, as plain text's are.
+ * tables, paragraphs, headings and rules convert to their Markdown
+ * equivalents; an image leaves only its alt text, `[noparse]` shows what it
+ * holds, and any other tag, such as `[color=red]`, is reduced to its text. A
+ * tag counts only when it's closed, so an unclosed `[b]` or a bracketed
+ * `[sic]` stays as written. Text is escaped and its line breaks kept, as plain
+ * text's are.
+ *
+ * Throws for a table too uneven to write out, as converting fails on markup
+ * nested too deep: the caller keeps the text as plain text.
  */
 export function bbcodeTree(bbcode: string): Root {
   return { type: 'root', children: toFlow(parse(bbcode.replace(/\r\n?/g, '\n'))) };
@@ -160,7 +179,7 @@ function parse(source: string): BbNode[] {
     if (name === '*') {
       // Only a list's own items count. An item ends where the next starts,
       // so `[/*]` needs nothing doing.
-      if (top().name !== 'list') {
+      if (!LIST_TAGS.has(top().name)) {
         append(top(), { kind: 'text', value: tag });
       } else if (!closing) {
         append(top(), { kind: 'item', tag });
@@ -324,8 +343,8 @@ function append(parent: BbElement, node: BbNode): void {
 }
 
 /**
- * Nodes as blocks: quotes, lists, paragraphs, headings, rules and multi-line
- * code stand alone, and the text between them forms paragraphs.
+ * Nodes as blocks: quotes, lists, tables, paragraphs, headings, rules and
+ * multi-line code stand alone, and the text between them forms paragraphs.
  */
 function toFlow(nodes: readonly BbNode[]): BlockContent[] {
   const blocks: BlockContent[] = [];
@@ -376,7 +395,8 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
       return [{ type: 'blockquote', children: toFlow(node.children) }];
     }
 
-    case 'list': {
+    case 'list':
+    case 'olist': {
       const [lead, ...items] = splitItems(node.children);
 
       // `[list=1]` numbers its items. Markdown can't letter them, so `[list=a]` numbers them too.
@@ -384,7 +404,7 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
         ...toFlow(lead),
         {
           type: 'list',
-          ordered: Boolean(node.attribute),
+          ordered: node.name === 'olist' || Boolean(node.attribute),
           spread: false,
           children: items.map((item) => ({ type: 'listItem', spread: false, children: toFlow(item) })),
         },
@@ -396,6 +416,15 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
       return code.includes('\n') ? [{ type: 'code', value: code }] : undefined;
     }
 
+    case 'table': {
+      return tableBlocks(node);
+    }
+
+    // A table reads its own rows and cells, so one that gets here is in no
+    // table, and what it holds stands as it would without it.
+    case 'tr':
+    case 'th':
+    case 'td':
     case 'p': {
       return toFlow(node.children);
     }
@@ -423,10 +452,130 @@ function toBlock(node: BbNode): BlockContent[] | undefined {
   }
 }
 
+/**
+ * A table, after any text in it that's outside its cells, so that none is
+ * lost. A row with no cells is left out, and a table with no rows is none. Its
+ * first row is the heading row when every cell of it is a `[th]`. Markdown's
+ * tables must have one, so otherwise it's an empty row: a screen reader would
+ * announce a row of data there as headings (#929).
+ */
+function tableBlocks(node: BbElement): BlockContent[] {
+  const before: BlockContent[] = [];
+  const rows: BbElement[][] = [];
+  let outside: BbNode[] = [];
+
+  // Text either side of a row or cell is read apart, so two pieces don't run together.
+  const endOutside = () => {
+    // One at a time: spread into push, a long text's blocks would overflow the stack.
+    for (const block of toFlow(outside)) {
+      before.push(block);
+    }
+
+    outside = [];
+  };
+
+  for (const child of formattedWithin(node.children, ROW_TAGS)) {
+    if (!isElement(child, ROW_TAGS)) {
+      outside.push(child);
+      continue;
+    }
+
+    endOutside();
+    const cells: BbElement[] = [];
+
+    for (const part of formattedWithin(child.children, CELL_TAGS)) {
+      if (isElement(part, CELL_TAGS)) {
+        endOutside();
+        cells.push(part);
+      } else {
+        outside.push(part);
+      }
+    }
+
+    endOutside();
+    if (cells.length > 0) {
+      rows.push(cells);
+    }
+  }
+
+  endOutside();
+  if (rows.length === 0) {
+    return before;
+  }
+
+  // Counted before it's built, as HTML's tables are: every row is filled out to
+  // the widest, and one more may be added for a heading row.
+  const columns = rows.reduce((widest, cells) => Math.max(widest, cells.length), 0);
+  const written = rows.reduce((count, cells) => count + cells.length, 1 + rows.length);
+  if (fillsPastLimit(rows.length + 1, columns, written)) {
+    throw new RangeError('A BBCode table is too uneven to write out');
+  }
+
+  const children: TableRow[] = rows.map((cells) => ({
+    type: 'tableRow',
+    children: cells.map((cell) => ({ type: 'tableCell', children: phrasingOf(cell.children) })),
+  }));
+
+  if (!rows[0].every((cell) => cell.name === 'th')) {
+    children.unshift({
+      type: 'tableRow',
+      children: Array.from({ length: columns }, () => ({ type: 'tableCell', children: [] })),
+    });
+  }
+
+  return [...before, { type: 'table', children }];
+}
+
+function isElement(node: BbNode, names: ReadonlySet<string>): node is BbElement {
+  return node.kind === 'element' && names.has(node.name);
+}
+
+/**
+ * Nodes with any formatting around the elements named moved inside each of
+ * them, so `[b][td]A[/td][/b]` is read as `[td][b]A[/b][/td]`. What's beside
+ * them in the formatting keeps it, and other nodes stay as they are.
+ */
+function formattedWithin(nodes: readonly BbNode[], names: ReadonlySet<string>): BbNode[] {
+  return nodes.flatMap((node): BbNode[] => {
+    if (!isElement(node, FORMATTING_TAGS)) {
+      return [node];
+    }
+
+    const children = formattedWithin(node.children, names);
+    if (!children.some((child) => isElement(child, names))) {
+      return [node];
+    }
+
+    const moved: BbNode[] = [];
+    let beside: BbNode[] | undefined;
+    for (const child of children) {
+      if (isElement(child, names)) {
+        moved.push({ ...child, children: [{ ...node, children: child.children }] });
+        beside = undefined;
+      } else if (beside) {
+        beside.push(child);
+      } else {
+        beside = [child];
+        moved.push({ ...node, children: beside });
+      }
+    }
+
+    return moved;
+  });
+}
+
+/**
+ * Nodes as the phrasing of one line, as a heading or a table's cell holds,
+ * with nothing at its ends. A break left between two is for the writer to
+ * turn into a space.
+ */
+function phrasingOf(nodes: readonly BbNode[]): PhrasingContent[] {
+  return trimPhrasing(trimAtBreaks(nodes.flatMap((node) => toPhrasing(node, new Set()))));
+}
+
 /** A heading, or nothing for one with nothing to show. */
 function headingBlocks(node: BbElement, depth: 1 | 2 | 3): BlockContent[] {
-  const phrasing = node.children.flatMap((child) => toPhrasing(child, new Set()));
-  const children = onOneLine(trimPhrasing(trimAtBreaks(phrasing)));
+  const children = onOneLine(phrasingOf(node.children));
 
   return children.length > 0 ? [{ type: 'heading', depth, children }] : [];
 }
@@ -519,8 +668,19 @@ function toPhrasing(node: BbNode, within: ReadonlySet<Phrasing>): PhrasingConten
       return wrap(shown, (content) => ({ type: 'link', url, children: content }));
     }
 
+    case 'tr': {
+      // A row of a table that's here only as its text: its cells apart by a space, on a line of its own.
+      const cells = node.children
+        .map((child) => trimPhrasing(toPhrasing(child, within)))
+        .filter((cell) => cell.length > 0);
+      const spaced = cells.flatMap((cell, index): PhrasingContent[] =>
+        index === 0 ? cell : [{ type: 'text', value: ' ' }, ...cell],
+      );
+      return [{ type: 'break' }, ...collapseBreaks(spaced), { type: 'break' }];
+    }
+
     default: {
-      // quote, list, paragraph, heading and rule
+      // quote, list, table, paragraph, heading and rule
       return [{ type: 'break' }, ...children(), { type: 'break' }];
     }
   }

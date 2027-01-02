@@ -224,6 +224,15 @@ function show(progress: Progress, joined: Joined): void {
   joined.nodes = 0;
 }
 
+/**
+ * Whether a table's rows, each filled out to `columns` cells, would come to
+ * too many for the `written` rows and cells it holds, itself counted with
+ * them. HTML's tables and BBCode's are held to this.
+ */
+export function fillsPastLimit(rows: number, columns: number, written: number): boolean {
+  return rows * columns > Math.max(MAX_FILL * written, SMALL_FILL);
+}
+
 /** Whether a table's rows, each made as long as the longest, would have too many cells. Spans are only counted. */
 function fillsTooMuch(table: Element): boolean {
   // The converter may add a row, for a header.
@@ -259,7 +268,7 @@ function fillsTooMuch(table: Element): boolean {
     }
   }
 
-  return lengths.length * Math.max(...lengths) > Math.max(MAX_FILL * written, SMALL_FILL);
+  return fillsPastLimit(lengths.length, Math.max(...lengths), written);
 }
 
 /** Whether the fields that name a list of options would take too much text from the lists there are. */
