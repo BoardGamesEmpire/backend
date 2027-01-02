@@ -75,15 +75,19 @@ export interface PluginArtifactReceipt {
     readonly executionModeOverride: PluginExecutionMode | null;
 
     /**
-     * True when the artifact comes from another registry than the installed
-     * version did: two registries can list one slug (#1101). False when either
-     * is not known, as for a link or an upload.
+     * True when the installed version came from a registry and the artifact did
+     * not come from the same one: two registries can list one slug (#1101), and
+     * nobody has checked the author name in a link's or an upload's slug
+     * (#1102). An uninstalled plugin's last version counts as the installed one,
+     * since a reinstall takes over the settings it kept. False when that version
+     * came from no registry.
      */
     readonly registryChanged: boolean;
 
     /**
-     * The registry a living plugin's installed version came from; null when it
-     * came from none, and for an uninstalled plugin or no plugin at all.
+     * The registry the installed version came from, or the last one an
+     * uninstalled plugin had; null when it came from none, and for no plugin at
+     * all.
      */
     readonly registrySlug: string | null;
 
@@ -158,8 +162,7 @@ const comparedWithRegistry = (
   artifactRegistrySlug: string | null,
 ): PluginArtifactReceipt['installedPlugin'] => ({
   ...installed,
-  registryChanged:
-    installed.registrySlug !== null && artifactRegistrySlug !== null && installed.registrySlug !== artifactRegistrySlug,
+  registryChanged: installed.registrySlug !== null && installed.registrySlug !== artifactRegistrySlug,
 });
 
 /**
@@ -659,11 +662,11 @@ export class PluginArtifactReceiver {
       return { state: 'none', version: null, executionModeOverride: null, registrySlug: null };
     }
 
-    if (plugin.uninstalledAt !== null) {
-      return { state: 'uninstalled', version: plugin.version, executionModeOverride: null, registrySlug: null };
-    }
-
     const { version, executionModeOverride, registrySlug } = plugin;
+
+    if (plugin.uninstalledAt !== null) {
+      return { state: 'uninstalled', version, executionModeOverride: null, registrySlug };
+    }
 
     return { state: 'installed', version, executionModeOverride, registrySlug };
   }

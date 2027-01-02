@@ -1334,6 +1334,7 @@ describe('PluginArtifactReceiver (#1094)', () => {
           version: '1.0.0',
           uninstalledAt: new Date('2026-11-01T00:00:00.000Z'),
           executionModeOverride: PluginExecutionMode.SeparateProcess,
+          registrySlug: null,
         },
         {
           state: 'uninstalled',
@@ -1362,8 +1363,24 @@ describe('PluginArtifactReceiver (#1094)', () => {
       ['another registry', 'a', 'b', null, { registrySlug: 'a', registryChanged: true }],
       ['the same registry', 'a', 'a', null, { registrySlug: 'a', registryChanged: false }],
       ['a plugin installed from no registry', null, 'b', null, { registrySlug: null, registryChanged: false }],
-      ['an artifact from no registry', 'a', null, null, { registrySlug: 'a', registryChanged: false }],
-      ['a plugin that was uninstalled', 'a', 'b', new Date(0), { registrySlug: null, registryChanged: false }],
+      ['an artifact from no registry', 'a', null, null, { registrySlug: 'a', registryChanged: true }],
+      // An uninstalled plugin's kept settings go to whatever is reinstalled
+      // under its slug, so its registry still counts (#1102).
+      [
+        'an uninstalled plugin, from another registry',
+        'a',
+        'b',
+        new Date(0),
+        { registrySlug: 'a', registryChanged: true },
+      ],
+      [
+        'an uninstalled plugin, from the same registry',
+        'a',
+        'a',
+        new Date(0),
+        { registrySlug: 'a', registryChanged: false },
+      ],
+      ['an uninstalled plugin, from no registry', 'a', null, new Date(0), { registrySlug: 'a', registryChanged: true }],
     ])('compares the registries for %s (#1101)', async (_, installed, stored, uninstalledAt, expected) => {
       db.plugin.findUnique.mockResolvedValue({
         version: '1.1.0',

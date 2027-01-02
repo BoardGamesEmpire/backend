@@ -318,16 +318,18 @@ class InstalledPluginDto {
     type: String,
     nullable: true,
     description:
-      'The plugin registry the installed version came from. Null when it came from none, as for a link or an ' +
-      'upload, when no plugin is installed, or when the caller may not manage that plugin',
+      'The plugin registry the installed version came from, or the last version of an uninstalled plugin. Null ' +
+      'when it came from none, as for a link or an upload, when the plugin has never been installed, or when the ' +
+      'caller may not manage that plugin',
   })
   registrySlug!: string | null;
 
   @ApiProperty({
     description:
-      'True when the plugin artifact comes from another plugin registry than the installed version did, since ' +
-      'two registries can list the same plugin. A notice: nothing has to be confirmed. False when either ' +
-      'registry is unknown, or when the caller may not manage that plugin',
+      'True when the installed version came from a plugin registry and the plugin artifact did not come from ' +
+      'the same one: it came from another registry, a link or an upload. For an uninstalled plugin, its last ' +
+      'version is compared. A notice: nothing has to be confirmed. ' +
+      'False when the installed version came from no registry, or when the caller may not manage that plugin',
   })
   registryChanged!: boolean;
 }
