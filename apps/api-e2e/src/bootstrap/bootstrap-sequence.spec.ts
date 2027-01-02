@@ -46,7 +46,7 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase, requireDatabaseUrl } from '../support/test-db';
 
 /**
- * The boot sequence against a real database (#236).
+ * Bootstrap against a real database (#236).
  *
  * The behaviour table is unit-tested over fake ports in `@bge/bootstrap`. What
  * only Postgres can show is the ports themselves: that the advisory lock makes
@@ -206,7 +206,7 @@ async function bootstrapLocks(db: TestDatabase, granted: boolean): Promise<numbe
   return Number(rows[0]?.n ?? 0);
 }
 
-describe('the boot sequence against Postgres', () => {
+describe('bootstrap against Postgres', () => {
   let db: TestDatabase;
   let admin: Client;
 

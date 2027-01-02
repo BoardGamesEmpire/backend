@@ -37,7 +37,7 @@ import type { PermissionSeedDefinition, RoleSeedDefinition } from './seed-defini
  * a conflict or a failed statement leaves the tables as it found them.
  *
  * What it does NOT do, by design: take the boot lock (N instances booting at
- * once is #236's boot sequence, which wraps this call; the lock it does take,
+ * once is #236's bootstrap, which wraps this call; the lock it does take,
  * first in its transaction, is the one the Owner's edits of the permission
  * catalog hold, `lockCatalogEdits`, #772), evict caches itself
  * (it has no Redis; it hands the applied plan to an optional port and the
@@ -75,8 +75,8 @@ export interface ReconcileLogger {
 export interface ReconcileCatalogOptions {
   /**
    * Called exactly once with the applied plan when the apply wrote anything,
-   * never when it wrote nothing. Who to evict is the caller's decision — the
-   * boot sequence passes its cache flush (#236); the seed CLI has no Redis
+   * never when it wrote nothing. Who to evict is the caller's decision —
+   * bootstrap passes its cache flush (#236); the seed CLI has no Redis
    * and passes nothing, and a warning says the caches were not touched.
    */
   readonly invalidate?: (plan: ReconcilePlan) => Promise<void>;

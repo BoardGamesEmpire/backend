@@ -508,7 +508,7 @@ jobs:
   # an empty database, an account, a search and an import through a stub
   # gateway, the bundled web client in Chromium, and a clean shutdown
   # (apps/image-smoke). No other test runs the images, and none boots the
-  # worker, gateway-fetch and coordinator roles.
+  # worker, gateway-worker and coordinator roles.
   #
   # Each platform runs on a runner of its own, natively: the arm64 image
   # migrates with its own Prisma engine, which no amd64 run loads. On a pull

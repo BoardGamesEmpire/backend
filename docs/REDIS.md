@@ -225,8 +225,7 @@ for [server logs](#server-logs) (#876).
 
 A server runs four process roles: api, worker, gateway worker and
 coordinator. A process runs exactly one of them: the launcher refuses a
-`BGE_ROLES` that names more than one, and there the gateway worker's role is
-named `gateway-fetch`. The `split` deployment profile runs each role in its
+`BGE_ROLES` that names more than one. The `split` deployment profile runs each role in its
 own container (see [DEPLOYMENT.md](DEPLOYMENT.md)); an all-in-one deployment
 profile, running several roles in one process, is planned (#200).
 

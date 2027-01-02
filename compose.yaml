@@ -31,7 +31,7 @@ x-bge: &bge
   profiles: [split]
   restart: unless-stopped
   # Node runs as PID 1 otherwise, and PID 1 ignores SIGTERM until a handler
-  # exists. The roles register theirs after the boot sequence, so a container
+  # exists. The roles register theirs after bootstrap, so a container
   # stopped while it waits for the schema would sit out the stop timeout.
   init: true
   depends_on:
@@ -147,11 +147,11 @@ services:
       - media:/var/lib/bge/media
 
   # No healthcheck, for the same reason as the worker.
-  gateway-fetch:
+  gateway-worker:
     <<: *bge
     environment:
       <<: *bge-environment
-      BGE_ROLES: gateway-fetch
+      BGE_ROLES: gateway-worker
       # Where it publishes live topic frames (#1538).
       REDIS_WEBSOCKET_HOST: redis
       # A plugin DataGateway runs in the coordinator, and this role reaches it

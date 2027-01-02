@@ -163,7 +163,7 @@ export class MigrationsStillPendingError extends Error {
 }
 
 /**
- * The boot sequence as decided from the database's state, under the lock
+ * Bootstrap as decided from the database's state, under the lock
  * (#236). Ports in, summary out; nothing here knows Postgres, Prisma
  * or Nest, so every row of the behaviour table is a unit test.
  */

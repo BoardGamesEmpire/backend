@@ -29,7 +29,7 @@ const envFileIn = (runDir: string) => path.join(runDir, 'stack.env');
 export const KEEP_STACK = process.env['BGE_SMOKE_KEEP'] === 'true';
 
 /** The four roles, each in a container of its own, as the split profile runs them. */
-export const ROLES = ['api', 'worker', 'gateway-fetch', 'coordinator'] as const;
+export const ROLES = ['api', 'worker', 'gateway-worker', 'coordinator'] as const;
 
 /** The DataGateways: the stub the suite searches through, and both published gateway images. */
 export const GATEWAYS = ['stub-gateway', 'boardgamegeek-gateway', 'igdb-gateway'] as const;
@@ -47,7 +47,7 @@ export type SmokeService = (typeof SMOKE_SERVICES)[number];
  * The roles that listen on nothing, so nothing probes them: their
  * `Bootstrap complete` line is the evidence they came up (docs/DEPLOYMENT.md).
  */
-const LOG_READY_ROLES = ['worker', 'gateway-fetch'] as const;
+const LOG_READY_ROLES = ['worker', 'gateway-worker'] as const;
 
 /**
  * Covers a cold first boot on a slow runner: the api migrates and seeds an

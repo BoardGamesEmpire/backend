@@ -25,7 +25,7 @@ export interface ApplyDataMigrationsOptions {
    * Called once after the last entry that applied, whether the loop then
    * finished or a later entry failed; never when none did. A data migration
    * may rewrite anything the cached ability graphs are derived from, so the
-   * call is not conditioned on what the entries touched: the boot sequence
+   * call is not conditioned on what the entries touched: bootstrap
    * passes its cache flush, and the entries are rare enough that a flush per
    * boot that applied one costs nothing worth saving.
    */

@@ -4,7 +4,7 @@ import type { Prisma } from '../client';
 /**
  * One entry of the data-migration registry (#236): a piece of one-time data
  * work, a backfill, a remap, a corrective delta, that a declarative manifest
- * cannot express. The boot sequence applies it once and records it in
+ * cannot express. Bootstrap applies it once and records it in
  * `data_migrations`; the reference seeds and the catalog reconcile, which run
  * every boot, are for data that converges.
  *

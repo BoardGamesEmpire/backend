@@ -33,7 +33,7 @@ export const SEEDERS: readonly Seeder[] = [
 export interface RunSeedsOptions {
   /**
    * Handed to the catalog reconcile: called once with the applied plan when it
-   * wrote rows, never when it did not. The boot sequence passes its cache
+   * wrote rows, never when it did not. Bootstrap passes its cache
    * flush; the seed CLI has no Redis and passes nothing.
    */
   readonly invalidate?: (plan: ReconcilePlan) => Promise<void>;
@@ -51,7 +51,7 @@ export interface SeedsReport {
  * Runs the reference seeds, then reconciles the catalog, against the supplied
  * client. Extracted from the CLI wrapper (#255, now `src/seed-cli.ts`) so
  * callers other than it can seed a database in-process, and moved into
- * `@bge/database` (#236) so the boot sequence can import it: `@bge/bootstrap`
+ * `@bge/database` (#236) so bootstrap can import it: `@bge/bootstrap`
  * calls this exact function for its seeds phase rather than growing a second
  * seed path.
  *

@@ -17,8 +17,8 @@ import type { PrismaClient } from '../client';
  * reconcile retires a permission or revokes a grant that fails it, keeping
  * the Owner's edit (#772).
  *
- * This is the one call into it, reached from `runSeeds` by the CLI and by the
- * boot sequence alike. `invalidate` is the reconciler's port: the boot sequence
+ * This is the one call into it, reached from `runSeeds` by the CLI and by
+ * bootstrap alike. `invalidate` is the reconciler's port: bootstrap
  * passes its cache flush, so a reconcile that wrote rows evicts the cached
  * ability graphs before the api serves a request (#236); the CLI has no Redis,
  * passes nothing, and the reconciler warns that caches were not touched. The

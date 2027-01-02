@@ -43,8 +43,8 @@ export const PRESERVED_TABLE_NAMES: readonly string[] = [
 /**
  * Tables the sweep leaves alone without requiring a row in them: the
  * data-migration ledger (#236). `data_migrations` is to the data what
- * `_prisma_migrations` is to the schema, and the bootstrap e2e specs run the
- * boot sequence against the harness database: were the ledger truncated
+ * `_prisma_migrations` is to the schema, and the bootstrap e2e specs run
+ * bootstrap against the harness database: were the ledger truncated
  * between tests, every such boot would apply the shipped registry's entries
  * again, over data they already shaped. The registry may be empty, so the
  * table may be too, and {@link assertPreservedTablesIntact} does not check

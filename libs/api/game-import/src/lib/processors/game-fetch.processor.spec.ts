@@ -11,7 +11,7 @@ import type { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Job } from 'bullmq';
 import { DelayedError, UnrecoverableError } from 'bullmq';
 import { of, throwError } from 'rxjs';
-import { JobNames } from '../constants/queue.constants';
+import { JobNames, QueueNames } from '../constants/queue.constants';
 import { ImportJobFailedEvent, ImportJobStartedEvent } from '../events/import.events';
 import type { BatchedFetchJobPayload, GameFetchJobPayload } from '../interfaces/import-job.interface';
 import { ImportEntity, ImportJobOrigin } from '../interfaces/import-job.interface';
@@ -68,7 +68,7 @@ describe('GameFetchProcessor', () => {
     ({
       name: 'GameFetch',
       id: '1',
-      queueName: 'gateway-fetch',
+      queueName: QueueNames.GatewayFetch,
       data: wrapJobData(
         {
           ...payload,
@@ -745,7 +745,7 @@ describe('GameFetchProcessor', () => {
       const unwrapped = {
         name: 'GameFetch',
         id: '2',
-        queueName: 'gateway-fetch',
+        queueName: QueueNames.GatewayFetch,
         data: payload,
         attemptsMade: 0,
         opts: { attempts: 5 },
@@ -807,7 +807,7 @@ describe('GameFetchProcessor', () => {
     it('treats a missing envelope (UnrecoverableError) as final', async () => {
       await processor.onFailed(
         makeJob({ attemptsMade: 1, attempts: 3 }),
-        new UnrecoverableError('Job gateway-fetch#1 missing __meta envelope'),
+        new UnrecoverableError(`Job ${QueueNames.GatewayFetch}#1 missing __meta envelope`),
       );
 
       expect(db.job.updateMany).toHaveBeenCalledWith(
@@ -886,7 +886,7 @@ describe('GameFetchProcessor', () => {
       const expansionJob = {
         name: JobNames.ExpansionFetch,
         id: '9',
-        queueName: 'gateway-fetch',
+        queueName: QueueNames.GatewayFetch,
         data: wrapJobData({ ...payload, jobId: 'exp-job', origin: ImportJobOrigin.ChosenExpansion }, meta),
         attemptsMade: 5,
         opts: { attempts: 5 },
@@ -956,7 +956,7 @@ describe('GameFetchProcessor', () => {
       ({
         name: JobNames.GamesFetch,
         id: '42',
-        queueName: 'gateway-fetch',
+        queueName: QueueNames.GatewayFetch,
         data: wrapJobData(over.throttle ? { ...batchedPayload, throttle: over.throttle } : batchedPayload, meta),
         attemptsMade: over.attemptsMade ?? 0,
         opts: { attempts: over.attempts ?? 3 },
@@ -1052,7 +1052,7 @@ describe('GameFetchProcessor', () => {
     it("fails each game's row on an unrecoverable failure while attempts remain", async () => {
       await processor.onFailed(
         makeBatchedJob({ attemptsMade: 1, attempts: 3 }),
-        new UnrecoverableError('Job gateway-fetch#42 missing __meta envelope'),
+        new UnrecoverableError(`Job ${QueueNames.GatewayFetch}#42 missing __meta envelope`),
       );
 
       expect(db.job.updateMany).toHaveBeenCalledTimes(2);

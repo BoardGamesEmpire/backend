@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 export const ROLE_APPS = {
   api: 'api',
   worker: 'worker',
-  'gateway-fetch': 'gateway-worker',
+  'gateway-worker': 'gateway-worker',
   coordinator: 'gateway-coordinator',
 } as const;
 
