@@ -280,6 +280,9 @@
       "path": "./libs/gateway/driver/igdb"
     },
     {
+      "path": "./libs/gateway/pacing"
+    },
+    {
       "path": "./libs/plugin/artifacts"
     },
     {

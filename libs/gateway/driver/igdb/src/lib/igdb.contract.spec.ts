@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { IgdbDriver } from './igdb.driver';
 import { PARITY_FRANCHISE_EXTERNAL_ID } from './testing/family-games-cases';
 import { igdbFixtureFetch } from './testing/igdb-fixture-fetch';
+import { roomyBudget } from './testing/roomy-budget';
 
 const FIXTURES = join(__dirname, '..', 'testing', 'fixtures');
 const TOKEN = JSON.stringify({ access_token: 'token', expires_in: 3600, token_type: 'bearer' });
@@ -23,6 +24,7 @@ const silent: DriverLogger = {
 // The contract every DataGatewayDriver keeps, over recorded IGDB answers (#1082).
 runDataGatewayDriverContract('IgdbDriver', async () => {
   const driver = new IgdbDriver({
+    budget: roomyBudget(),
     fetch: igdbFixtureFetch(FIXTURES),
     credentials: () => ({ clientId: 'contract-client', clientSecret: 'contract-secret' }),
     version: '0.0.0-contract',

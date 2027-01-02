@@ -28,6 +28,9 @@
     },
     {
       "path": "../contract/tsconfig.lib.json"
+    },
+    {
+      "path": "../../pacing/tsconfig.lib.json"
     }
   ],
   "exclude": [

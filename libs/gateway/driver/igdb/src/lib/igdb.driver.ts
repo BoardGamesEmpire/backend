@@ -3,8 +3,10 @@ import {
   GRPC_STATUS_INVALID_ARGUMENT,
   grpcStatusError,
   InvalidExternalIdError,
+  trafficClassOf,
   unsupportedOperation,
 } from '@boardgamesempire/gateway-driver-contract';
+import type { TrafficClass, UpstreamBudget } from '@boardgamesempire/gateway-pacing';
 import * as proto from '@boardgamesempire/proto-gateway';
 import { randomUUID } from 'node:crypto';
 import type { Observable } from 'rxjs';
@@ -12,7 +14,8 @@ import { concat, defer, EMPTY, forkJoin, from, merge, of, throwError } from 'rxj
 import { catchError, endWith, expand, filter, map, mergeMap, reduce, shareReplay, tap } from 'rxjs/operators';
 import type { IgdbRequest } from './client/igdb-client.interface';
 import type { IgdbCredentials } from './igdb-caller';
-import { DEFAULT_RATE_LIMIT_RETRY_MS, IgdbCaller, isRateLimit } from './igdb-caller';
+import { IgdbCaller } from './igdb-caller';
+import { IgdbThrottledError } from './igdb-throttled.error';
 import {
   IGDB_CONTENT_TYPES,
   IGDB_PLATFORM_TYPES,
@@ -48,6 +51,9 @@ export interface IgdbDriverOptions {
   /** IGDB's API. Defaults to `https://api.igdb.com/v4`. */
   baseUrl?: string;
 
+  /** What admits each query. Defaults to a budget of the driver's own, with the limits IGDB publishes (#1006). */
+  budget?: UpstreamBudget;
+
   /**
    * Read on every request, so a new pair reaches a running driver (#1084).
    * The id and secret come as one pair per use.
@@ -67,7 +73,7 @@ export interface IgdbDriverOptions {
 
   /** The driver's waits, which tests shorten. */
   timing?: {
-    /** The wait before retrying a 429. Defaults to 1 second. */
+    /** How long a 429 holds every query back, its own retry included. Defaults to 1 second. */
     rateLimitRetryMs?: number;
   };
 
@@ -89,7 +95,6 @@ export interface IgdbDriverOptions {
  */
 export class IgdbDriver implements DataGatewayDriver {
   private readonly caller: IgdbCaller;
-  private readonly rateLimitRetryMs: number;
   private readonly fetchGamesMaxIds: number;
 
   constructor(private readonly options: IgdbDriverOptions) {
@@ -105,15 +110,14 @@ export class IgdbDriver implements DataGatewayDriver {
       );
     }
 
-    // A throttled call reports the wait the caller's own retry used (#1770).
-    this.rateLimitRetryMs = options.timing?.rateLimitRetryMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
     this.caller = new IgdbCaller({
+      budget: options.budget,
       fetch: options.fetch,
       credentials: options.credentials,
       tokenUrl: options.tokenUrl,
       baseUrl: options.baseUrl,
       logger: options.logger,
-      rateLimitRetryMs: this.rateLimitRetryMs,
+      rateLimitRetryMs: options.timing?.rateLimitRetryMs,
     });
   }
 
@@ -259,7 +263,10 @@ export class IgdbDriver implements DataGatewayDriver {
     }
 
     return this.caller
-      .call(searchGamesRequest(request.query, request.limit ?? 20, request.offset ?? 0, narrowing))
+      .call(
+        searchGamesRequest(request.query, request.limit ?? 20, request.offset ?? 0, narrowing),
+        pacedTrafficClassOf(request),
+      )
       .pipe(
         tap((games) =>
           this.logger.info(`searchGames found ${games.length} results for correlationId=${request.correlationId}`),
@@ -278,15 +285,15 @@ export class IgdbDriver implements DataGatewayDriver {
         }),
 
         catchError((err) => {
-          // A 429 the caller's retry couldn't absorb ends the search throttled (#1770).
-          if (isRateLimit(err)) {
+          // A search IGDB's limits held back ends throttled (#1770).
+          if (err instanceof IgdbThrottledError) {
             this.logger.warn(`searchGames was throttled by IGDB for correlationId=${request.correlationId}`);
 
             return [
               {
                 correlationId: request.correlationId,
                 status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-                retryAfterMs: this.rateLimitRetryMs,
+                retryAfterMs: err.retryAfterMs,
               },
               { correlationId: request.correlationId, status: proto.ResultStatus.RESULT_STATUS_SOURCE_DONE },
             ] satisfies proto.GatewaySearchResult[];
@@ -314,8 +321,8 @@ export class IgdbDriver implements DataGatewayDriver {
    * out of the query (#970). A well-formed id the answer leaves out is
    * NOT_FOUND too, as for an update. A game that can't be read answers ERROR
    * for its id alone. A throttled call answers every id in it RATE_LIMITED,
-   * with the wait the driver used. Any other failed call isn't about one game,
-   * so it errors the stream, as the contract on `rpc FetchGames` says.
+   * with how long to wait. Any other failed call isn't about one game, so it
+   * errors the stream, as the contract on `rpc FetchGames` says.
    */
   fetchGames(request: proto.FetchGamesRequest): Observable<proto.FetchGamesResponse> {
     return defer(() => {
@@ -357,7 +364,7 @@ export class IgdbDriver implements DataGatewayDriver {
         return from(notFound);
       }
 
-      const games$ = this.caller.call(fetchGamesRequest([...asked.values()])).pipe(
+      const games$ = this.caller.call(fetchGamesRequest([...asked.values()]), pacedTrafficClassOf(request)).pipe(
         mergeMap((games) => {
           const gamesById = new Map(games.map((game) => [game.id, game]));
 
@@ -373,14 +380,14 @@ export class IgdbDriver implements DataGatewayDriver {
         }),
 
         catchError((err) => {
-          if (isRateLimit(err)) {
+          if (err instanceof IgdbThrottledError) {
             this.logger.warn(`fetchGames was throttled by IGDB for ${asked.size} externalIds`);
 
             return from(
               [...asked.values()].map((externalId) =>
                 answer(externalId, {
                   status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-                  retryAfterMs: this.rateLimitRetryMs,
+                  retryAfterMs: err.retryAfterMs,
                 }),
               ),
             );
@@ -420,7 +427,9 @@ export class IgdbDriver implements DataGatewayDriver {
   fetchGame(request: proto.FetchGameRequest): Observable<proto.FetchGameResponse> {
     // Deferred, so a malformed external ID, which fetchGameRequest refuses when
     // it's built, lands in catchError (#1067), which answers it NOT_FOUND (#970).
-    const gameRequest$ = defer(() => this.caller.call(fetchGameRequest(request.externalId))).pipe(
+    const gameRequest$ = defer(() =>
+      this.caller.call(fetchGameRequest(request.externalId), pacedTrafficClassOf(request)),
+    ).pipe(
       tap((games) =>
         this.logger.info(`fetchGame found ${games.length} results for externalId '${request.externalId}'`),
       ),
@@ -466,13 +475,13 @@ export class IgdbDriver implements DataGatewayDriver {
           } satisfies proto.FetchGameResponse);
         }
 
-        if (isRateLimit(err)) {
+        if (err instanceof IgdbThrottledError) {
           this.logger.warn(`fetchGame was throttled by IGDB for externalId '${request.externalId}'`);
 
           return of({
             correlationId: request.correlationId,
             status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-            retryAfterMs: this.rateLimitRetryMs,
+            retryAfterMs: err.retryAfterMs,
           } satisfies proto.FetchGameResponse);
         }
 
@@ -492,7 +501,9 @@ export class IgdbDriver implements DataGatewayDriver {
     // Deferred, as fetchGame's request is, so a malformed base external ID lands
     // in catchError, which ends the list with an ERROR frame (#1067).
     // Every page, so a game with more expansions than one page holds gets them all (#1092).
-    return defer(() => this.listAll((offset) => fetchExpansionsRequest(request.baseExternalId, offset))).pipe(
+    return defer(() =>
+      this.listAll((offset) => fetchExpansionsRequest(request.baseExternalId, offset), pacedTrafficClassOf(request)),
+    ).pipe(
       mergeMap((games) => from(games)),
       map((game) => ({
         correlationId: request.correlationId,
@@ -506,13 +517,13 @@ export class IgdbDriver implements DataGatewayDriver {
       }),
 
       catchError((err) => {
-        if (isRateLimit(err)) {
+        if (err instanceof IgdbThrottledError) {
           this.logger.warn(`fetchExpansions was throttled by IGDB for baseExternalId '${request.baseExternalId}'`);
 
           return of({
             correlationId: request.correlationId,
             status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-            retryAfterMs: this.rateLimitRetryMs,
+            retryAfterMs: err.retryAfterMs,
           } satisfies proto.GatewaySearchResult);
         }
 
@@ -538,20 +549,25 @@ export class IgdbDriver implements DataGatewayDriver {
    *
    * The page and the count are asked together, and nothing is sent until both
    * have answered: an empty page with no total would read as the end of the
-   * list. A 429 or a failure on either answers that frame alone, and the other call
-   * is stopped. An offset past the end answers SOURCE_DONE with `total` and no
-   * game. A malformed family external ID answers an ERROR frame (#1067).
+   * list. When either is throttled or fails, that frame is the whole answer and
+   * the other call is stopped. An offset past the end answers SOURCE_DONE with
+   * `total` and no game. A malformed family external ID answers an ERROR frame
+   * (#1067).
    */
   fetchFamilyGames(request: proto.FetchFamilyGamesRequest): Observable<proto.GatewaySearchResult> {
     // Deferred, as fetchExpansions is: a malformed family external ID answers an ERROR frame (#1067).
     return defer(() => {
       const limit = Math.max(0, request.limit);
+      const trafficClass = pacedTrafficClassOf(request);
 
       // IGDB reads a limit of 0 as no limit, so a page of no games is never asked for.
       const page$ = limit
-        ? this.caller.call(fetchFamilyGamesRequest(request.familyExternalId, limit, Math.max(0, request.offset)))
+        ? this.caller.call(
+            fetchFamilyGamesRequest(request.familyExternalId, limit, Math.max(0, request.offset)),
+            trafficClass,
+          )
         : of<IgdbGame[]>([]);
-      const total$ = this.caller.call(countFamilyGamesRequest(request.familyExternalId));
+      const total$ = this.caller.call(countFamilyGamesRequest(request.familyExternalId), trafficClass);
 
       return forkJoin([page$, total$]);
     }).pipe(
@@ -567,13 +583,13 @@ export class IgdbDriver implements DataGatewayDriver {
       ),
 
       catchError((err) => {
-        if (isRateLimit(err)) {
+        if (err instanceof IgdbThrottledError) {
           this.logger.warn(`fetchFamilyGames was throttled by IGDB for familyExternalId '${request.familyExternalId}'`);
 
           return of({
             correlationId: request.correlationId,
             status: proto.ResultStatus.RESULT_STATUS_RATE_LIMITED,
-            retryAfterMs: this.rateLimitRetryMs,
+            retryAfterMs: err.retryAfterMs,
           } satisfies proto.GatewaySearchResult);
         }
 
@@ -597,10 +613,12 @@ export class IgdbDriver implements DataGatewayDriver {
   /**
    * Every row of an IGDB list, asked a page at a time until a page comes back
    * short. The proto requires a list to be complete, so a page that fails
-   * fails the whole list rather than answering part of it (#718).
+   * fails the whole list rather than answering part of it (#718). A list whose
+   * request carries no traffic class is live, so its pages wait for room (#1006).
    */
-  private listAll<T>(page: (offset: number) => IgdbRequest<T[]>): Observable<T[]> {
-    const ask = (offset: number) => this.caller.call(page(offset)).pipe(map((rows) => ({ offset, rows })));
+  private listAll<T>(page: (offset: number) => IgdbRequest<T[]>, trafficClass: TrafficClass = 'live'): Observable<T[]> {
+    const ask = (offset: number) =>
+      this.caller.call(page(offset), trafficClass).pipe(map((rows) => ({ offset, rows })));
 
     return ask(0).pipe(
       expand(({ offset, rows }) => (rows.length < IGDB_LIST_PAGE_SIZE ? EMPTY : ask(offset + IGDB_LIST_PAGE_SIZE))),
@@ -608,3 +626,7 @@ export class IgdbDriver implements DataGatewayDriver {
     );
   }
 }
+
+/** The traffic class a request asks for, as the budget names it (#1006). */
+const pacedTrafficClassOf = (request: { trafficClass?: proto.TrafficClass }): TrafficClass =>
+  trafficClassOf(request) === proto.TrafficClass.TRAFFIC_CLASS_BACKGROUND ? 'background' : 'live';

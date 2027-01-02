@@ -13,6 +13,7 @@ import { IgdbDriver } from './igdb.driver';
 import { PARITY_COLLECTION_EXTERNAL_ID, PARITY_FRANCHISE_EXTERNAL_ID } from './testing/family-games-cases';
 import { igdbFixtureFetch } from './testing/igdb-fixture-fetch';
 import { igdbFixtureKey } from './testing/igdb-fixture-key';
+import { roomyBudget } from './testing/roomy-budget';
 
 /**
  * The driver sends what the IGDB remote DataGateway sent before its code
@@ -66,6 +67,7 @@ const silent: DriverLogger = {
 describe("IgdbDriver matches the IGDB remote DataGateway's recorded output", () => {
   const correlationId = 'golden';
   const driver = new IgdbDriver({
+    budget: roomyBudget(),
     fetch: upstream(),
     credentials: () => ({
       clientId: isRecordingUpstream() ? (process.env.IGDB_CLIENT_ID ?? '') : 'golden-client',
