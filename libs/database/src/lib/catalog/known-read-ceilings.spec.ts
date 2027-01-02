@@ -246,6 +246,7 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     EventGuest: { 'read:play:event': 'binds eventId' },
     EventSpectator: { 'read:play:event': 'binds eventId' },
   },
+  PlayLogEntry: {},
   PlayPlayer: {},
   RuleVariant: {},
   // No role reads stores through a grant: the store list is open to anyone,

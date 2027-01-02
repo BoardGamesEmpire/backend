@@ -101,6 +101,10 @@ model User {
   // The plays this user was chosen to edit (#2008).
   playsEditable PlayEditor[]
 
+  // The play log entries this user wrote (#2010). Deleting the account keeps
+  // them, without an author.
+  playLogEntriesAuthored PlayLogEntry[] @relation("PlayLogEntriesAuthored")
+
   loansGiven    GameLoan[] @relation("LoansGiven")
   loansReceived GameLoan[] @relation("LoansReceived")
 

@@ -525,19 +525,30 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Critical,
     reason: 'Restore any soft-deleted household as server staff',
   }),
-  // The one floor entry with no route behind it YET, and the distinction from
-  // the transfer-ownership slug above matters: nothing in the tree references
-  // `ResourceType.Play`, so this grant is unreachable rather than refused. The
-  // other play permissions are unreachable for the same reason: the play
-  // routes (#478) are unbuilt, not broken. Seeded now so the moderation half
-  // exists when they land; if they are cut, this line goes with the rest of the
-  // family.
+  // The two floor entries with no route behind them YET, and the distinction
+  // from the transfer-ownership slug above matters: nothing in the tree checks
+  // `ResourceType.Play` or `ResourceType.PlayLogEntry`, so these grants are
+  // unreachable rather than refused. The other play permissions are unreachable
+  // for the same reason: the play routes (#478) are unbuilt, not broken. Seeded
+  // now so the moderation half exists when they land; if they are cut, these
+  // lines go with the rest of the family.
   permission({
     action: Action.delete,
     subject: ResourceType.Play,
     slug: 'delete:play:moderate',
     riskLevel: RiskLevel.Critical,
     reason: 'Delete any play as moderator',
+  }),
+  // Staff can delete a play and can't edit one, and removing an entry from a
+  // play's log is an edit. So it is a permission of its own, for what a
+  // moderator has to take down without taking the play down with it (#2010).
+  // Whoever can edit the play removes entries under its edit permissions.
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayLogEntry,
+    slug: 'delete:play_log_entry:moderate',
+    riskLevel: RiskLevel.Critical,
+    reason: "Remove an entry from any play's log as moderator",
   }),
 
   // --- App Level / User ---

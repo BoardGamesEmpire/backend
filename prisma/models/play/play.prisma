@@ -52,6 +52,15 @@ model Play {
   players  PlayPlayer[]
   sittings PlaySitting[] @relation("PlaySittings")
 
+  // Its scores by round, category and player (#2009).
+  rounds          PlayRound[]
+  roundResults    PlayRoundResult[]
+  scoreCategories PlayScoreCategory[]
+  scoreParts      PlayScorePart[]
+
+  // What happened in it, in order (#2010).
+  logEntries PlayLogEntry[]
+
   // The sitting that says which event the play is at now, so an event role
   // reaches the play through one related record (#2007). The key carries the
   // play, so it can only name one of the play's own sittings. It is written

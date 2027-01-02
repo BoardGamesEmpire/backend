@@ -1,6 +1,7 @@
 import type { PlayEditing, PrismaClient, Reach, User } from '@bge/database';
 import { EventParticipationStatus, PlayRole, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { tabletopPlatform } from '../support/seeded-platforms';
 
 /**
@@ -139,3 +140,14 @@ export async function arrangePlay(prisma: PrismaClient, given: PlayArranged): Pr
 
 /** A calendar day, as Prisma takes a `date` column: UTC midnight of it. */
 export const day = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
+
+/** What refused `write`, in full, for its constraint's name. Fails when nothing did. */
+export async function refusalOf(write: Promise<unknown>): Promise<string> {
+  try {
+    await write;
+  } catch (error) {
+    return inspect(error, { depth: null, showHidden: true });
+  }
+
+  throw new Error('Expected the database to refuse this write, and it took it.');
+}

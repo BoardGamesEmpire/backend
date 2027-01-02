@@ -1,0 +1,26 @@
+/**
+ * What a score part was scored for, such as birds or eggs (#2009). It is free
+ * text, stored once for its play, so it is renamed in one place and keeps its
+ * order.
+ */
+model PlayScoreCategory {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  name     String
+  // From 0, as a list's entries are. It has no default: one of 0 would put a
+  // category written without a position first, without saying so.
+  position Int
+
+  scoreParts PlayScorePart[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // What a score part's key references.
+  @@unique([playId, id])
+  @@unique([playId, name])
+  @@map("play_score_categories")
+}

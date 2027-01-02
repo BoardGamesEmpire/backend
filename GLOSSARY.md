@@ -989,8 +989,20 @@ Planned: how a play ended for a side: won, lost, drew or not recorded. A player 
 Planned: the number a side finished a play with, in whatever the game counts.
 _Avoid_: points (as something other than the score)
 
+**Score part**:
+Planned: one piece of a side's score or time: what it scored in a round, for a score category, through one player, or several of these at once. A side's parts are added up beside its score, and the two need not agree.
+_Avoid_: sub-score, points
+
+**Round**:
+Planned: a numbered stretch of a play that the game itself counts. Rounds belong to the play, so they carry on from one sitting into the next.
+_Avoid_: turn, sitting
+
+**Score category**:
+Planned: what a score part was scored for, such as birds or eggs. Each play names its own.
+_Avoid_: category on its own (a game's)
+
 **Play log**:
-Planned: the shared, ordered account of what happened in a play, such as an elimination or a hard round. It explains a result and never decides it.
+Planned: the shared, ordered account of what happened in a play, such as an elimination or a hard round. Two things that happen have a kind of their own: a player was eliminated, and a player changed sides. Everything else is text. Whoever can edit the play writes it. It explains a result and never decides it.
 _Avoid_: audit log (what happened on the server), play notes
 
 **Play note**:

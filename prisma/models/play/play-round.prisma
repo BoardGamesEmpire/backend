@@ -1,0 +1,33 @@
+/**
+ * A numbered stretch of a play that the game itself counts (#2009). Rounds
+ * belong to the play and not to a sitting, so a paused play carries on at the
+ * next number when it resumes, and a score part and a log entry can name the
+ * same round.
+ */
+model PlayRound {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // From 1, which a CHECK in the migration holds.
+  number Int
+  name   String?
+
+  // The sitting it began in. The key carries the play, so it is one of the
+  // play's own. A sitting a round began in can't be deleted.
+  sitting   PlaySitting? @relation(fields: [playId, sittingId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  sittingId String?      @map("sitting_id")
+
+  results    PlayRoundResult[]
+  scoreParts PlayScorePart[]
+  logEntries PlayLogEntry[]
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // What a round result's key, and a score part's, reference.
+  @@unique([playId, id])
+  @@unique([playId, number])
+  @@map("play_rounds")
+}

@@ -1,0 +1,63 @@
+/**
+ * One entry in a play's log: the shared, ordered account of what happened in
+ * it (#2010). Two things that happen have a kind of their own, so a client can
+ * translate them and show them on a timeline. Everything else is text. CHECK
+ * constraints in the migration give every entry a kind, text or both, a player
+ * for either kind, and a side for a side change.
+ * The log explains a result and never decides it: logging an elimination leaves
+ * the player's `eliminated` as it was.
+ */
+model PlayLogEntry {
+  id String @id @default(cuid(2))
+
+  play   Play   @relation(fields: [playId], references: [id], onDelete: Cascade)
+  playId String @map("play_id")
+
+  // Its place in the log, from 0. Stored, so an entry that was forgotten can go
+  // where it happened, which results entered afterwards often need. It isn't
+  // unique, so the entries after a new one move up in one update, and the log
+  // is read by position and then by id. It has no default: one of 0 would put
+  // an entry written without a position first, without saying so.
+  position Int
+
+  kind PlayLogKind?
+  text String?
+
+  // What the entry is about. Each key carries the play, so all three are on the
+  // entry's own play, and none can be deleted while an entry names it. Clear it
+  // from an entry of text first. The CHECKs refuse that for the player of an
+  // entry with a kind, and for the side of a side change: point the entry at
+  // another, turn it into text by clearing its kind as well, or delete it.
+  round   PlayRound? @relation(fields: [playId, roundId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  roundId String?    @map("round_id")
+
+  side   PlaySide? @relation(fields: [playId, sideId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  sideId String?   @map("side_id")
+
+  player   PlayPlayer? @relation(fields: [playId, playerId], references: [playId, id], onDelete: NoAction, onUpdate: NoAction)
+  playerId String?     @map("player_id")
+
+  // When it happened, if anyone recorded it. It doesn't order the log.
+  occurredAt DateTime? @map("occurred_at") @db.Timestamptz(3)
+
+  // Deleting the account keeps the entry and its text, without an author.
+  author   User?   @relation("PlayLogEntriesAuthored", fields: [authorId], references: [id], onDelete: SetNull)
+  authorId String? @map("author_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([playId, position, id])
+  @@index([authorId])
+  @@map("play_log_entries")
+}
+
+/**
+ * What a log entry records, when it is one of the things with a name.
+ */
+enum PlayLogKind {
+  Elimination // a player was eliminated
+  SideChange // a player changed sides
+
+  @@map("play_log_kinds")
+}

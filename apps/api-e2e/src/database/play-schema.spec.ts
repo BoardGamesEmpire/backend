@@ -1,10 +1,9 @@
 import type { Play, PlayPlayer, PlayPresence, PlaySide, PlaySitting } from '@bge/database';
 import { PlayOutcome, PlayRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
-import { inspect } from 'node:util';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
-import { arrangeOccurrence, arrangePlatformGame, arrangeUser, day } from './play-fixtures';
+import { arrangeOccurrence, arrangePlatformGame, arrangeUser, day, refusalOf } from './play-fixtures';
 
 /**
  * What the play tables guarantee on their own, in Postgres (#2007).
@@ -17,17 +16,6 @@ import { arrangeOccurrence, arrangePlatformGame, arrangeUser, day } from './play
  * Each refusal names its constraint, so a test can't pass on a row refused for
  * some other reason.
  */
-
-/** What refused `write`, in full, for its constraint's name. Fails when nothing did. */
-async function refusalOf(write: Promise<unknown>): Promise<string> {
-  try {
-    await write;
-  } catch (error) {
-    return inspect(error, { depth: null, showHidden: true });
-  }
-
-  throw new Error('Expected the database to refuse this write, and it took it.');
-}
 
 interface ArrangedPlay {
   play: Play;

@@ -307,6 +307,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'delete:household:administer',
     'update:household:restore:administer',
     'delete:play:moderate',
+    'delete:play_log_entry:moderate',
 
     // The games catalogue. Unconditioned, which is what looking after an install
     // requires: an imported game belongs to the server, and a user-created one
@@ -387,6 +388,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     // game
     'update:game',
     'delete:play:moderate',
+    'delete:play_log_entry:moderate',
 
     // product
     'update:product',
