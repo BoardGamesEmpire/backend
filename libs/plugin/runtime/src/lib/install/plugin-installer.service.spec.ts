@@ -766,6 +766,25 @@ describe('PluginInstallerService', () => {
         permissionSlug: 'read:event_chat_message',
       });
     });
+
+    // A plugin's ability denies play notes after every allow (#2011).
+    it('rejects a core check whose Permission row is on play notes (#2011)', async () => {
+      const manifest = buildPluginManifest();
+      manifest.permissions.checks = [
+        ...manifest.permissions.checks,
+        { slug: 'read:play_note:people', required: false, reason: { en: 'Reads play notes.' } },
+      ];
+      await writeManifest(manifest);
+      db.permission.findMany.mockResolvedValue([
+        feedbackRead,
+        { slug: 'read:play_note:people', subject: 'PlayNote', riskLevel: RiskLevel.Low } as Permission,
+      ]);
+
+      await expect(service.install(input())).rejects.toMatchObject({
+        constructor: PluginInstallForbiddenPermissionError,
+        permissionSlug: 'read:play_note:people',
+      });
+    });
   });
 
   describe('authority and core-permission existence', () => {

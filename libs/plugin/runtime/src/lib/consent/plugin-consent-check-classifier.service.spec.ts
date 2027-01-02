@@ -393,6 +393,35 @@ describe('PluginConsentCheckClassifier', () => {
     });
   });
 
+  // A plugin reaches no play note, so a Granted row there confers nothing, and
+  // an operator hears that the permission moved after consent.
+  it('a Granted row on play notes is pending and categorically excluded, and warned (#2011)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    db.permission.findMany.mockResolvedValue([
+      { slug: 'read:play_note:people', riskLevel: RiskLevel.Low, subject: 'PlayNote' },
+    ] as never);
+    db.pluginGrant.findMany.mockResolvedValue([
+      {
+        permissionSlug: 'read:play_note:people',
+        scopeType: PluginGrantScope.Household,
+        status: PluginGrantStatus.Granted,
+        decidedRiskLevel: RiskLevel.Low,
+      },
+    ] as never);
+
+    const result = await classifier.classify('plg_1', HOUSEHOLD_UNIT, [check('read:play_note:people')]);
+
+    expect(result.decisions.get('read:play_note:people')).toEqual({
+      decision: 'pending',
+      decidedRiskLevel: RiskLevel.Low,
+      staleRisk: false,
+      ungrantable: 'categorical_exclusion',
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/'read:play_note:people'.*play notes/));
+    warn.mockRestore();
+  });
+
   // No consent confers plugin administration: a plugin holding it could
   // approve grants for itself. Install refuses the request, so a Granted row
   // here means the permission or the manifest changed after consent (#1206).

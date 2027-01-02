@@ -167,6 +167,10 @@ const HOUSEHOLD_OWNER: readonly PermissionSlug[] = [
   // edit them all, also read the limited ones (#2008).
   'read:play:household',
   'read:play:household:limited',
+  // And the notes shared on them, which they can remove (#2011).
+  'delete:play_note:household',
+  'read:play_note:household',
+  'read:play_note:household:limited',
   'update:event_game_nomination:resolve:household',
   'update:event_occurrence:cancel:household',
   'update:event_occurrence:confirm:household',
@@ -223,6 +227,12 @@ const EVENT_HOST: readonly PermissionSlug[] = [
   'read:play:event',
   'update:play:access',
   'update:play',
+
+  // The notes shared on those plays (#2011).
+  'delete:play_note:event',
+  'delete:play_note:event:access',
+  'read:play_note:event',
+  'read:play_note:event:limited',
 
   // Occurrences
   'create:event_occurrence',
@@ -308,6 +318,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:household:restore:administer',
     'delete:play:moderate',
     'delete:play_log_entry:moderate',
+    'delete:play_note:moderate',
 
     // The games catalogue. Unconditioned, which is what looking after an install
     // requires: an imported game belongs to the server, and a user-created one
@@ -389,6 +400,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:game',
     'delete:play:moderate',
     'delete:play_log_entry:moderate',
+    'delete:play_note:moderate',
 
     // product
     'update:product',
@@ -505,6 +517,22 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'update:play:access:own',
     'update:play:own',
 
+    // play notes: their own, and the ones a play they see shows them. They
+    // remove someone else's from a play whose access is theirs (#2011).
+    'create:play_note',
+    'delete:play_note:accepted',
+    'delete:play_note:own',
+    'delete:play_note:recorded',
+    'read:play_note:extended-network',
+    'read:play_note:friends',
+    'read:play_note:friends-of-friends',
+    'read:play_note:own',
+    'read:play_note:people',
+    'read:play_note:public',
+    'read:play_note:side',
+    'update:play_note:own',
+    'update:play_note:sharing',
+
     // media
     'create:media_contribution',
     'create:media_object',
@@ -597,6 +625,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event:participant:household',
     'read:household',
     'read:play:household',
+    'read:play_note:household',
     // Only a play whose level is Everyone, away from an event (#2008).
     'update:play:household:everyone',
   ],
@@ -614,6 +643,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:household',
     'read:household_member',
     'read:play:household',
+    'read:play_note:household',
     'update:household_member:own',
   ],
   [SystemRole.EventHost]: EVENT_HOST,
@@ -633,6 +663,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'delete:event_attendee:attending-role',
     'delete:event_chat_message:own',
     'delete:event_check_in',
+    'delete:play_note:event',
+    'delete:play_note:event:access',
     'read:attendee_game_list',
     'read:event_attendee',
     'read:event_availability_vote',
@@ -646,6 +678,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event:participant',
     'read:play:event:limited',
     'read:play:event',
+    'read:play_note:event',
+    'read:play_note:event:limited',
     'update:event_attendee:status',
     'update:event_chat_message:own',
     // An organizer runs the night with the hosts: they open, end and reopen
@@ -671,6 +705,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'delete:event_game',
     // Only a play they can see, so not a limited one (#2008).
     'delete:play:event',
+    // Nor a note they can't read (#2011).
+    'delete:play_note:event',
     'manage:attendee_game_list',
     'read:attendee_game_list',
     'read:event_attendee',
@@ -684,6 +720,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event_policy',
     'read:event:participant',
     'read:play:event',
+    'read:play_note:event',
     'update:event_attendee:status',
     'update:event_chat_message:own',
     'update:event_game_nomination:resolve',
@@ -717,6 +754,8 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event:participant',
     'read:play:event:chosen',
     'read:play:event',
+    'read:play_note:event',
+    'read:play_note:event:chosen',
     'update:event_attendee:status:self',
     'update:event_chat_message:own',
     'update:event_game_nomination:withdraw',
@@ -742,6 +781,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event_policy',
     'read:event:participant',
     'read:play:event',
+    'read:play_note:event',
     'update:event_attendee:status:self',
     'update:event_chat_message:own',
   ],
@@ -765,6 +805,7 @@ export const ROLE_PERMISSION_CATALOG: Readonly<Record<SystemRole, readonly Permi
     'read:event_policy',
     'read:event:participant',
     'read:play:event',
+    'read:play_note:event',
     // A spectator is part of the headcount, so they answer whether they are
     // coming, as every other attending role does (#568).
     'update:event_attendee:status:self',

@@ -105,6 +105,9 @@ model User {
   // them, without an author.
   playLogEntriesAuthored PlayLogEntry[] @relation("PlayLogEntriesAuthored")
 
+  // The play notes this user wrote (#2011). Deleting the account deletes them.
+  playNotes PlayNote[]
+
   loansGiven    GameLoan[] @relation("LoansGiven")
   loansReceived GameLoan[] @relation("LoansReceived")
 

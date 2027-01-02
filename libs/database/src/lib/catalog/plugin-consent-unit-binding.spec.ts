@@ -618,6 +618,17 @@ describe('consentRefusal (#1206)', () => {
     }
   });
 
+  // At user scope too, where its author's own id would bind it: a plugin
+  // reaches no note, not even one of the person who consented.
+  it('refuses a permission on play notes at every scope, one bound to the consenting user included (#2011)', () => {
+    const anyNote = ruleRow({}, ResourceType.PlayNote);
+    const ownNotes = ruleRow({ author: { is: { id: '{{ unit.userId }}' } } }, ResourceType.PlayNote);
+
+    for (const scope of ALL_SCOPES) {
+      expect([consentRefusal(anyNote, scope), consentRefusal(ownNotes, scope)]).toEqual(['play-note', 'play-note']);
+    }
+  });
+
   it('refuses a permission on the all subject at every scope', () => {
     for (const scope of ALL_SCOPES) {
       expect(consentRefusal(ruleRow({}, 'all'), scope)).toBe('wildcard-subject');
@@ -658,6 +669,7 @@ describe('judgeConsentDecision refuses before it weighs the risk (#1206)', () =>
       'attendance-only',
       { ...ruleRow({ eventId: '{{ eventId }}' }, ResourceType.EventChatMessage), riskLevel: RiskLevel.High },
     ],
+    ['play-note', { ...ruleRow({}, ResourceType.PlayNote), riskLevel: RiskLevel.High }],
     ['wildcard-subject', { ...ruleRow({}, 'all'), riskLevel: RiskLevel.High }],
   ] as const)('answers %s although the risk is stale too', (verdict, permission) => {
     expect(judgeConsentDecision(permission, stale)).toBe(verdict);

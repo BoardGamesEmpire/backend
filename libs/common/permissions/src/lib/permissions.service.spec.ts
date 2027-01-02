@@ -1276,11 +1276,13 @@ describe('PermissionsService', () => {
         expect(snapshot?.corePermissions).toEqual([]);
       });
 
-      // Install refuses both, and the ability denies the attendance-only types
-      // after every allow, so a decision on either changed after consent. The
-      // snapshot drops it rather than relying on those other guards (#1206).
+      // Install refuses all three, and the ability denies the attendance-only
+      // types and play notes after every allow, so a decision on one of them
+      // changed after consent. The snapshot drops it rather than relying on
+      // those other guards (#1206).
       it.each([
         ['an attendance-only type', 'read:event_chat_message', { subject: 'EventChatMessage' }],
+        ['play notes', 'read:play_note:people', { subject: 'PlayNote' }],
         ['plugin administration', 'manage:plugin', { action: 'manage', subject: 'Plugin' }],
       ] as const)('confers nothing for a granted decision on %s, and warns (#1206)', async (_label, slug, rule) => {
         const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

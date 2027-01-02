@@ -1,5 +1,5 @@
 import type { Permission } from '@bge/database';
-import { Action, ResourceType, RiskLevel } from '@bge/database';
+import { Action, ResourceType, RiskLevel, ROLE_PERMISSION_CATALOG, SystemRole } from '@bge/database';
 import { catalogPermission, makePermission } from '@bge/testing';
 import { Logger } from '@nestjs/common';
 import { AbilityFactory } from '../ability.factory';
@@ -252,6 +252,64 @@ describe('grantablePermissions and mayKeyHold (#1417)', () => {
     expect(mayKeyHold(attendee, readChat.id)).toBe(false);
   });
 
+  // A key reaches its owner's own notes and nobody else's: its ability denies
+  // the rest, so the list offers only what is bound to the author (#2011).
+  it("offers a play note permission bound to its author, and none that reaches someone else's note (#2011)", () => {
+    const onNotes = (name: string, conditions: Permission['conditions'], action: Action = Action.read) =>
+      makePermission({ id: `perm-${name}`, slug: name, action, subject: ResourceType.PlayNote, conditions });
+    const offered = [
+      onNotes('create:play_note', { authorId: '{{ user.id }}', OR: [{ sharing: 'Private' }] }, Action.create),
+      onNotes('read:play_note:own', { authorId: '{{ user.id }}' }),
+    ];
+    const withheld = [
+      onNotes('read:play_note:any', {}),
+      onNotes('read:play_note:people', { sharing: { in: ['People', 'Audience'] } }),
+      // Bound to the author on one branch, and to nobody on the other.
+      onNotes('read:play_note:either', { OR: [{ authorId: '{{ user.id }}' }, { sharing: 'Audience' }] }),
+      onNotes('read:play_note:not-own', { authorId: { not: '{{ user.id }}' } }),
+    ];
+    const noteOwner = makeOwner({ roles: [makeRole('User', [...offered, ...withheld, readGame])] });
+
+    expect(grantablePermissions(noteOwner).map(({ slug }) => slug)).toEqual([
+      'create:play_note',
+      'read:game',
+      'read:play_note:own',
+    ]);
+    expect([...offered, ...withheld].map(({ id }) => mayKeyHold(noteOwner, id))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  // Every household and event role too, so nothing a membership gives is offered.
+  it("offers, of the shipped play note permissions, the ones on the owner's own notes (#2011)", () => {
+    const shipped = (role: SystemRole) => makeRole(role, ROLE_PERMISSION_CATALOG[role].map(catalogPermission));
+    const noteOwner = makeOwner({
+      roles: [shipped(SystemRole.User), shipped(SystemRole.Admin)],
+      householdMember: [{ householdId: 'hh-A', role: shipped(SystemRole.HouseholdOwner) }],
+      eventsAttended: [
+        { eventId: 'e1', role: shipped(SystemRole.EventHost) },
+        { eventId: 'e2', role: shipped(SystemRole.EventParticipant) },
+      ],
+    });
+
+    expect(
+      grantablePermissions(noteOwner)
+        .map(({ slug }) => slug)
+        .filter((slug) => slug.includes(':play_note')),
+    ).toEqual([
+      'create:play_note',
+      'delete:play_note:own',
+      'read:play_note:own',
+      'update:play_note:own',
+      'update:play_note:sharing',
+    ]);
+  });
+
   // Risk adds friction at create and excludes nothing.
   it('offers a Critical permission with its riskLevel', () => {
     const manageSafeHttpPolicy = catalogPermission('manage:safe_http_policy');
@@ -294,9 +352,16 @@ describe('grantablePermissions and mayKeyHold (#1417)', () => {
       }
 
       // A key scope its owner doesn't hold builds nothing: all the key's
-      // ability carries is the denial of the attendance-only types (#1543).
+      // ability carries is the denials of the attendance-only types (#1543)
+      // and of other people's play notes (#2011).
       expect(factory.createForApiKey(owner, keyScopedTo(notHeld)).rules).toEqual([
         { action: Action.manage, subject: ResourceType.EventChatMessage, inverted: true },
+        {
+          action: Action.manage,
+          subject: ResourceType.PlayNote,
+          conditions: { authorId: { not: owner.id } },
+          inverted: true,
+        },
       ]);
     });
 

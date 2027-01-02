@@ -1,4 +1,4 @@
-import type { PlayEditing, PrismaClient, Reach, User } from '@bge/database';
+import type { PlayEditing, PlayNoteSharing, PrismaClient, Reach, User } from '@bge/database';
 import { EventParticipationStatus, PlayRole, SystemRole } from '@bge/database';
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
@@ -32,11 +32,18 @@ export async function arrangeUser(prisma: PrismaClient): Promise<string> {
   return id;
 }
 
-/** Someone holding `User`, as every signed-in user does, in the shape the shared friendship helpers take. */
-export async function arrangeSignedInUser(prisma: PrismaClient): Promise<{ user: User }> {
+/**
+ * Someone holding `User`, as every signed-in user does, in the shape the shared
+ * friendship helpers take. Given `roles`, they hold those instead: an elevated
+ * user keeps `User` beside the role, and an anonymous user never has it.
+ */
+export async function arrangeSignedInUser(
+  prisma: PrismaClient,
+  roles: readonly SystemRole[] = [SystemRole.User],
+): Promise<{ user: User }> {
   const user = await prisma.user.update({
     where: { id: await arrangeUser(prisma) },
-    data: { roles: { create: { role: { connect: { name: SystemRole.User } } } } },
+    data: { roles: { create: roles.map((name) => ({ role: { connect: { name } } })) } },
   });
 
   return { user };
@@ -136,6 +143,32 @@ export async function arrangePlay(prisma: PrismaClient, given: PlayArranged): Pr
 
     return playId;
   });
+}
+
+export interface NoteArranged {
+  readonly authorId: string;
+
+  /** The game it is found under: its play's, unless given another. */
+  readonly platformGameId?: string;
+
+  readonly playId: string;
+  readonly sharing?: PlayNoteSharing;
+  readonly sideId?: string;
+  readonly text?: string;
+}
+
+/** A play note as a create path will store it, private unless given a sharing (#2011). */
+export async function arrangeNote(prisma: PrismaClient, given: NoteArranged): Promise<string> {
+  const { platformGameId } = await prisma.play.findUniqueOrThrow({
+    where: { id: given.playId },
+    select: { platformGameId: true },
+  });
+  const { id } = await prisma.playNote.create({
+    data: { platformGameId, text: 'Try the other door next time.', ...given },
+    select: { id: true },
+  });
+
+  return id;
 }
 
 /** A calendar day, as Prisma takes a `date` column: UTC midnight of it. */

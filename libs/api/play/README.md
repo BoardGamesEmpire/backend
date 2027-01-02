@@ -11,6 +11,9 @@ A play's result belongs to its **sides**, and a game paused and finished another
 - **`resolvePlayerOutcome`** gives one player's outcome.
 - **`playDuration`** totals the recorded lengths of a play's sittings, in minutes.
 - **`scoreTotals`** totals each side's score parts, and says whether the total is the side's final score.
+- **`sharingOf`** says who a play note is shared with now.
+- **`makeNotesPrivate`** makes someone's notes private when they are taken off a play.
+- **`sharingChangeWhere`** gives the `where` of a write that changes who a note is shared with.
 
 ## How an outcome is read
 
@@ -47,6 +50,30 @@ A play's log is the shared, ordered account of what happened in it (#2010). The 
 
 Whoever can edit the play writes its log and removes entries from it, as part of the shared record. Staff can delete a play and can't edit one, so Admin and Moderator hold `delete:play_log_entry:moderate` to remove an entry from any play's log.
 
+## Play notes
+
+A play note is what one person writes about a play they are on (#2011). The model is `PlayNote`. It isn't part of the shared record, so the editing level doesn't matter: any registered user on a locked play writes one, whatever their role and whether or not they accepted.
+
+| Level      | Who reads it, besides its author                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Private`  | Nobody, the elevated users included. `docs/adr/0012-only-its-author-reads-a-private-play-note.md` says why.                                                     |
+| `Side`     | The people on the side it was shared with. Whoever recorded, hosts or looks after the play doesn't unless they are on it, since they may be playing against it. |
+| `People`   | Whoever sees the play when it is limited to the people on it.                                                                                                   |
+| `Audience` | Everyone who can see the play.                                                                                                                                  |
+
+The elevated users read and remove any shared note. Only its author edits one or changes who it is shared with, and nobody writes one in someone else's name, the Owner included. Whoever controls the play's access removes a note shared with `People` or `Audience`, and so do its household's owners and admins. At an event the play was at, its hosts, organizers and moderators remove an `Audience` note they can read.
+
+The rules are permission conditions, under Play notes in the permission catalog. The routes come with #2123. Code that works with notes has to do these things:
+
+- **Use `sharingOf`, never `sharing` alone.** Deleting a play keeps its notes, and deleting a side keeps the notes shared with it. Each leaves `sharing` as it was, and the note is private from then on.
+- **Call `makeNotesPrivate` when taking someone off a play,** in the same transaction. They keep their notes, and can edit and delete them, and can't share one again.
+- **Ask `update:play_note:sharing` of the note as it will be,** naming `sharing` and `sideId`. Put `sharingChangeWhere` in the write's `where`, never that permission's conditions: asked of the stored note, they refuse an author whose note was shared with a side they have left, and they couldn't take it back.
+- **Look a side up by its play and its id together** before asking about a note shared with it. The permission tests who is on the side and not whose play it is, so a side of another play the author is on passes it, and the write then fails on a foreign key.
+- **Lock the author's place on the play before sharing a note, and before taking them off.** Otherwise the two can cross, and leave a note shared by someone who is no longer on the play.
+- **Read notes through their own query, never in a play's `include`.** The ability's conditions don't reach an `include`.
+- **Load a note to check with its `play`, as below, and its `side` with that side's `players`.**
+- **Move the notes when merging two sides.** A note stays with the side it was shared with, even when its author moves to another. Deleting that side makes the note private.
+
 ## Who can see and edit a play
 
 `GLOSSARY.md` defines the **play audience** and the **editing level**. The rules are permission conditions in `libs/database/src/lib/catalog/permission.catalog.ts`, under Plays (#2008). Code that checks a play has to do five things:
@@ -65,4 +92,4 @@ Deleting a household or an event keeps its row, so a play still names it. A play
 
 ## Tests
 
-`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`, and the log by `play-log-schema.spec.ts`. Who can see and edit one is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`.
+`npm run nx -- run play:test`. How plays are stored is held by `apps/api-e2e/src/database/play-schema.spec.ts` and `play-results.spec.ts`, their scores by `play-score-schema.spec.ts` and `play-scores.spec.ts`, the log by `play-log-schema.spec.ts`, and the notes by `play-note-schema.spec.ts`. Who can see and edit a play is held by `apps/api-e2e/src/permissions/play-access.spec.ts`, against a real database, and by `libs/common/permissions/src/lib/play-conditions.spec.ts`. `play-note-access.spec.ts` and `play-note-conditions.spec.ts`, beside them, hold who reads, writes, shares and removes a note.

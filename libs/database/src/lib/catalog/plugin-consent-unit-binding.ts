@@ -1,6 +1,6 @@
 import * as Mustache from 'mustache';
 import type { RiskLevel } from '../client';
-import { PluginGrantScope } from '../client';
+import { PluginGrantScope, ResourceType } from '../client';
 import { UNIT_ID_COLUMNS } from '../generated/unit-id-columns';
 import { riskCovers } from '../utils/risk-ordering';
 import { isAttendanceOnly } from './attendance-only';
@@ -172,16 +172,20 @@ export function isWildcardSubject(permission: { readonly subject: string }): boo
  * - `attendance-only`: the permission is on a resource type only event
  *   attendance reaches (`isAttendanceOnly`, #1543). No plugin attends an
  *   event, and its ability denies the type after every allow.
+ * - `play-note`: the permission is on play notes (#2011). A note is its
+ *   author's own words, and no plugin reaches one: its ability denies the type
+ *   after every allow, the consenting user's own notes included.
  * - `wildcard-subject`: the permission is written against every resource type
  *   ({@link isWildcardSubject}).
  * - `unit-unbound`: a household or user decision on a permission that unit's
  *   consent cannot bind to the unit ({@link bindsConsentUnit}).
  *
- * Consent refuses all four when it is given, so a decided permission carrying
+ * Consent refuses all five when it is given, so a decided permission carrying
  * one changed after consent: in a newer version of the server, or by the
  * Owner's edit (#772).
  */
-export type ConsentRefusal = 'attendance-only' | 'plugin-administration' | 'unit-unbound' | 'wildcard-subject';
+export type ConsentRefusal =
+  'attendance-only' | 'plugin-administration' | 'play-note' | 'unit-unbound' | 'wildcard-subject';
 
 /**
  * What a consent decision does with a permission's risk: `stale-consent` when
@@ -209,6 +213,10 @@ export function consentRefusal(
 
   if (isAttendanceOnly(permission.subject)) {
     return 'attendance-only';
+  }
+
+  if (permission.subject === ResourceType.PlayNote) {
+    return 'play-note';
   }
 
   if (isWildcardSubject(permission)) {

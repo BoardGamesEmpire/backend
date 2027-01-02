@@ -1,0 +1,58 @@
+/**
+ * One person's own words about a play, private until they share them (#2011).
+ * It isn't part of the shared record, and no read of a play includes it. CHECK
+ * constraints in the migration refuse a note that says nothing, and a side on a
+ * note that isn't shared with one.
+ * Never read `sharing` alone: a note is private once its play is gone, and once
+ * the side it was shared with is. `sharingOf` in `@bge/play` answers both.
+ */
+model PlayNote {
+  id String @id @default(cuid(2))
+
+  // Deleting the account deletes its notes.
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId String @map("author_id")
+
+  text    String
+  sharing PlayNoteSharing @default(Private)
+
+  // The game it is found under, so its author sees it again when they next play
+  // that game.
+  platformGame   PlatformGame @relation(fields: [platformGameId], references: [id])
+  platformGameId String       @map("platform_game_id")
+
+  // The key carries the play's game, so the two always agree, and a corrected
+  // game corrects the note's. Deleting the play keeps the note and its game:
+  // the migration clears `play_id` alone, which a model can't say. Prisma warns
+  // that `SetNull` meets a required column here, and that is why it never does.
+  play   Play?   @relation(fields: [playId, platformGameId], references: [id, platformGameId], onDelete: SetNull, onUpdate: Cascade)
+  playId String? @map("play_id")
+
+  // The side it was shared with, which it stays with when its author moves to
+  // another (#2011). The key carries the play, so it is one of the play's own.
+  // Deleting the side clears `side_id` alone, by hand as above. Deleting the
+  // play can leave it set, beside a play that is null.
+  side   PlaySide? @relation(fields: [playId, sideId], references: [playId, id], onDelete: SetNull, onUpdate: NoAction)
+  sideId String?   @map("side_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // A person's notes on a game.
+  @@index([authorId, platformGameId])
+  @@index([playId])
+  @@index([sideId])
+  @@map("play_notes")
+}
+
+/**
+ * Who a play note is shared with, narrowest first.
+ */
+enum PlayNoteSharing {
+  Private // its author alone
+  Side // the people on the side it was shared with, who may be playing against its author by now
+  People // whoever sees the play when it is limited to the people on it
+  Audience // everyone who can see the play
+
+  @@map("play_note_sharing_levels")
+}

@@ -45,6 +45,7 @@ import { CLEARED_UPDATE_CHECK_RESULT } from '../update-check/update-check-readin
 import { CLEARED_STAGED_UPDATE } from '../update/staged-update.columns';
 import {
   collectAttendanceOnlyViolations,
+  collectPlayNoteViolations,
   collectUnboundedUnitConsentViolations,
   collectWildcardSubjectViolations,
   compareExactReentry,
@@ -486,6 +487,7 @@ export class PluginInstallerService {
     const [violation] = [
       ...collectWildcardSubjectViolations(validated, corePermissions),
       ...collectAttendanceOnlyViolations(validated, corePermissions),
+      ...collectPlayNoteViolations(validated, corePermissions),
       ...collectUnboundedUnitConsentViolations(validated, corePermissions),
     ];
 

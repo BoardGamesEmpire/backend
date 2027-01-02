@@ -664,8 +664,8 @@ export class PermissionsService {
    *   reading.
    *
    * On a core permission, every per-decision check is `judgeConsentDecision`'s:
-   * plugin administration, an attendance-only type, the wildcard subject, unit
-   * binding and risk. The permission catalog's count of the consent decisions
+   * plugin administration, an attendance-only type, play notes, the wildcard
+   * subject, unit binding and risk. The permission catalog's count of the consent decisions
    * an edit stops conferring (#772) and the plugin runtime's consent standing
    * apply it too (#1206). A declared permission takes `judgeConsentRisk` alone.
    *
@@ -879,6 +879,14 @@ export class PermissionsService {
           this.logger.warn(
             `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' at ${grant.scopeType} scope is on a type ` +
               'only event attendance reaches; conferring nothing',
+          );
+          break;
+        case 'play-note':
+          // Install refuses it, and the ability denies play notes after every
+          // allow anyway, so the permission changed after consent (#2011).
+          this.logger.warn(
+            `Plugin ${pluginId} consent decision on '${grant.permissionSlug}' at ${grant.scopeType} scope is on play ` +
+              'notes, which no plugin may reach; conferring nothing',
           );
           break;
         case 'plugin-administration':

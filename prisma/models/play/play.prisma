@@ -61,6 +61,11 @@ model Play {
   // What happened in it, in order (#2010).
   logEntries PlayLogEntry[]
 
+  // What people wrote about it for themselves (#2011). Never include these in a
+  // read of a play: they are read through their own query, where the rules that
+  // keep a private note private apply.
+  notes PlayNote[]
+
   // The sitting that says which event the play is at now, so an event role
   // reaches the play through one related record (#2007). The key carries the
   // play, so it can only name one of the play's own sittings. It is written
@@ -72,6 +77,8 @@ model Play {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([id, currentSittingId])
+  // What a note's key to its play references (#2011).
+  @@unique([id, platformGameId])
   @@index([platformGameId])
   @@index([releaseId])
   @@index([householdId])

@@ -277,7 +277,7 @@ A role a user holds within one household or one event, whose permissions reach o
 _Avoid_: membership role, attendee role
 
 **Owner**:
-The server-wide role with full control of a server (except event chats it does not attend, #1553). Every other owner is qualified: household owner, key owner, owner of a record.
+The server-wide role with full control of a server (except event chats it does not attend, #1553, and other people's private play notes, #2011). Every other owner is qualified: household owner, key owner, owner of a record.
 _Avoid_: system owner, site owner, server owner; owner on its own for anything but this role
 
 **Staff**:
@@ -289,7 +289,7 @@ Holders of the Owner or Admin role, who install plugins and decide server-wide c
 _Avoid_: admins on its own
 
 **Moderator**:
-A server-wide role for keeping content in order: it can read everything (except event chats it does not attend, #1553) and remove or correct content, but cannot change the server's settings.
+A server-wide role for keeping content in order: it can read everything (except event chats it does not attend, #1553, and other people's private play notes, #2011) and remove or correct content, but cannot change the server's settings.
 _Avoid_: moderator on its own for the event role (say event moderator)
 
 **Elevation**:
@@ -1006,7 +1006,7 @@ Planned: the shared, ordered account of what happened in a play, such as an elim
 _Avoid_: audit log (what happened on the server), play notes
 
 **Play note**:
-Planned: what one person writes about a play they took part in or watched. It is private unless its author shares it.
+Planned: what one person writes about a play they took part in or watched. It is private, read by its author alone, unless they share it. They can share it with their side, with the people on the play, which also shows it to whoever can see a play limited to them, or with everyone who can see the play.
 _Avoid_: comment; play log (for one person's own words)
 
 **Play audience**:
