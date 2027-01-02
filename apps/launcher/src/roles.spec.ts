@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseRoles, ROLE_APPS, roleBundlePath, RoleSelectionError } from './roles';
 
-const ACCEPTED = 'Accepted roles: api, worker, gateway-fetch, coordinator.';
+const ACCEPTED = 'Accepted roles: api, worker, gateway-worker, coordinator.';
 
 describe('parseRoles', () => {
   it('accepts one known role', () => {
-    expect(parseRoles('gateway-fetch')).toEqual(['gateway-fetch']);
+    expect(parseRoles('gateway-worker')).toEqual(['gateway-worker']);
   });
 
   it.each([
@@ -17,7 +17,7 @@ describe('parseRoles', () => {
     expect(() => parseRoles(value)).toThrow(new RoleSelectionError(message));
   });
 
-  it.each(['web', 'API', 'gateway-worker'])('refuses the unknown role %p by name', (value) => {
+  it.each(['web', 'API', 'gateway-fetch'])('refuses the unknown role %p by name', (value) => {
     expect(() => parseRoles(value)).toThrow(
       new RoleSelectionError(`BGE_ROLES names an unknown role, "${value}". ${ACCEPTED}`),
     );
@@ -55,7 +55,7 @@ describe('roleBundlePath', () => {
   it.each([
     ['api', '/app/apps/api/dist/main.js'],
     ['worker', '/app/apps/worker/dist/main.js'],
-    ['gateway-fetch', '/app/apps/gateway-worker/dist/main.js'],
+    ['gateway-worker', '/app/apps/gateway-worker/dist/main.js'],
     ['coordinator', '/app/apps/gateway-coordinator/dist/main.js'],
   ] as const)('runs %s from %s, beside the launcher', (role, bundle) => {
     expect(roleBundlePath(role, '/app/apps/launcher/dist')).toBe(bundle);

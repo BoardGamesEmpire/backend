@@ -42,9 +42,8 @@ const server = [
   entry('BGE_ROLES', 'server', PROCESS_ROLES, {
     requiredInProduction: true,
     // The keys of ROLE_APPS in apps/launcher/src/roles.ts.
-    allowed: ['api', 'worker', 'gateway-fetch', 'coordinator'],
-    description:
-      'Which process role the BGE image runs in this container: exactly one, for now. gateway-fetch is the gateway worker.',
+    allowed: ['api', 'worker', 'gateway-worker', 'coordinator'],
+    description: 'Which process role the BGE image runs in this container: exactly one, for now.',
   }),
 ];
 

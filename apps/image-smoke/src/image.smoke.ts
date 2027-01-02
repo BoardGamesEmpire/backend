@@ -208,7 +208,7 @@ describe('the BGE images, run as the split profile', () => {
       expect(withinAnHourOrUntimed.unfilterableSources).toBeUndefined();
     });
 
-    it('imports a game: gateway-fetch fetches it, and the worker stores it', async () => {
+    it('imports a game: the gateway worker fetches it, and the worker stores it', async () => {
       const current = required(session, 'session');
       const { batchId } = await startImport(
         stack.baseUrl,
@@ -307,9 +307,9 @@ describe('the BGE images, run as the split profile', () => {
      * Each one stops before the servers it calls, which a stop of all seven at
      * once doesn't promise: they depend on nothing but Postgres and Redis. The
      * api pings the coordinator every minute and logs an error when a ping
-     * fails, and the coordinator and gateway-fetch call the gateways.
+     * fails, and the coordinator and gateway worker call the gateways.
      */
-    const STOP_ORDER = [['api'], ['worker', 'gateway-fetch', 'coordinator'], GATEWAYS];
+    const STOP_ORDER = [['api'], ['worker', 'gateway-worker', 'coordinator'], GATEWAYS];
 
     it('kept every role and gateway running, with no restarts', async () => {
       const states = await Promise.all(SERVICES.map((service) => stack.state(service)));

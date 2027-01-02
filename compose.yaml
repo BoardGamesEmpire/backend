@@ -147,11 +147,11 @@ services:
       - media:/var/lib/bge/media
 
   # No healthcheck, for the same reason as the worker.
-  gateway-fetch:
+  gateway-worker:
     <<: *bge
     environment:
       <<: *bge-environment
-      BGE_ROLES: gateway-fetch
+      BGE_ROLES: gateway-worker
       # Where it publishes live topic frames (#1538).
       REDIS_WEBSOCKET_HOST: redis
       # A plugin DataGateway runs in the coordinator, and this role reaches it

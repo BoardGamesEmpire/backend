@@ -93,11 +93,11 @@
       "allowed": [
         "api",
         "worker",
-        "gateway-fetch",
+        "gateway-worker",
         "coordinator"
       ],
       "default": null,
-      "description": "Which process role the BGE image runs in this container: exactly one, for now. gateway-fetch is the gateway worker.",
+      "description": "Which process role the BGE image runs in this container: exactly one, for now.",
       "secret": false
     },
     {
