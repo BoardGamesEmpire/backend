@@ -27,6 +27,10 @@ export interface ReadMediaEnvelope {
   readonly media: MediaObjectWire;
 }
 
+export interface AttachMediaEnvelope {
+  readonly attachment: { readonly attachmentId: string; readonly mediaId: string };
+}
+
 const fail = envelopeFailure('apps/api-e2e/src/media/media-wire.ts');
 
 function asMediaObject(value: unknown): MediaObjectWire | undefined {
@@ -85,4 +89,18 @@ export function readMediaEnvelope(response: HttpResponseLike, request: RequestDe
   }
 
   return { media };
+}
+
+/** `POST /api/media/:id/attach`: `{ attachment }`, the media lib's `LinkResult`. */
+export function attachMediaEnvelope(response: HttpResponseLike, request: RequestDescription): AttachMediaEnvelope {
+  if (!isRecord(response.body) || !isRecord(response.body['attachment'])) {
+    return fail("it carried no 'attachment' object", request, response);
+  }
+
+  const { attachmentId, mediaId } = response.body['attachment'];
+  if (typeof attachmentId !== 'string' || typeof mediaId !== 'string' || mediaId.length === 0) {
+    return fail("its attachment carried no string 'attachmentId' and 'mediaId'", request, response);
+  }
+
+  return { attachment: { attachmentId, mediaId } };
 }
