@@ -35,13 +35,13 @@ describe('StoredActiveManifestReader (#577, #1151)', () => {
   });
 
   it('answers the active manifest, mapping each requested permission to its decision scope', () => {
-    const result = reader.read({ slug: 'demo-sink', version: '1.2.0', manifestJson: manifest });
+    const result = reader.read({ slug: 'acme.demo-sink', version: '1.2.0', manifestJson: manifest });
 
     expect(result).toEqual({
       valid: true,
       manifest: expect.objectContaining({
         requested: [
-          { slug: 'plugin|demo-sink|manage:digest', scopeType: PluginGrantScope.Server },
+          { slug: 'plugin|acme.demo-sink|manage:digest', scopeType: PluginGrantScope.Server },
           { slug: 'read:game:public', scopeType: PluginGrantScope.Household },
         ],
         householdSurface: true,
@@ -50,7 +50,7 @@ describe('StoredActiveManifestReader (#577, #1151)', () => {
   });
 
   it('answers a manifest whose settings parts judge documents (#1151, #581)', () => {
-    const result = reader.read({ slug: 'demo-sink', version: '1.2.0', manifestJson: manifest });
+    const result = reader.read({ slug: 'acme.demo-sink', version: '1.2.0', manifestJson: manifest });
     const held = (document: unknown) => ({ document, secrets: new Set<string>() });
 
     // The household part types channel as a string.
@@ -60,7 +60,7 @@ describe('StoredActiveManifestReader (#577, #1151)', () => {
   });
 
   it('reports a manifest whose version disagrees with the row as invalid', () => {
-    const result = reader.read({ slug: 'demo-sink', version: '9.9.9', manifestJson: manifest });
+    const result = reader.read({ slug: 'acme.demo-sink', version: '9.9.9', manifestJson: manifest });
 
     expect(result).toEqual({ valid: false, detail: expect.stringContaining("'9.9.9'") });
   });

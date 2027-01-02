@@ -88,7 +88,7 @@ describe('issue texts (real catalog, #1173)', () => {
   });
 
   it.each([...PLUGIN_SECRET_ISSUE_KEYWORDS])('%s', (keyword) => {
-    const issue = pluginSecretIssue('demo-sink', 'apiKey', keyword);
+    const issue = pluginSecretIssue('acme.demo-sink', 'apiKey', keyword);
 
     expectText(presentSettingsIssues([issue])[0]?.message, issue.message);
   });
@@ -96,7 +96,7 @@ describe('issue texts (real catalog, #1173)', () => {
   /** The issue `keyword` raises for `value` under `rule`. */
   const raise = (keyword: string, rule: Record<string, unknown>, value: unknown): PluginConfigIssue | undefined =>
     new PluginConfigSchemaService()
-      .validate({ slug: 'demo-sink', version: '1.0.0', schema: rule, config: value as Record<string, unknown> })
+      .validate({ slug: 'acme.demo-sink', version: '1.0.0', schema: rule, config: value as Record<string, unknown> })
       .find((issue) => issue.keyword === keyword);
 
   it.each<[string, Record<string, unknown>, unknown]>([
@@ -193,7 +193,7 @@ describe('issue texts (real catalog, #1173)', () => {
 
   it('every rule a name breaks says the name is refused', () => {
     const issues = new PluginConfigSchemaService().validate({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.0.0',
       schema: { propertyNames: { maxLength: 10 } },
       config: { averylongsettingname: 'x' },

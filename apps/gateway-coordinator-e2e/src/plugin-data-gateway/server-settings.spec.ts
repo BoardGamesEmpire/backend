@@ -11,9 +11,9 @@ import { writeServerSecrets } from '../support/server-secrets';
 import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
-const SLUG = 'unsettled-gateway';
+const SLUG = 'e2e.unsettled-gateway';
 
-const SECRET_SLUG = 'secret-gateway';
+const SECRET_SLUG = 'e2e.secret-gateway';
 
 /** A settings schema the install's empty server settings fail: it requires a property. */
 const SETTINGS_SCHEMA = {

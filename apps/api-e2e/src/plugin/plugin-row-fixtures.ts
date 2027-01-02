@@ -30,7 +30,7 @@ export const FIXTURE_ACT_ID = 'e2e-fixture-act';
 export function pluginRowData(
   overrides: Partial<Prisma.PluginUncheckedCreateInput> = {},
 ): Prisma.PluginUncheckedCreateInput {
-  const slug = overrides.slug ?? `plugin-row-${randomUUID()}`;
+  const slug = overrides.slug ?? `e2e.plugin-row-${randomUUID()}`;
   const version = overrides.version ?? '1.0.0';
 
   return {

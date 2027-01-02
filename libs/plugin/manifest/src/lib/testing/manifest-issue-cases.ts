@@ -87,13 +87,13 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
   },
   {
     code: ManifestErrorCode.EVENT_EMIT_DUPLICATE,
-    manifest: buildPluginManifest({ events: { emits: ['plugin.demo-sink.sent', 'plugin.demo-sink.sent'] } }),
-    params: { name: 'plugin.demo-sink.sent' },
+    manifest: buildPluginManifest({ events: { emits: ['plugin.acme.demo-sink.sent', 'plugin.acme.demo-sink.sent'] } }),
+    params: { name: 'plugin.acme.demo-sink.sent' },
   },
   {
     code: ManifestErrorCode.EVENT_EMIT_NAMESPACE,
     manifest: buildPluginManifest({ events: { emits: ['game.created'] } }),
-    params: { name: 'game.created', prefix: 'plugin.demo-sink.' },
+    params: { name: 'game.created', prefix: 'plugin.acme.demo-sink.' },
   },
   {
     code: ManifestErrorCode.EVENT_NAME_INVALID,
@@ -180,8 +180,8 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
   {
     code: ManifestErrorCode.PERMISSION_CHECK_SHAPE,
     label: 'prefixed',
-    manifest: withChecks([{ slug: 'plugin:demo-sink:read', required: false, reason: REASON }]),
-    params: { slug: 'plugin:demo-sink:read', reason: 'prefixed' },
+    manifest: withChecks([{ slug: 'plugin:acme.demo-sink:read', required: false, reason: REASON }]),
+    params: { slug: 'plugin:acme.demo-sink:read', reason: 'prefixed' },
   },
   {
     code: ManifestErrorCode.PERMISSION_CHECK_SHAPE,
@@ -202,18 +202,20 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
   },
   {
     code: ManifestErrorCode.QUEUE_DUPLICATE,
-    manifest: buildPluginManifest({ jobs: { queues: ['plugin.demo-sink.digest', 'plugin.demo-sink.digest'] } }),
-    params: { name: 'plugin.demo-sink.digest' },
+    manifest: buildPluginManifest({
+      jobs: { queues: ['plugin.acme.demo-sink.digest', 'plugin.acme.demo-sink.digest'] },
+    }),
+    params: { name: 'plugin.acme.demo-sink.digest' },
   },
   {
     code: ManifestErrorCode.QUEUE_NAMESPACE,
     manifest: buildPluginManifest({ jobs: { queues: ['digest'] } }),
-    params: { name: 'digest', prefix: 'plugin.demo-sink.' },
+    params: { name: 'digest', prefix: 'plugin.acme.demo-sink.' },
   },
   {
     code: ManifestErrorCode.QUEUE_NAME_INVALID,
-    manifest: buildPluginManifest({ jobs: { queues: ['plugin.demo-sink.My:Queue'] } }),
-    params: { name: 'plugin.demo-sink.My:Queue', prefix: 'plugin.demo-sink.' },
+    manifest: buildPluginManifest({ jobs: { queues: ['plugin.acme.demo-sink.My:Queue'] } }),
+    params: { name: 'plugin.acme.demo-sink.My:Queue', prefix: 'plugin.acme.demo-sink.' },
   },
   {
     code: ManifestErrorCode.REASON_TRIVIAL,
@@ -349,8 +351,8 @@ export const manifestIssueCases = (): readonly ManifestIssueCase[] => [
   },
   {
     code: ManifestErrorCode.SLUG_RESERVED,
-    manifest: buildPluginManifest({ slug: 'installed' }),
-    params: { slug: 'installed' },
+    manifest: buildPluginManifest({ slug: 'installed.demo-sink' }),
+    params: { slug: 'installed.demo-sink', author: 'installed' },
   },
   {
     code: ManifestErrorCode.TOPIC_NAME_DUPLICATE,

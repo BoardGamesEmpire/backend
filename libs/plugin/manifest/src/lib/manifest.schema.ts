@@ -96,7 +96,12 @@ export const pluginUnitSettingsSchema = z.strictObject({
 });
 
 export const pluginManifestSchema = z.strictObject({
-  slug: z.string().regex(PLUGIN_SLUG_PATTERN),
+  slug: z
+    .string()
+    .regex(
+      PLUGIN_SLUG_PATTERN,
+      "must be '<author>.<name>': the plugin author's GitHub handle in lowercase, a dot, then the plugin's own name",
+    ),
   version: z.string().min(5),
   /** Semver RANGE — validity of the range and satisfaction against the running BGE version are semantic. */
   bgeCompat: z.string().min(1),

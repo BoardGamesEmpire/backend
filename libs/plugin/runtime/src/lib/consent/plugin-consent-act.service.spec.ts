@@ -42,7 +42,7 @@ import type { PluginConsentCheckClassifier } from './plugin-consent-check-classi
 describe('PluginConsentActService', () => {
   const options = buildPluginModuleOptions();
 
-  const REQUIRED = 'plugin|demo-sink|manage:digest';
+  const REQUIRED = 'plugin|acme.demo-sink|manage:digest';
   const OPTIONAL = 'update:calendar';
   const USER_OPTIONAL = 'read:public_content';
   const STAGED_NEW = 'feedback:read';
@@ -103,7 +103,7 @@ describe('PluginConsentActService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
@@ -229,7 +229,7 @@ describe('PluginConsentActService', () => {
   const USER_UNIT = { scopeType: 'User', userId: 'user-1' } as const;
 
   const householdSwitchOn: SwitchOnInput = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     unit: HOUSEHOLD_UNIT,
     actorId: 'admin-1',
     manifestSha256: ACTIVE_SHA,
@@ -237,7 +237,7 @@ describe('PluginConsentActService', () => {
   };
 
   const householdToggle: ConsentActInput = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     unit: HOUSEHOLD_UNIT,
     actorId: 'admin-1',
     manifestSha256: ACTIVE_SHA,
@@ -451,7 +451,7 @@ describe('PluginConsentActService', () => {
       expect(act).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           scopeType: PluginGrantScope.Household,
           scopeId: 'hh-1',
           kind: 'SwitchOn',
@@ -560,7 +560,7 @@ describe('PluginConsentActService', () => {
 
     it("a user's switch-on creates their unit enablement (#1150)", async () => {
       const result = await service.switchOn({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit: USER_UNIT,
         actorId: 'user-1',
         manifestSha256: ACTIVE_SHA,
@@ -618,14 +618,14 @@ describe('PluginConsentActService', () => {
 
       await expect(
         service.switchOn({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           unit: USER_UNIT,
           actorId: 'user-1',
           manifestSha256: ACTIVE_SHA,
           answers: [],
         }),
       ).rejects.toEqual(
-        expect.objectContaining({ constructor: PluginConsentActNoUserScopeError, pluginSlug: 'demo-sink' }),
+        expect.objectContaining({ constructor: PluginConsentActNoUserScopeError, pluginSlug: 'acme.demo-sink' }),
       );
       expect(db.$transaction).not.toHaveBeenCalled();
       expectNothingWritten();
@@ -638,7 +638,7 @@ describe('PluginConsentActService', () => {
     it('a user cannot switch a plugin on for someone else (#1150)', async () => {
       await expect(
         service.switchOn({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           unit: USER_UNIT,
           actorId: 'user-2',
           manifestSha256: ACTIVE_SHA,
@@ -661,7 +661,7 @@ describe('PluginConsentActService', () => {
       const USER_SCHEMA = { type: 'object', properties: { digestDay: { type: 'string' } } };
 
       const userSwitchOn: SwitchOnInput = {
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit: USER_UNIT,
         actorId: 'user-1',
         manifestSha256: ACTIVE_SHA,
@@ -719,7 +719,7 @@ describe('PluginConsentActService', () => {
         );
         const documentRequired = expect.objectContaining({
           constructor: PluginUnitConfigRequiredError,
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           issues: [],
           documentRequired: true,
         });
@@ -829,7 +829,7 @@ describe('PluginConsentActService', () => {
 
       it('refuses settings sent to a plugin whose manifest has no user part, before any lock (#228)', async () => {
         await expect(service.switchOn({ ...userSwitchOn, config: { digestDay: 'monday' } })).rejects.toEqual(
-          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'demo-sink', part: 'user' }),
+          expect.objectContaining({ constructor: PluginSettingsUndeclaredError, slug: 'acme.demo-sink', part: 'user' }),
         );
         expect(db.$transaction).not.toHaveBeenCalled();
         expectNothingWritten();
@@ -961,7 +961,7 @@ describe('PluginConsentActService', () => {
         ).rejects.toEqual(
           expect.objectContaining({
             constructor: PluginSettingsUndeclaredError,
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             part: 'household',
           }),
         );
@@ -1199,7 +1199,7 @@ describe('PluginConsentActService', () => {
       const REJECTED_SERVER_DOCUMENT = { webhookUrl: 42 };
 
       const userSwitchOn: SwitchOnInput = {
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit: USER_UNIT,
         actorId: 'user-1',
         manifestSha256: ACTIVE_SHA,
@@ -1208,7 +1208,7 @@ describe('PluginConsentActService', () => {
 
       const serverRefusal = expect.objectContaining({
         constructor: PluginServerSettingsRequiredError,
-        pluginSlug: 'demo-sink',
+        pluginSlug: 'acme.demo-sink',
       });
 
       beforeEach(() => {
@@ -1311,7 +1311,7 @@ describe('PluginConsentActService', () => {
       const secret = (name: string) => ({ name, label: { en: name }, required: true });
       const serverRefusal = expect.objectContaining({
         constructor: PluginServerSettingsRequiredError,
-        pluginSlug: 'demo-sink',
+        pluginSlug: 'acme.demo-sink',
       });
 
       /** The secret names the store answers, one answer per read, in order; each read is recorded. */

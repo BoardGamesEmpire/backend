@@ -46,7 +46,7 @@ export const writePluginFixture = async (parentDir: string, options: PluginFixtu
     typeof options.manifest === 'string'
       ? undefined
       : buildPluginManifest({ bgeCompat: ANY_BGE_VERSION, ...options.manifest });
-  const name = manifest?.slug ?? 'demo-sink';
+  const name = manifest?.slug ?? 'acme.demo-sink';
   const version = manifest?.version ?? '1.2.0';
   const packageJson = {
     files: ['dist'],

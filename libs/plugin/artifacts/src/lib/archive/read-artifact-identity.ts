@@ -23,9 +23,9 @@ export interface ArtifactIdentity {
 /**
  * The slug and version an extracted plugin artifact declares. Refuses a
  * manifest that is missing, not JSON, or whose slug is not a valid plugin slug
- * (`manifest-slug`), so a slug can never be a path. The version is read here
- * too, so a receipt from a registry entry can refuse another version before
- * anything is placed (#1097).
+ * (`manifest-slug`), so a slug can never be a path: its one dot stands between
+ * two names (#1102). The version is read here too, so a receipt from a registry
+ * entry can refuse another version before anything is placed (#1097).
  *
  * The runtime lib reads a manifest whole and sets no cap, so this one does: a
  * manifest over the archive rules' manifest cap is never read into memory

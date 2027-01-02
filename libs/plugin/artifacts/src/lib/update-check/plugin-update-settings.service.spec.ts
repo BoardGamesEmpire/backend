@@ -17,7 +17,7 @@ const { Stable, Beta, Dev } = PluginReleaseChannel;
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   id: 'plugin-1',
-  slug: 'digest',
+  slug: 'acme.digest',
   extraReleaseChannels: [],
   updateCheckEnabled: false,
   uninstalledAt: null,
@@ -31,7 +31,7 @@ describe('PluginUpdateSettingsService (#1099)', () => {
   let service: PluginUpdateSettingsService;
   let order: string[];
 
-  const set = (channels: PluginReleaseChannel[], slug = 'digest') =>
+  const set = (channels: PluginReleaseChannel[], slug = 'acme.digest') =>
     service.setExtraReleaseChannels({ actorId: ADMIN, slug, channels });
 
   /** The row as the write leaves it, after the locked read. */
@@ -113,13 +113,13 @@ describe('PluginUpdateSettingsService (#1099)', () => {
     expect(event).toBeInstanceOf(PluginUpdateSettingsChangedEvent);
     expect(event.before).toEqual({
       id: 'plugin-1',
-      slug: 'digest',
+      slug: 'acme.digest',
       extraReleaseChannels: [],
       updateCheckEnabled: false,
     });
     expect(event.after).toEqual({
       id: 'plugin-1',
-      slug: 'digest',
+      slug: 'acme.digest',
       extraReleaseChannels: [Beta, Dev],
       updateCheckEnabled: false,
     });
@@ -175,7 +175,7 @@ describe('PluginUpdateSettingsService (#1099)', () => {
   });
 
   describe('setUpdateCheckEnabled', () => {
-    const switchTo = (enabled: boolean, slug = 'digest') =>
+    const switchTo = (enabled: boolean, slug = 'acme.digest') =>
       service.setUpdateCheckEnabled({ actorId: ADMIN, slug, enabled });
 
     it('refuses a caller who is not a server admin before reading anything (#1099)', async () => {

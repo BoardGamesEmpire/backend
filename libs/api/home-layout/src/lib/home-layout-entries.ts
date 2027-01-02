@@ -27,8 +27,8 @@ const HOME_SECTION_NAME = '[a-z][a-z0-9_-]*';
  * Which ids a home section may have (#1830): the app's own, `core.<name>`, or
  * a plugin's, `plugin.<slug>.<key>`, where the slug is the plugin's manifest
  * slug. The slug, not the plugin's database id, so a reinstalled plugin's
- * home section comes back where the user put it. A slug has no dots, so the id
- * splits cleanly.
+ * home section comes back where the user put it. A slug has exactly one dot
+ * and a key has none, so the id still splits cleanly (#1102).
  */
 const HOME_SECTION_ID_PATTERN = new RegExp(
   `^(?:core\\.${HOME_SECTION_NAME}|plugin\\.${PLUGIN_SLUG_PATTERN.source.slice(1, -1)}\\.${HOME_SECTION_NAME})$`,

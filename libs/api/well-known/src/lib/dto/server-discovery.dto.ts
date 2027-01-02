@@ -33,7 +33,7 @@ export class ServerCoreAreasDto {
 
 /** A plugin running on this server at server scope (#78). */
 export class RunningServerPluginDto {
-  @ApiProperty({ description: "The plugin's unique slug", example: 'bgg-gateway' })
+  @ApiProperty({ description: "The plugin's unique slug", example: 'boardgamesempire.data-gateway-boardgamegeek' })
   slug!: string;
 
   @ApiProperty({

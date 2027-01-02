@@ -27,7 +27,7 @@ const householdOn = { id: 'hp-1', householdId: 'household-1', pluginId: 'plugin-
 const householdOff = { ...householdOn, enabled: false };
 const userOn = { id: 'up-1', userId: 'user-1', pluginId: 'plugin-1', enabled: true };
 const userOff = { ...userOn, enabled: false };
-const serverOn = { id: 'plugin-1', slug: 'demo-sink', enabled: true };
+const serverOn = { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true };
 const serverOff = { ...serverOn, enabled: false };
 
 const householdSwitchOn: ConsentUnitChange = { scopeType: 'Household', before: householdOff, after: householdOn };
@@ -95,7 +95,7 @@ describe('consent-unit events (#1153)', () => {
         switchOff: { scopeType: 'Server', before: serverOn, after: serverOff } satisfies ConsentUnitChange,
         subject: ResourceType.Plugin,
         subjectId: 'plugin-1',
-        unit: { scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' },
+        unit: { scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'acme.demo-sink' },
       },
     ])(
       'takes the subject of $label from its scope, and the subject id and unit from its unit enablement (#1153)',

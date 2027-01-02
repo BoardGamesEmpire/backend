@@ -15,7 +15,7 @@ describe('a settings write whose keys are named like Object.prototype members (#
       '{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"toString":1,"retries":2}',
     );
 
-  const identity = { slug: 'demo-sink', version: '1.0.0' };
+  const identity = { slug: 'acme.demo-sink', version: '1.0.0' };
 
   const expectNoPollution = (): void => {
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
@@ -47,7 +47,7 @@ describe('a settings write whose keys are named like Object.prototype members (#
     );
 
     const issues = secrets.validateChanges(
-      'demo-sink',
+      'acme.demo-sink',
       [{ name: 'apiKey', label: 'API key', required: false }],
       JSON.parse('{"constructor":"x","__proto__":"y","toString":null,"hasOwnProperty":"z","apiKey":"k"}'),
     );

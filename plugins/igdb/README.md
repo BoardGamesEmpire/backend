@@ -1,4 +1,4 @@
-# data-gateway-igdb
+# boardgamesempire.data-gateway-igdb
 
 IGDB as an official plugin DataGateway (#1084). A server admin installs it from
 its plugin artifact, adds the client ID and client secret of a Twitch

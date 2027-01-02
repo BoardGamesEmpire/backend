@@ -12,9 +12,9 @@ import { ReceivedArtifactStep } from './received-artifact.step';
 
 describe('ReceivedArtifactStep (#1367)', () => {
   const sha256 = buildPluginArtifactSha256('a');
-  const rootDir = join('/plugins', 'demo-sink', sha256);
+  const rootDir = join('/plugins', 'acme.demo-sink', sha256);
   const directory: PluginArtifactDirectory = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256,
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
@@ -24,7 +24,7 @@ describe('ReceivedArtifactStep (#1367)', () => {
   const checkedRow = (packageName: string | null): PluginArtifact =>
     ({
       sha256,
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       expiresAt: refreshedExpiry,
       advisoryOutcome: packageName === null ? 'NoLockfile' : 'Checked',
       advisoryCheckedAt: new Date('2026-12-21T10:00:00.000Z'),
@@ -197,7 +197,7 @@ describe('ReceivedArtifactStep (#1367)', () => {
   // A re-post places the directory again and moves the row's expiry, so the
   // delete that names the expiry this step read leaves that row (#1180).
   it('a row whose directory is gone is removed, as this step read it, and not found (#1367, #1180)', async () => {
-    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('acme.demo-sink', rootDir));
     const plan = planOf();
 
     await expect(step.run(plan)).rejects.toBeInstanceOf(PluginArtifactNotFoundError);
@@ -212,7 +212,7 @@ describe('ReceivedArtifactStep (#1367)', () => {
 
     await expect(step.run(plan)).rejects.toMatchObject({
       name: 'PluginAdvisoryConfirmationError',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       problem: 'packages',
       expectedPackages: ['left-pad'],
     });

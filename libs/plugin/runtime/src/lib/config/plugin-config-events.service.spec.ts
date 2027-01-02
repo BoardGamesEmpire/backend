@@ -63,15 +63,18 @@ describe('PluginConfigEventsService', () => {
 
   describe('publish', () => {
     it('publishes the reload event as JSON on the config channel', async () => {
-      await service.publish({ slug: 'demo-sink' });
+      await service.publish({ slug: 'acme.demo-sink' });
 
-      expect(publishMock).toHaveBeenCalledWith(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      expect(publishMock).toHaveBeenCalledWith(
+        PLUGIN_CONFIG_UPDATE_CHANNEL,
+        JSON.stringify({ slug: 'acme.demo-sink' }),
+      );
     });
 
     it('logs but does not throw when publish fails — the DB row remains the source of truth', async () => {
       publishMock.mockRejectedValue(new Error('redis down'));
 
-      await expect(service.publish({ slug: 'demo-sink' })).resolves.toBeUndefined();
+      await expect(service.publish({ slug: 'acme.demo-sink' })).resolves.toBeUndefined();
     });
   });
 
@@ -87,17 +90,17 @@ describe('PluginConfigEventsService', () => {
       const handler = jest.fn<Promise<void>, [PluginConfigReloadEvent]>().mockResolvedValue(undefined);
       await service.subscribe(handler);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
-      expect(handler).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(handler).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('ignores messages from other channels', async () => {
       const handler = jest.fn();
       await service.subscribe(handler);
 
-      deliveredHandler()('some.other.channel', JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()('some.other.channel', JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(handler).not.toHaveBeenCalled();
@@ -111,11 +114,11 @@ describe('PluginConfigEventsService', () => {
       await service.subscribe(handler);
 
       deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 5 }));
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(handler).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(handler).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(PLUGIN_CONFIG_UPDATE_CHANNEL));
     });
@@ -128,11 +131,11 @@ describe('PluginConfigEventsService', () => {
       await service.subscribe(handler);
 
       deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, 'not-json{');
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(handler).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(handler).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(PLUGIN_CONFIG_UPDATE_CHANNEL));
     });
@@ -151,7 +154,7 @@ describe('PluginConfigEventsService', () => {
       const handler = jest.fn().mockRejectedValue(new Error('handler boom'));
       await service.subscribe(handler);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(handler).toHaveBeenCalledTimes(1);
@@ -162,8 +165,8 @@ describe('PluginConfigEventsService', () => {
       const handler = jest.fn().mockRejectedValueOnce('handler boom').mockResolvedValue(undefined);
       await service.subscribe(handler);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(error).toHaveBeenCalledWith('Failed to handle config reload message: handler boom');
@@ -213,9 +216,9 @@ describe('PluginConfigEventsService', () => {
       expect(subscriber.subscribe).toHaveBeenCalledTimes(5);
       expect(warnSpy).toHaveBeenCalledTimes(2);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
-      expect(handler).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(handler).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('does not subscribe a connection again once it is closed (#2021)', async () => {
@@ -244,7 +247,7 @@ describe('PluginConfigEventsService', () => {
       await expect(service.subscribe(failed)).rejects.toThrow('redis down');
 
       await service.subscribe(jest.fn());
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(failed).not.toHaveBeenCalled();
@@ -269,13 +272,13 @@ describe('PluginConfigEventsService', () => {
       await service.subscribe(settings);
       await service.subscribe(secrets);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
       expect(redis.duplicate).toHaveBeenCalledTimes(1);
       expect(subscriber.subscribe).toHaveBeenCalledTimes(1);
-      expect(settings).toHaveBeenCalledWith({ slug: 'demo-sink' });
-      expect(secrets).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(settings).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
+      expect(secrets).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     // Nest runs the module-init hooks of one module together, so the two
@@ -294,10 +297,10 @@ describe('PluginConfigEventsService', () => {
       await service.subscribe(throwing);
       await service.subscribe(next);
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
 
-      expect(next).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(next).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
     });
 
     it('keeps the connection until the last subscriber leaves (#581)', async () => {
@@ -308,7 +311,7 @@ describe('PluginConfigEventsService', () => {
       await first();
       expect(subscriber.quit).not.toHaveBeenCalled();
 
-      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'demo-sink' }));
+      deliveredHandler()(PLUGIN_CONFIG_UPDATE_CHANNEL, JSON.stringify({ slug: 'acme.demo-sink' }));
       await flush();
       expect(remaining).toHaveBeenCalledTimes(1);
 

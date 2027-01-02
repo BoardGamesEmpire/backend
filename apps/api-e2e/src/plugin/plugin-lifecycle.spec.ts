@@ -44,7 +44,7 @@ describe('plugin lifecycle (server-level)', () => {
   /**
    * Arranged directly rather than through an install endpoint — none exists
    * (ingress is #84); the row IS the installed state. The slug stays the
-   * fixture's own `demo-sink`: the manifest's namespace rules (event, queue,
+   * fixture's own `acme.demo-sink`: the manifest's namespace rules (event, queue,
    * and own-table prefixes) are pinned to it, so an overridden slug fails
    * stored-manifest re-validation — correctly — as corrupted state. The
    * between-test truncate keeps the unique slug collision-free per test.

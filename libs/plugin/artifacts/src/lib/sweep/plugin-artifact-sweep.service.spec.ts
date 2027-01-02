@@ -175,20 +175,20 @@ describe('PluginArtifactSweepService (#1094)', () => {
       buildPluginModuleOptions({ pluginsRoot }),
     );
 
-  const artifactRow = (sha256: string, expiresAt: Date, slug = 'demo-sink'): ArtifactRow => ({
+  const artifactRow = (sha256: string, expiresAt: Date, slug = 'acme.demo-sink'): ArtifactRow => ({
     sha256,
     slug,
     expiresAt,
   });
   const pluginRow = (fields: Partial<PluginRow> & Pick<PluginRow, 'installedSha256'>): PluginRow => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     pendingSha256: null,
     uninstalledAt: null,
     ...fields,
   });
   const loadRow = (sha256: string, heartbeatAt: Date, processId = 'process-1'): LoadRow => ({
     processId,
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256,
     heartbeatAt,
   });
@@ -264,7 +264,9 @@ describe('PluginArtifactSweepService (#1094)', () => {
     // A database that has installed a plugin, as any in use has: one
     // uninstalled plugin, which names nothing. One without a single plugin row
     // spares every artifact directory, as the guard's own tests show.
-    tables.plugins.push(pluginRow({ slug: 'retired-plugin', installedSha256: sha('9'), uninstalledAt: ago(AGED) }));
+    tables.plugins.push(
+      pluginRow({ slug: 'acme.retired-plugin', installedSha256: sha('9'), uninstalledAt: ago(AGED) }),
+    );
     store = new PluginArtifactStore(db as never);
     runs = [];
     scope = {
@@ -303,19 +305,19 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   it('keeps directories living rows, unexpired artifacts and fresh load records name (#1094)', async () => {
     tables.plugins.push(pluginRow({ installedSha256: sha('1'), pendingSha256: sha('2') }));
-    tables.artifacts.push(artifactRow(sha('3'), new Date(now.getTime() + HOUR), 'other-plugin'));
+    tables.artifacts.push(artifactRow(sha('3'), new Date(now.getTime() + HOUR), 'acme.other-plugin'));
     tables.loads.push(loadRow(sha('4'), ago(MINUTE)));
     const named = [
-      await artifactDirectory('demo-sink', sha('1'), AGED),
-      await artifactDirectory('demo-sink', sha('2'), AGED),
-      await artifactDirectory('other-plugin', sha('3'), AGED),
-      await artifactDirectory('demo-sink', sha('4'), AGED),
+      await artifactDirectory('acme.demo-sink', sha('1'), AGED),
+      await artifactDirectory('acme.demo-sink', sha('2'), AGED),
+      await artifactDirectory('acme.other-plugin', sha('3'), AGED),
+      await artifactDirectory('acme.demo-sink', sha('4'), AGED),
     ];
     // Nothing names this one: its removal shows the run did walk the root.
-    const unnamed = await artifactDirectory('demo-sink', sha('5'), AGED);
+    const unnamed = await artifactDirectory('acme.demo-sink', sha('5'), AGED);
     // Aged slug directories: one that still holds a named artifact must stay whole.
-    await age(join(root, 'demo-sink'), AGED);
-    await age(join(root, 'other-plugin'), AGED);
+    await age(join(root, 'acme.demo-sink'), AGED);
+    await age(join(root, 'acme.other-plugin'), AGED);
 
     const result = await service.runSweep(now);
 
@@ -334,8 +336,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
   });
 
   it('removes an aged directory nothing names, as after a crash between placement and commit (#1094)', async () => {
-    const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
-    await age(join(root, 'demo-sink'), AGED);
+    const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+    await age(join(root, 'acme.demo-sink'), AGED);
 
     await expect(service.runSweep(now)).resolves.toEqual({
       removedDirectories: 1,
@@ -347,8 +349,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
     expect(await exists(dir)).toBe(false);
     // The sweep never removes a slug directory, empty or not.
-    expect(await exists(join(root, 'demo-sink'))).toBe(true);
-    expect(debug).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+    expect(await exists(join(root, 'acme.demo-sink'))).toBe(true);
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')}`));
     // One summary line for the run.
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
@@ -358,8 +360,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
   });
 
   it('keeps a young directory nothing names yet (#1094)', async () => {
-    const young = await artifactDirectory('demo-sink', sha('a'), YOUNG);
-    const aged = await artifactDirectory('other-plugin', sha('b'), AGED);
+    const young = await artifactDirectory('acme.demo-sink', sha('a'), YOUNG);
+    const aged = await artifactDirectory('acme.other-plugin', sha('b'), AGED);
 
     await service.runSweep(now);
 
@@ -368,8 +370,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
   });
 
   it('removes a directory exactly a grace period old, and keeps one a second younger (#1094)', async () => {
-    const atGrace = await artifactDirectory('demo-sink', sha('a'), PLUGIN_ARTIFACT_SWEEP_GRACE_MS);
-    const younger = await artifactDirectory('demo-sink', sha('b'), PLUGIN_ARTIFACT_SWEEP_GRACE_MS - 1000);
+    const atGrace = await artifactDirectory('acme.demo-sink', sha('a'), PLUGIN_ARTIFACT_SWEEP_GRACE_MS);
+    const younger = await artifactDirectory('acme.demo-sink', sha('b'), PLUGIN_ARTIFACT_SWEEP_GRACE_MS - 1000);
 
     await service.runSweep(now);
 
@@ -382,8 +384,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
     // process that still has that code names the directory.
     tables.plugins.push(pluginRow({ installedSha256: sha('1'), pendingSha256: null }));
     tables.loads.push(loadRow(sha('2'), ago(MINUTE)));
-    const installed = await artifactDirectory('demo-sink', sha('1'), AGED);
-    const rejected = await artifactDirectory('demo-sink', sha('2'), AGED);
+    const installed = await artifactDirectory('acme.demo-sink', sha('1'), AGED);
+    const rejected = await artifactDirectory('acme.demo-sink', sha('2'), AGED);
 
     await service.runSweep(now);
 
@@ -403,8 +405,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
     // on its own clock, lands as the sweep's first delete starts. The other
     // row has no install.
     tables.artifacts.push(artifactRow(sha('a'), ago(1000)), artifactRow(sha('b'), ago(1000)));
-    const installing = await artifactDirectory('demo-sink', sha('a'), AGED);
-    const abandoned = await artifactDirectory('demo-sink', sha('b'), AGED);
+    const installing = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+    const abandoned = await artifactDirectory('acme.demo-sink', sha('b'), AGED);
     let refreshed: unknown;
     beforeDelete = async (table) => {
       if (table === 'pluginArtifact' && refreshed === undefined) {
@@ -423,7 +425,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
   it("keeps a just-installed plugin's directory when the install lands between the sweep's reads (#1094)", async () => {
     tables.artifacts.push(artifactRow(sha('a'), new Date(now.getTime() + HOUR)));
     // Placed when the artifact was received, days ago.
-    const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+    const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
     // Install commits the plugin row, then deletes the artifact row, right
     // after the artifact read of what to keep: the sweep's second artifact
     // read, after the one that looks for rows whose directory is gone. Read
@@ -475,8 +477,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   it('deletes an artifact row at its expiry instant and keeps one expiring a millisecond later (#1094)', async () => {
     tables.artifacts.push(artifactRow(sha('a'), now), artifactRow(sha('b'), new Date(now.getTime() + 1)));
-    const expired = await artifactDirectory('demo-sink', sha('a'), AGED);
-    const live = await artifactDirectory('demo-sink', sha('b'), AGED);
+    const expired = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+    const live = await artifactDirectory('acme.demo-sink', sha('b'), AGED);
 
     await expect(service.runSweep(now)).resolves.toMatchObject({ expiredArtifacts: 1, removedDirectories: 1 });
 
@@ -493,9 +495,9 @@ describe('PluginArtifactSweepService (#1094)', () => {
         artifactRow(sha('a'), new Date(now.getTime() + HOUR)),
         artifactRow(sha('b'), new Date(now.getTime() + HOUR)),
       );
-      const placed = await artifactDirectory('demo-sink', sha('b'), AGED);
+      const placed = await artifactDirectory('acme.demo-sink', sha('b'), AGED);
       // The same checksum under another slug, which only a kept checksum would spare.
-      const elsewhere = await artifactDirectory('other-plugin', sha('a'), AGED);
+      const elsewhere = await artifactDirectory('acme.other-plugin', sha('a'), AGED);
 
       await expect(service.runSweep(now)).resolves.toEqual({
         removedDirectories: 1,
@@ -517,7 +519,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
       let artifactDeletes = 0;
       beforeDelete = async (table) => {
         if (table === 'pluginArtifact' && ++artifactDeletes === 2) {
-          await artifactDirectory('demo-sink', sha('a'), YOUNG);
+          await artifactDirectory('acme.demo-sink', sha('a'), YOUNG);
           tables.artifacts[0].expiresAt = new Date(now.getTime() + 7 * 24 * HOUR);
         }
       };
@@ -526,7 +528,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       expect(artifactDeletes).toBe(2);
       expect(tables.artifacts.map(({ sha256 }) => sha256)).toEqual([sha('a')]);
-      expect(await exists(join(root, 'demo-sink', sha('a')))).toBe(true);
+      expect(await exists(join(root, 'acme.demo-sink', sha('a')))).toBe(true);
     });
 
     it('is left alone when its slug is no path segment, for the resolver to refuse (#1094)', async () => {
@@ -543,8 +545,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
       loadRow(sha('a'), ago(PLUGIN_LOAD_STALE_MS), 'process-1'),
       loadRow(sha('b'), ago(PLUGIN_LOAD_STALE_MS - 1), 'process-2'),
     );
-    const stale = await artifactDirectory('demo-sink', sha('a'), AGED);
-    const fresh = await artifactDirectory('demo-sink', sha('b'), AGED);
+    const stale = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+    const fresh = await artifactDirectory('acme.demo-sink', sha('b'), AGED);
 
     await expect(service.runSweep(now)).resolves.toMatchObject({ staleLoadRecords: 1, removedDirectories: 1 });
 
@@ -557,9 +559,9 @@ describe('PluginArtifactSweepService (#1094)', () => {
     const strangers: Record<string, string> = {
       'notes.txt': join(root, 'notes.txt'),
       Not_A_Slug: join(root, 'Not_A_Slug'),
-      'demo-sink/README.md': join(root, 'demo-sink', 'README.md'),
-      [`demo-sink/${sha('b')}`]: join(root, 'demo-sink', sha('b')),
-      'demo-sink/backup': join(root, 'demo-sink', 'backup'),
+      'acme.demo-sink/README.md': join(root, 'acme.demo-sink', 'README.md'),
+      [`acme.demo-sink/${sha('b')}`]: join(root, 'acme.demo-sink', sha('b')),
+      'acme.demo-sink/backup': join(root, 'acme.demo-sink', 'backup'),
     };
     // The filesystem's own, at the root of an ext4 volume.
     const lostAndFound = join(root, 'lost+found');
@@ -568,18 +570,18 @@ describe('PluginArtifactSweepService (#1094)', () => {
     await writeFile(join(root, 'notes.txt'), 'notes');
     // Checksum-shaped inside, but its own name is no slug.
     await mkdir(join(root, 'Not_A_Slug', sha('a')), { recursive: true });
-    await mkdir(join(root, 'demo-sink'));
-    await writeFile(join(root, 'demo-sink', 'README.md'), 'readme');
+    await mkdir(join(root, 'acme.demo-sink'));
+    await writeFile(join(root, 'acme.demo-sink', 'README.md'), 'readme');
     // Named like a checksum, but a file.
-    await writeFile(join(root, 'demo-sink', sha('b')), 'not a directory');
-    await mkdir(join(root, 'demo-sink', 'backup'));
+    await writeFile(join(root, 'acme.demo-sink', sha('b')), 'not a directory');
+    await mkdir(join(root, 'acme.demo-sink', 'backup'));
     await age(join(root, 'Not_A_Slug', sha('a')), AGED);
     // The slug directory too: aged, and holding only strangers, it stays whole.
-    for (const path of [lostAndFound, ...Object.values(strangers), join(root, 'demo-sink')]) {
+    for (const path of [lostAndFound, ...Object.values(strangers), join(root, 'acme.demo-sink')]) {
       await age(path, AGED);
     }
 
-    const unnamed = await artifactDirectory('other-plugin', sha('c'), AGED);
+    const unnamed = await artifactDirectory('acme.other-plugin', sha('c'), AGED);
 
     await service.runSweep(now);
 
@@ -607,17 +609,17 @@ describe('PluginArtifactSweepService (#1094)', () => {
       await age(target, AGED);
       // A slug that is a link out of the root, and a checksum entry that is a
       // link to an aged directory outside it.
-      await symlink(outside, join(root, 'linked-plugin'));
-      await mkdir(join(root, 'demo-sink'));
-      await symlink(target, join(root, 'demo-sink', sha('b')));
+      await symlink(outside, join(root, 'acme.linked-plugin'));
+      await mkdir(join(root, 'acme.demo-sink'));
+      await symlink(target, join(root, 'acme.demo-sink', sha('b')));
 
       await service.runSweep(now);
 
       expect(await exists(join(target, 'manifest.json'))).toBe(true);
-      expect(await exists(join(root, 'linked-plugin'))).toBe(true);
-      expect(await exists(join(root, 'demo-sink', sha('b')))).toBe(true);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('linked-plugin '));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('b')} `));
+      expect(await exists(join(root, 'acme.linked-plugin'))).toBe(true);
+      expect(await exists(join(root, 'acme.demo-sink', sha('b')))).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('acme.linked-plugin '));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('b')} `));
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
@@ -629,7 +631,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     try {
       const linkedRoot = join(parent, 'plugins');
       await symlink(root, linkedRoot);
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
 
       await expect(sweepWith(linkedRoot).runSweep(now)).resolves.toMatchObject({ removedDirectories: 1 });
 
@@ -645,29 +647,29 @@ describe('PluginArtifactSweepService (#1094)', () => {
   // directory stays whatever it holds: empty, it is harmless clutter.
   describe('slug directories (#1094)', () => {
     it('leaves an empty slug directory alone, whatever its age (#1094)', async () => {
-      await mkdir(join(root, 'aged-plugin'));
-      await age(join(root, 'aged-plugin'), AGED);
+      await mkdir(join(root, 'acme.aged-plugin'));
+      await age(join(root, 'acme.aged-plugin'), AGED);
 
       await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
 
-      expect(await exists(join(root, 'aged-plugin'))).toBe(true);
+      expect(await exists(join(root, 'acme.aged-plugin'))).toBe(true);
       expect(warn).not.toHaveBeenCalled();
     });
 
     it('keeps a slug directory whose last artifact it removed, on every later run (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
-      await age(join(root, 'demo-sink'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+      await age(join(root, 'acme.demo-sink'), AGED);
 
       await service.runSweep(now);
 
       expect(await exists(dir)).toBe(false);
-      expect(await exists(join(root, 'demo-sink'))).toBe(true);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(true);
 
       // An hour on, it has aged with nothing in it.
-      await age(join(root, 'demo-sink'), AGED);
+      await age(join(root, 'acme.demo-sink'), AGED);
       await service.runSweep(now);
 
-      expect(await exists(join(root, 'demo-sink'))).toBe(true);
+      expect(await exists(join(root, 'acme.demo-sink'))).toBe(true);
     });
   });
 
@@ -716,7 +718,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   describe('removing an artifact directory', () => {
     it('moves it aside first, so its checksum path is gone the moment the rename lands (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       const seen: { aside: string; asideComplete: boolean; checksumPathThere: boolean }[] = [];
       jest.mocked(rm).mockImplementation(async (path, options) => {
         if (String(path).endsWith('.swept')) {
@@ -741,7 +743,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('a removal that fails partway leaves the checksum path absent, and the next run clears the copy (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       jest.mocked(rm).mockImplementation(async (path, options) => {
         if (String(path).endsWith('.swept')) {
           throw Object.assign(new Error(`EACCES: permission denied, rm '${String(path)}'`), { code: 'EACCES' });
@@ -778,21 +780,21 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       try {
         await symlink(outside, join(root, INCOMING_DIRNAME));
-        const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+        const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
 
         await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 0 });
 
         expect(await exists(dir)).toBe(true);
         expect(await actualReaddir(outside)).toEqual([]);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')} `));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')} `));
       } finally {
         await rm(outside, { recursive: true, force: true });
       }
     });
 
     it('logs a directory it cannot move, and goes on with the rest (#1094)', async () => {
-      const stuck = await artifactDirectory('demo-sink', sha('a'), AGED);
-      const other = await artifactDirectory('other-plugin', sha('b'), AGED);
+      const stuck = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+      const other = await artifactDirectory('acme.other-plugin', sha('b'), AGED);
       jest.mocked(rename).mockImplementation(async (from, to) => {
         if (from === stuck) {
           throw Object.assign(new Error(`EACCES: permission denied, rename '${stuck}'`), { code: 'EACCES' });
@@ -805,7 +807,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       expect(await exists(stuck)).toBe(true);
       expect(await exists(other)).toBe(false);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')} `));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')} `));
     });
   });
 
@@ -814,7 +816,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     let dir: string;
 
     beforeEach(async () => {
-      dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
     });
 
     it('keeps a directory a re-post touched while it waited for the lock (#1180)', async () => {
@@ -891,8 +893,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('takes no lock for a directory it already knows to keep (#1180)', async () => {
-      await artifactDirectory('demo-sink', sha('b'), YOUNG);
-      await artifactDirectory('demo-sink', sha('c'), AGED);
+      await artifactDirectory('acme.demo-sink', sha('b'), YOUNG);
+      await artifactDirectory('acme.demo-sink', sha('c'), AGED);
       tables.plugins.push(pluginRow({ installedSha256: sha('c') }));
 
       await service.runSweep(now);
@@ -943,7 +945,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       expect(expired).toBe(true);
       expect(await exists(dir)).toBe(true);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')}`));
     });
 
     describe('when the lock may have been lost before the move was over (#1180)', () => {
@@ -964,7 +966,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
         expect(await actualReaddir(dir)).toEqual(['manifest.json']);
         expect(await incomingEntries()).toEqual([]);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')}`));
       });
 
       // A sweep in another process clears what a removal left in .incoming/,
@@ -979,7 +981,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       it("leaves a re-post's own copy in place, and its moved one as scratch (#1180)", async () => {
         failCommitAfter(async () => {
-          await artifactDirectory('demo-sink', sha('a'), YOUNG);
+          await artifactDirectory('acme.demo-sink', sha('a'), YOUNG);
           await writeFile(join(dir, 'reposted'), '');
         });
 
@@ -1015,13 +1017,13 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
         const [leftover] = await incomingEntries();
         expect(warn).toHaveBeenCalledWith(
-          expect.stringMatching(new RegExp(`demo-sink/${sha('a')}.*${INCOMING_DIRNAME}/${leftover}.*EIO`)),
+          expect.stringMatching(new RegExp(`acme.demo-sink/${sha('a')}.*${INCOMING_DIRNAME}/${leftover}.*EIO`)),
         );
       });
     });
 
     it('logs a directory whose lock it cannot get, leaves it, and goes on (#1180)', async () => {
-      const other = await artifactDirectory('other-plugin', sha('b'), AGED);
+      const other = await artifactDirectory('acme.other-plugin', sha('b'), AGED);
       onLock = (name) => {
         if (name.endsWith(sha('a'))) {
           throw new Error('transaction timed out');
@@ -1030,7 +1032,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
       await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 1 });
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`demo-sink/${sha('a')}`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`acme.demo-sink/${sha('a')}`));
       expect(await exists(dir)).toBe(true);
       expect(await exists(other)).toBe(false);
     });
@@ -1044,14 +1046,14 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
     it('spares every artifact directory, says why once, and sweeps the rest as usual (#1094)', async () => {
       const spared = [
-        await artifactDirectory('demo-sink', sha('a'), AGED),
-        await artifactDirectory('other-plugin', sha('b'), AGED),
+        await artifactDirectory('acme.demo-sink', sha('a'), AGED),
+        await artifactDirectory('acme.other-plugin', sha('b'), AGED),
       ];
       await mkdir(join(root, INCOMING_DIRNAME));
       await writeFile(join(root, INCOMING_DIRNAME, 'stale.tgz'), 'gzip bytes');
       await age(join(root, INCOMING_DIRNAME, 'stale.tgz'), AGED);
-      await mkdir(join(root, 'empty-plugin'));
-      await age(join(root, 'empty-plugin'), AGED);
+      await mkdir(join(root, 'acme.empty-plugin'));
+      await age(join(root, 'acme.empty-plugin'), AGED);
       await writeFile(join(root, 'notes.txt'), 'notes');
 
       await expect(service.runSweep(now)).resolves.toEqual({
@@ -1066,7 +1068,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
         expect(await exists(dir)).toBe(true);
       }
 
-      expect(await exists(join(root, 'empty-plugin'))).toBe(true);
+      expect(await exists(join(root, 'acme.empty-plugin'))).toBe(true);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('notes.txt '));
       const guardWarnings = warn.mock.calls.filter(([message]) => String(message).includes('DATABASE_URL'));
       expect(guardWarnings).toEqual([[expect.stringContaining('2 plugin artifact directories')]]);
@@ -1077,8 +1079,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
     it('does not warn when it had nothing aged to spare (#1094)', async () => {
       tables.artifacts.push(artifactRow(sha('a'), new Date(now.getTime() + HOUR)));
-      await artifactDirectory('demo-sink', sha('a'), AGED);
-      await artifactDirectory('demo-sink', sha('b'), YOUNG);
+      await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+      await artifactDirectory('acme.demo-sink', sha('b'), YOUNG);
 
       await service.runSweep(now);
 
@@ -1086,8 +1088,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('sweeps as usual once the database holds a single plugin row, an uninstalled one included (#1094)', async () => {
-      tables.plugins.push(pluginRow({ slug: 'unrelated', installedSha256: sha('9'), uninstalledAt: ago(AGED) }));
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      tables.plugins.push(pluginRow({ slug: 'acme.unrelated', installedSha256: sha('9'), uninstalledAt: ago(AGED) }));
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
 
       await expect(service.runSweep(now)).resolves.toMatchObject({ removedDirectories: 1 });
 
@@ -1098,8 +1100,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   it('two sweeps at once do no harm (#1094)', async () => {
     tables.plugins.push(pluginRow({ installedSha256: sha('1') }));
-    const installed = await artifactDirectory('demo-sink', sha('1'), AGED);
-    const unnamed = await artifactDirectory('other-plugin', sha('2'), AGED);
+    const installed = await artifactDirectory('acme.demo-sink', sha('1'), AGED);
+    const unnamed = await artifactDirectory('acme.other-plugin', sha('2'), AGED);
     await mkdir(join(root, INCOMING_DIRNAME));
     await writeFile(join(root, INCOMING_DIRNAME, 'stale.tgz'), 'gzip bytes');
     await age(join(root, INCOMING_DIRNAME, 'stale.tgz'), AGED);
@@ -1117,16 +1119,16 @@ describe('PluginArtifactSweepService (#1094)', () => {
   });
 
   it('skips quietly what another sweep removed after this one listed it (#1094)', async () => {
-    const slugGone = await artifactDirectory('other-plugin', sha('b'), AGED);
-    const directoryGone = await artifactDirectory('demo-sink', sha('a'), AGED);
+    const slugGone = await artifactDirectory('acme.other-plugin', sha('b'), AGED);
+    const directoryGone = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
     // The other sweep gets in between each listing and the visits that follow it.
     jest.mocked(readdir).mockImplementation((async (path: string) => {
       const names = await actualReaddir(path);
       if (path === root) {
-        await actualRm(join(root, 'other-plugin'), { recursive: true, force: true });
+        await actualRm(join(root, 'acme.other-plugin'), { recursive: true, force: true });
       }
 
-      if (path === join(root, 'demo-sink')) {
+      if (path === join(root, 'acme.demo-sink')) {
         await actualRm(directoryGone, { recursive: true, force: true });
       }
 
@@ -1137,7 +1139,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
     expect(await exists(slugGone)).toBe(false);
     // The other sweep emptied it, and an empty slug directory stays.
-    expect(await exists(join(root, 'demo-sink'))).toBe(true);
+    expect(await exists(join(root, 'acme.demo-sink'))).toBe(true);
     expect(warn).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   });
@@ -1145,7 +1147,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
   it("an uninstalled plugin's directory goes once no process has it loaded (#1094)", async () => {
     tables.plugins.push(pluginRow({ installedSha256: sha('a'), uninstalledAt: ago(HOUR) }));
     tables.loads.push(loadRow(sha('a'), ago(MINUTE)));
-    const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+    const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
 
     await service.runSweep(now);
 
@@ -1175,7 +1177,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   describe('at shutdown', () => {
     it('waits for the run in flight, which walks no further once shutdown begins (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       const release = holdFirstDelete();
       const run = service.runSweep(now);
       let shutDown = false;
@@ -1197,8 +1199,8 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('stops at the next entry when shutdown begins mid-walk (#1094)', async () => {
-      const first = await artifactDirectory('demo-sink', sha('a'), AGED);
-      const second = await artifactDirectory('other-plugin', sha('b'), AGED);
+      const first = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
+      const second = await artifactDirectory('acme.other-plugin', sha('b'), AGED);
       let shutdown: Promise<void> | undefined;
       jest.mocked(rename).mockImplementationOnce(async (from, to) => {
         shutdown = service.beforeApplicationShutdown();
@@ -1247,7 +1249,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('leaves a copy it moved aside once shutdown has begun for the next run to clear (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       let shutdown: Promise<void> | undefined;
       jest.mocked(rename).mockImplementationOnce(async (from, to) => {
         await actualRename(from, to);
@@ -1270,7 +1272,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('turns away a run that starts once shutdown has begun (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       await service.beforeApplicationShutdown();
 
       await expect(service.runSweep(now)).resolves.toEqual({
@@ -1288,7 +1290,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
 
   describe('boot and hourly runs', () => {
     it('the boot run sweeps in a system actor scope named for it, and boot does not wait for it (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       const release = holdFirstDelete();
 
       expect(service.onApplicationBootstrap()).toBeUndefined();
@@ -1306,7 +1308,7 @@ describe('PluginArtifactSweepService (#1094)', () => {
     });
 
     it('a boot run whose database read fails logs it, removes nothing and never throws into Nest (#1094)', async () => {
-      const dir = await artifactDirectory('demo-sink', sha('a'), AGED);
+      const dir = await artifactDirectory('acme.demo-sink', sha('a'), AGED);
       db.plugin.findMany.mockRejectedValueOnce(new Error('connection refused'));
 
       expect(() => service.onApplicationBootstrap()).not.toThrow();

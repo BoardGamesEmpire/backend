@@ -17,7 +17,7 @@ const parsedEntry = (releases: Record<string, unknown>) => {
     name: 'Registry',
     plugins: [
       {
-        slug: 'paperless-integration',
+        slug: 'acme.paperless-integration',
         displayName: 'Paperless',
         description: 'Paperless',
         author: { name: 'An Author' },
@@ -56,7 +56,7 @@ describe('a registry release (#1099)', () => {
 
     expect(Object.keys(releases)).toEqual(['beta']);
     expect(skipped).toEqual([
-      { kind: 'release', slug: 'paperless-integration', channel: 'stable', reason: 'malformed' },
+      { kind: 'release', slug: 'acme.paperless-integration', channel: 'stable', reason: 'malformed' },
     ]);
   });
 
@@ -143,7 +143,7 @@ describe('a registry release (#1099)', () => {
 
     expect(Object.keys(releases)).toEqual(['beta']);
     expect(skipped).toEqual([
-      { kind: 'release', slug: 'paperless-integration', channel: 'stable', reason: 'malformed' },
+      { kind: 'release', slug: 'acme.paperless-integration', channel: 'stable', reason: 'malformed' },
     ]);
   });
 });

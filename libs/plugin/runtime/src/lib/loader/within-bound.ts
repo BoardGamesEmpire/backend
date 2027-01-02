@@ -61,7 +61,7 @@ export async function settleWithin(
  * What a wait under {@link settleWithin} that ran out of time is logged with
  * at warn: the one wording wherever the server runs a plugin's code under a
  * bound (#1686, #1355). `subject` names whose code it is, such as
- * `Plugin 'demo-sink'`, and `doing` what it was doing.
+ * `Plugin 'acme.demo-sink'`, and `doing` what it was doing.
  */
 export function timedOutWarning(subject: string, doing: string, boundMs: number): string {
   return `${subject} did not finish ${doing} within ${boundMs} ms; it is no longer waited for`;

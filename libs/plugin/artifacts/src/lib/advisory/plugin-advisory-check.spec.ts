@@ -30,7 +30,7 @@ describe('PluginAdvisoryCheck (#1095)', () => {
     rootDir = await mkdtemp(join(tmpdir(), 'bge-advisory-check-'));
     lockfilePath = join(rootDir, 'package-lock.json');
     directory = {
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       sha256,
       rootDir,
       manifestPath: join(rootDir, 'manifest.json'),

@@ -99,7 +99,7 @@ export interface PluginLockFixture {
  * what Postgres actually holds.
  */
 export async function arrangePlugin(prisma: PrismaClient): Promise<PluginLockFixture> {
-  const slug = `lock-fixture-${randomUUID()}`;
+  const slug = `e2e.lock-fixture-${randomUUID()}`;
   const version = '1.0.0';
 
   const plugin = await prisma.plugin.create({

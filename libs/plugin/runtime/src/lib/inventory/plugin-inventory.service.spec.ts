@@ -50,7 +50,7 @@ describe('PluginInventoryService', () => {
   const INSTALLED_AT = new Date('2026-08-01T00:00:00Z');
   const FIRST_ACT_AT = new Date('2026-11-20T10:00:00.000Z');
   const SECOND_ACT_AT = new Date('2026-11-21T10:00:00.000Z');
-  const MANAGE_CANONICAL = 'plugin|demo-sink|manage:digest';
+  const MANAGE_CANONICAL = 'plugin|acme.demo-sink|manage:digest';
 
   const grant = (
     slug: string,
@@ -89,7 +89,7 @@ describe('PluginInventoryService', () => {
   /** A row as `INVENTORY_SELECT` returns it — installed, living, no pending update. */
   const row = (overrides: Record<string, unknown> = {}) => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -98,7 +98,7 @@ describe('PluginInventoryService', () => {
     executionModeOverride: null,
     installedAt: INSTALLED_AT,
     uninstalledAt: null,
-    installedFromUrl: 'https://registry.test/demo-sink-1.2.0.tgz',
+    installedFromUrl: 'https://registry.test/acme.demo-sink-1.2.0.tgz',
     installedSha256: 'a'.repeat(64),
     registrySlug: 'community',
     pendingVersion: null,
@@ -203,8 +203,8 @@ describe('PluginInventoryService', () => {
     it('a plugin that needs a restart names the process role to restart (#1096)', async () => {
       db.plugin.findMany.mockResolvedValue([
         row({ id: 'plugin-1', category: PluginCategory.DataGateway, restartRequired: true }),
-        row({ id: 'plugin-2', slug: 'other', restartRequired: true }),
-        row({ id: 'plugin-3', slug: 'third', category: PluginCategory.DataGateway }),
+        row({ id: 'plugin-2', slug: 'acme.other', restartRequired: true }),
+        row({ id: 'plugin-3', slug: 'acme.third', category: PluginCategory.DataGateway }),
       ] as never);
       db.plugin.count.mockResolvedValue(3 as never);
 
@@ -366,7 +366,7 @@ describe('PluginInventoryService', () => {
 
         expect(rows[0]).toEqual(
           expect.objectContaining({
-            slug: 'demo-sink',
+            slug: 'acme.demo-sink',
             version: '1.2.0',
             enabled: true,
             displayName: null,
@@ -378,7 +378,7 @@ describe('PluginInventoryService', () => {
 
       it('does not take out the good rows sharing the page', async () => {
         db.plugin.findMany.mockResolvedValue([
-          row({ id: 'plugin-2', slug: 'broken-sink', manifestJson: { nonsense: true } }),
+          row({ id: 'plugin-2', slug: 'acme.broken-sink', manifestJson: { nonsense: true } }),
           row(),
         ] as never);
         db.plugin.count.mockResolvedValue(2 as never);
@@ -469,7 +469,7 @@ describe('PluginInventoryService', () => {
       it('a row whose manifest cannot be read reads unavailable and owes nothing, and the rest of the page is unaffected', async () => {
         raiseManageRisk();
         db.plugin.findMany.mockResolvedValue([
-          row({ id: 'plugin-2', slug: 'broken-sink', manifestJson: { nonsense: true } }),
+          row({ id: 'plugin-2', slug: 'acme.broken-sink', manifestJson: { nonsense: true } }),
           row(),
         ] as never);
         db.plugin.count.mockResolvedValue(2 as never);
@@ -596,7 +596,7 @@ describe('PluginInventoryService', () => {
 
     /** A fresh record of a process that skipped the plugin, as `listNotRunning` reads it. */
     const skipRecord = (processRole: string) => ({
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       processRole,
       notRunningReason: PluginNotRunningReason.SeparateProcessUnavailable,
     });
@@ -646,7 +646,7 @@ describe('PluginInventoryService', () => {
       db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
 
       const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       // The manifest asks for in-process; the category runs apart, and no
       // server admin has overridden it.
@@ -659,7 +659,7 @@ describe('PluginInventoryService', () => {
       expect(detail).toMatchObject({ executionMode: reading, notRunning: [NOT_RUNNING_IN_COORDINATOR] });
       expect(db.pluginProcessLoad.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ OR: [{ slug: 'demo-sink', installedAt: INSTALLED_AT }] }),
+          where: expect.objectContaining({ OR: [{ slug: 'acme.demo-sink', installedAt: INSTALLED_AT }] }),
         }),
       );
     });
@@ -671,7 +671,7 @@ describe('PluginInventoryService', () => {
       db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
 
       const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(rows[0].notRunning).toEqual([]);
       expect(detail.notRunning).toEqual([]);
@@ -689,7 +689,7 @@ describe('PluginInventoryService', () => {
       db.pluginProcessLoad.findMany.mockResolvedValue([skipRecord('coordinator')] as never);
 
       const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(rows[0].notRunning).toEqual([]);
       expect(detail.notRunning).toEqual([]);
@@ -701,7 +701,7 @@ describe('PluginInventoryService', () => {
         gateway({ executionModeOverride: PluginExecutionMode.InProcess }) as never,
       );
 
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(detail.executionMode).toEqual({
         effective: PluginExecutionMode.InProcess,
@@ -741,9 +741,9 @@ describe('PluginInventoryService', () => {
       }));
     };
 
-    // Most rows here are `demo-sink`, so it is loaded unless a test says not.
+    // Most rows here are `acme.demo-sink`, so it is loaded unless a test says not.
     beforeEach(() => {
-      loadPlugins('demo-sink');
+      loadPlugins('acme.demo-sink');
       db.pluginProcessLoad.findMany.mockImplementation(loads.findMany as never);
     });
 
@@ -771,7 +771,7 @@ describe('PluginInventoryService', () => {
       db.plugin.findMany.mockResolvedValue([row()] as never);
 
       await expect(service.listRunningOnServer('de')).resolves.toEqual([
-        { slug: 'demo-sink', category: PluginCategory.FeedbackSink, displayName: nameIn('de') },
+        { slug: 'acme.demo-sink', category: PluginCategory.FeedbackSink, displayName: nameIn('de') },
       ]);
     });
 
@@ -785,13 +785,15 @@ describe('PluginInventoryService', () => {
 
     it('leaves out a plugin whose stored plugin manifest no longer validates, and still returns the rest', async () => {
       // Loaded, so only the re-validation can leave it out.
-      loadPlugins('demo-sink', 'broken');
+      loadPlugins('acme.demo-sink', 'acme.broken');
       db.plugin.findMany.mockResolvedValue([
-        row({ id: 'plugin-2', slug: 'broken', manifestJson: { nonsense: true } }),
+        row({ id: 'plugin-2', slug: 'acme.broken', manifestJson: { nonsense: true } }),
         row(),
       ] as never);
 
-      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+      await expect(service.listRunningOnServer()).resolves.toEqual([
+        expect.objectContaining({ slug: 'acme.demo-sink' }),
+      ]);
     });
 
     it('leaves out a plugin whose server settings the active schema rejects, which serves no unit (#697)', async () => {
@@ -801,7 +803,9 @@ describe('PluginInventoryService', () => {
       // one listed entry means exactly one was left out.
       db.plugin.findMany.mockResolvedValue([row({ id: 'plugin-2', config: REJECTED_SERVER_DOCUMENT }), row()] as never);
 
-      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+      await expect(service.listRunningOnServer()).resolves.toEqual([
+        expect.objectContaining({ slug: 'acme.demo-sink' }),
+      ]);
     });
 
     it('leaves out a plugin whose settings schema cannot be used (#697)', async () => {
@@ -813,7 +817,9 @@ describe('PluginInventoryService', () => {
         row(),
       ] as never);
 
-      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+      await expect(service.listRunningOnServer()).resolves.toEqual([
+        expect.objectContaining({ slug: 'acme.demo-sink' }),
+      ]);
     });
 
     it('leaves out a plugin no process has loaded (#1325)', async () => {
@@ -821,21 +827,23 @@ describe('PluginInventoryService', () => {
       // would leave it out whatever its load records say.
       const idle = row({
         id: 'plugin-2',
-        slug: 'idle-sink',
+        slug: 'acme.idle-sink',
         manifestJson: buildPluginManifest({
-          slug: 'idle-sink',
-          events: { emits: ['plugin.idle-sink.digest-sent'] },
-          jobs: { queues: ['plugin.idle-sink.digest'] },
+          slug: 'acme.idle-sink',
+          events: { emits: ['plugin.acme.idle-sink.digest-sent'] },
+          jobs: { queues: ['plugin.acme.idle-sink.digest'] },
         }),
       });
       db.plugin.findMany.mockResolvedValue([row(), idle] as never);
 
-      loadPlugins('demo-sink', 'idle-sink');
+      loadPlugins('acme.demo-sink', 'acme.idle-sink');
       await expect(service.listRunningOnServer()).resolves.toHaveLength(2);
 
-      loadPlugins('demo-sink');
+      loadPlugins('acme.demo-sink');
 
-      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+      await expect(service.listRunningOnServer()).resolves.toEqual([
+        expect.objectContaining({ slug: 'acme.demo-sink' }),
+      ]);
     });
 
     // Shows only that `restartRequired` does not drop a loaded plugin: the
@@ -844,7 +852,9 @@ describe('PluginInventoryService', () => {
     it('keeps an updated plugin whose old version is still running (#1325)', async () => {
       db.plugin.findMany.mockResolvedValue([row({ restartRequired: true })] as never);
 
-      await expect(service.listRunningOnServer()).resolves.toEqual([expect.objectContaining({ slug: 'demo-sink' })]);
+      await expect(service.listRunningOnServer()).resolves.toEqual([
+        expect.objectContaining({ slug: 'acme.demo-sink' }),
+      ]);
     });
   });
 
@@ -859,7 +869,7 @@ describe('PluginInventoryService', () => {
       const uninstalledAt = new Date('2026-08-22T00:00:00Z');
       db.plugin.findUnique.mockResolvedValue(row({ uninstalledAt }) as never);
 
-      await expect(service.getBySlug('demo-sink')).rejects.toMatchObject({
+      await expect(service.getBySlug('acme.demo-sink')).rejects.toMatchObject({
         name: 'PluginInventoryTombstonedError',
         uninstalledAt,
       });
@@ -870,13 +880,13 @@ describe('PluginInventoryService', () => {
         row({ uninstalledAt: new Date('2026-08-22T00:00:00Z'), manifestJson: { nonsense: true } }) as never,
       );
 
-      await expect(service.getBySlug('demo-sink')).rejects.toBeInstanceOf(PluginInventoryTombstonedError);
+      await expect(service.getBySlug('acme.demo-sink')).rejects.toBeInstanceOf(PluginInventoryTombstonedError);
     });
 
     it('THROWS on a corrupt manifest — the list degrades, the single read does not (D-CG)', async () => {
       db.plugin.findUnique.mockResolvedValue(row({ manifestJson: { nonsense: true } }) as never);
 
-      await expect(service.getBySlug('demo-sink')).rejects.toBeInstanceOf(PluginInventoryManifestError);
+      await expect(service.getBySlug('acme.demo-sink')).rejects.toBeInstanceOf(PluginInventoryManifestError);
     });
 
     it('a plugin that needs a restart names the process role to restart (#1096)', async () => {
@@ -884,7 +894,7 @@ describe('PluginInventoryService', () => {
         row({ category: PluginCategory.DataGateway, restartRequired: true }) as never,
       );
 
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(detail.restartProcessRoles).toEqual(['coordinator']);
     });
@@ -892,7 +902,7 @@ describe('PluginInventoryService', () => {
     it('adds the manifest detail a list page has no room for', async () => {
       db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
-      const detail = await service.getBySlug('demo-sink', 'de');
+      const detail = await service.getBySlug('acme.demo-sink', 'de');
 
       expect(detail.executionMode).toEqual({
         effective: PluginExecutionMode.InProcess,
@@ -914,7 +924,7 @@ describe('PluginInventoryService', () => {
       raiseManageRisk();
       db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(detail.unit).toEqual({
         state: 'review_pending',
@@ -932,7 +942,7 @@ describe('PluginInventoryService', () => {
         row({ executionModeOverride: null, config: REJECTED_SERVER_DOCUMENT }) as never,
       );
 
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(detail.unit).toMatchObject({ state: 'needs_configuration', dormancy: 'needs_configuration' });
       expect(detail).not.toHaveProperty('config');
@@ -944,7 +954,7 @@ describe('PluginInventoryService', () => {
       mockConsentActGroups(db, [{ pluginId: 'plugin-1', decidedAt: FIRST_ACT_AT }]);
       db.plugin.findUnique.mockResolvedValue(row({ executionModeOverride: null }) as never);
 
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(db.pluginConsentAct.groupBy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -959,11 +969,11 @@ describe('PluginInventoryService', () => {
     it('reads the slug under the ceiling it is handed', async () => {
       db.plugin.findFirst.mockResolvedValue({ id: 'plugin-1' } as never);
 
-      await service.existsUnderCeiling('demo-sink', unitCeiling);
+      await service.existsUnderCeiling('acme.demo-sink', unitCeiling);
 
-      expect(unitCeiling).toHaveBeenCalledWith({ slug: 'demo-sink' });
+      expect(unitCeiling).toHaveBeenCalledWith({ slug: 'acme.demo-sink' });
       expect(db.plugin.findFirst).toHaveBeenCalledWith({
-        where: { AND: [{ slug: 'demo-sink' }, { AND: [{ slug: 'demo-sink' }, CEILING] }] },
+        where: { AND: [{ slug: 'acme.demo-sink' }, { AND: [{ slug: 'acme.demo-sink' }, CEILING] }] },
         select: { id: true },
       });
     });
@@ -974,10 +984,10 @@ describe('PluginInventoryService', () => {
     it('keeps the slug when the ceiling drops it', async () => {
       db.plugin.findFirst.mockResolvedValue(null as never);
 
-      await service.existsUnderCeiling('demo-sink', () => CEILING);
+      await service.existsUnderCeiling('acme.demo-sink', () => CEILING);
 
       expect(db.plugin.findFirst).toHaveBeenCalledWith({
-        where: { AND: [{ slug: 'demo-sink' }, CEILING] },
+        where: { AND: [{ slug: 'acme.demo-sink' }, CEILING] },
         select: { id: true },
       });
     });
@@ -985,13 +995,13 @@ describe('PluginInventoryService', () => {
     it('is true when a row comes back', async () => {
       db.plugin.findFirst.mockResolvedValue({ id: 'plugin-1' } as never);
 
-      await expect(service.existsUnderCeiling('demo-sink', unitCeiling)).resolves.toBe(true);
+      await expect(service.existsUnderCeiling('acme.demo-sink', unitCeiling)).resolves.toBe(true);
     });
 
     it('is false when none does', async () => {
       db.plugin.findFirst.mockResolvedValue(null as never);
 
-      await expect(service.existsUnderCeiling('demo-sink', unitCeiling)).resolves.toBe(false);
+      await expect(service.existsUnderCeiling('acme.demo-sink', unitCeiling)).resolves.toBe(false);
     });
   });
 
@@ -1355,13 +1365,13 @@ describe('PluginInventoryService', () => {
       // queues, so those follow it.
       const unusable = buildPluginManifest({
         scope: 'household',
-        slug: 'broken-schema',
-        events: { emits: ['plugin.broken-schema.digest-sent'] },
-        jobs: { queues: ['plugin.broken-schema.digest'] },
+        slug: 'acme.broken-schema',
+        events: { emits: ['plugin.acme.broken-schema.digest-sent'] },
+        jobs: { queues: ['plugin.acme.broken-schema.digest'] },
         config: { ...householdSettings, household: { schema: { type: 'no-such-type' }, required: false } },
       });
       db.plugin.findMany.mockResolvedValue([
-        householdRow({ id: 'plugin-2', slug: 'broken-schema', manifestJson: unusable }, [
+        householdRow({ id: 'plugin-2', slug: 'acme.broken-schema', manifestJson: unusable }, [
           { enabled: true, config: {} },
         ]),
         householdRow({}, [{ enabled: true, config: {} }]),
@@ -1371,8 +1381,8 @@ describe('PluginInventoryService', () => {
       const { rows } = await service.listForHousehold('hh-1', { skip: 0, pageSize: 25 }, unitCeiling);
 
       expect(rows.map((entry) => [entry.slug, entry.unit.state, entry.unit.dormancy])).toEqual([
-        ['broken-schema', 'unavailable', 'unavailable'],
-        ['demo-sink', 'on', null],
+        ['acme.broken-schema', 'unavailable', 'unavailable'],
+        ['acme.demo-sink', 'on', null],
       ]);
       expect(rows[0].manifestUnreadable).toBe(false);
     });
@@ -1590,7 +1600,7 @@ describe('PluginInventoryService', () => {
       updateCheckEnabled: true,
       latestKnownVersion: '1.3.0',
       latestKnownChannel: PluginReleaseChannel.Stable,
-      latestKnownUrl: 'https://registry.test/demo-sink-1.3.0.tgz',
+      latestKnownUrl: 'https://registry.test/acme.demo-sink-1.3.0.tgz',
       latestKnownSha256: 'b'.repeat(64),
       latestKnownRegistrySlug: 'community',
       registrySlug: 'community',
@@ -1609,7 +1619,7 @@ describe('PluginInventoryService', () => {
       db.plugin.findUnique.mockResolvedValue(row(found) as never);
 
       const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(rows[0]?.updateCheck).toEqual(expected);
       expect(detail.updateCheck).toEqual(expected);
@@ -1627,7 +1637,7 @@ describe('PluginInventoryService', () => {
       db.plugin.findUnique.mockResolvedValue(row(authored) as never);
 
       const { rows } = await service.listForServer({ skip: 0, pageSize: 25 }, serverCeiling);
-      const detail = await service.getBySlug('demo-sink');
+      const detail = await service.getBySlug('acme.demo-sink');
 
       expect(rows[0]?.updateCheck.available?.url).toBe('https://cdn.example.test/p.tgz');
       expect(JSON.stringify([rows, detail])).not.toContain('SECRET');
@@ -1637,7 +1647,7 @@ describe('PluginInventoryService', () => {
       const beta = { ...found, latestKnownChannel: PluginReleaseChannel.Beta };
       db.plugin.findUnique.mockResolvedValue(row(beta) as never);
 
-      await expect(service.getBySlug('demo-sink')).resolves.toMatchObject({
+      await expect(service.getBySlug('acme.demo-sink')).resolves.toMatchObject({
         updateCheck: { available: null, lastCheckedAt: null },
       });
     });

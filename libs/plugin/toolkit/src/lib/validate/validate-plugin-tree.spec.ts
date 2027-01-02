@@ -156,7 +156,7 @@ describe('validatePluginTree (#1093)', () => {
       ['missing', undefined],
       ['not JSON', '{ "slug": '],
       ['an array', '[]'],
-      ['a string', '"demo-sink"'],
+      ['a string', '"acme.demo-sink"'],
     ])('%s', async (_name, text) => {
       const pluginDir = await writePluginFixture(root, { manifest: text ?? '{}' });
 

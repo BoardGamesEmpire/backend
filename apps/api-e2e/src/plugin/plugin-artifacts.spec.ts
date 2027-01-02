@@ -3,6 +3,7 @@ import type { Actors } from '@bge/testing-e2e';
 import { createActors } from '@bge/testing-e2e';
 import { pollUntil } from '@bge/testing-e2e/poll';
 import type { PluginManifest } from '@boardgamesempire/plugin-manifest';
+import { randomBytes } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
@@ -99,6 +100,61 @@ describe('plugin install ingress (#1094)', () => {
     const replayed = await install(admin, { sha256: artifact.sha256 }).expect(201);
 
     expect(replayed.body.plugin).toEqual(installed.body.plugin);
+  });
+
+  // A plugin's own name is unique only among its author's plugins, so two
+  // authors may both use one: each plugin has its own row, directory and
+  // permissions.
+  it("runs two authors' plugins that share a name, and uninstalling one leaves the other (#1102)", async () => {
+    const admin = await actors.admin();
+    const name = `shared-${randomBytes(6).toString('hex')}`;
+    const alice = await buildArtifact({ slug: `alice.${name}` });
+    const bob = await buildArtifact({ slug: `bob.${name}` });
+    const readPlugin = (slug: string) => request(baseUrl).get(`/api/plugins/${slug}`).set(admin.headers);
+
+    /** The canonical slugs of the permissions either plugin declares, as the catalog holds them. */
+    const declaredPermissions = async (): Promise<string[]> => {
+      const rows = await db.client.pluginPermission.findMany({
+        where: { plugin: { slug: { in: [alice.slug, bob.slug] } } },
+        orderBy: { slug: 'asc' },
+      });
+
+      return rows.map((row) => row.slug);
+    };
+
+    for (const artifact of [alice, bob]) {
+      await upload(admin, artifact).expect(200);
+      await install(admin, { sha256: artifact.sha256 }).expect(201);
+    }
+
+    for (const artifact of [alice, bob]) {
+      const read = await readPlugin(artifact.slug).expect(200);
+
+      expect(read.body.plugin).toMatchObject({ slug: artifact.slug, provenance: { sha256: artifact.sha256 } });
+    }
+
+    expect(await declaredPermissions()).toEqual([
+      `plugin|alice.${name}|manage:digest`,
+      `plugin|bob.${name}|manage:digest`,
+    ]);
+
+    await request(baseUrl).post(`/api/plugins/${alice.slug}/uninstall`).set(admin.headers).send({}).expect(200);
+
+    await readPlugin(alice.slug).expect(410);
+    const kept = await readPlugin(bob.slug).expect(200);
+
+    expect(kept.body.plugin).toMatchObject({ slug: bob.slug, provenance: { sha256: bob.sha256 } });
+    expect(await declaredPermissions()).toEqual([`plugin|bob.${name}|manage:digest`]);
+    expect(await exists(join(pluginsRoot(), bob.slug, bob.sha256))).toBe(true);
+
+    // One version of each plugin per server, as ever: a second of Bob's is an update, not an install.
+    const nextOfBob = await buildArtifact({ slug: bob.slug, manifest: { version: '1.3.0' } });
+    await upload(admin, nextOfBob).expect(200);
+
+    const refused = await install(admin, { sha256: nextOfBob.sha256 });
+
+    expectErrorEnvelope(refused, { status: 409, code: 'PLUGIN_INSTALL_CONFLICT' });
+    expect(refused.body.slug).toBe(bob.slug);
   });
 
   it('an install records one InstallAccept consent act that every server-scope consent decision names (#1336)', async () => {

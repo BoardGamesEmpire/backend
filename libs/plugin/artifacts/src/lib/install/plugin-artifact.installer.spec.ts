@@ -23,20 +23,20 @@ import { PluginArtifactInstaller } from './plugin-artifact.installer';
 
 describe('PluginArtifactInstaller (#1094)', () => {
   const sha256 = buildPluginArtifactSha256('a');
-  const rootDir = join('/plugins', 'demo-sink', sha256);
+  const rootDir = join('/plugins', 'acme.demo-sink', sha256);
   const directory: PluginArtifactDirectory = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256,
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
     packageJsonPath: join(rootDir, 'package.json'),
   };
-  const LINK = 'https://artifacts.example.test/demo-sink-1.2.0.tgz';
-  const result = { plugin: { id: 'plugin-1', slug: 'demo-sink' } } as unknown as PluginInstallResult;
+  const LINK = 'https://artifacts.example.test/acme.demo-sink-1.2.0.tgz';
+  const result = { plugin: { id: 'plugin-1', slug: 'acme.demo-sink' } } as unknown as PluginInstallResult;
 
   const artifact = (overrides: Partial<PluginArtifact> = {}): PluginArtifact => ({
     sha256,
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     compressedBytes: 1234,
     url: LINK,
@@ -120,7 +120,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
     ).resolves.toBe(result);
 
     expect(store.refreshForInstall).toHaveBeenCalledWith(sha256, expect.any(Date));
-    expect(directories.resolve).toHaveBeenCalledWith('demo-sink', sha256);
+    expect(directories.resolve).toHaveBeenCalledWith('acme.demo-sink', sha256);
     expect(runtime.install).toHaveBeenCalledWith({
       directory,
       url: LINK,
@@ -171,7 +171,9 @@ describe('PluginArtifactInstaller (#1094)', () => {
   // advisory refusal first.
   it("the advisory refusal comes before the runtime's own (#1095)", async () => {
     store.refreshForInstall.mockResolvedValue(artifact(highFindingFor('left-pad')));
-    runtime.install.mockRejectedValue(new PluginInstallCriticalConfirmationError('demo-sink', ['feedback:read'], []));
+    runtime.install.mockRejectedValue(
+      new PluginInstallCriticalConfirmationError('acme.demo-sink', ['feedback:read'], []),
+    );
 
     const err = await failure(installer.install({ sha256, actorId: 'admin-1' }));
 
@@ -202,13 +204,13 @@ describe('PluginArtifactInstaller (#1094)', () => {
 
     expect(db.plugin.findFirst).toHaveBeenCalledWith({ where: { installedSha256: sha256, uninstalledAt: null } });
     expect(store.refreshForInstall).toHaveBeenCalledWith(sha256, expect.any(Date));
-    expect(directories.resolve).toHaveBeenCalledWith('demo-sink', sha256);
+    expect(directories.resolve).toHaveBeenCalledWith('acme.demo-sink', sha256);
   });
 
   describe('two installs of one checksum at once (#1094)', () => {
     const winner = {
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       installedSha256: sha256,
       uninstalledAt: null,
     } as unknown as Plugin;
@@ -216,7 +218,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
     it('the one that loses the race answers with the plugin the other installed (#1094)', async () => {
       // Both find nothing installed; by the time this one fails, the other has committed.
       db.plugin.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
-      runtime.install.mockRejectedValue(new PluginInstallConflictError('demo-sink'));
+      runtime.install.mockRejectedValue(new PluginInstallConflictError('acme.demo-sink'));
 
       await expect(installer.install({ sha256, actorId: 'admin-1' })).resolves.toEqual({ plugin: winner });
 
@@ -238,7 +240,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
     });
 
     it('a failure with no plugin running the checksum is still the answer (#1094)', async () => {
-      const conflict = new PluginInstallConflictError('demo-sink');
+      const conflict = new PluginInstallConflictError('acme.demo-sink');
       runtime.install.mockRejectedValue(conflict);
 
       await expect(installer.install({ sha256, actorId: 'admin-1' })).rejects.toBe(conflict);
@@ -247,7 +249,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
     });
 
     it('a failed look for the winner keeps the install failure as the answer (#1094)', async () => {
-      const conflict = new PluginInstallConflictError('demo-sink');
+      const conflict = new PluginInstallConflictError('acme.demo-sink');
       runtime.install.mockRejectedValue(conflict);
       db.plugin.findFirst.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('connection lost'));
 
@@ -283,7 +285,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
   describe('an install that is already done (#1094)', () => {
     const installed = {
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       installedSha256: sha256,
       uninstalledAt: null,
     } as unknown as Plugin;
@@ -357,7 +359,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
   );
 
   it('an artifact whose directory is gone has its row removed and answers not found (#1094)', async () => {
-    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('acme.demo-sink', rootDir));
 
     const err = await failure(installer.install({ sha256, actorId: 'admin-1' }));
 
@@ -367,7 +369,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
   });
 
   it('an artifact whose directory is gone still answers not found when its row cannot be deleted (#1094)', async () => {
-    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('acme.demo-sink', rootDir));
     store.remove.mockRejectedValue(new Error('connection lost'));
 
     const err = await failure(installer.install({ sha256, actorId: 'admin-1' }));
@@ -378,7 +380,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
   });
 
   it('a directory the resolver refuses for its layout propagates, and keeps the row (#1094)', async () => {
-    const refusal = new PluginDirectoryLayoutError('demo-sink', 'refused for the test');
+    const refusal = new PluginDirectoryLayoutError('acme.demo-sink', 'refused for the test');
     directories.resolve.mockRejectedValue(refusal);
 
     await expect(installer.install({ sha256, actorId: 'admin-1' })).rejects.toBe(refusal);
@@ -388,7 +390,7 @@ describe('PluginArtifactInstaller (#1094)', () => {
   });
 
   it('a refused install keeps the artifact row, so the server admin can try again (#1094)', async () => {
-    const refusal = new PluginInstallCriticalConfirmationError('demo-sink', ['feedback:read'], []);
+    const refusal = new PluginInstallCriticalConfirmationError('acme.demo-sink', ['feedback:read'], []);
     runtime.install.mockRejectedValue(refusal);
 
     await expect(installer.install({ sha256, actorId: 'admin-1' })).rejects.toBe(refusal);

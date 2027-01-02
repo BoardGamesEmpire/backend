@@ -32,9 +32,9 @@ describe('plugin artifact errors (#1094)', () => {
     ],
     [new PluginArtifactNotFoundError(expected), 'PluginArtifactNotFoundError', { sha256: expected }],
     [
-      new PluginArtifactBelongsToAnotherPluginError('demo-sink', 'other-sink', expected),
+      new PluginArtifactBelongsToAnotherPluginError('acme.demo-sink', 'other-sink', expected),
       'PluginArtifactBelongsToAnotherPluginError',
-      { slug: 'demo-sink', artifactSlug: 'other-sink', sha256: expected },
+      { slug: 'acme.demo-sink', artifactSlug: 'other-sink', sha256: expected },
     ],
     [
       new PluginArchiveRefusedError('unsafe-path', 'package/../x'),

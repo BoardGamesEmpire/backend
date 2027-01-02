@@ -52,7 +52,7 @@ export interface ArtifactOptions {
    */
   readonly manifest?: PluginManifestOverrides;
 
-  /** Defaults to a fresh `ingress-` slug, so each call is its own plugin. */
+  /** Defaults to a fresh `e2e.ingress-` slug, so each call is its own plugin. */
   readonly slug?: string;
 }
 
@@ -65,8 +65,8 @@ export const DEV_ONLY_LOCKFILE = {
   packages: { '': { name: 'fixture' }, 'node_modules/jest': { version: '30.0.0', dev: true } },
 };
 
-/** A slug no other test uses. */
-export const freshPluginSlug = (prefix: string): string => `${prefix}-${randomBytes(6).toString('hex')}`;
+/** A slug no other test uses: the author name `e2e`, a dot, then `prefix` and a random suffix (#1102). */
+export const freshPluginSlug = (prefix: string): string => `e2e.${prefix}-${randomBytes(6).toString('hex')}`;
 
 /**
  * A plugin manifest the server accepts for `slug`. Every name that carries the

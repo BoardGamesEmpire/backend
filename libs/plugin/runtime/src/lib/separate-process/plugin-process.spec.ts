@@ -51,10 +51,10 @@ import { PluginCallEndedError } from './wire-errors';
 
 const describeOnSupportedNode = onSupportedNode('they fork the plugin child bundle');
 
-const SLUG = 'demo-sink';
+const SLUG = 'acme.demo-sink';
 const PLUGIN_ID = 'plg_demo_sink';
-const DECLARED_EVENT = 'plugin.demo-sink.digest-sent';
-const UNDECLARED_EVENT = 'plugin.demo-sink.never-declared';
+const DECLARED_EVENT = 'plugin.acme.demo-sink.digest-sent';
+const UNDECLARED_EVENT = 'plugin.acme.demo-sink.never-declared';
 const UPSTREAM = 'https://api.example.com/games?page=1';
 const TRUNCATED = '… [truncated]';
 const MAX_OLD_SPACE_MB = 128;

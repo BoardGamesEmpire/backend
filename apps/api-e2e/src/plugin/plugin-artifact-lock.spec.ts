@@ -20,7 +20,7 @@ import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
 import { pluginRowData } from './plugin-row-fixtures';
 
-const SLUG = 'lock-sink';
+const SLUG = 'e2e.lock-sink';
 
 /** How many times the sweeps and the re-post run at once: one round rarely meets in the narrow window. */
 const ROUNDS = 10;

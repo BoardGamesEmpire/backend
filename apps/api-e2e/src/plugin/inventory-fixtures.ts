@@ -30,12 +30,6 @@ export interface InventoryPluginOptions {
   /** Columns written over the installed defaults: `uninstalledAt`, `scope`, and so on. */
   readonly row?: Record<string, unknown>;
 
-  /**
-   * The slug the plugin manifest and the row both carry. Left out, a fresh one. A
-   * suite names one only to test a route against a particular slug (#67).
-   */
-  readonly slug?: string;
-
   /** Stages an update to this version: the same manifest, pending approval. */
   readonly stagedVersion?: string;
 }
@@ -52,7 +46,7 @@ export const arrangeInventoryPlugin = async (
   prisma: PrismaClient,
   options: InventoryPluginOptions = {},
 ): Promise<Plugin> => {
-  const slug = options.slug ?? `inv-${randomUUID().slice(0, 8)}`;
+  const slug = `e2e.inv-${randomUUID().slice(0, 8)}`;
   const manifest = buildPluginManifest({
     slug,
     bgeCompat: '>=0.0.0',

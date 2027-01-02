@@ -13,7 +13,7 @@ import { listArtifactEntries } from '../stage/artifact-entries.js';
 import { ToolkitError } from '../toolkit.errors.js';
 import { packArtifact } from './pack-artifact.js';
 
-const TOP_LEVEL = 'demo-sink-1.2.0';
+const TOP_LEVEL = 'acme.demo-sink-1.2.0';
 const MTIME = 1_700_000_000;
 
 /** A name past the 100 bytes a plain tar header holds, so the entry needs a pax header (#1093). */
@@ -23,8 +23,8 @@ const LONG_NAME = `${'a'.repeat(120)}.txt`;
 const FILES: Readonly<Record<string, string>> = {
   'dist/empty.js': '',
   'dist/index.js': 'export const activate = () => undefined;\n',
-  'manifest.json': '{"slug":"demo-sink","version":"1.2.0"}\n',
-  'package.json': '{"name":"demo-sink","version":"1.2.0"}\n',
+  'manifest.json': '{"slug":"acme.demo-sink","version":"1.2.0"}\n',
+  'package.json': '{"name":"acme.demo-sink","version":"1.2.0"}\n',
   [`assets/${LONG_NAME}`]: 'a long name\n',
   'assets/dé.txt': 'a name past ASCII\n',
 };

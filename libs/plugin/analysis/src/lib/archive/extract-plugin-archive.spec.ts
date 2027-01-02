@@ -53,7 +53,7 @@ const withHeaderBytes = (tarball: Buffer, patch: Record<number, number>): Buffer
 };
 
 const VALID: PluginTarballEntry[] = [
-  { name: 'package/manifest.json', content: JSON.stringify({ slug: 'demo-sink' }) },
+  { name: 'package/manifest.json', content: JSON.stringify({ slug: 'acme.demo-sink' }) },
   { name: 'package/package.json', content: '{}' },
 ];
 
@@ -96,9 +96,9 @@ describe('extractPluginArchive (#1094)', () => {
 
     expect(result).toEqual({
       entryCount: 4,
-      extractedBytes: 'x'.length + 2 + JSON.stringify({ slug: 'demo-sink' }).length,
+      extractedBytes: 'x'.length + 2 + JSON.stringify({ slug: 'acme.demo-sink' }).length,
     });
-    expect(await readFile(join(intoDir, 'manifest.json'), 'utf8')).toContain('demo-sink');
+    expect(await readFile(join(intoDir, 'manifest.json'), 'utf8')).toContain('acme.demo-sink');
     expect(await readFile(join(intoDir, 'package.json'), 'utf8')).toBe('{}');
     expect(await readFile(join(intoDir, 'dist', 'index.js'), 'utf8')).toBe('x');
     // An operator's stricter umask wins, so assert a ceiling and the owner bits.

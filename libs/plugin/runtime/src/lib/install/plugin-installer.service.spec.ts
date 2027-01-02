@@ -67,7 +67,7 @@ describe('PluginInstallerService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -123,7 +123,7 @@ describe('PluginInstallerService', () => {
   const makePluginPermission = (overrides: Partial<PluginPermission> = {}): PluginPermission => ({
     id: 'perm-1',
     pluginId: 'plugin-1',
-    slug: 'plugin|demo-sink|manage:digest',
+    slug: 'plugin|acme.demo-sink|manage:digest',
     riskLevel: RiskLevel.Low,
     createdAt: new Date(0),
     updatedAt: new Date(0),
@@ -135,7 +135,7 @@ describe('PluginInstallerService', () => {
     pluginId: 'plugin-1',
     scopeType: PluginGrantScope.Server,
     scopeId: '',
-    permissionSlug: 'plugin|demo-sink|manage:digest',
+    permissionSlug: 'plugin|acme.demo-sink|manage:digest',
     status: PluginGrantStatus.Granted,
     decidedById: null,
     actId: 'act-1',
@@ -163,7 +163,7 @@ describe('PluginInstallerService', () => {
   let service: PluginInstallerService;
 
   const directory = (): PluginArtifactDirectory => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256: sha('a'),
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
@@ -183,7 +183,7 @@ describe('PluginInstallerService', () => {
 
   const input = (overrides: Partial<PluginInstallInput> = {}): PluginInstallInput => ({
     directory: directory(),
-    url: 'https://registry.example/demo-sink-1.2.0.tgz',
+    url: 'https://registry.example/acme.demo-sink-1.2.0.tgz',
     registrySlug: 'bge-official',
     installerId: 'admin-1',
     ...overrides,
@@ -258,15 +258,15 @@ describe('PluginInstallerService', () => {
 
       expect(db.plugin.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.0',
           category: 'FeedbackSink',
           scope: 'Server',
-          installedFromUrl: 'https://registry.example/demo-sink-1.2.0.tgz',
+          installedFromUrl: 'https://registry.example/acme.demo-sink-1.2.0.tgz',
           installedSha256: 'a'.repeat(64),
           registrySlug: 'bge-official',
           installedById: 'admin-1',
-          manifestJson: expect.objectContaining({ slug: 'demo-sink', version: '1.2.0' }),
+          manifestJson: expect.objectContaining({ slug: 'acme.demo-sink', version: '1.2.0' }),
         }),
       });
       expect(result.plugin.id).toBe('plugin-1');
@@ -318,7 +318,7 @@ describe('PluginInstallerService', () => {
 
       expect(db.pluginPermission.create).toHaveBeenCalledTimes(1);
       expect(db.pluginPermission.create).toHaveBeenCalledWith({
-        data: { pluginId: 'plugin-1', slug: 'plugin|demo-sink|manage:digest', riskLevel: RiskLevel.Low },
+        data: { pluginId: 'plugin-1', slug: 'plugin|acme.demo-sink|manage:digest', riskLevel: RiskLevel.Low },
       });
       expect(result.declaredPermissions).toHaveLength(1);
     });
@@ -333,7 +333,7 @@ describe('PluginInstallerService', () => {
             pluginId: 'plugin-1',
             scopeType: PluginGrantScope.Server,
             scopeId: SERVER_SCOPE_SENTINEL,
-            permissionSlug: 'plugin|demo-sink|manage:digest',
+            permissionSlug: 'plugin|acme.demo-sink|manage:digest',
             status: PluginGrantStatus.Granted,
             decidedById: 'admin-1',
             decidedRiskLevel: RiskLevel.Low,
@@ -376,7 +376,7 @@ describe('PluginInstallerService', () => {
       expect(eventName).toBe(PluginInstalledEvent.eventName);
       expect(event.after).toEqual({
         id: 'plugin-1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         version: '1.2.0',
         category: 'FeedbackSink',
         scope: 'Server',
@@ -384,12 +384,12 @@ describe('PluginInstallerService', () => {
       });
       expect(event.provenance).toEqual({
         sha256: sha('a'),
-        url: 'https://registry.example/demo-sink-1.2.0.tgz',
+        url: 'https://registry.example/acme.demo-sink-1.2.0.tgz',
         registrySlug: 'bge-official',
       });
       expect(event.grantedPermissions).toEqual([
         {
-          slug: 'plugin|demo-sink|manage:digest',
+          slug: 'plugin|acme.demo-sink|manage:digest',
           required: true,
           consentScope: 'server',
           reason: 'Stores and manages the digest configuration it owns.',
@@ -445,7 +445,7 @@ describe('PluginInstallerService', () => {
       expect(db.pluginConsentAct.create).toHaveBeenCalledWith({
         data: {
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           kind: PluginConsentActKind.InstallAccept,
           scopeType: PluginGrantScope.Server,
           scopeId: SERVER_SCOPE_SENTINEL,
@@ -494,7 +494,7 @@ describe('PluginInstallerService', () => {
         source: 'active',
         checks: [
           {
-            slug: 'plugin|demo-sink|manage:digest',
+            slug: 'plugin|acme.demo-sink|manage:digest',
             required: true,
             feature: null,
             riskLevel: RiskLevel.Low,
@@ -532,7 +532,7 @@ describe('PluginInstallerService', () => {
       const slugs = (db.pluginGrant.upsert.mock.calls as unknown as [{ create: { permissionSlug: string } }][]).map(
         ([{ create }]) => create.permissionSlug,
       );
-      expect(slugs).toEqual(['feedback:read', 'plugin|demo-sink|manage:digest']);
+      expect(slugs).toEqual(['feedback:read', 'plugin|acme.demo-sink|manage:digest']);
     });
 
     it('writes the act even when the manifest requests nothing of the server (#1336)', async () => {
@@ -589,7 +589,7 @@ describe('PluginInstallerService', () => {
       expect(assessment.criticalSlugsToReenter).toEqual(['read:audit_log']);
       expect(assessment.forbiddenImportsToAccept).toEqual(['@bge/database']);
       expect(assessment.analysis).toBe(report);
-      expect(assessment.validated.manifest.slug).toBe('demo-sink');
+      expect(assessment.validated.manifest.slug).toBe('acme.demo-sink');
       expect(assessment.serverChecks).toHaveLength(3);
       expect(analyzer.analyze).toHaveBeenCalledWith(directory(), { deepScan: true });
       expect(authority.isServerAdmin).not.toHaveBeenCalled();
@@ -643,7 +643,9 @@ describe('PluginInstallerService', () => {
 
   describe('manifest gate', () => {
     it('refuses a directory the loader could not resolve at the next boot, and records nothing (#224)', async () => {
-      directories.confirm.mockRejectedValue(new PluginDirectoryLayoutError('demo-sink', 'checksum fails the pattern'));
+      directories.confirm.mockRejectedValue(
+        new PluginDirectoryLayoutError('acme.demo-sink', 'checksum fails the pattern'),
+      );
 
       await expect(
         service.install(
@@ -691,7 +693,7 @@ describe('PluginInstallerService', () => {
     });
 
     it('rejects a manifest whose slug does not match the directory it arrived in', async () => {
-      await writeManifest(buildPluginManifest({ slug: 'other-plugin' }));
+      await writeManifest(buildPluginManifest({ slug: 'acme.other-plugin' }));
 
       await expect(service.install(input())).rejects.toBeInstanceOf(PluginInstallManifestError);
     });
@@ -891,7 +893,7 @@ describe('PluginInstallerService', () => {
     };
 
     const CURRENT = [
-      { permissionSlug: 'plugin|demo-sink|manage:digest', riskLevel: RiskLevel.Low },
+      { permissionSlug: 'plugin|acme.demo-sink|manage:digest', riskLevel: RiskLevel.Low },
       { permissionSlug: 'feedback:read', riskLevel: RiskLevel.Medium },
     ];
 
@@ -909,7 +911,7 @@ describe('PluginInstallerService', () => {
 
       expect(failure).toBeInstanceOf(PluginConsentActStaleError);
       expect(failure).toMatchObject({
-        pluginSlug: 'demo-sink',
+        pluginSlug: 'acme.demo-sink',
         kind: 'risk',
         staleRisks: [
           { permissionSlug: 'read:audit_log', shownRiskLevel: RiskLevel.High, currentRiskLevel: RiskLevel.Critical },
@@ -1280,7 +1282,7 @@ describe('PluginInstallerService', () => {
 
       expect(failure).toBeInstanceOf(PluginInstallPermissionCollisionError);
       expect((failure as PluginInstallPermissionCollisionError).collidingSlugs).toEqual([
-        'plugin|demo-sink|manage:digest',
+        'plugin|acme.demo-sink|manage:digest',
       ]);
       expect(db.plugin.create).not.toHaveBeenCalled();
     });
@@ -1395,7 +1397,7 @@ describe('PluginInstallerService', () => {
       const failure = await service.install(input()).catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(PluginInstallDataGatewayNameConflictError);
-      expect(failure).toMatchObject({ slug: 'demo-sink', dataGatewayName: 'Demo Gateway' });
+      expect(failure).toMatchObject({ slug: 'acme.demo-sink', dataGatewayName: 'Demo Gateway' });
       expect(db.$transaction).not.toHaveBeenCalled();
       expect(db.plugin.create).not.toHaveBeenCalled();
       expect(db.dataGateway.create).not.toHaveBeenCalled();
@@ -1427,7 +1429,7 @@ describe('PluginInstallerService', () => {
       const assessment = await service.assess(directory());
 
       expect(assessment.dataGatewayNameConflict).toBe('Demo Gateway');
-      expect(assessment.validated.manifest.slug).toBe('demo-sink');
+      expect(assessment.validated.manifest.slug).toBe('acme.demo-sink');
       expect(assessment.serverChecks).toHaveLength(2);
       expect(db.$transaction).not.toHaveBeenCalled();
     });
@@ -1531,7 +1533,7 @@ describe('PluginInstallerService', () => {
         expect.objectContaining({ create: expect.objectContaining({ permissionSlug }) });
 
       expect(db.pluginGrant.upsert).toHaveBeenCalledTimes(2);
-      expect(db.pluginGrant.upsert).toHaveBeenCalledWith(seeded('plugin|demo-sink|manage:digest'));
+      expect(db.pluginGrant.upsert).toHaveBeenCalledWith(seeded('plugin|acme.demo-sink|manage:digest'));
       expect(db.pluginGrant.upsert).toHaveBeenCalledWith(seeded('feedback:read'));
       expect(db.pluginGrant.upsert).not.toHaveBeenCalledWith(seeded('update:calendar'));
       expect(db.pluginGrant.upsert).not.toHaveBeenCalledWith(seeded('read:public_content'));

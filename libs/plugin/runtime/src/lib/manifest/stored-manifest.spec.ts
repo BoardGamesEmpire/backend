@@ -21,7 +21,7 @@ describe('revalidateStoredManifest', () => {
     new TestManifestError(pluginSlug, detail, issues);
 
   const row = (overrides: Partial<StoredManifestRow> = {}): StoredManifestRow => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     manifestJson: buildPluginManifest(),
     ...overrides,
@@ -30,8 +30,10 @@ describe('revalidateStoredManifest', () => {
   it('returns the validated result for an agreeing row', () => {
     const validated = revalidateStoredManifest(row(), options, factory);
 
-    expect(validated.manifest.slug).toBe('demo-sink');
-    expect(validated.permissionChecks.map((check) => check.canonicalSlug)).toContain('plugin|demo-sink|manage:digest');
+    expect(validated.manifest.slug).toBe('acme.demo-sink');
+    expect(validated.permissionChecks.map((check) => check.canonicalSlug)).toContain(
+      'plugin|acme.demo-sink|manage:digest',
+    );
   });
 
   it('does not enforce bgeCompat — a BGE upgrade past the range must not make stored state unreadable', () => {
@@ -46,7 +48,7 @@ describe('revalidateStoredManifest', () => {
     expect(build).toThrow(TestManifestError);
     expect(build).toThrow(
       expect.objectContaining({
-        pluginSlug: 'demo-sink',
+        pluginSlug: 'acme.demo-sink',
         detail: 'stored manifest failed re-validation',
         issues: expect.arrayContaining([expect.anything()]),
       }),

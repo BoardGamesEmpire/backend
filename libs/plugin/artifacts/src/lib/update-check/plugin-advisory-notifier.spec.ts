@@ -58,7 +58,7 @@ const matching = (rows: readonly StoredNotification[], { where }: ToldQuery): St
 const plugin = (overrides: Partial<Plugin> = {}): Plugin =>
   ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     installedAt: INSTALLED_AT,
     category: PluginCategory.FeedbackSink,
@@ -117,7 +117,7 @@ describe('PluginAdvisoryNotifier (#1099)', () => {
         userId,
         type: NotificationType.PluginSecurityAdvisory,
         payload: {
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           pluginName: 'Demo Sink',
           version: '1.3.0',
           securityAdvisory: 'Fixes a leak.',
@@ -206,7 +206,7 @@ describe('PluginAdvisoryNotifier (#1099)', () => {
   it('names a plugin whose stored manifest cannot be read by its slug', async () => {
     await notifier.notify(plugin({ manifestJson: {} }), found('1.3.0', 'Fixes a leak.'));
 
-    expect(rows[0]?.payload['pluginName']).toBe('demo-sink');
+    expect(rows[0]?.payload['pluginName']).toBe('acme.demo-sink');
   });
 
   it('warns when there is no server admin to tell', async () => {

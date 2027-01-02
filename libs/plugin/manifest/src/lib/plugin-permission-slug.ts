@@ -12,12 +12,10 @@ import { BARE_PLUGIN_PERMISSION_SLUG_PATTERN, PERMISSION_ACTION_VERBS, PLUGIN_SL
  * grammar, and no core permission slug can contain it — misrouting a plugin
  * slug as core (or vice versa) is structurally impossible.
  *
- * The middle segment is the plugin's `slug` (already `@unique` on `Plugin`),
- * so two plugins declaring the same bare slug expand to distinct canonical
- * forms. Publisher-scoped plugin identity is a registry concern deferred to
- * #84; if the plugin slug grammar ever grows a publisher prefix, it flows
- * through this helper without touching `PluginPermission`, grants, or the
- * ability factory.
+ * The middle segment is the plugin's whole `slug`, its author name included
+ * (#1102), which is `@unique` on `Plugin`. So two plugins declaring the same
+ * bare slug expand to distinct canonical forms, even when two authors give
+ * their plugins the same name.
  */
 export const PLUGIN_PERMISSION_DELIMITER = '|' as const;
 

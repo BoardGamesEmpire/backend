@@ -80,10 +80,8 @@ interface CountedUnit extends ActivityUnitColumns {
  * `GET /households/:householdId/plugins/:slug/activity` and
  * `GET /users/me/plugins/:slug/activity`. Pinned here: the server-plugin read
  * gate, the totals per kind of consent unit that never name a household or
- * user, the range refusal's stable code, the unknown slug's 404, that
- * `GET /plugins/activity` still reads the plugin slugged `activity`, and that
- * a household admin or a user reads their own unit's counts and no one
- * else's.
+ * user, the range refusal's stable code, the unknown slug's 404, and that a
+ * household admin or a user reads their own unit's counts and no one else's.
  *
  * Buckets are written directly: the recorder and its flush have specs of
  * their own.
@@ -204,9 +202,9 @@ describe("a plugin's activity, read over HTTP (#67)", () => {
     it('answers an unknown slug as 404, with the stable code', async () => {
       const admin = await actors.admin();
 
-      const response = await readActivity(admin, 'no-such-plugin').expect(404);
+      const response = await readActivity(admin, 'e2e.no-such-plugin').expect(404);
 
-      expect(response.body).toMatchObject({ code: 'PLUGIN_ACTIVITY_NOT_FOUND', slug: 'no-such-plugin' });
+      expect(response.body).toMatchObject({ code: 'PLUGIN_ACTIVITY_NOT_FOUND', slug: 'e2e.no-such-plugin' });
     });
   });
 
@@ -464,7 +462,7 @@ describe("a plugin's activity, read over HTTP (#67)", () => {
 
         const withHistory = await readOwn(member, plugin.slug).expect(200);
         const without = await readOwn(otherOwner, plugin.slug).expect(404);
-        const neverInstalled = await readOwn(otherOwner, 'no-such-plugin').expect(404);
+        const neverInstalled = await readOwn(otherOwner, 'e2e.no-such-plugin').expect(404);
 
         expect(withHistory.body.activity.series).toEqual(ownSeries(6));
         expect(without.body.code).toBe(neverInstalled.body.code);
@@ -478,29 +476,5 @@ describe("a plugin's activity, read over HTTP (#67)", () => {
 
     await readActivity(user, plugin.slug).expect(403);
     await readSnapshot(user).expect(403);
-  });
-
-  // `activity` is a valid plugin slug and not reserved, so `/plugins/activity`
-  // belongs to the plugin slugged `activity`. The plugin activity snapshot
-  // lives at `/plugin-activity` for that reason. A one-segment literal route
-  // such as `@Get('activity')` on PluginsController would capture this path;
-  // the body here is the single-plugin read's, which no such route would
-  // answer.
-  it('leaves GET /plugins/activity to the plugin slugged activity', async () => {
-    const admin = await actors.admin();
-    const plugin = await arrangeInventoryPlugin(db.client, { slug: 'activity' });
-
-    const response = await request(baseUrl).get('/api/plugins/activity').set(admin.headers).expect(200);
-
-    expect(response.body).toEqual({
-      plugin: expect.objectContaining({
-        id: plugin.id,
-        slug: 'activity',
-        displayName: 'Inventory Fixture',
-        executionMode: { effective: expect.any(String), requested: expect.any(String), override: null },
-        notRunning: expect.any(Array),
-        features: expect.any(Array),
-      }),
-    });
   });
 });

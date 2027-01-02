@@ -16,9 +16,9 @@ describe('parseLockfile (#1093)', () => {
     const lockfile = parseLockfile(
       JSON.stringify({
         lockfileVersion: 3,
-        name: 'demo-sink',
+        name: 'acme.demo-sink',
         packages: {
-          '': { name: 'demo-sink', version: '1.2.0' },
+          '': { name: 'acme.demo-sink', version: '1.2.0' },
           'node_modules/dice': {
             integrity: 'sha512-x',
             license: 'MIT',

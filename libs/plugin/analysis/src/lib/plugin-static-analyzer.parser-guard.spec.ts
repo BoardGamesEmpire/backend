@@ -47,14 +47,18 @@ describe('PluginStaticAnalyzer parser guard', () => {
   let rootDir: string;
 
   const codeRoot = (): PluginCodeRoot => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     rootDir,
     packageJsonPath: join(rootDir, 'package.json'),
   });
 
   beforeEach(async () => {
     rootDir = await mkdtemp(join(tmpdir(), 'bge-parser-guard-'));
-    await writeFile(join(rootDir, 'package.json'), JSON.stringify({ name: 'demo-sink', version: '1.0.0' }), 'utf-8');
+    await writeFile(
+      join(rootDir, 'package.json'),
+      JSON.stringify({ name: 'acme.demo-sink', version: '1.0.0' }),
+      'utf-8',
+    );
     await writeFile(join(rootDir, 'index.js'), "import 'axios';\n", 'utf-8');
   });
 

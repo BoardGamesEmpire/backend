@@ -17,7 +17,7 @@ import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
 import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
-const SLUG = 'lifecycle-gateway';
+const SLUG = 'e2e.lifecycle-gateway';
 
 /** The plugin's next version: another game title, and another answer to the interview. */
 const SECOND_BUILD: FixtureBuild = {

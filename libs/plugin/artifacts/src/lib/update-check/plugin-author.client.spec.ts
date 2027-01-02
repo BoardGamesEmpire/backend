@@ -12,7 +12,7 @@ import { PLUGIN_REGISTRY_FETCH_TIMEOUT_MS } from '../registry/plugin-registry.cl
 import { WARN_EACH_LIMIT } from '../util/warn-each';
 import { PluginAuthorClient } from './plugin-author.client';
 
-const URL_ASKED = 'https://updates.example.test/demo-sink.json?token=secret-token';
+const URL_ASKED = 'https://updates.example.test/acme.demo-sink.json?token=secret-token';
 
 const RELEASE = { latestVersion: '1.3.0', tarballUrl: 'https://example.test/1.3.0.tgz', sha256: 'a'.repeat(64) };
 
@@ -38,7 +38,7 @@ describe('PluginAuthorClient (#1099)', () => {
   const logged = () => warn.mock.calls.map(([line]) => String(line)).join('\n');
 
   it('reads the releases the address answers with', async () => {
-    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual({
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).resolves.toEqual({
       kind: 'read',
       releases: { stable: expect.objectContaining({ version: '1.3.0', tarballUrl: RELEASE.tarballUrl }) },
       unreadable: [],
@@ -47,7 +47,7 @@ describe('PluginAuthorClient (#1099)', () => {
 
   // The request says nothing about this server: no version, id or hostname.
   it('sends the address as it is, with no header, query or body of its own', async () => {
-    await client.ask(URL_ASKED, 'demo-sink');
+    await client.ask(URL_ASKED, 'acme.demo-sink');
 
     expect(request).toHaveBeenCalledTimes(1);
     const [url, options] = request.mock.calls[0] as [string, Record<string, unknown>];
@@ -58,9 +58,9 @@ describe('PluginAuthorClient (#1099)', () => {
   // An update that names another host waits for approval, so a redirect can't go there without one.
   it.each([
     [URL_ASKED, 443],
-    ['https://updates.example.test:8443/demo-sink.json', 8443],
+    ['https://updates.example.test:8443/acme.demo-sink.json', 8443],
   ])('lets %s redirect only within its own host and port', async (url, port) => {
-    await client.ask(url, 'demo-sink');
+    await client.ask(url, 'acme.demo-sink');
 
     const [, { allowHost }] = request.mock.calls[0] as [string, Required<SafeHttpRequestOptions>];
     expect(allowHost('updates.example.test', port)).toBe(true);
@@ -74,7 +74,7 @@ describe('PluginAuthorClient (#1099)', () => {
       new RedirectToDisallowedTargetError(URL_ASKED, 'https://tracker.example.test/x', refused),
     );
 
-    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual({
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).resolves.toEqual({
       kind: 'failed',
       problem: 'PLUGIN_UPDATE_CHECK_AUTHOR_UNREACHABLE',
     });
@@ -89,11 +89,11 @@ describe('PluginAuthorClient (#1099)', () => {
   ])('reports %s as unreachable, and logs no address', async (_label, respond) => {
     request.mockImplementation(respond);
 
-    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual({
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).resolves.toEqual({
       kind: 'failed',
       problem: 'PLUGIN_UPDATE_CHECK_AUTHOR_UNREACHABLE',
     });
-    expect(logged()).toContain('demo-sink');
+    expect(logged()).toContain('acme.demo-sink');
     expect(logged()).not.toContain('secret-token');
     expect(logged()).not.toContain('updates.example.test');
   });
@@ -102,7 +102,7 @@ describe('PluginAuthorClient (#1099)', () => {
     jest.useFakeTimers();
     request.mockReturnValue(new Promise(() => undefined));
 
-    const asked = client.ask(URL_ASKED, 'demo-sink');
+    const asked = client.ask(URL_ASKED, 'acme.demo-sink');
     await jest.advanceTimersByTimeAsync(PLUGIN_REGISTRY_FETCH_TIMEOUT_MS);
 
     await expect(asked).resolves.toEqual({ kind: 'failed', problem: 'PLUGIN_UPDATE_CHECK_AUTHOR_UNREACHABLE' });
@@ -116,11 +116,11 @@ describe('PluginAuthorClient (#1099)', () => {
   ])('reports %s as malformed', async (_label, body) => {
     request.mockResolvedValue(answer(200, body));
 
-    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual({
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).resolves.toEqual({
       kind: 'failed',
       problem: 'PLUGIN_UPDATE_CHECK_AUTHOR_MALFORMED',
     });
-    expect(logged()).toContain('demo-sink');
+    expect(logged()).toContain('acme.demo-sink');
   });
 
   // So the check can say the answer was only partly readable.
@@ -129,7 +129,7 @@ describe('PluginAuthorClient (#1099)', () => {
       answer(200, { stable: RELEASE, beta: { latestVersion: 'soon' }, nightly: RELEASE, dev: 'not a release' }),
     );
 
-    await expect(client.ask(URL_ASKED, 'demo-sink')).resolves.toEqual(
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).resolves.toEqual(
       expect.objectContaining({ kind: 'read', unreadable: ['beta', 'dev'] }),
     );
   });
@@ -138,7 +138,7 @@ describe('PluginAuthorClient (#1099)', () => {
     const channel = 'nightly\nforged log line';
     request.mockResolvedValue(answer(200, { stable: RELEASE, [channel]: RELEASE }));
 
-    await client.ask(URL_ASKED, 'demo-sink');
+    await client.ask(URL_ASKED, 'acme.demo-sink');
 
     expect(logged()).toContain(quoteUntrustedText(channel));
     expect(logged()).not.toContain(channel);
@@ -149,7 +149,7 @@ describe('PluginAuthorClient (#1099)', () => {
     const junk = Object.fromEntries(Array.from({ length: 5_000 }, (_, index) => [`junk-${index}`, 0]));
     request.mockResolvedValue(answer(200, { stable: RELEASE, ...junk }));
 
-    await client.ask(URL_ASKED, 'demo-sink');
+    await client.ask(URL_ASKED, 'acme.demo-sink');
 
     expect(warn).toHaveBeenCalledTimes(WARN_EACH_LIMIT + 1);
     expect(logged()).toContain(`skipped ${5_000 - WARN_EACH_LIMIT} more releases`);
@@ -159,6 +159,6 @@ describe('PluginAuthorClient (#1099)', () => {
   it('throws what is not a failed request', async () => {
     request.mockRejectedValue(new TypeError('a defect'));
 
-    await expect(client.ask(URL_ASKED, 'demo-sink')).rejects.toBeInstanceOf(TypeError);
+    await expect(client.ask(URL_ASKED, 'acme.demo-sink')).rejects.toBeInstanceOf(TypeError);
   });
 });

@@ -95,11 +95,9 @@ const UPLOAD_BODY_SCHEMA = {
  * translation of the request. The actor comes from CLS and never from the
  * body.
  *
- * It is listed after `PluginsController` in the module, and must stay there:
- * `artifacts/:sha256` would otherwise capture `GET /plugins/artifacts/consent`
- * and `/features`, which belong to a plugin slugged `artifacts` (a valid slug,
- * deliberately not reserved). The reverse costs nothing, since no checksum is
- * either word.
+ * Its routes and `PluginsController`'s `/plugins/:slug/...` never want the same
+ * request, whichever controller is listed first: every plugin slug has a dot
+ * (#1102), so none is `artifacts` or `install`.
  */
 @ApiBearerAuth()
 @ApiSecurity('api_key')

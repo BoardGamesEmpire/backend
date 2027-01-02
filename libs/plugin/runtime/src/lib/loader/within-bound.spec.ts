@@ -62,23 +62,23 @@ describe('disposeHookWarning', () => {
   const describeThrown = (thrown: unknown): string => (thrown instanceof Error ? thrown.message : String(thrown));
 
   it('has nothing to say for a hook that settled (#1686)', () => {
-    expect(disposeHookWarning("Plugin 'demo-sink'", { ended: 'settled' }, 10_000, describeThrown)).toBeNull();
+    expect(disposeHookWarning("Plugin 'acme.demo-sink'", { ended: 'settled' }, 10_000, describeThrown)).toBeNull();
   });
 
   it('names whose hook ran out of time, and the bound (#1686)', () => {
-    expect(disposeHookWarning("Plugin 'demo-sink'", { ended: 'timed-out' }, 10_000, describeThrown)).toBe(
-      "Plugin 'demo-sink' did not finish its dispose hook within 10000 ms; it is no longer waited for",
+    expect(disposeHookWarning("Plugin 'acme.demo-sink'", { ended: 'timed-out' }, 10_000, describeThrown)).toBe(
+      "Plugin 'acme.demo-sink' did not finish its dispose hook within 10000 ms; it is no longer waited for",
     );
   });
 
   it('names whose hook threw, and what it threw (#1686)', () => {
     expect(
       disposeHookWarning(
-        "Plugin 'demo-sink'",
+        "Plugin 'acme.demo-sink'",
         { ended: 'threw', thrown: new Error('close failed') },
         10_000,
         describeThrown,
       ),
-    ).toBe("Plugin 'demo-sink' threw from its dispose hook: close failed");
+    ).toBe("Plugin 'acme.demo-sink' threw from its dispose hook: close failed");
   });
 });

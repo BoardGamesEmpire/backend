@@ -22,7 +22,7 @@ describe('consentUngrantableCause (#1150)', () => {
     ...overrides,
   });
 
-  const DECLARED = 'plugin|demo-sink|read:digest';
+  const DECLARED = 'plugin|acme.demo-sink|read:digest';
 
   it('a core requested permission with a live row that binds the household, at household scope, is grantable', () => {
     expect(
@@ -165,7 +165,7 @@ describe('consentUngrantableCause (#1150)', () => {
   it('a declared requested permission whose bare slug is manage:all is ungrantable: categorical_exclusion', () => {
     expect(
       consentUngrantableCause({
-        check: request('plugin|demo-sink|manage:all', 'plugin'),
+        check: request('plugin|acme.demo-sink|manage:all', 'plugin'),
         decidingScope: PluginGrantScope.Household,
         corePermission: undefined,
         catalogRisk: RiskLevel.Low,
@@ -177,7 +177,7 @@ describe('consentUngrantableCause (#1150)', () => {
   it('a declared requested permission that mimics plugin administration is ungrantable even when staged', () => {
     expect(
       consentUngrantableCause({
-        check: request('plugin|demo-sink|manage:plugin', 'plugin'),
+        check: request('plugin|acme.demo-sink|manage:plugin', 'plugin'),
         decidingScope: PluginGrantScope.Household,
         corePermission: undefined,
         catalogRisk: undefined,
@@ -189,7 +189,7 @@ describe('consentUngrantableCause (#1150)', () => {
   it('a declared requested permission under an all: subject path is ungrantable: categorical_exclusion', () => {
     expect(
       consentUngrantableCause({
-        check: request('plugin|demo-sink|read:all:digest', 'plugin'),
+        check: request('plugin|acme.demo-sink|read:all:digest', 'plugin'),
         decidingScope: PluginGrantScope.Household,
         corePermission: undefined,
         catalogRisk: RiskLevel.Low,

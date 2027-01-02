@@ -48,7 +48,7 @@ describe('writeConsentAct', () => {
 
   const input = (overrides: Partial<ConsentActWrite> = {}): ConsentActWrite => ({
     pluginId: 'plugin-1',
-    pluginSlug: 'demo-sink',
+    pluginSlug: 'acme.demo-sink',
     scopeType: PluginGrantScope.Household,
     scopeId: 'household-1',
     kind: PluginConsentActKind.Toggle,
@@ -94,7 +94,7 @@ describe('writeConsentAct', () => {
     expect(db.pluginConsentAct.create).toHaveBeenCalledWith({
       data: {
         pluginId: 'plugin-1',
-        pluginSlug: 'demo-sink',
+        pluginSlug: 'acme.demo-sink',
         scopeType: PluginGrantScope.Household,
         scopeId: 'household-1',
         kind: PluginConsentActKind.Toggle,
@@ -126,7 +126,7 @@ describe('writeConsentAct', () => {
   it('upserts every decision in the order given, each naming the act (#1152)', async () => {
     const decisions = [
       decision('feedback:read'),
-      decision('plugin|demo-sink|manage:digest'),
+      decision('plugin|acme.demo-sink|manage:digest'),
       decision('update:calendar', PluginGrantStatus.Denied),
     ];
 
@@ -177,13 +177,13 @@ describe('writeConsentAct', () => {
   });
 
   it('reports a decision as changed when no row stood or the row differs, and not when it stands (#1152)', async () => {
-    const overturned = row('plugin|demo-sink|manage:digest', PluginGrantStatus.Granted, RiskLevel.Low);
+    const overturned = row('plugin|acme.demo-sink|manage:digest', PluginGrantStatus.Granted, RiskLevel.Low);
     const standing = row('update:calendar', PluginGrantStatus.Granted, RiskLevel.Low);
 
     const written = await write({
       decisions: [
         decision('feedback:read'),
-        decision('plugin|demo-sink|manage:digest', PluginGrantStatus.Denied),
+        decision('plugin|acme.demo-sink|manage:digest', PluginGrantStatus.Denied),
         decision('update:calendar'),
       ],
       standingBySlug: new Map([
@@ -198,7 +198,7 @@ describe('writeConsentAct', () => {
     expect(written.changed[0].after.permissionSlug).toBe('feedback:read');
     expect(written.changed[1].before).toBe(overturned);
     expect(written.changed[1].after).toMatchObject({
-      permissionSlug: 'plugin|demo-sink|manage:digest',
+      permissionSlug: 'plugin|acme.demo-sink|manage:digest',
       status: PluginGrantStatus.Denied,
       actId: 'act-1',
     });

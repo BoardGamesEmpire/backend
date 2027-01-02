@@ -1,5 +1,5 @@
 {
-  "slug": "data-gateway-boardgamegeek",
+  "slug": "boardgamesempire.data-gateway-boardgamegeek",
   "version": "0.4.0",
   "bgeCompat": ">=0.0.0 <1.0.0",
   "category": "data-gateway",

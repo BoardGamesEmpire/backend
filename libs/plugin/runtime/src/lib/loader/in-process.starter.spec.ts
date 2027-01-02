@@ -14,13 +14,13 @@ import type { PluginStartInput } from './plugin-starter';
  * of the product through its `dispose` hook (#1686).
  */
 describe('InProcessPluginStarter (#197)', () => {
-  const context = { slug: 'demo-sink' } as PluginContext;
+  const context = { slug: 'acme.demo-sink' } as PluginContext;
   const input: PluginStartInput = {
-    plugin: { id: 'plugin-1', slug: 'demo-sink' } as Plugin,
+    plugin: { id: 'plugin-1', slug: 'acme.demo-sink' } as Plugin,
     manifest: {} as PluginManifest,
     context,
-    rootDir: '/var/lib/bge/plugins/demo-sink/0f3a',
-    entrypoint: '/var/lib/bge/plugins/demo-sink/0f3a/dist/index.js',
+    rootDir: '/var/lib/bge/plugins/acme.demo-sink/0f3a',
+    entrypoint: '/var/lib/bge/plugins/acme.demo-sink/0f3a/dist/index.js',
   };
 
   let pluginActorScope: { run: jest.Mock };

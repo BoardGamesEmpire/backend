@@ -52,7 +52,7 @@ describe('PluginLoaderService', () => {
   // server's document is judged against (#581), and the scope the rule asks
   // about.
   const manifest = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.3',
     scope: 'server',
     config: { server: { schema: { type: 'object' }, secrets: [] } },
@@ -94,14 +94,14 @@ describe('PluginLoaderService', () => {
   const makePluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     ({
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.2.3',
       category: PluginCategory.FeedbackSink,
       scope: PluginScope.Server,
       enabled: true,
       installedSha256: 'a'.repeat(64),
       installedAt: INSTALLED_AT,
-      manifestJson: { slug: 'demo-sink' },
+      manifestJson: { slug: 'acme.demo-sink' },
       config: { apiKey: 'k' },
       loadFailed: false,
       loadError: null,
@@ -383,7 +383,7 @@ describe('PluginLoaderService', () => {
 
       // A staged update's artifact sits beside the installed one; the row's
       // installedSha256 is what says which of them is running.
-      expect(directories.resolve).toHaveBeenCalledWith('demo-sink', 'c'.repeat(64));
+      expect(directories.resolve).toHaveBeenCalledWith('acme.demo-sink', 'c'.repeat(64));
     });
 
     it('clears stale failure flags when a previously quarantined plugin loads cleanly after re-enable', async () => {
@@ -685,7 +685,7 @@ describe('PluginLoaderService', () => {
       const updated = makePluginRow({ installedSha256: sha('b') });
       db.plugin.findMany.mockResolvedValueOnce([makePluginRow()]).mockResolvedValueOnce([updated]);
       recorder.record.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-      directories.resolve.mockResolvedValue({ ...(await scaffoldDirectory('demo-sink')), sha256: sha('b') });
+      directories.resolve.mockResolvedValue({ ...(await scaffoldDirectory('acme.demo-sink')), sha256: sha('b') });
 
       await loader.loadAllEnabled();
 
@@ -694,10 +694,12 @@ describe('PluginLoaderService', () => {
         [{ where: { ...bootWhere, id: { in: ['plugin-1'] } } }],
       ]);
       expect(recorder.record.mock.calls.map(([load]) => load.sha256)).toEqual([sha('a'), sha('b')]);
-      expect(directories.resolve.mock.calls).toEqual([['demo-sink', sha('b')]]);
-      expect(registry.resolve('demo-sink').sha256).toBe(sha('b'));
+      expect(directories.resolve.mock.calls).toEqual([['acme.demo-sink', sha('b')]]);
+      expect(registry.resolve('acme.demo-sink').sha256).toBe(sha('b'));
       expect(db.plugin.update).not.toHaveBeenCalled();
-      expect(log.mock.calls.filter(([line]) => String(line).startsWith("Loaded plugin 'demo-sink'"))).toHaveLength(1);
+      expect(log.mock.calls.filter(([line]) => String(line).startsWith("Loaded plugin 'acme.demo-sink'"))).toHaveLength(
+        1,
+      );
     });
 
     it('looks again only at the plugins whose row moved on (#1180)', async () => {
@@ -705,15 +707,19 @@ describe('PluginLoaderService', () => {
       db.plugin.findMany.mockResolvedValueOnce([makePluginRow(), other]).mockResolvedValueOnce([makePluginRow()]);
       recorder.record.mockResolvedValueOnce(false);
       const directory = {
-        'demo-sink': await scaffoldDirectory('demo-sink'),
+        'acme.demo-sink': await scaffoldDirectory('acme.demo-sink'),
         'other-sink': await scaffoldDirectory('other-sink'),
       };
       directories.resolve.mockImplementation(async (slug) => directory[slug as keyof typeof directory]);
 
       await loader.loadAllEnabled();
 
-      expect(recorder.record.mock.calls.map(([load]) => load.slug)).toEqual(['demo-sink', 'other-sink', 'demo-sink']);
-      expect(registry.has('demo-sink')).toBe(true);
+      expect(recorder.record.mock.calls.map(([load]) => load.slug)).toEqual([
+        'acme.demo-sink',
+        'other-sink',
+        'acme.demo-sink',
+      ]);
+      expect(registry.has('acme.demo-sink')).toBe(true);
       expect(registry.has('other-sink')).toBe(true);
       expect(warn).not.toHaveBeenCalled();
     });
@@ -726,7 +732,7 @@ describe('PluginLoaderService', () => {
 
       expect(recorder.record).toHaveBeenCalledTimes(1);
       expect(directories.resolve).not.toHaveBeenCalled();
-      expect(registry.has('demo-sink')).toBe(false);
+      expect(registry.has('acme.demo-sink')).toBe(false);
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
       expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Loaded plugin'));
@@ -744,7 +750,7 @@ describe('PluginLoaderService', () => {
       expect(directories.resolve).not.toHaveBeenCalled();
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"));
     });
 
     it('a failed second read leaves the plugin for the next restart instead of failing the boot (#1180)', async () => {
@@ -753,10 +759,10 @@ describe('PluginLoaderService', () => {
 
       await expect(loader.loadAllEnabled()).resolves.toBeUndefined();
 
-      expect(registry.has('demo-sink')).toBe(false);
+      expect(registry.has('acme.demo-sink')).toBe(false);
       expect(db.plugin.update).not.toHaveBeenCalled();
       expect(error).toHaveBeenCalledWith(
-        expect.stringContaining("'demo-sink'"),
+        expect.stringContaining("'acme.demo-sink'"),
         expect.stringContaining('Error: db down'),
       );
     });
@@ -797,7 +803,7 @@ describe('PluginLoaderService', () => {
       expect(db.plugin.updateMany).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalledWith(PluginLoadFailedEvent.eventName, expect.anything());
       expect(error).toHaveBeenCalledWith(
-        "Plugin 'demo-sink' runs in its own process, which needs Node.js 25 or later; this process runs " +
+        "Plugin 'acme.demo-sink' runs in its own process, which needs Node.js 25 or later; this process runs " +
           'Node.js 24.14.1. It is switched on but not running.',
       );
       error.mockRestore();
@@ -1984,7 +1990,7 @@ describe('PluginLoaderService', () => {
       await loader.loadAllEnabled();
 
       expect(assertUsable).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         version: '1.2.3',
         schema: requiringSchema,
         hostSettings: new Map(),
@@ -2018,7 +2024,7 @@ describe('PluginLoaderService', () => {
           select: { slug: true, manifestJson: true },
         });
         expect(warm).toHaveBeenCalledWith({
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           version: '1.2.3',
           schema: requiringSchema,
           hostSettings: new Map(),
@@ -2048,8 +2054,8 @@ describe('PluginLoaderService', () => {
         await gatewayOnly().loadAllEnabled();
 
         expect(warm.mock.calls).toEqual([
-          [{ slug: 'demo-sink', version: '1.2.3', schema: householdSchema, hostSettings: new Map() }],
-          [{ slug: 'demo-sink', version: '1.2.3', schema: requiringSchema, hostSettings: new Map() }],
+          [{ slug: 'acme.demo-sink', version: '1.2.3', schema: householdSchema, hostSettings: new Map() }],
+          [{ slug: 'acme.demo-sink', version: '1.2.3', schema: requiringSchema, hostSettings: new Map() }],
         ]);
       });
 

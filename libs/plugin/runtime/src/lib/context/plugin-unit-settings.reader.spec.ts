@@ -48,7 +48,7 @@ interface UnitRow {
 const encryptionUnder = (key: string): EncryptionService =>
   new EncryptionService({ get: () => key } as unknown as ConstructorParameters<typeof EncryptionService>[0]);
 
-const SLUG = 'demo-sink';
+const SLUG = 'acme.demo-sink';
 const PLUGIN_ID = 'plugin-1';
 const HOUSEHOLD: PluginUnit = { scopeType: 'Household', householdId: 'hh-1' };
 const USER: PluginUnit = { scopeType: 'User', userId: 'user-1' };

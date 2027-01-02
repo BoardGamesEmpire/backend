@@ -55,13 +55,6 @@ import { UserPluginsController } from './user-plugins.controller';
     // (PluginLifecycleService) are both global modules, the latter
     // configured once by the host's forRootAsync.
   ],
-  // `PluginsController` must stay first. `artifacts/:sha256` would otherwise
-  // capture `GET /plugins/artifacts/consent`, `/features` and `/activity`,
-  // which belong to a plugin slugged `artifacts` (a valid slug, deliberately
-  // not reserved). The reverse costs nothing, since no checksum is any of
-  // those words, and no `PluginsController` route can capture
-  // `POST /plugins/artifacts`, `POST /plugins/install` or a checksum read. A
-  // module spec pins the order.
   controllers: [
     PluginsController,
     PluginArtifactsController,

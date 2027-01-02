@@ -17,11 +17,11 @@ describe('PluginInstanceRegistry', () => {
   describe('drop', () => {
     it('unregisters the entry, then disposes it (#1686)', async () => {
       const order: string[] = [];
-      const hook = load('demo-sink', async () => {
-        order.push(`dispose, registered: ${registry.has('demo-sink')}`);
+      const hook = load('acme.demo-sink', async () => {
+        order.push(`dispose, registered: ${registry.has('acme.demo-sink')}`);
       });
 
-      await registry.drop('demo-sink');
+      await registry.drop('acme.demo-sink');
 
       expect(hook).toHaveBeenCalledTimes(1);
       expect(order).toEqual(['dispose, registered: false']);
@@ -29,11 +29,11 @@ describe('PluginInstanceRegistry', () => {
 
     it('a drop of a slug already being dropped waits for the pending one (#1686)', async () => {
       let release: () => void = () => undefined;
-      load('demo-sink', () => new Promise((resolve) => (release = resolve)));
+      load('acme.demo-sink', () => new Promise((resolve) => (release = resolve)));
       let secondDone = false;
 
-      const first = registry.drop('demo-sink');
-      const second = registry.drop('demo-sink').then(() => {
+      const first = registry.drop('acme.demo-sink');
+      const second = registry.drop('acme.demo-sink').then(() => {
         secondDone = true;
       });
       await Promise.resolve();
@@ -48,10 +48,10 @@ describe('PluginInstanceRegistry', () => {
     });
 
     it('is a no-op for a slug already dropped', async () => {
-      const hook = load('demo-sink');
+      const hook = load('acme.demo-sink');
 
-      await registry.drop('demo-sink');
-      await registry.drop('demo-sink');
+      await registry.drop('acme.demo-sink');
+      await registry.drop('acme.demo-sink');
       await registry.drop('never-loaded');
 
       expect(hook).toHaveBeenCalledTimes(1);
@@ -73,10 +73,10 @@ describe('PluginInstanceRegistry', () => {
 
   it('shutdown waits for a drop already in flight (#1686)', async () => {
     let release: () => void = () => undefined;
-    load('demo-sink', () => new Promise((resolve) => (release = resolve)));
+    load('acme.demo-sink', () => new Promise((resolve) => (release = resolve)));
     let shutDown = false;
 
-    void registry.drop('demo-sink');
+    void registry.drop('acme.demo-sink');
     const shutdown = registry.onApplicationShutdown().then(() => {
       shutDown = true;
     });

@@ -35,13 +35,13 @@ import { UserPluginsController } from './user-plugins.controller';
 const USER_ID = 'user-e2e-1';
 
 const PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.2.0',
   source: 'active',
   checks: [],
 } as unknown as PluginConsentPresentation;
 const STAGED_PRESENTATION = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink', enabled: true },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink', enabled: true },
   manifestVersion: '1.3.0',
   source: 'staged',
   checks: [],
@@ -66,7 +66,7 @@ const INVENTORY_PAGE = {
   rows: [
     {
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       serverEnabled: true,
       unit: {
         anchored: false,
@@ -80,7 +80,7 @@ const INVENTORY_PAGE = {
   total: 1,
 };
 const FEATURE_STATE = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   unit: { scopeType: 'User', userId: USER_ID },
   served: true,
   serverEnabled: true,
@@ -90,14 +90,14 @@ const FEATURE_STATE = {
   features: [],
 } as unknown as PluginFeatureUnitState;
 const ACTIVITY_REPORT: PluginActivityReport = {
-  plugin: { id: 'plugin-1', slug: 'demo-sink' },
+  plugin: { id: 'plugin-1', slug: 'acme.demo-sink' },
   from: new Date('2026-11-30T00:00:00Z'),
   to: new Date('2026-12-01T00:00:00Z'),
   resolution: PluginActivityResolution.Minute,
   series: [
     {
       counter: PluginActivityCounter.Emit,
-      label: 'plugin.demo-sink.digest-sent',
+      label: 'plugin.acme.demo-sink.digest-sent',
       points: [{ at: new Date('2026-11-30T12:00:00Z'), count: 2, errors: 0, durationMsSum: 0 }],
     },
   ],
@@ -162,10 +162,10 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   it('consentPresentation renders the session user as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de-AT');
 
-    const result = await firstValueFrom(controller.consentPresentation('demo-sink'));
+    const result = await firstValueFrom(controller.consentPresentation('acme.demo-sink'));
 
     expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'User', userId: USER_ID },
       'de-AT',
     );
@@ -175,11 +175,11 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   it('serves the staged consent surface when asked (#1150)', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.consentPresentation('demo-sink', { manifest: 'staged' }));
+    const result = await firstValueFrom(controller.consentPresentation('acme.demo-sink', { manifest: 'staged' }));
 
     // The user pre-consents from the staged update's consent surface.
     expect(presentation.presentStagedForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'User', userId: USER_ID },
       'de',
     );
@@ -190,10 +190,10 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   it('an unresolved CLS locale is passed as undefined — the presentation falls back to the default locale', async () => {
     auditContext.getLocale.mockReturnValue(null);
 
-    await firstValueFrom(controller.consentPresentation('demo-sink'));
+    await firstValueFrom(controller.consentPresentation('acme.demo-sink'));
 
     expect(presentation.presentForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'User', userId: USER_ID },
       undefined,
     );
@@ -208,10 +208,12 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it('enable switches the plugin on with the unit, the actor, the sha, the answers and the locale (#1150)', async () => {
       auditContext.getLocale.mockReturnValue('de');
 
-      const result = await firstValueFrom(controller.enable('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }));
+      const result = await firstValueFrom(
+        controller.enable('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+      );
 
       expect(consentActs.switchOn).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: USER_ID,
         manifestSha256: SHA,
@@ -221,7 +223,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       // The user's secrets' status sits inside the unit, beside its
       // document (#581).
       expect(result).toEqual({
-        message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'demo-sink' } }),
+        message: expect.objectContaining({ key: 'success.plugin.enabled', args: { slug: 'acme.demo-sink' } }),
         changed: true,
         switchedOff: false,
         act: actBody,
@@ -232,7 +234,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     // A user's switch-on carries their own settings, as a household's does (#228).
     it("enable passes the user's settings document and secrets to the switch-on (#228)", async () => {
       await firstValueFrom(
-        controller.enable('demo-sink', {
+        controller.enable('acme.demo-sink', {
           manifestSha256: SHA,
           answers: [ANSWER],
           config: { digestDay: 'monday' },
@@ -254,11 +256,11 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       auditContext.getLocale.mockReturnValue('de');
 
       const result = await firstValueFrom(
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER }),
       );
 
       expect(consentActs.toggle).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: USER_ID,
         manifestSha256: SHA,
@@ -267,16 +269,19 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       });
       expect(result).toEqual(
         expect.objectContaining({
-          message: expect.objectContaining({ key: 'success.plugin.consent_recorded', args: { slug: 'demo-sink' } }),
+          message: expect.objectContaining({
+            key: 'success.plugin.consent_recorded',
+            args: { slug: 'acme.demo-sink' },
+          }),
         }),
       );
     });
 
     it('review records the answers with the unit, the actor, the sha and the locale (#1150)', async () => {
-      await firstValueFrom(controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }));
+      await firstValueFrom(controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }));
 
       expect(consentActs.review).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         unit,
         actorId: USER_ID,
         manifestSha256: SHA,
@@ -295,7 +300,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
       });
 
       const result = await firstValueFrom(
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] }),
       );
 
       expect(result).toEqual(
@@ -311,12 +316,12 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it('each act renders in the supported locale the body names, not the request locale (#1301)', async () => {
       auditContext.getLocale.mockReturnValue('en');
 
-      await firstValueFrom(controller.enable('demo-sink', { manifestSha256: SHA, answers: [], locale: 'de' }));
+      await firstValueFrom(controller.enable('acme.demo-sink', { manifestSha256: SHA, answers: [], locale: 'de' }));
       await firstValueFrom(
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'de' }),
       );
       await firstValueFrom(
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'de' }),
       );
 
       expect(consentActs.switchOn).toHaveBeenCalledWith(expect.objectContaining({ locale: 'de' }));
@@ -325,14 +330,14 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     });
 
     it('each act refuses a locale the server does not support before the service is called (#1301)', () => {
-      expect(() => controller.enable('demo-sink', { manifestSha256: SHA, answers: [], locale: 'xx' })).toThrow(
+      expect(() => controller.enable('acme.demo-sink', { manifestSha256: SHA, answers: [], locale: 'xx' })).toThrow(
         PluginConsentActLocaleError,
       );
       expect(() =>
-        controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' }),
+        controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER, locale: 'xx' }),
       ).toThrow(PluginConsentActLocaleError);
       expect(() =>
-        controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' }),
+        controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER], locale: 'xx' }),
       ).toThrow(PluginConsentActLocaleError);
       expect(consentActs.switchOn).not.toHaveBeenCalled();
       expect(consentActs.toggle).not.toHaveBeenCalled();
@@ -341,11 +346,11 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   });
 
   it('disable addresses the session user only, and renders the unit with the shared success key', async () => {
-    const disabled = await firstValueFrom(controller.disable('demo-sink'));
+    const disabled = await firstValueFrom(controller.disable('acme.demo-sink'));
 
-    expect(units.disableUser).toHaveBeenCalledWith({ slug: 'demo-sink', userId: USER_ID });
+    expect(units.disableUser).toHaveBeenCalledWith({ slug: 'acme.demo-sink', userId: USER_ID });
     expect(disabled).toEqual({
-      message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'demo-sink' } }),
+      message: expect.objectContaining({ key: 'success.plugin.disabled', args: { slug: 'acme.demo-sink' } }),
       // Your own secrets' status, inside the unit beside its settings (#581).
       unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
     });
@@ -354,7 +359,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   it('a switch-off whose secret status could not be read after it committed answers the unit without secrets (#581)', async () => {
     units.disableUser.mockResolvedValueOnce({ unit: UNIT_ROW, secrets: null });
 
-    const disabled = await firstValueFrom(controller.disable('demo-sink'));
+    const disabled = await firstValueFrom(controller.disable('acme.demo-sink'));
 
     expect(disabled.unit).toEqual(UNIT_ROW);
   });
@@ -364,21 +369,21 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   describe('your own plugin settings (#228)', () => {
     it("updateConfig writes the session user's settings and answers the unit with its secrets' status", async () => {
       const result = await firstValueFrom(
-        controller.updateConfig('demo-sink', {
+        controller.updateConfig('acme.demo-sink', {
           config: { digestDay: 'monday' },
           secrets: { personalToken: 'the-users-token' },
         }),
       );
 
       expect(units.updateUserConfig).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         userId: USER_ID,
         actorId: USER_ID,
         config: { digestDay: 'monday' },
         secrets: { personalToken: 'the-users-token' },
       });
       expect(result).toEqual({
-        message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'demo-sink' } }),
+        message: expect.objectContaining({ key: 'success.plugin.config_updated', args: { slug: 'acme.demo-sink' } }),
         unit: { ...(UNIT_ROW as object), secrets: USER_SECRETS },
       });
       expect(JSON.stringify(result)).not.toContain('the-users-token');
@@ -387,10 +392,10 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it("readSettings reads the session user's settings in the request locale and lists no value", async () => {
       auditContext.getLocale.mockReturnValue('de');
 
-      const result = await firstValueFrom(controller.readSettings('demo-sink'));
+      const result = await firstValueFrom(controller.readSettings('acme.demo-sink'));
 
       expect(units.readUserSettings).toHaveBeenCalledWith({
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         userId: USER_ID,
         actorId: USER_ID,
         locale: 'de',
@@ -402,10 +407,10 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
   it('featureStates renders the session user as the unit, locale from CLS', async () => {
     auditContext.getLocale.mockReturnValue('de');
 
-    const result = await firstValueFrom(controller.featureStates('demo-sink'));
+    const result = await firstValueFrom(controller.featureStates('acme.demo-sink'));
 
     expect(featureState.resolveForUnitBySlug).toHaveBeenCalledWith(
-      'demo-sink',
+      'acme.demo-sink',
       { scopeType: 'User', userId: USER_ID },
       'de',
     );
@@ -418,10 +423,10 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it('reads the session user as the unit with the mapped query, and wraps the report', async () => {
       const query = { to: '2026-12-01T00:00:00Z', counter: PluginActivityCounter.DriverCall };
 
-      const result = await firstValueFrom(controller.activity('demo-sink', query));
+      const result = await firstValueFrom(controller.activity('acme.demo-sink', query));
 
       expect(activity.readBySlug).toHaveBeenCalledWith(
-        'demo-sink',
+        'acme.demo-sink',
         { kind: 'unit', unit: { scopeType: 'User', userId: USER_ID } },
         pluginActivityQueryOf(query),
       );
@@ -441,11 +446,11 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it.each([
       ['apiKey', { kind: 'apiKey', userId: USER_ID, apiKeyId: 'key-1' }],
       ['system', { kind: 'system', reason: 'migration' }],
-      ['plugin', { kind: 'plugin', pluginId: 'plugin-1', slug: 'demo-sink', unit: { scopeType: 'Server' } }],
+      ['plugin', { kind: 'plugin', pluginId: 'plugin-1', slug: 'acme.demo-sink', unit: { scopeType: 'Server' } }],
     ] as const)('refuses a %s actor on a consent act — before the service is even asked (#1150)', (_kind, actor) => {
       auditContext.getActor.mockReturnValue(actor as unknown as Actor);
 
-      expect(() => controller.toggleConsent('demo-sink', { manifestSha256: SHA, answer: ANSWER })).toThrow(
+      expect(() => controller.toggleConsent('acme.demo-sink', { manifestSha256: SHA, answer: ANSWER })).toThrow(
         ForbiddenException,
       );
       expect(consentActs.toggle).not.toHaveBeenCalled();
@@ -454,24 +459,24 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
     it('refuses a non-user actor on the consent read the same way', () => {
       auditContext.getActor.mockReturnValue({ kind: 'apiKey', userId: USER_ID, apiKeyId: 'key-1' } as unknown as Actor);
 
-      expect(() => controller.consentPresentation('demo-sink')).toThrow(ForbiddenException);
+      expect(() => controller.consentPresentation('acme.demo-sink')).toThrow(ForbiddenException);
       expect(presentation.presentForUnitBySlug).not.toHaveBeenCalled();
     });
 
     it('refuses when no actor is in context at all', () => {
       auditContext.getActor.mockReturnValue(null);
 
-      expect(() => controller.consentPresentation('demo-sink')).toThrow(ForbiddenException);
+      expect(() => controller.consentPresentation('acme.demo-sink')).toThrow(ForbiddenException);
     });
 
     it.each([
-      ['enable', () => controller.enable('demo-sink', { manifestSha256: SHA, answers: [] })],
-      ['reviewConsent', () => controller.reviewConsent('demo-sink', { manifestSha256: SHA, answers: [ANSWER] })],
-      ['disable', () => controller.disable('demo-sink')],
-      ['updateConfig', () => controller.updateConfig('demo-sink', { config: {} })],
-      ['readSettings', () => controller.readSettings('demo-sink')],
-      ['featureStates', () => controller.featureStates('demo-sink')],
-      ['activity', () => controller.activity('demo-sink', {})],
+      ['enable', () => controller.enable('acme.demo-sink', { manifestSha256: SHA, answers: [] })],
+      ['reviewConsent', () => controller.reviewConsent('acme.demo-sink', { manifestSha256: SHA, answers: [ANSWER] })],
+      ['disable', () => controller.disable('acme.demo-sink')],
+      ['updateConfig', () => controller.updateConfig('acme.demo-sink', { config: {} })],
+      ['readSettings', () => controller.readSettings('acme.demo-sink')],
+      ['featureStates', () => controller.featureStates('acme.demo-sink')],
+      ['activity', () => controller.activity('acme.demo-sink', {})],
     ] as const)('the floor holds on the %s route too — before the service is asked', (_name, invoke) => {
       auditContext.getActor.mockReturnValue({ kind: 'apiKey', userId: USER_ID, apiKeyId: 'key-1' } as unknown as Actor);
 
@@ -579,7 +584,7 @@ describe('UserPluginsController (delegation + actor-kind floor)', () => {
         expect(() =>
           (controller[name as keyof UserPluginsController] as (...args: unknown[]) => unknown).call(
             controller,
-            'demo-sink',
+            'acme.demo-sink',
             { manifestSha256: SHA, answers: [ANSWER], answer: ANSWER },
           ),
         ).toThrow(ForbiddenException);

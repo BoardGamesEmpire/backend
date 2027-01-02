@@ -52,7 +52,7 @@ describe('validatePluginManifest', () => {
     it('accepts the baseline fixture and returns the parsed manifest', () => {
       const result = validatePluginManifest(manifest(), options);
 
-      expect(result.manifest.slug).toBe('demo-sink');
+      expect(result.manifest.slug).toBe('acme.demo-sink');
       expect(result.warnings).toHaveLength(0);
     });
 
@@ -82,7 +82,7 @@ describe('validatePluginManifest', () => {
         expect.objectContaining({
           slug: 'manage:digest',
           origin: 'plugin',
-          canonicalSlug: 'plugin|demo-sink|manage:digest',
+          canonicalSlug: 'plugin|acme.demo-sink|manage:digest',
         }),
       );
       expect(result.permissionChecks[1]).toEqual(
@@ -94,7 +94,7 @@ describe('validatePluginManifest', () => {
       const result = validatePluginManifest(manifest(), options);
 
       expect(result.declaredPermissions).toEqual([
-        { bareSlug: 'manage:digest', canonicalSlug: 'plugin|demo-sink|manage:digest' },
+        { bareSlug: 'manage:digest', canonicalSlug: 'plugin|acme.demo-sink|manage:digest' },
       ]);
     });
   });
@@ -269,14 +269,14 @@ describe('validatePluginManifest', () => {
 
     it('rejects a legacy plugin:-prefixed declares entry — the envelope is generated, never written', () => {
       expectRejection(
-        manifest({ permissions: { declares: ['plugin:demo-sink:digest:manage'], checks: [] } }),
+        manifest({ permissions: { declares: ['plugin:acme.demo-sink:digest:manage'], checks: [] } }),
         ManifestErrorCode.SCHEMA_INVALID,
       );
     });
 
     it('rejects a declares entry carrying the | delimiter (structural)', () => {
       expectRejection(
-        manifest({ permissions: { declares: ['plugin|demo-sink|manage:digest'], checks: [] } }),
+        manifest({ permissions: { declares: ['plugin|acme.demo-sink|manage:digest'], checks: [] } }),
         ManifestErrorCode.SCHEMA_INVALID,
       );
     });
@@ -304,7 +304,7 @@ describe('validatePluginManifest', () => {
     it('rejects a check slug carrying the canonical | envelope — checks reference bare or core slugs only', () => {
       const input = manifest();
       input.permissions.checks = [
-        { slug: 'plugin|demo-sink|manage:digest', required: false, reason: 'Hand-wrote the generated envelope.' },
+        { slug: 'plugin|acme.demo-sink|manage:digest', required: false, reason: 'Hand-wrote the generated envelope.' },
       ];
 
       expectRejection(input, ManifestErrorCode.PERMISSION_CHECK_SHAPE);
@@ -334,7 +334,7 @@ describe('validatePluginManifest', () => {
 
       const result = validatePluginManifest(input, options);
 
-      expect(result.permissionChecks[0]?.canonicalSlug).toBe('plugin|demo-sink|read:game');
+      expect(result.permissionChecks[0]?.canonicalSlug).toBe('plugin|acme.demo-sink|read:game');
       expect(result.externalPermissionChecks).toEqual([]);
     });
 
@@ -478,7 +478,7 @@ describe('validatePluginManifest', () => {
     it('rejects duplicate emitted events', () => {
       expectRejection(
         manifest({
-          events: { subscribes: [], emits: ['plugin.demo-sink.digest-sent', 'plugin.demo-sink.digest-sent'] },
+          events: { subscribes: [], emits: ['plugin.acme.demo-sink.digest-sent', 'plugin.acme.demo-sink.digest-sent'] },
         }),
         ManifestErrorCode.EVENT_EMIT_DUPLICATE,
       );
@@ -500,7 +500,7 @@ describe('validatePluginManifest', () => {
 
     it('rejects a malformed emitted event name', () => {
       expectRejection(
-        manifest({ events: { subscribes: [], emits: ['plugin.demo-sink.'] } }),
+        manifest({ events: { subscribes: [], emits: ['plugin.acme.demo-sink.'] } }),
         ManifestErrorCode.EVENT_NAME_INVALID,
       );
     });
@@ -519,16 +519,16 @@ describe('validatePluginManifest', () => {
     // be registered (#462).
     it('rejects the colon form, which BullMQ cannot register', () => {
       expectRejection(
-        manifest({ jobs: { queues: ['plugin:demo-sink:digest'], schedules: [] } }),
+        manifest({ jobs: { queues: ['plugin:acme.demo-sink:digest'], schedules: [] } }),
         ManifestErrorCode.QUEUE_NAMESPACE,
       );
     });
 
     it.each([
-      ['a colon', 'plugin.demo-sink.digest:weekly'],
-      ['braces, which would move the hash tag', 'plugin.demo-sink.{digest}'],
-      ['a dot', 'plugin.demo-sink.digest.weekly'],
-      ['uppercase', 'plugin.demo-sink.Digest'],
+      ['a colon', 'plugin.acme.demo-sink.digest:weekly'],
+      ['braces, which would move the hash tag', 'plugin.acme.demo-sink.{digest}'],
+      ['a dot', 'plugin.acme.demo-sink.digest.weekly'],
+      ['uppercase', 'plugin.acme.demo-sink.Digest'],
     ])('rejects a queue name after the prefix with %s', (_label, queue) => {
       const error = expectRejection(
         manifest({ jobs: { queues: [queue], schedules: [] } }),
@@ -540,7 +540,7 @@ describe('validatePluginManifest', () => {
 
     it('rejects duplicate queues', () => {
       expectRejection(
-        manifest({ jobs: { queues: ['plugin.demo-sink.digest', 'plugin.demo-sink.digest'], schedules: [] } }),
+        manifest({ jobs: { queues: ['plugin.acme.demo-sink.digest', 'plugin.acme.demo-sink.digest'], schedules: [] } }),
         ManifestErrorCode.QUEUE_DUPLICATE,
       );
     });
@@ -1027,8 +1027,8 @@ describe('validatePluginManifest', () => {
     });
   });
 
-  describe('slug reservation', () => {
-    /** Rebuilds every slug-namespaced field so ONLY the reservation rule is exercised. */
+  describe('plugin slug (#1102)', () => {
+    /** Rebuilds every slug-namespaced field so ONLY the rules for the slug are exercised. */
     const manifestWithSlug = (slug: string): PluginManifest =>
       manifest({
         slug,
@@ -1049,8 +1049,33 @@ describe('validatePluginManifest', () => {
         jobs: { queues: [`plugin.${slug}.digest`], schedules: [] },
       });
 
-    it.each(['installed', 'load-failed', 'consent-given', 'config-updated'])(
-      "rejects the reserved slug '%s' with the offending path and ONLY the reservation issue",
+    it.each([
+      'alice.s3-storage',
+      '4lice.s3-storage',
+      'my-org.s3-storage',
+      'a.s3-storage',
+      `${'a'.repeat(39)}.${'b'.repeat(64)}`,
+    ])("accepts '%s' and the events and queues named after it (#1102)", (slug) => {
+      expect(validatePluginManifest(manifestWithSlug(slug), options).manifest.slug).toBe(slug);
+    });
+
+    it.each([
+      's3-storage',
+      'Alice.s3-storage',
+      'alice/s3-storage',
+      'alice.s3.storage',
+      '-alice.s3-storage',
+      'alice-.s3-storage',
+      'al--ice.s3-storage',
+      `${'a'.repeat(40)}.s3-storage`,
+      '.s3-storage',
+      'alice.',
+    ])("refuses '%s' as a plugin slug (#1102)", (slug) => {
+      expectRejection(manifestWithSlug(slug), ManifestErrorCode.SCHEMA_INVALID);
+    });
+
+    it.each(['installed.s3-storage', 'load-failed.s3-storage'])(
+      "refuses '%s': the author part is reserved (#1102)",
       (slug) => {
         const error = expectRejection(manifestWithSlug(slug), ManifestErrorCode.SLUG_RESERVED);
 
@@ -1060,11 +1085,20 @@ describe('validatePluginManifest', () => {
       },
     );
 
-    it("accepts a similar but unreserved slug ('installer')", () => {
-      const result = validatePluginManifest(manifestWithSlug('installer'), options);
-
-      expect(result.manifest.slug).toBe('installer');
+    it("accepts a reserved word as the plugin's own name (#1102)", () => {
+      expect(validatePluginManifest(manifestWithSlug('alice.installed'), options).manifest.slug).toBe(
+        'alice.installed',
+      );
     });
+
+    it.each(['plugin.4lice.s3-storage.*', 'plugin.4lice.s3-storage.digest-sent'])(
+      "accepts a subscription to '%s', whose author name starts with a digit (#1102)",
+      (pattern) => {
+        const input = manifest({ events: { subscribes: [pattern], emits: [] } });
+
+        expect(validatePluginManifest(input, options).manifest.events.subscribes).toEqual([pattern]);
+      },
+    );
   });
 
   describe('collect-all behavior', () => {

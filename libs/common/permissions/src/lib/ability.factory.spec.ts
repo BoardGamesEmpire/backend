@@ -3414,7 +3414,7 @@ describe('AbilityFactory', () => {
 
     it('refuses a plugin holding read:public_content', () => {
       const ability = factory.createForPlugin({
-        plugin: { id: 'plugin-1', slug: 'demo-plugin' },
+        plugin: { id: 'plugin-1', slug: 'acme.demo-plugin' },
         unit: { scopeType: 'Server' },
         servable: true,
         corePermissions: [catalogPermission('read:public_content')],
@@ -3472,7 +3472,7 @@ describe('AbilityFactory', () => {
 
   describe('createForPlugin (#60)', () => {
     const makeSnapshot = (overrides: Partial<PluginGrantSnapshot> = {}): PluginGrantSnapshot => ({
-      plugin: { id: 'plugin-1', slug: 'demo-plugin' },
+      plugin: { id: 'plugin-1', slug: 'acme.demo-plugin' },
       unit: { scopeType: 'Household', householdId: 'hh-x' },
       servable: true,
       corePermissions: [],
@@ -3486,7 +3486,7 @@ describe('AbilityFactory', () => {
           makeSnapshot({
             servable: false,
             corePermissions: [makePermission({ action: Action.read, subject: 'Game', conditions: null })],
-            ownGrantSlugs: ['plugin|demo-plugin|manage:digest'],
+            ownGrantSlugs: ['plugin|acme.demo-plugin|manage:digest'],
           }),
         );
 
@@ -3497,13 +3497,17 @@ describe('AbilityFactory', () => {
 
     describe('own-namespace grants', () => {
       it('builds a (verb, enveloped subject) rule parsed from the canonical slug', () => {
-        const ability = factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|demo-plugin|manage:digest'] }));
+        const ability = factory.createForPlugin(
+          makeSnapshot({ ownGrantSlugs: ['plugin|acme.demo-plugin|manage:digest'] }),
+        );
 
-        expect(ability.can(Action.manage, 'plugin|demo-plugin|digest' as Subjects)).toBe(true);
+        expect(ability.can(Action.manage, 'plugin|acme.demo-plugin|digest' as Subjects)).toBe(true);
       });
 
       it('never grants outside the enveloped subject space', () => {
-        const ability = factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|demo-plugin|manage:digest'] }));
+        const ability = factory.createForPlugin(
+          makeSnapshot({ ownGrantSlugs: ['plugin|acme.demo-plugin|manage:digest'] }),
+        );
 
         expect(ability.can(Action.manage, 'digest' as Subjects)).toBe(false);
         expect(ability.can(Action.manage, 'Household')).toBe(false);
@@ -3511,24 +3515,24 @@ describe('AbilityFactory', () => {
 
       it('rejects a grant row whose slug names another plugin’s namespace (corrupted state)', () => {
         const build = () =>
-          factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|other-plugin|manage:digest'] }));
+          factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|acme.other-plugin|manage:digest'] }));
 
         expect(build).toThrow(PluginAbilityRenderRejectionError);
         expect(build).toThrow(
           expect.objectContaining({
             reason: 'foreign-namespace-slug',
-            permissionSlug: 'plugin|other-plugin|manage:digest',
-            pluginSlug: 'demo-plugin',
+            permissionSlug: 'plugin|acme.other-plugin|manage:digest',
+            pluginSlug: 'acme.demo-plugin',
           }),
         );
       });
 
       it('rejects an enveloped-but-unparseable slug as the same typed corruption, never a raw RangeError', () => {
-        const build = () => factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|demo-plugin'] }));
+        const build = () => factory.createForPlugin(makeSnapshot({ ownGrantSlugs: ['plugin|acme.demo-plugin'] }));
 
         expect(build).not.toThrow(RangeError);
         expect(build).toThrow(
-          expect.objectContaining({ reason: 'malformed-slug', permissionSlug: 'plugin|demo-plugin' }),
+          expect.objectContaining({ reason: 'malformed-slug', permissionSlug: 'plugin|acme.demo-plugin' }),
         );
       });
     });
@@ -3565,7 +3569,7 @@ describe('AbilityFactory', () => {
           }),
         );
 
-        expect(permissionRules(ability).at(-1)?.conditions).toEqual({ source: 'demo-plugin' });
+        expect(permissionRules(ability).at(-1)?.conditions).toEqual({ source: 'acme.demo-plugin' });
       });
 
       it('honours inverted core permissions as cannot-rules', () => {

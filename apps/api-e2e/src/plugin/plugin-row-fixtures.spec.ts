@@ -32,9 +32,12 @@ describe('plugin row fixtures', () => {
   });
 
   it('stagedUpdateColumns takes a link and a registry (#1096)', () => {
-    const columns = stagedUpdateColumns({ url: 'https://plugins.example.test/demo-sink.tgz', registrySlug: 'example' });
+    const columns = stagedUpdateColumns({
+      url: 'https://plugins.example.test/acme.demo-sink.tgz',
+      registrySlug: 'example',
+    });
 
-    expect(columns.pendingFromUrl).toBe('https://plugins.example.test/demo-sink.tgz');
+    expect(columns.pendingFromUrl).toBe('https://plugins.example.test/acme.demo-sink.tgz');
     expect(columns.pendingRegistrySlug).toBe('example');
   });
 
@@ -53,6 +56,9 @@ describe('plugin row fixtures', () => {
   });
 
   it('pluginRowData lets an override win (#1118)', () => {
-    expect(pluginRowData({ slug: 'demo-sink', enabled: true })).toMatchObject({ slug: 'demo-sink', enabled: true });
+    expect(pluginRowData({ slug: 'acme.demo-sink', enabled: true })).toMatchObject({
+      slug: 'acme.demo-sink',
+      enabled: true,
+    });
   });
 });

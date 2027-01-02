@@ -35,19 +35,19 @@ import { PluginArtifactStager } from './plugin-artifact.stager';
 describe('PluginArtifactStager (#1096)', () => {
   const sha256 = buildPluginArtifactSha256('a');
   const runningSha256 = buildPluginArtifactSha256('9');
-  const rootDir = join('/plugins', 'demo-sink', sha256);
+  const rootDir = join('/plugins', 'acme.demo-sink', sha256);
   const directory: PluginArtifactDirectory = {
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     sha256,
     rootDir,
     manifestPath: join(rootDir, 'manifest.json'),
     packageJsonPath: join(rootDir, 'package.json'),
   };
-  const LINK = 'https://artifacts.example.test/demo-sink-1.3.0.tgz';
+  const LINK = 'https://artifacts.example.test/acme.demo-sink-1.3.0.tgz';
 
   const artifact = (overrides: Partial<PluginArtifact> = {}): PluginArtifact => ({
     sha256,
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.3.0',
     compressedBytes: 1234,
     url: LINK,
@@ -68,7 +68,7 @@ describe('PluginArtifactStager (#1096)', () => {
   const pluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
     ({
       id: 'plugin-1',
-      slug: 'demo-sink',
+      slug: 'acme.demo-sink',
       version: '1.2.0',
       installedSha256: runningSha256,
       pendingSha256: null,
@@ -154,7 +154,7 @@ describe('PluginArtifactStager (#1096)', () => {
     );
 
   const stage = (overrides: Partial<Parameters<PluginArtifactStager['stage']>[0]> = {}) =>
-    stager.stage({ slug: 'demo-sink', sha256, actorId: 'admin-1', ...overrides });
+    stager.stage({ slug: 'acme.demo-sink', sha256, actorId: 'admin-1', ...overrides });
 
   it('stages the artifact with its link and registry, then deletes its row (#1096)', async () => {
     await expect(stage({ acknowledgeForbiddenImports: ['axios'], deepScan: true })).resolves.toEqual({
@@ -164,9 +164,9 @@ describe('PluginArtifactStager (#1096)', () => {
       warnings: [IN_PROCESS_REQUESTED],
     });
 
-    expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { slug: 'demo-sink' } });
+    expect(db.plugin.findUnique).toHaveBeenCalledWith({ where: { slug: 'acme.demo-sink' } });
     expect(store.refreshForInstall).toHaveBeenCalledWith(sha256, expect.any(Date));
-    expect(directories.resolve).toHaveBeenCalledWith('demo-sink', sha256);
+    expect(directories.resolve).toHaveBeenCalledWith('acme.demo-sink', sha256);
     expect(updates.stage).toHaveBeenCalledWith({
       directory,
       url: LINK,
@@ -245,7 +245,7 @@ describe('PluginArtifactStager (#1096)', () => {
     await stage({ sha256: ` ${sha256.toUpperCase()}\n` });
 
     expect(store.refreshForInstall).toHaveBeenCalledWith(sha256, expect.any(Date));
-    expect(directories.resolve).toHaveBeenCalledWith('demo-sink', sha256);
+    expect(directories.resolve).toHaveBeenCalledWith('acme.demo-sink', sha256);
   });
 
   it("checks authority before it reads the plugin or the artifact's row (#1096)", async () => {
@@ -294,7 +294,7 @@ describe('PluginArtifactStager (#1096)', () => {
     const err = await failure(stage());
 
     expect(err).toBeInstanceOf(PluginUpdatePluginNotFoundError);
-    expect(err).toMatchObject({ slug: 'demo-sink' });
+    expect(err).toMatchObject({ slug: 'acme.demo-sink' });
     expect(store.refreshForInstall).not.toHaveBeenCalled();
     expect(updates.stage).not.toHaveBeenCalled();
   });
@@ -307,7 +307,7 @@ describe('PluginArtifactStager (#1096)', () => {
     const err = await failure(stage());
 
     expect(err).toBeInstanceOf(PluginUpdateTombstonedError);
-    expect(err).toMatchObject({ slug: 'demo-sink', uninstalledAt });
+    expect(err).toMatchObject({ slug: 'acme.demo-sink', uninstalledAt });
     expect(store.refreshForInstall).not.toHaveBeenCalled();
     expect(updates.stage).not.toHaveBeenCalled();
   });
@@ -318,14 +318,14 @@ describe('PluginArtifactStager (#1096)', () => {
     const err = await failure(stage());
 
     expect(err).toBeInstanceOf(PluginArtifactBelongsToAnotherPluginError);
-    expect(err).toMatchObject({ slug: 'demo-sink', artifactSlug: 'other-sink', sha256 });
+    expect(err).toMatchObject({ slug: 'acme.demo-sink', artifactSlug: 'other-sink', sha256 });
     expect(directories.resolve).not.toHaveBeenCalled();
     expect(updates.stage).not.toHaveBeenCalled();
     expect(store.remove).not.toHaveBeenCalled();
   });
 
   it('an artifact whose directory is gone has its row removed and answers not found (#1096)', async () => {
-    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('acme.demo-sink', rootDir));
 
     const err = await failure(stage());
 
@@ -335,7 +335,7 @@ describe('PluginArtifactStager (#1096)', () => {
   });
 
   it('a directory the resolver refuses for its layout propagates, and keeps the row (#1096)', async () => {
-    const refusal = new PluginDirectoryLayoutError('demo-sink', 'refused for the test');
+    const refusal = new PluginDirectoryLayoutError('acme.demo-sink', 'refused for the test');
     directories.resolve.mockRejectedValue(refusal);
 
     await expect(stage()).rejects.toBe(refusal);
@@ -382,14 +382,14 @@ describe('PluginArtifactStager (#1096)', () => {
     // forbidden list now refuses. The staging is done all the same, so the
     // repeat still answers it (#1096).
     it.each([
-      ['its stored manifest cannot be read', new PluginUpdateManifestError('demo-sink', 'pending', 'unreadable')],
+      ['its stored manifest cannot be read', new PluginUpdateManifestError('acme.demo-sink', 'pending', 'unreadable')],
       [
         'a core permission it requests was retired since the staging',
-        new PluginUpdateUnknownCorePermissionError('demo-sink', ['read:retired']),
+        new PluginUpdateUnknownCorePermissionError('acme.demo-sink', ['read:retired']),
       ],
       [
         'a permission it requests is now forbidden',
-        new PluginUpdateForbiddenPermissionError('demo-sink', 'manage:all', 'is forbidden for the test'),
+        new PluginUpdateForbiddenPermissionError('acme.demo-sink', 'manage:all', 'is forbidden for the test'),
       ],
     ])('answers the staged update with no DataGateway name when %s (#1096)', async (_case, refusal) => {
       db.plugin.findUnique.mockResolvedValue(staged);
@@ -444,7 +444,7 @@ describe('PluginArtifactStager (#1096)', () => {
     it('the one that loses answers with what the other staged', async () => {
       // Both find nothing staged; by the time this one fails, the other has committed.
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockResolvedValueOnce(staged);
-      updates.stage.mockRejectedValue(new PluginUpdatePendingConflictError('demo-sink', '1.3.0', '1.3.0'));
+      updates.stage.mockRejectedValue(new PluginUpdatePendingConflictError('acme.demo-sink', '1.3.0', '1.3.0'));
       updates.describeStaging.mockResolvedValue({ dataGatewayNameConflict: 'Demo Gateway' });
 
       await expect(stage()).resolves.toEqual({
@@ -455,7 +455,7 @@ describe('PluginArtifactStager (#1096)', () => {
       });
 
       expect(db.plugin.findUnique).toHaveBeenCalledTimes(2);
-      expect(db.plugin.findUnique).toHaveBeenLastCalledWith({ where: { slug: 'demo-sink' } });
+      expect(db.plugin.findUnique).toHaveBeenLastCalledWith({ where: { slug: 'acme.demo-sink' } });
       // The winner deletes the row.
       expect(store.remove).not.toHaveBeenCalled();
     });
@@ -465,7 +465,7 @@ describe('PluginArtifactStager (#1096)', () => {
       // activating the version that is already active: by its claim, or by
       // the version check when it loaded the row after that commit.
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockResolvedValueOnce(running);
-      updates.stage.mockRejectedValue(new PluginUpdateVersionConflictError('demo-sink', '1.3.0'));
+      updates.stage.mockRejectedValue(new PluginUpdateVersionConflictError('acme.demo-sink', '1.3.0'));
 
       await expect(stage()).resolves.toEqual({
         plugin: running,
@@ -495,7 +495,7 @@ describe('PluginArtifactStager (#1096)', () => {
 
     it('a refusal with nothing staged from this checksum is still the answer', async () => {
       // Another checksum's staged update waits: nothing raced this one.
-      const conflict = new PluginUpdatePendingConflictError('demo-sink', '1.2.5', '1.3.0');
+      const conflict = new PluginUpdatePendingConflictError('acme.demo-sink', '1.2.5', '1.3.0');
       db.plugin.findUnique.mockResolvedValue(pluginRow({ pendingSha256: runningSha256, pendingVersion: '1.2.5' }));
       updates.stage.mockRejectedValue(conflict);
 
@@ -505,7 +505,7 @@ describe('PluginArtifactStager (#1096)', () => {
     });
 
     it('a failed look for a winner keeps the staging failure as the answer (#1096)', async () => {
-      const conflict = new PluginUpdatePendingConflictError('demo-sink', '1.2.5', '1.3.0');
+      const conflict = new PluginUpdatePendingConflictError('acme.demo-sink', '1.2.5', '1.3.0');
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockRejectedValueOnce(new Error('connection lost'));
       updates.stage.mockRejectedValue(conflict);
 
@@ -514,19 +514,19 @@ describe('PluginArtifactStager (#1096)', () => {
 
     it('a failed look for a winner leaves a warning naming the plugin and the failure (#1096)', async () => {
       // The refusal stays the answer, and a database failure during it still leaves a trace.
-      const conflict = new PluginUpdatePendingConflictError('demo-sink', '1.2.5', '1.3.0');
+      const conflict = new PluginUpdatePendingConflictError('acme.demo-sink', '1.2.5', '1.3.0');
       db.plugin.findUnique.mockResolvedValueOnce(pluginRow()).mockRejectedValueOnce(new Error('connection lost'));
       updates.stage.mockRejectedValue(conflict);
 
       await expect(stage()).rejects.toBe(conflict);
 
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'demo-sink'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'acme.demo-sink'"));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection lost'));
     });
 
     it('a refused staging whose look for a winner succeeds leaves no warning (#1096)', async () => {
-      const conflict = new PluginUpdatePendingConflictError('demo-sink', '1.2.5', '1.3.0');
+      const conflict = new PluginUpdatePendingConflictError('acme.demo-sink', '1.2.5', '1.3.0');
       db.plugin.findUnique.mockResolvedValue(pluginRow({ pendingSha256: runningSha256, pendingVersion: '1.2.5' }));
       updates.stage.mockRejectedValue(conflict);
 
@@ -547,7 +547,7 @@ describe('PluginArtifactStager (#1096)', () => {
   });
 
   it("a refused staging keeps the artifact's row, so the server admin can try again", async () => {
-    const refusal = new PluginUpdateStaticAnalysisError('demo-sink', [], ['axios']);
+    const refusal = new PluginUpdateStaticAnalysisError('acme.demo-sink', [], ['axios']);
     updates.stage.mockRejectedValue(refusal);
 
     await expect(stage()).rejects.toBe(refusal);
@@ -579,7 +579,7 @@ describe('PluginArtifactStager (#1096)', () => {
   it('a staging already done answers no warnings when its manifest no longer passes (#197)', async () => {
     db.plugin.findUnique.mockResolvedValue(running);
     updates.stagingWarnings.mockImplementation(() => {
-      throw new PluginUpdateManifestError('demo-sink', 'active', 'no longer passes');
+      throw new PluginUpdateManifestError('acme.demo-sink', 'active', 'no longer passes');
     });
 
     await expect(stage()).resolves.toEqual({
@@ -604,7 +604,7 @@ describe('PluginArtifactStager (#1096)', () => {
   });
 
   it('an artifact whose directory is gone still answers not found when its row cannot be deleted (#1096)', async () => {
-    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('demo-sink', rootDir));
+    directories.resolve.mockRejectedValue(new PluginDirectoryNotFoundError('acme.demo-sink', rootDir));
     store.remove.mockRejectedValue(new Error('connection lost'));
 
     const err = await failure(stage());

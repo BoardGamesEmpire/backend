@@ -12,7 +12,7 @@ const rawRelease = (version: string, sha256 = SHA_A) => ({
 });
 
 const rawEntry = (overrides: Record<string, unknown> = {}) => ({
-  slug: 'paperless-integration',
+  slug: 'acme.paperless-integration',
   displayName: 'Paperless-ngx Media Integration',
   description: 'Reference Paperless documents as game rulebooks.',
   author: { name: 'An Author', githubHandle: 'an-author', securityContact: 'security@example.test' },
@@ -48,7 +48,7 @@ const release = (version: string): RegistryRelease => ({
 });
 
 const entryWith = (releases: RegistryEntry['releases']): RegistryEntry => ({
-  slug: 'paperless-integration',
+  slug: 'acme.paperless-integration',
   displayName: 'Paperless',
   description: 'Paperless',
   author: { name: 'An Author' },
@@ -138,13 +138,13 @@ describe('parseRegistryIndex (#1097)', () => {
   });
 
   it('skips a malformed entry and keeps the valid ones, carrying official', () => {
-    const withoutCategory = rawEntry({ slug: 'bad-one', category: undefined });
-    const result = parsed(rawIndex([rawEntry({ slug: 'good-one', official: true }), withoutCategory]));
+    const withoutCategory = rawEntry({ slug: 'acme.bad-one', category: undefined });
+    const result = parsed(rawIndex([rawEntry({ slug: 'acme.good-one', official: true }), withoutCategory]));
 
-    expect(result.index.entries.map((entry) => entry.slug)).toEqual(['good-one']);
+    expect(result.index.entries.map((entry) => entry.slug)).toEqual(['acme.good-one']);
     expect(result.index.entries[0]?.official).toBe(true);
     expect(result.skipped).toEqual([
-      expect.objectContaining({ kind: 'entry', position: 1, slug: 'bad-one', issues: [expect.any(String)] }),
+      expect.objectContaining({ kind: 'entry', position: 1, slug: 'acme.bad-one', issues: [expect.any(String)] }),
     ]);
   });
 
@@ -164,7 +164,7 @@ describe('parseRegistryIndex (#1097)', () => {
     );
 
     expect(result.skipped).toEqual([
-      { kind: 'release', slug: 'paperless-integration', channel: 'stable', reason: 'version-not-canonical' },
+      { kind: 'release', slug: 'acme.paperless-integration', channel: 'stable', reason: 'version-not-canonical' },
     ]);
     expect(result.index.entries).toHaveLength(1);
     expect(Object.keys(result.index.entries[0]?.releases ?? {})).toEqual(['beta']);
@@ -176,7 +176,7 @@ describe('parseRegistryIndex (#1097)', () => {
     );
 
     expect(result.skipped).toEqual([
-      { kind: 'release', slug: 'paperless-integration', channel: 'operator', reason: 'unknown-channel' },
+      { kind: 'release', slug: 'acme.paperless-integration', channel: 'operator', reason: 'unknown-channel' },
     ]);
     expect(Object.keys(result.index.entries[0]?.releases ?? {})).toEqual(['stable']);
   });
@@ -206,7 +206,7 @@ describe('parseRegistryIndex (#1097)', () => {
     const result = parsed(rawIndex([rawEntry({ releases: ['1.2.0'] })]));
 
     expect(result.index.entries).toEqual([]);
-    expect(result.skipped).toEqual([expect.objectContaining({ kind: 'entry', slug: 'paperless-integration' })]);
+    expect(result.skipped).toEqual([expect.objectContaining({ kind: 'entry', slug: 'acme.paperless-integration' })]);
   });
 
   it('skips a later entry with the same slug', () => {
@@ -214,7 +214,7 @@ describe('parseRegistryIndex (#1097)', () => {
       rawIndex([
         rawEntry({ displayName: 'First' }),
         rawEntry({ displayName: 'Second' }),
-        rawEntry({ slug: 'other-plugin' }),
+        rawEntry({ slug: 'someone-else.paperless-integration' }),
       ]),
     );
 
@@ -222,7 +222,7 @@ describe('parseRegistryIndex (#1097)', () => {
       'First',
       'Paperless-ngx Media Integration',
     ]);
-    expect(result.skipped).toEqual([{ kind: 'duplicate', position: 1, slug: 'paperless-integration' }]);
+    expect(result.skipped).toEqual([{ kind: 'duplicate', position: 1, slug: 'acme.paperless-integration' }]);
   });
 
   it('does not let a malformed entry hold the slug against a valid one that follows it', () => {
@@ -236,12 +236,12 @@ describe('parseRegistryIndex (#1097)', () => {
     const result = parsed(
       rawIndex([
         rawEntry({ displayName: { 'not a tag!': 'x' } }),
-        rawEntry({ slug: 'second-one', displayName: { en: 'Fine', 'not a tag!': 'x' } }),
-        rawEntry({ slug: 'third-one', displayName: { en: 'Fine', de: 'Gut' }, description: { en: 'Fine' } }),
+        rawEntry({ slug: 'acme.second-one', displayName: { en: 'Fine', 'not a tag!': 'x' } }),
+        rawEntry({ slug: 'acme.third-one', displayName: { en: 'Fine', de: 'Gut' }, description: { en: 'Fine' } }),
       ]),
     );
 
-    expect(result.index.entries.map((entry) => entry.slug)).toEqual(['second-one', 'third-one']);
+    expect(result.index.entries.map((entry) => entry.slug)).toEqual(['acme.second-one', 'acme.third-one']);
     expect(result.skipped).toEqual([expect.objectContaining({ kind: 'entry', position: 0 })]);
   });
 

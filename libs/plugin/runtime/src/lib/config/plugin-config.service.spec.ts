@@ -9,7 +9,7 @@ import { PluginConfigService } from './plugin-config.service';
 const makePluginRow = (overrides: Partial<Plugin> = {}): Plugin =>
   ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.0.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Server,
@@ -39,21 +39,21 @@ describe('PluginConfigService', () => {
 
   describe('prime / snapshotFor', () => {
     it('serves the primed snapshot', () => {
-      service.prime('demo-sink', { apiKey: 'k', batchSize: 10 });
+      service.prime('acme.demo-sink', { apiKey: 'k', batchSize: 10 });
 
-      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'k', batchSize: 10 });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'k', batchSize: 10 });
     });
 
     it('returns a frozen snapshot — downstream mutation throws in strict mode', () => {
-      service.prime('demo-sink', { apiKey: 'k' });
-      const snapshot = service.snapshotFor('demo-sink');
+      service.prime('acme.demo-sink', { apiKey: 'k' });
+      const snapshot = service.snapshotFor('acme.demo-sink');
 
       expect(Object.isFrozen(snapshot)).toBe(true);
     });
 
     it('deep-freezes nested objects and arrays, not just the top level', () => {
-      service.prime('demo-sink', { nested: { deep: { value: 1 } }, list: [{ item: 1 }] });
-      const snapshot = service.snapshotFor('demo-sink') as {
+      service.prime('acme.demo-sink', { nested: { deep: { value: 1 } }, list: [{ item: 1 }] });
+      const snapshot = service.snapshotFor('acme.demo-sink') as {
         list: { item: number }[];
         nested: { deep: { value: number } };
       };
@@ -66,11 +66,11 @@ describe('PluginConfigService', () => {
 
     it('clones the source: mutating the original row object cannot alter a live snapshot', () => {
       const source = { nested: { value: 'original' } };
-      service.prime('demo-sink', source);
+      service.prime('acme.demo-sink', source);
 
       source.nested.value = 'mutated';
 
-      expect(service.snapshotFor('demo-sink')).toEqual({ nested: { value: 'original' } });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ nested: { value: 'original' } });
     });
 
     it('serves the frozen empty config for an unknown slug', () => {
@@ -81,18 +81,18 @@ describe('PluginConfigService', () => {
     });
 
     it('normalizes a non-object config to the empty snapshot rather than serving a scalar', () => {
-      service.prime('demo-sink', 'oops');
+      service.prime('acme.demo-sink', 'oops');
 
-      expect(service.snapshotFor('demo-sink')).toEqual({});
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({});
     });
 
     it('normalizes an array config to the empty snapshot and reports it as an array, not an object', () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
       try {
-        service.prime('demo-sink', ['a', 'b']);
+        service.prime('acme.demo-sink', ['a', 'b']);
 
-        expect(service.snapshotFor('demo-sink')).toEqual({});
+        expect(service.snapshotFor('acme.demo-sink')).toEqual({});
         expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('(got array)'));
       } finally {
         errorSpy.mockRestore();
@@ -103,9 +103,9 @@ describe('PluginConfigService', () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
       try {
-        service.prime('demo-sink', null);
+        service.prime('acme.demo-sink', null);
 
-        expect(service.snapshotFor('demo-sink')).toEqual({});
+        expect(service.snapshotFor('acme.demo-sink')).toEqual({});
         expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('(got null)'));
       } finally {
         errorSpy.mockRestore();
@@ -115,11 +115,11 @@ describe('PluginConfigService', () => {
 
   describe('evict', () => {
     it('drops the snapshot and removes the slug from the interval backstop', async () => {
-      service.prime('demo-sink', { apiKey: 'k' });
+      service.prime('acme.demo-sink', { apiKey: 'k' });
 
-      service.evict('demo-sink');
+      service.evict('acme.demo-sink');
 
-      expect(service.snapshotFor('demo-sink')).toEqual({});
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({});
       await service.refreshOnInterval();
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
     });
@@ -131,45 +131,45 @@ describe('PluginConfigService', () => {
 
   describe('refresh', () => {
     it('swaps the snapshot from the DB row', async () => {
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'new' } }));
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
       expect(db.plugin.findUnique).toHaveBeenCalledWith({
-        where: { slug: 'demo-sink' },
+        where: { slug: 'acme.demo-sink' },
         select: { config: true, uninstalledAt: true },
       });
-      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'new' });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'new' });
     });
 
     it('drops the snapshot when the plugin row no longer exists', async () => {
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(null);
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
-      expect(service.snapshotFor('demo-sink')).toEqual({});
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({});
     });
 
     it('drops the snapshot for a tombstoned plugin — the row outlives the uninstall, the config must not', async () => {
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(
         makePluginRow({ config: { apiKey: 'old' }, uninstalledAt: new Date('2026-08-16T00:00:00Z') }),
       );
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
-      expect(service.snapshotFor('demo-sink')).toEqual({});
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({});
     });
 
     it('retains the prior snapshot when the DB read fails', async () => {
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockRejectedValue(new Error('db down'));
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
-      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'old' });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'old' });
     });
 
     // Two quick settings writes start two reads, and the database may answer
@@ -194,12 +194,16 @@ describe('PluginConfigService', () => {
         const second = pendingRead();
         db.plugin.findUnique.mockReturnValueOnce(first.promise as never).mockReturnValueOnce(second.promise as never);
 
-        return { first, second, refreshes: [service.refresh('demo-sink'), service.refresh('demo-sink')] as const };
+        return {
+          first,
+          second,
+          refreshes: [service.refresh('acme.demo-sink'), service.refresh('acme.demo-sink')] as const,
+        };
       };
 
       it('keeps what the later one read when the earlier one answers last', async () => {
         const refreshed: string[] = [];
-        service.prime('demo-sink', { host: 'https://zero.test' });
+        service.prime('acme.demo-sink', { host: 'https://zero.test' });
         service.onRefreshed((slug) => refreshed.push(slug));
         const { first, second, refreshes } = startTwo();
 
@@ -208,13 +212,13 @@ describe('PluginConfigService', () => {
         first.resolve(makePluginRow({ config: { host: 'https://old.test' } }));
         await refreshes[0];
 
-        expect(service.snapshotFor('demo-sink')).toEqual({ host: 'https://new.test' });
-        expect(refreshed).toEqual(['demo-sink']);
+        expect(service.snapshotFor('acme.demo-sink')).toEqual({ host: 'https://new.test' });
+        expect(refreshed).toEqual(['acme.demo-sink']);
       });
 
       it('keeps the snapshot dropped when the later one found the plugin uninstalled', async () => {
         const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-        service.prime('demo-sink', { host: 'https://old.test' });
+        service.prime('acme.demo-sink', { host: 'https://old.test' });
         const { first, second, refreshes } = startTwo();
 
         try {
@@ -223,7 +227,7 @@ describe('PluginConfigService', () => {
           first.resolve(makePluginRow({ config: { host: 'https://old.test' } }));
           await refreshes[0];
 
-          expect(service.snapshotFor('demo-sink')).toEqual({});
+          expect(service.snapshotFor('acme.demo-sink')).toEqual({});
         } finally {
           warnSpy.mockRestore();
         }
@@ -231,7 +235,7 @@ describe('PluginConfigService', () => {
 
       it('takes what the earlier one read when the later one fails', async () => {
         const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-        service.prime('demo-sink', { host: 'https://old.test' });
+        service.prime('acme.demo-sink', { host: 'https://old.test' });
         const { first, second, refreshes } = startTwo();
 
         try {
@@ -240,7 +244,7 @@ describe('PluginConfigService', () => {
           first.resolve(makePluginRow({ config: { host: 'https://new.test' } }));
           await refreshes[0];
 
-          expect(service.snapshotFor('demo-sink')).toEqual({ host: 'https://new.test' });
+          expect(service.snapshotFor('acme.demo-sink')).toEqual({ host: 'https://new.test' });
         } finally {
           errorSpy.mockRestore();
         }
@@ -254,13 +258,13 @@ describe('PluginConfigService', () => {
 
       expect(events.subscribe).toHaveBeenCalledTimes(1);
 
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'reloaded' } }));
 
       const handler = events.subscribe.mock.calls[0]?.[0] as PluginConfigReloadHandler;
-      await handler({ slug: 'demo-sink' });
+      await handler({ slug: 'acme.demo-sink' });
 
-      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'reloaded' });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'reloaded' });
     });
   });
 
@@ -297,12 +301,12 @@ describe('PluginConfigService', () => {
     it('tells its listeners once a refresh has swapped the snapshot, which they then read', async () => {
       const seen: unknown[] = [];
       service.onRefreshed((slug) => seen.push(service.snapshotFor(slug)));
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'new' } }));
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
-      expect(refreshed).toEqual(['demo-sink']);
+      expect(refreshed).toEqual(['acme.demo-sink']);
       expect(seen).toEqual([{ apiKey: 'new' }]);
     });
 
@@ -311,14 +315,14 @@ describe('PluginConfigService', () => {
       ['is uninstalled', makePluginRow({ uninstalledAt: new Date('2026-12-08T00:00:00Z') })],
     ])('tells them once a refresh has dropped the snapshot of a plugin that %s', async (_what, row) => {
       const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(row);
 
       try {
-        await service.refresh('demo-sink');
+        await service.refresh('acme.demo-sink');
 
-        expect(refreshed).toEqual(['demo-sink']);
-        expect(service.snapshotFor('demo-sink')).toEqual({});
+        expect(refreshed).toEqual(['acme.demo-sink']);
+        expect(service.snapshotFor('acme.demo-sink')).toEqual({});
       } finally {
         warnSpy.mockRestore();
       }
@@ -328,13 +332,13 @@ describe('PluginConfigService', () => {
     // a plugin in a separate process is sent its snapshot only when it
     // changed (#197).
     it('tells them nothing when the refresh reads the settings the snapshot holds', async () => {
-      service.prime('demo-sink', { apiKey: 'same', nested: { depth: 1 } });
+      service.prime('acme.demo-sink', { apiKey: 'same', nested: { depth: 1 } });
       db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'same', nested: { depth: 1 } } }));
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
       expect(refreshed).toEqual([]);
-      expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'same', nested: { depth: 1 } });
+      expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'same', nested: { depth: 1 } });
     });
 
     it('tells them nothing when the refresh drops a snapshot nothing held', async () => {
@@ -342,7 +346,7 @@ describe('PluginConfigService', () => {
       db.plugin.findUnique.mockResolvedValue(null);
 
       try {
-        await service.refresh('demo-sink');
+        await service.refresh('acme.demo-sink');
 
         expect(refreshed).toEqual([]);
       } finally {
@@ -352,11 +356,11 @@ describe('PluginConfigService', () => {
 
     it('tells them nothing when the refresh fails and the snapshot stays', async () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockRejectedValue(new Error('db down'));
 
       try {
-        await service.refresh('demo-sink');
+        await service.refresh('acme.demo-sink');
 
         expect(refreshed).toEqual([]);
       } finally {
@@ -365,8 +369,8 @@ describe('PluginConfigService', () => {
     });
 
     it('tells them nothing of a load: priming and evicting are not refreshes', () => {
-      service.prime('demo-sink', { apiKey: 'k' });
-      service.evict('demo-sink');
+      service.prime('acme.demo-sink', { apiKey: 'k' });
+      service.evict('acme.demo-sink');
 
       expect(refreshed).toEqual([]);
     });
@@ -379,13 +383,13 @@ describe('PluginConfigService', () => {
         .mockResolvedValueOnce(makePluginRow({ config: { apiKey: 'first' } }))
         .mockResolvedValueOnce(makePluginRow({ config: { apiKey: 'second' } }));
 
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
       leave();
       leave();
-      await service.refresh('demo-sink');
+      await service.refresh('acme.demo-sink');
 
-      expect(left).toEqual(['demo-sink']);
-      expect(refreshed).toEqual(['demo-sink', 'demo-sink']);
+      expect(left).toEqual(['acme.demo-sink']);
+      expect(refreshed).toEqual(['acme.demo-sink', 'acme.demo-sink']);
     });
 
     it('a listener that throws breaks neither the refresh nor the listeners after it', async () => {
@@ -395,14 +399,14 @@ describe('PluginConfigService', () => {
         throw new Error('the listener failed');
       });
       service.onRefreshed((slug) => after.push(slug));
-      service.prime('demo-sink', { apiKey: 'old' });
+      service.prime('acme.demo-sink', { apiKey: 'old' });
       db.plugin.findUnique.mockResolvedValue(makePluginRow({ config: { apiKey: 'new' } }));
 
       try {
-        await service.refresh('demo-sink');
+        await service.refresh('acme.demo-sink');
 
-        expect(service.snapshotFor('demo-sink')).toEqual({ apiKey: 'new' });
-        expect(after).toEqual(['demo-sink']);
+        expect(service.snapshotFor('acme.demo-sink')).toEqual({ apiKey: 'new' });
+        expect(after).toEqual(['acme.demo-sink']);
         expect(errorSpy).toHaveBeenCalledTimes(1);
         expect(errorSpy).toHaveBeenCalledWith(
           expect.stringContaining('the listener failed'),

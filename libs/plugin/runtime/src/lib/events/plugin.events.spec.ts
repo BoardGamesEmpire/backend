@@ -25,13 +25,13 @@ const initiatedAt = new Date('2026-07-22T10:00:00.000Z');
 
 const provenance: PluginProvenance = {
   sha256: buildPluginArtifactSha256('a'),
-  url: 'https://plugins.example.com/demo-sink-1.2.0.tgz',
+  url: 'https://plugins.example.com/acme.demo-sink-1.2.0.tgz',
   registrySlug: 'bge-official',
 };
 
 const grantedPermissions: readonly GrantedPermissionRecord[] = [
   {
-    slug: 'plugin|demo-sink|manage:digest',
+    slug: 'plugin|acme.demo-sink|manage:digest',
     required: true,
     consentScope: 'server',
     reason: 'Stores and manages the digest configuration.',
@@ -65,7 +65,7 @@ describe('plugin lifecycle events', () => {
     const event = new PluginInstalledEvent(
       {
         id: 'plg_1',
-        slug: 'demo-sink',
+        slug: 'acme.demo-sink',
         version: '1.2.0',
         category: 'FeedbackSink',
         scope: 'Server',
@@ -141,7 +141,11 @@ describe('plugin lifecycle events', () => {
 
   describe('PluginUninstalledEvent', () => {
     it('is delete-shaped and takes its subjectId from the before snapshot', () => {
-      const event = new PluginUninstalledEvent({ id: 'plg_1', slug: 'demo-sink', version: '1.2.0' }, [], initiatedAt);
+      const event = new PluginUninstalledEvent(
+        { id: 'plg_1', slug: 'acme.demo-sink', version: '1.2.0' },
+        [],
+        initiatedAt,
+      );
 
       expect(event.action).toBe('delete');
       expect(event.subjectId).toBe('plg_1');
@@ -150,7 +154,7 @@ describe('plugin lifecycle events', () => {
 
     it('carries the affected-unit coordinates as context — the announcement seam, off the row snapshot', () => {
       const event = new PluginUninstalledEvent(
-        { id: 'plg_1', slug: 'demo-sink', version: '1.2.0' },
+        { id: 'plg_1', slug: 'acme.demo-sink', version: '1.2.0' },
         [
           { scopeType: 'Household', householdId: 'hh_1' },
           { scopeType: 'User', userId: 'usr_1' },
@@ -169,8 +173,8 @@ describe('plugin lifecycle events', () => {
   describe('config updates share one routing key across three subjects', () => {
     it('server-scope, household-scope and user-scope config events use PluginEvent.ConfigUpdated with distinct subjects (#228)', () => {
       const serverEvent = new PluginConfigUpdatedEvent(
-        { id: 'plg_1', slug: 'demo-sink', config: { retries: 1 }, secrets: {} },
-        { id: 'plg_1', slug: 'demo-sink', config: { retries: 2 }, secrets: {} },
+        { id: 'plg_1', slug: 'acme.demo-sink', config: { retries: 1 }, secrets: {} },
+        { id: 'plg_1', slug: 'acme.demo-sink', config: { retries: 2 }, secrets: {} },
         initiatedAt,
       );
       const householdEvent = new HouseholdPluginConfigUpdatedEvent(
@@ -202,7 +206,7 @@ describe('plugin lifecycle events', () => {
       const event = new PluginUpdateCheckCompletedEvent(
         {
           id: 'plg_1',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           lastUpdateCheckAt: null,
           latestKnownVersion: null,
           latestKnownChannel: null,
@@ -211,7 +215,7 @@ describe('plugin lifecycle events', () => {
         },
         {
           id: 'plg_1',
-          slug: 'demo-sink',
+          slug: 'acme.demo-sink',
           lastUpdateCheckAt: new Date('2026-07-22T11:00:00.000Z'),
           latestKnownVersion: '1.3.0',
           latestKnownChannel: PluginReleaseChannel.Stable,
@@ -233,14 +237,14 @@ describe('plugin lifecycle events', () => {
       const unit = { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', enabled: true };
       const event = new HouseholdPluginReconsentRequestedEvent(
         unit,
-        ['plugin|demo-sink|update:calendar', 'calendar:read'],
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        ['plugin|acme.demo-sink|update:calendar', 'calendar:read'],
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
-      expect(event.outstandingPermissionSlugs).toEqual(['plugin|demo-sink|update:calendar', 'calendar:read']);
+      expect(event.outstandingPermissionSlugs).toEqual(['plugin|acme.demo-sink|update:calendar', 'calendar:read']);
       expect(event.manifestVersion).toBe('1.3.0');
-      expect(event.pluginSlug).toBe('demo-sink');
+      expect(event.pluginSlug).toBe('acme.demo-sink');
       expect(event.subject).toBe('HouseholdPlugin');
       expect(event.subjectId).toBe('hp_1');
       expect(event.action).toBe('update');
@@ -255,13 +259,13 @@ describe('plugin lifecycle events', () => {
       const event = new UserPluginReconsentRequestedEvent(
         unit,
         ['read:user_digest'],
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
       expect(event.outstandingPermissionSlugs).toEqual(['read:user_digest']);
       expect(event.manifestVersion).toBe('1.3.0');
-      expect(event.pluginSlug).toBe('demo-sink');
+      expect(event.pluginSlug).toBe('acme.demo-sink');
       expect(event.subject).toBe('UserPlugin');
       expect(event.subjectId).toBe('up_1');
       expect(event.before).toBe(event.after);
@@ -274,12 +278,12 @@ describe('plugin lifecycle events', () => {
       const unit = { id: 'hp_1', householdId: 'hh_1', pluginId: 'plg_1', enabled: true };
       const event = new HouseholdPluginUpdatedEvent(
         unit,
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
       expect(event.manifestVersion).toBe('1.3.0');
-      expect(event.pluginSlug).toBe('demo-sink');
+      expect(event.pluginSlug).toBe('acme.demo-sink');
       expect(event.subject).toBe('HouseholdPlugin');
       expect(event.subjectId).toBe('hp_1');
       expect(event.action).toBe('update');
@@ -293,12 +297,12 @@ describe('plugin lifecycle events', () => {
       const unit = { id: 'up_1', userId: 'user_1', pluginId: 'plg_1', enabled: true };
       const event = new UserPluginUpdatedEvent(
         unit,
-        { manifestVersion: '1.3.0', pluginSlug: 'demo-sink' },
+        { manifestVersion: '1.3.0', pluginSlug: 'acme.demo-sink' },
         initiatedAt,
       );
 
       expect(event.manifestVersion).toBe('1.3.0');
-      expect(event.pluginSlug).toBe('demo-sink');
+      expect(event.pluginSlug).toBe('acme.demo-sink');
       expect(event.subject).toBe('UserPlugin');
       expect(event.subjectId).toBe('up_1');
       expect(event.before).toBe(event.after);

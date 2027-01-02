@@ -34,7 +34,7 @@ interface SecretRead {
 const encryptionUnder = (key: string): EncryptionService =>
   new EncryptionService({ get: () => key } as unknown as ConstructorParameters<typeof EncryptionService>[0]);
 
-const SLUG = 'demo-sink';
+const SLUG = 'acme.demo-sink';
 const PLUGIN_ID = 'plugin-1';
 
 /** The fixture manifest with server secrets `token` and `region`, and a settings schema of its own. */
@@ -207,7 +207,7 @@ describe('PluginSecretSnapshotService (#581)', () => {
     // (The settings snapshot, on the same reload channel, logs about this
     // spec's row having no settings column; only decryption is asked about.)
     expect(logged.filter((line) => /decrypt/i.test(line))).toEqual([
-      expect.stringMatching(/demo-sink.*secret 'region'.*the Server unit/),
+      expect.stringMatching(/acme.demo-sink.*secret 'region'.*the Server unit/),
     ]);
     for (const line of logged) {
       expect(line).not.toContain('eu-west-old');

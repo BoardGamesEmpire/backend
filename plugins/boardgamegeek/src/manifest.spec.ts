@@ -40,8 +40,8 @@ describe('the BoardGameGeek plugin manifest', () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it('names the slug data-gateway-boardgamegeek (#1084)', () => {
-    expect(manifest.slug).toBe('data-gateway-boardgamegeek');
+  it('names the slug boardgamesempire.data-gateway-boardgamegeek (#1084)', () => {
+    expect(manifest.slug).toBe('boardgamesempire.data-gateway-boardgamegeek');
   });
 
   it('declares boardgamegeek.com as its only outbound domain (#1084)', () => {

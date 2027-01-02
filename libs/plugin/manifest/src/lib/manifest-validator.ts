@@ -10,9 +10,10 @@ import {
   OWN_TABLE_NAME_PATTERN,
   PLUGIN_SECRET_NAME_PATTERN,
   PLUGIN_SETTINGS_PARTS,
+  pluginAuthorOf,
   pluginEmitPrefix,
   pluginQueuePrefix,
-  RESERVED_PLUGIN_SLUGS,
+  RESERVED_PLUGIN_AUTHOR_NAMES,
 } from './constants.js';
 import type { DiagnosticParams, ManifestIssue, ManifestWarning } from './errors.js';
 import { ManifestErrorCode, ManifestWarningCode, PluginManifestValidationError } from './errors.js';
@@ -329,13 +330,15 @@ export const validatePluginManifest = (
     );
   }
 
-  // ── slug reservation ─────────────────────────────────
-  if (RESERVED_PLUGIN_SLUGS.has(manifest.slug)) {
+  // ── author name reservation ─────────────────────────────────
+  const author = pluginAuthorOf(manifest.slug);
+
+  if (RESERVED_PLUGIN_AUTHOR_NAMES.has(author)) {
     push(
       ManifestErrorCode.SLUG_RESERVED,
       'slug',
-      `'${manifest.slug}' is reserved: 'plugin.${manifest.slug}.*' emit namespaces would be ambiguous against the 'plugin.*' lifecycle routing keys for wildcard listeners`,
-      { slug: manifest.slug },
+      `'${author}' is reserved as an author name: 'plugin.${author}.*' emit namespaces would be ambiguous against the 'plugin.*' lifecycle routing keys for wildcard listeners`,
+      { slug: manifest.slug, author },
     );
   }
 

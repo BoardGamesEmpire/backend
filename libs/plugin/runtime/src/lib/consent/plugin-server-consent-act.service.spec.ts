@@ -33,7 +33,7 @@ import { PluginServerConsentActService } from './plugin-server-consent-act.servi
 describe('PluginServerConsentActService', () => {
   const options = buildPluginModuleOptions();
 
-  const REQUIRED = 'plugin|demo-sink|manage:digest';
+  const REQUIRED = 'plugin|acme.demo-sink|manage:digest';
   const OPTIONAL = 'feedback:read';
   const SECOND_OPTIONAL = 'read:public_content';
   const HOUSEHOLD_OPTIONAL = 'update:calendar';
@@ -74,7 +74,7 @@ describe('PluginServerConsentActService', () => {
 
   const makePlugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: 'plugin-1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     category: PluginCategory.FeedbackSink,
     scope: PluginScope.Household,
@@ -148,7 +148,7 @@ describe('PluginServerConsentActService', () => {
   });
 
   const input = (overrides: Partial<ServerConsentActInput> = {}): ServerConsentActInput => ({
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     actorId: 'admin-1',
     manifestSha256: SHA,
     answers: [granted(OPTIONAL)],
@@ -320,7 +320,7 @@ describe('PluginServerConsentActService', () => {
     it('refuses a stored manifest that fails re-validation before opening a transaction (#1336)', async () => {
       // The act judges answers against the stored manifest, so one that no
       // longer validates cannot be consented to.
-      arrangePlugin({ manifestJson: { ...manifest, slug: 'other-plugin' } as unknown as Prisma.JsonValue });
+      arrangePlugin({ manifestJson: { ...manifest, slug: 'acme.other-plugin' } as unknown as Prisma.JsonValue });
 
       await expect(service.toggle(input())).rejects.toBeInstanceOf(PluginUnitManifestError);
       expect(db.$transaction).not.toHaveBeenCalled();
@@ -354,7 +354,7 @@ describe('PluginServerConsentActService', () => {
       expect(act).toEqual(
         expect.objectContaining({
           pluginId: 'plugin-1',
-          pluginSlug: 'demo-sink',
+          pluginSlug: 'acme.demo-sink',
           scopeType: PluginGrantScope.Server,
           scopeId: SERVER_SCOPE_SENTINEL,
           kind: 'Review',
@@ -494,8 +494,8 @@ describe('PluginServerConsentActService', () => {
 
   describe('after the commit', () => {
     /** The Server unit's ref and its plugin row as a consent-unit event carries them (#1153). */
-    const SERVER_REF = { scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'demo-sink' } as const;
-    const serverSnapshot = (enabled: boolean) => ({ id: 'plugin-1', slug: 'demo-sink', enabled });
+    const SERVER_REF = { scopeType: 'Server', pluginId: 'plugin-1', pluginSlug: 'acme.demo-sink' } as const;
+    const serverSnapshot = (enabled: boolean) => ({ id: 'plugin-1', slug: 'acme.demo-sink', enabled });
 
     it('announces the act as one consent-given event listing every decision it wrote, the unchanged one included (#1153)', async () => {
       arrangeCatalogRisk(OPTIONAL, RiskLevel.High);

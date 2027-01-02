@@ -17,7 +17,7 @@ import { PluginConsentPresentationService } from './plugin-consent-presentation.
 describe('PluginConsentPresentationService', () => {
   const options = buildPluginModuleOptions();
 
-  const OWN_CANONICAL = 'plugin|demo-sink|manage:digest';
+  const OWN_CANONICAL = 'plugin|acme.demo-sink|manage:digest';
 
   /**
    * Household-scope manifest exercising the presentation matrix: one
@@ -74,7 +74,7 @@ describe('PluginConsentPresentationService', () => {
     }> = {},
   ) => ({
     id: 'plg_1',
-    slug: 'demo-sink',
+    slug: 'acme.demo-sink',
     version: '1.2.0',
     enabled: true,
     uninstalledAt: null,
@@ -183,10 +183,10 @@ describe('PluginConsentPresentationService', () => {
    */
   describe('presentForUnitBySlug (D-BO, #322)', () => {
     it('loads by slug and assembles the same active-manifest surface', async () => {
-      const presentation = await service.presentForUnitBySlug('demo-sink', SERVER_UNIT);
+      const presentation = await service.presentForUnitBySlug('acme.demo-sink', SERVER_UNIT);
 
-      expect(db.plugin.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: 'demo-sink' } }));
-      expect(presentation.plugin).toEqual({ id: 'plg_1', slug: 'demo-sink', enabled: true });
+      expect(db.plugin.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: 'acme.demo-sink' } }));
+      expect(presentation.plugin).toEqual({ id: 'plg_1', slug: 'acme.demo-sink', enabled: true });
       expect(presentation.source).toBe('active');
       expect(presentation.checks.length).toBeGreaterThan(0);
     });
@@ -204,15 +204,15 @@ describe('PluginConsentPresentationService', () => {
       const uninstalledAt = new Date('2026-08-01T00:00:00Z');
       db.plugin.findUnique.mockResolvedValue(pluginRow({ uninstalledAt, manifestJson: { corrupted: true } }) as never);
 
-      const failure = await service.presentForUnitBySlug('demo-sink', SERVER_UNIT).catch((err: unknown) => err);
+      const failure = await service.presentForUnitBySlug('acme.demo-sink', SERVER_UNIT).catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginConsentPresentationTombstonedError);
-      expect(failure).toMatchObject({ pluginSlug: 'demo-sink', uninstalledAt });
+      expect(failure).toMatchObject({ pluginSlug: 'acme.demo-sink', uninstalledAt });
     });
 
     it('rejects a structurally invalid unit at the boundary, before any query', async () => {
       await expect(
-        service.presentForUnitBySlug('demo-sink', { scopeType: 'User' } as unknown as PluginUnit),
+        service.presentForUnitBySlug('acme.demo-sink', { scopeType: 'User' } as unknown as PluginUnit),
       ).rejects.toThrow(RangeError);
       expect(db.plugin.findUnique).not.toHaveBeenCalled();
     });
@@ -223,7 +223,7 @@ describe('PluginConsentPresentationService', () => {
       const presentation = await service.presentForUnit('plg_1', SERVER_UNIT);
 
       expect(presentation).toMatchObject({
-        plugin: { id: 'plg_1', slug: 'demo-sink', enabled: true },
+        plugin: { id: 'plg_1', slug: 'acme.demo-sink', enabled: true },
         manifestVersion: '1.2.0',
         source: 'active',
         unit: SERVER_UNIT,
@@ -432,7 +432,7 @@ describe('PluginConsentPresentationService', () => {
         // the locked Low every plugin-declared row carries (#59), and
         // nothing has been decided about it.
         expect.objectContaining({
-          slug: 'plugin|demo-sink|read:digest',
+          slug: 'plugin|acme.demo-sink|read:digest',
           origin: 'plugin',
           decision: 'pending',
           riskLevel: RiskLevel.Low,
@@ -549,8 +549,8 @@ describe('PluginConsentPresentationService', () => {
     it('returns the artifact sha the consent surface was built from (#1150)', async () => {
       db.plugin.findUnique.mockResolvedValue(stagedRow() as never);
 
-      const active = await service.presentForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
-      const staged = await service.presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const active = await service.presentForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
+      const staged = await service.presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
 
       expect(active.manifestSha256).toBe(INSTALLED_SHA);
       expect(staged.manifestSha256).toBe(STAGED_SHA);
@@ -559,14 +559,14 @@ describe('PluginConsentPresentationService', () => {
 
     it('names the staged update on the active surface, and nothing when none is staged (#1150)', async () => {
       db.plugin.findUnique.mockResolvedValueOnce(stagedRow() as never);
-      const withStaged = await service.presentForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const withStaged = await service.presentForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
       expect(withStaged.stagedUpdate).toEqual({ manifestVersion: '1.3.0', manifestSha256: STAGED_SHA });
 
       db.plugin.findUnique.mockResolvedValueOnce(stagedRow() as never);
-      const staged = await service.presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const staged = await service.presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
       expect(staged.stagedUpdate).toBeNull();
 
-      const withoutStaged = await service.presentForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const withoutStaged = await service.presentForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
       expect(withoutStaged.stagedUpdate).toBeNull();
     });
 
@@ -597,7 +597,7 @@ describe('PluginConsentPresentationService', () => {
       ];
       db.plugin.findUnique.mockResolvedValue(pluginRow({ manifestJson: unboundManifest }) as never);
 
-      const presentation = await service.presentForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const presentation = await service.presentForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
 
       expect(presentation.checks).toEqual([
         expect.objectContaining({ slug: 'feedback:read', required: true, grantable: false, stagedOnly: false }),
@@ -610,7 +610,7 @@ describe('PluginConsentPresentationService', () => {
     it('marks a staged permission the active manifest does not request at that scope as staged only (#1150)', async () => {
       db.plugin.findUnique.mockResolvedValue(stagedRow() as never);
 
-      const presentation = await service.presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const presentation = await service.presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
 
       expect(presentation.checks).toEqual([
         // Optional before, required now: still requested at the same scope.
@@ -618,7 +618,7 @@ describe('PluginConsentPresentationService', () => {
         // Server scope before, household scope now: new to this household.
         expect.objectContaining({ slug: 'create:notification', consentScope: 'household', stagedOnly: true }),
         // New in the staged manifest; no catalog row until activation, still grantable.
-        expect.objectContaining({ slug: 'plugin|demo-sink|read:digest', stagedOnly: true, grantable: true }),
+        expect.objectContaining({ slug: 'plugin|acme.demo-sink|read:digest', stagedOnly: true, grantable: true }),
       ]);
     });
 
@@ -643,18 +643,18 @@ describe('PluginConsentPresentationService', () => {
       );
       db.pluginGrant.findMany.mockResolvedValue([
         {
-          permissionSlug: 'plugin|demo-sink|read:digest',
+          permissionSlug: 'plugin|acme.demo-sink|read:digest',
           scopeType: PluginGrantScope.Household,
           status: PluginGrantStatus.Granted,
           decidedRiskLevel: RiskLevel.Low,
         },
       ] as never);
 
-      const presentation = await service.presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT);
+      const presentation = await service.presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT);
 
       expect(presentation.checks).toEqual([
         expect.objectContaining({
-          slug: 'plugin|demo-sink|read:digest',
+          slug: 'plugin|acme.demo-sink|read:digest',
           decision: 'granted',
           riskLevel: RiskLevel.Low,
           grantable: true,
@@ -664,11 +664,11 @@ describe('PluginConsentPresentationService', () => {
 
     it('refuses a staged surface when nothing is staged (#1150)', async () => {
       const failure = await service
-        .presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)
+        .presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)
         .catch((err: unknown) => err);
 
       expect(failure).toBeInstanceOf(PluginConsentPresentationNoStagedUpdateError);
-      expect(failure).toMatchObject({ pluginSlug: 'demo-sink' });
+      expect(failure).toMatchObject({ pluginSlug: 'acme.demo-sink' });
     });
 
     it('refuses a staged surface for an unknown or uninstalled plugin, tombstone before the manifest (#1150)', async () => {
@@ -680,7 +680,7 @@ describe('PluginConsentPresentationService', () => {
       db.plugin.findUnique.mockResolvedValueOnce(
         pluginRow({ uninstalledAt: new Date(), manifestJson: { corrupted: true } }) as never,
       );
-      await expect(service.presentStagedForUnitBySlug('demo-sink', HOUSEHOLD_UNIT)).rejects.toThrow(
+      await expect(service.presentStagedForUnitBySlug('acme.demo-sink', HOUSEHOLD_UNIT)).rejects.toThrow(
         PluginConsentPresentationTombstonedError,
       );
     });

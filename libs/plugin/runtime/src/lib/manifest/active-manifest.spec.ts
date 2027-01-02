@@ -56,7 +56,7 @@ describe('activeManifestOf (#1151)', () => {
     });
 
     expect(manifest.requested).toEqual([
-      { slug: 'plugin|demo-sink|manage:digest', scopeType: PluginGrantScope.Server },
+      { slug: 'plugin|acme.demo-sink|manage:digest', scopeType: PluginGrantScope.Server },
       { slug: 'read:game:public', scopeType: PluginGrantScope.Household },
     ]);
   });

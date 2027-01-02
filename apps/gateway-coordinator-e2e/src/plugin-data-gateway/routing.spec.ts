@@ -19,10 +19,10 @@ import { readRoutedPlugin, useRelaySource } from '../support/relay-source';
 import { describeOnSupportedNode } from '../support/supported-node';
 import { useTestDatabase } from '../support/test-db';
 
-const SLUG = 'routing-gateway';
+const SLUG = 'e2e.routing-gateway';
 
 /** A plugin of a category the api loads, with nothing on disk: loading it would quarantine it. */
-const OTHER_CATEGORY_SLUG = 'routing-event-hook';
+const OTHER_CATEGORY_SLUG = 'e2e.routing-event-hook';
 
 /** The fixture's one game, as a search's frames carry it: a result, then the end of the DataGateway's results. */
 const THE_GAME_THEN_DONE = [
