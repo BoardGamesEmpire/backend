@@ -7,6 +7,7 @@ import {
   MemberInvitePolicy,
   PERMISSION_CATALOG,
   PermissionOwner,
+  PlayNoteSharing,
   PLUGIN_UNIT_RENDER_VARIABLES,
   PluginGrantScope,
   RENDER_CONTEXT_VARIABLES,
@@ -3460,6 +3461,221 @@ describe('AbilityFactory', () => {
     });
   });
 
+  // A private play note is its author's alone, the elevated users included. The
+  // factory denies everyone else's last, after the direct permissions, so no
+  // role's reach and no edit to the permission catalog opens one.
+  describe('play notes, private from every role (#2011)', () => {
+    const AUTHOR = 'author-1';
+    const ELEVATED = [SystemRole.Owner, SystemRole.Admin, SystemRole.Moderator] as const;
+    const shipped = (roleName: SystemRole) =>
+      makeRole(roleName, [...ROLE_PERMISSION_CATALOG[roleName]].map(catalogPermission));
+    // Elevation adds a server role to the base one, so both are held.
+    const elevated = (roleName: SystemRole, rest: Partial<UserWithRoles> = {}) =>
+      factory.createForUser(makeUser({ roles: [shipped(SystemRole.User), shipped(roleName)], ...rest }));
+
+    /** Someone else's note, as loaded whole, with the columns named left out or changed. A fresh object each time: `subject()` tags it. */
+    const note = (columns: Record<string, unknown> = {}) =>
+      subject(ResourceType.PlayNote, {
+        id: 'note-1',
+        authorId: AUTHOR,
+        platformGameId: 'platform-game-1',
+        playId: 'play-1',
+        sharing: PlayNoteSharing.Private,
+        sideId: null,
+        text: 'Section 5 was tricky.',
+        ...columns,
+      });
+    const sharedWithSide = { sharing: PlayNoteSharing.Side, sideId: 'side-1' };
+    const sharedLevels = [
+      sharedWithSide,
+      { sharing: PlayNoteSharing.People },
+      { sharing: PlayNoteSharing.Audience },
+    ] as const;
+    // `withoutColumns` leaves a column out of the row, as a `select` would.
+    const withoutColumns = (columns: Record<string, unknown>, ...left: string[]) => {
+      const row: Record<string, unknown> = { ...note(columns) };
+      for (const column of left) {
+        delete row[column];
+      }
+
+      return subject(ResourceType.PlayNote, row);
+    };
+
+    it.each(ELEVATED)(
+      "refuses the %s every action on someone else's private note, and lets them read a shared one",
+      (roleName) => {
+        const ability = elevated(roleName);
+
+        for (const action of Object.values(Action)) {
+          expect({ action, can: ability.can(action, note()) }).toEqual({ action, can: false });
+        }
+
+        for (const columns of sharedLevels) {
+          expect({ ...columns, reads: ability.can(Action.read, note(columns)) }).toEqual({ ...columns, reads: true });
+        }
+      },
+    );
+
+    // A shared note is for the elevated users to read and take down. Its words
+    // stay its author's, and so does who it is shared with.
+    it.each(ELEVATED)("lets the %s remove someone else's shared note, and neither edit nor write one", (roleName) => {
+      const ability = elevated(roleName);
+
+      for (const columns of sharedLevels) {
+        expect({
+          ...columns,
+          creates: ability.can(Action.create, note(columns)),
+          deletes: ability.can(Action.delete, note(columns)),
+          edits: ability.can(Action.update, note(columns), 'text'),
+          shares: ability.can(Action.update, note(columns), 'sharing'),
+          updates: ability.can(Action.update, note(columns)),
+        }).toEqual({ ...columns, creates: false, deletes: true, edits: false, shares: false, updates: false });
+      }
+    });
+
+    it('leaves the Owner their own shared note to write, edit and share', () => {
+      const ability = elevated(SystemRole.Owner);
+      const own = { authorId: 'user-1', sharing: PlayNoteSharing.People };
+
+      expect(ability.can(Action.create, note(own))).toBe(true);
+      expect(ability.can(Action.update, note(own), 'text')).toBe(true);
+      expect(ability.can(Action.update, note(own), 'sharing')).toBe(true);
+    });
+
+    // Deleting a play or a side leaves `sharing` as it was.
+    it.each(ELEVATED)('refuses the %s a shared note whose play or side is gone', (roleName) => {
+      const ability = elevated(roleName);
+
+      for (const columns of sharedLevels) {
+        expect({ ...columns, reads: ability.can(Action.read, note({ ...columns, playId: null })) }).toEqual({
+          ...columns,
+          reads: false,
+        });
+      }
+
+      expect(ability.can(Action.read, note({ ...sharedWithSide, sideId: null }))).toBe(false);
+    });
+
+    it.each(ELEVATED)('refuses the %s a note loaded without what the denial reads', (roleName) => {
+      const ability = elevated(roleName);
+
+      expect({
+        'without sharing': ability.can(Action.read, withoutColumns({}, 'sharing')),
+        'without authorId': ability.can(Action.read, withoutColumns({}, 'authorId')),
+        'without playId': ability.can(Action.read, withoutColumns({ sharing: PlayNoteSharing.People }, 'playId')),
+        'without sideId': ability.can(Action.read, withoutColumns(sharedWithSide, 'sideId')),
+        'with no columns': ability.can(Action.read, subject(ResourceType.PlayNote, {})),
+        // A level added later is private until it is listed as shared.
+        'at a level nobody listed': ability.can(Action.read, note({ sharing: 'Later' })),
+      }).toEqual({
+        'without sharing': false,
+        'without authorId': false,
+        'without playId': false,
+        'without sideId': false,
+        'with no columns': false,
+        'at a level nobody listed': false,
+      });
+    });
+
+    it("leaves the Owner's own private note to them, with its play and without", () => {
+      const ability = elevated(SystemRole.Owner);
+
+      expect(ability.can(Action.read, note({ authorId: 'user-1' }))).toBe(true);
+      expect(ability.can(Action.read, note({ authorId: 'user-1', playId: null }))).toBe(true);
+    });
+
+    it("keeps someone else's private note from a direct permission on the type", () => {
+      const ability = factory.createForUser(
+        makeUser({
+          permissions: [
+            makeUserPermission({
+              resourceType: ResourceType.PlayNote,
+              permission: { id: 'perm-note-direct', action: Action.read, subject: ResourceType.PlayNote },
+            }),
+          ],
+        }),
+      );
+
+      expect(ability.can(Action.read, note())).toBe(false);
+      // Control: the permission builds its rule, and reads a shared one.
+      expect(ability.can(Action.read, note({ sharing: PlayNoteSharing.People }))).toBe(true);
+    });
+
+    it("keeps someone else's shared note from a direct permission to write or edit notes", () => {
+      const direct = (action: Action) =>
+        makeUserPermission({
+          resourceType: ResourceType.PlayNote,
+          permission: { id: `perm-note-${action}`, action, subject: ResourceType.PlayNote },
+        });
+      const ability = factory.createForUser(
+        makeUser({ permissions: [direct(Action.create), direct(Action.update), direct(Action.delete)] }),
+      );
+      const shared = { sharing: PlayNoteSharing.People };
+
+      expect(ability.can(Action.create, note(shared))).toBe(false);
+      expect(ability.can(Action.update, note(shared), 'text')).toBe(false);
+      // Controls: each permission builds its rule, for the holder's own notes, and removal stays.
+      expect(ability.can(Action.create, note({ ...shared, authorId: 'user-1' }))).toBe(true);
+      expect(ability.can(Action.update, note({ ...shared, authorId: 'user-1' }), 'text')).toBe(true);
+      expect(ability.can(Action.delete, note(shared))).toBe(true);
+    });
+
+    // The Owner reads every shared note, so it is the key's own half that stops
+    // at theirs.
+    it("gives an API key its owner's own notes and nobody else's", () => {
+      const readOwnNotes = makePermission({
+        slug: 'read:play_note:own',
+        action: Action.read,
+        subject: ResourceType.PlayNote,
+        conditions: { authorId: '{{ user.id }}' },
+      });
+      const readNotes = makePermission({
+        slug: 'read:play_note:any',
+        action: Action.read,
+        subject: ResourceType.PlayNote,
+      });
+      const keyOwner = makeUser({
+        roles: [makeRole(SystemRole.User, [readOwnNotes, readNotes]), shipped(SystemRole.Owner)],
+      });
+      const readsThrough = (permission: Permission, columns: Record<string, unknown>) =>
+        factory
+          .createForApiKeyActor(keyOwner, makeApiKey([makeScope(permission)]))
+          .map((ability) => ability.can(Action.read, note(columns)));
+
+      expect(readsThrough(readOwnNotes, { authorId: 'user-1' })).toEqual([true, true]);
+      expect(readsThrough(readOwnNotes, { sharing: PlayNoteSharing.Audience })).toEqual([true, false]);
+      // A key scope no key is offered, on a row written some other way.
+      expect(readsThrough(readNotes, { authorId: 'user-1' })).toEqual([true, true]);
+      expect(readsThrough(readNotes, { sharing: PlayNoteSharing.Audience })).toEqual([true, false]);
+    });
+
+    it('gives a plugin no note, whatever it was granted', () => {
+      const ability = factory.createForPlugin({
+        plugin: { id: 'plugin-1', slug: 'demo-plugin' },
+        unit: { scopeType: 'Server' },
+        servable: true,
+        corePermissions: [
+          catalogPermission('read:public_content'),
+          makePermission({ action: Action.read, subject: ResourceType.PlayNote }),
+        ],
+        ownGrantSlugs: [],
+      });
+
+      expect(ability.can(Action.read, ResourceType.PlayNote)).toBe(false);
+      expect(ability.can(Action.read, note({ sharing: PlayNoteSharing.Audience }))).toBe(false);
+      expect(accessibleBy(ability, Action.read).ofType('PlayNote')).toEqual({ OR: [] });
+      // The grant still reads every other type.
+      expect(ability.can(Action.read, asEntity('Household', { id: 'hh-1' }))).toBe(true);
+    });
+
+    it('leaves every note to the system actor, which works on every type', () => {
+      const ability = factory.createForSystem('cascade:user-delete');
+
+      expect(ability.can(Action.read, note())).toBe(true);
+      expect(ability.can(Action.delete, note())).toBe(true);
+    });
+  });
+
   describe('createDenyAll', () => {
     it('produces a no-rule ability that denies everything', () => {
       const denyAll = factory.createDenyAll();
@@ -3818,14 +4034,19 @@ function grantOf(
 
 /**
  * The rules an ability builds from permissions, without the factory's own
- * denial of the attendance-only types, which every user, plugin and API key
- * ability carries (#1543). A test that counts an ability's rules, or reads
- * one by its place, means these.
+ * denials, which every user, plugin and API key ability carries: of the
+ * attendance-only types (#1543), and of play notes, other people's or all of
+ * them, whatever the action (#2011). A test that counts an ability's rules, or reads one by its
+ * place, means these.
  */
 function permissionRules(ability: AppAbility): AppAbility['rules'] {
   return ability.rules.filter(
     ({ action, subject: type, inverted, conditions }) =>
-      !(inverted && action === Action.manage && typeof type === 'string' && isAttendanceOnly(type) && !conditions),
+      !(
+        inverted &&
+        typeof type === 'string' &&
+        (type === ResourceType.PlayNote || (action === Action.manage && isAttendanceOnly(type) && !conditions))
+      ),
   );
 }
 

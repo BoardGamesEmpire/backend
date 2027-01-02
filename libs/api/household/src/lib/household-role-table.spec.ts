@@ -3,6 +3,7 @@ import {
   MemberInvitePolicy,
   MemberSharePolicy,
   PlayEditing,
+  PlayNoteSharing,
   PlayRole,
   QuotaScope,
   Reach,
@@ -199,6 +200,17 @@ const householdPlay = (named: { audienceLimited?: boolean; editing?: PlayEditing
     players: [],
     editors: [],
     ...named,
+  });
+
+/** A note on one of `hh-1`'s plays, written by someone else, as a note route asks about it (#2011). */
+const householdPlayNote = (sharing: PlayNoteSharing) =>
+  subject(ResourceType.PlayNote, {
+    authorId: OTHER,
+    playId: 'play-1',
+    play: householdPlay(),
+    sharing,
+    sideId: null,
+    side: null,
   });
 
 const invitesAs = (policy: MemberInvitePolicy) => (ability: AppAbility, actor: HouseholdRoleName) =>
@@ -546,6 +558,22 @@ const HOUSEHOLD_ROLE_TABLE: readonly TableRow[] = [
     grantedBy: 'Household role',
     cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'No', HouseholdGuest: 'No' },
     ask: (ability) => yesNo(ability.can(Action.read, householdPlay({ audienceLimited: true }))),
+  },
+  {
+    action: 'Read a note shared with everyone who can see a household play',
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'Yes', HouseholdGuest: 'Yes' },
+    ask: (ability) => yesNo(ability.can(Action.read, householdPlayNote(PlayNoteSharing.Audience))),
+  },
+  {
+    action: 'Read or remove a note shared with the people on a household play',
+    grantedBy: 'Household role',
+    cells: { HouseholdOwner: 'Yes', HouseholdAdmin: 'Yes', HouseholdMember: 'No', HouseholdGuest: 'No' },
+    ask: (ability) =>
+      same(
+        yesNo(ability.can(Action.read, householdPlayNote(PlayNoteSharing.People))),
+        yesNo(ability.can(Action.delete, householdPlayNote(PlayNoteSharing.People))),
+      ),
   },
   {
     action: "Edit a household play open to everyone, when it isn't at an event",

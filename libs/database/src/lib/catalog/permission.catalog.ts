@@ -374,6 +374,110 @@ const playedBy = (user: Prisma.UserWhereInput) =>
     players: { some: { accepted: true, role: { in: ['Player', 'GameMaster'] }, user: { is: user } } },
   }) satisfies Prisma.PlayWhereInput;
 
+// The acting user has a place on the play: in any role, accepted or not.
+const actingUserOnPlay = {
+  players: { some: { userId: '{{ user.id }}' } },
+} satisfies Prisma.PlayWhereInput;
+
+// Each of the next group is what one play permission tests, and what the play
+// note permission of the same name tests of the note's play (#2011). So a note
+// shared with the people on a play, or with everyone who sees it, is read and
+// removed by whom the play's own rules say.
+const recordedByActingUser = {
+  recordedById: '{{ user.id }}',
+} satisfies Prisma.PlayWhereInput;
+
+const recordedOrPlayedByActingUser = {
+  OR: [recordedByActingUser, actingUserOnPlay],
+} satisfies Prisma.PlayWhereInput;
+
+const playReachingFriend = {
+  audienceLimited: false,
+  reach: reachAdmittingFriends,
+  ...playedBy(acceptedFriendOfActingUser),
+} satisfies Prisma.PlayWhereInput;
+
+// The reach test comes first in the `AND`, for the cost
+// `friendOfFriendOfActingUser` explains. Through the players it matters more:
+// a page took 139 ms with 3,000 plays at this reach among 30,000 (#2008).
+const playReachingFriendOfFriend = {
+  audienceLimited: false,
+  AND: [{ reach: 'FriendsOfFriends' }, playedBy(friendOfFriendOfActingUser)],
+} satisfies Prisma.PlayWhereInput;
+
+const playReachingExtendedNetwork = {
+  audienceLimited: false,
+  AND: [{ reach: 'ExtendedNetwork' }, playedBy(withinExtendedNetworkOfActingUser)],
+} satisfies Prisma.PlayWhereInput;
+
+const publicPlay = {
+  audienceLimited: false,
+  reach: 'Public',
+} satisfies Prisma.PlayWhereInput;
+
+const openPlayAtEvent = {
+  audienceLimited: false,
+  ...playedAtEvent,
+} satisfies Prisma.PlayWhereInput;
+
+const chosenEditorAtEvent = {
+  ...playNowAtEvent,
+  ...chosenEditor,
+} satisfies Prisma.PlayWhereInput;
+
+const householdPlay = {
+  householdId: '{{ householdId }}',
+} satisfies Prisma.PlayWhereInput;
+
+const openHouseholdPlay = {
+  ...householdPlay,
+  audienceLimited: false,
+} satisfies Prisma.PlayWhereInput;
+
+// Who runs the event controls the access of a play that was only ever there, and
+// of one that came from elsewhere once its recorder is gone (#2008).
+const accessHeldByEvent = {
+  OR: [playedOnlyAtEvent, { recordedById: null, ...playNowAtEvent }],
+} satisfies Prisma.PlayWhereInput;
+
+const accessLeftToAcceptedPlayers = {
+  ...acceptedByActingUser,
+  ...leftWithoutRecorder,
+} satisfies Prisma.PlayWhereInput;
+
+// A note its author shared with the people on the play, or more widely (#2011).
+// Each pairs with a test of the play, because deleting the play leaves the level
+// as it was. Typed and module-private as the play fragments are.
+const sharedWithPeople = {
+  sharing: { in: ['People', 'Audience'] },
+} satisfies Prisma.PlayNoteWhereInput;
+
+const sharedWithAudience = {
+  sharing: 'Audience',
+} satisfies Prisma.PlayNoteWhereInput;
+
+// Shared with the side the acting user is on now. The note keeps the side it was
+// shared with when its author moves to another, so this asks about the note's
+// side and never about the author's (#2011).
+const sharedWithSideOfActingUser = {
+  sharing: 'Side',
+  side: { is: { players: { some: { userId: '{{ user.id }}' } } } },
+} satisfies Prisma.PlayNoteWhereInput;
+
+// The levels an author may give a note: any of them while they are on its play,
+// their own side alone and not their opponents', and Private always (#2011). It
+// holds of the note as it will be, so never put it in a write's `where`:
+// `sharingChangeWhere` in `@bge/play` is for that, and says why.
+const sharedAsItsAuthorMay = {
+  OR: [{ sharing: 'Private' }, { ...sharedWithPeople, play: { is: actingUserOnPlay } }, sharedWithSideOfActingUser],
+} satisfies Prisma.PlayNoteWhereInput;
+
+// The columns of a note that decide who reads it, apart from its words, so that
+// someone taken off a play goes on editing what they wrote and can't share it
+// (#2011). `authorId`, `playId` and `platformGameId` are in no list: a note
+// never changes hands or moves to another play.
+const PLAY_NOTE_SHARING_FIELDS = ['sharing', 'sideId'] as const satisfies readonly Prisma.PlayNoteScalarFieldEnum[];
+
 // The columns of a play's shared record, which the edit permissions are bound
 // to, and the ones that decide who edits and sees it, which only whoever
 // controls access changes (#2008). An update check names its field, so an
@@ -525,13 +629,13 @@ export const PERMISSION_CATALOG = [
     riskLevel: RiskLevel.Critical,
     reason: 'Restore any soft-deleted household as server staff',
   }),
-  // The two floor entries with no route behind them YET, and the distinction
+  // The three floor entries with no route behind them YET, and the distinction
   // from the transfer-ownership slug above matters: nothing in the tree checks
-  // `ResourceType.Play` or `ResourceType.PlayLogEntry`, so these grants are
-  // unreachable rather than refused. The other play permissions are unreachable
-  // for the same reason: the play routes (#478) are unbuilt, not broken. Seeded
-  // now so the moderation half exists when they land; if they are cut, these
-  // lines go with the rest of the family.
+  // `ResourceType.Play`, `ResourceType.PlayLogEntry` or `ResourceType.PlayNote`,
+  // so these grants are unreachable rather than refused. The other play
+  // permissions are unreachable for the same reason: the play routes (#478,
+  // #2123) are unbuilt, not broken. Seeded now so the moderation half exists
+  // when they land; if they are cut, these lines go with the rest of the family.
   permission({
     action: Action.delete,
     subject: ResourceType.Play,
@@ -549,6 +653,16 @@ export const PERMISSION_CATALOG = [
     slug: 'delete:play_log_entry:moderate',
     riskLevel: RiskLevel.Critical,
     reason: "Remove an entry from any play's log as moderator",
+  }),
+  // Any shared note, a side's included, whoever can edit the play. It needs no
+  // condition to stop at a private one: `AbilityFactory` denies those to
+  // everyone but their author, after every grant (#2011).
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    slug: 'delete:play_note:moderate',
+    riskLevel: RiskLevel.Critical,
+    reason: 'Delete any shared play note as moderator',
   }),
 
   // --- App Level / User ---
@@ -3019,7 +3133,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { OR: [{ recordedById: '{{ user.id }}' }, { players: { some: { userId: '{{ user.id }}' } } }] },
+    conditions: recordedOrPlayedByActingUser,
     slug: 'read:play',
     riskLevel: RiskLevel.Low,
     reason: 'View the plays you recorded or are on',
@@ -3027,25 +3141,15 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: {
-      audienceLimited: false,
-      reach: reachAdmittingFriends,
-      ...playedBy(acceptedFriendOfActingUser),
-    },
+    conditions: playReachingFriend,
     slug: 'read:play:friends',
     riskLevel: RiskLevel.Medium,
     reason: "View your friends' plays",
   }),
-  // The reach test comes first in the `AND`, for the cost
-  // `friendOfFriendOfActingUser` explains. Through the players it matters more:
-  // a page took 139 ms with 3,000 plays at this reach among 30,000 (#2008).
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: {
-      audienceLimited: false,
-      AND: [{ reach: 'FriendsOfFriends' }, playedBy(friendOfFriendOfActingUser)],
-    },
+    conditions: playReachingFriendOfFriend,
     slug: 'read:play:friends-of-friends',
     riskLevel: RiskLevel.Medium,
     reason: "View your friends' friends' plays",
@@ -3053,10 +3157,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: {
-      audienceLimited: false,
-      AND: [{ reach: 'ExtendedNetwork' }, playedBy(withinExtendedNetworkOfActingUser)],
-    },
+    conditions: playReachingExtendedNetwork,
     slug: 'read:play:extended-network',
     riskLevel: RiskLevel.Medium,
     reason: 'View the plays of people in your extended network',
@@ -3065,7 +3166,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { audienceLimited: false, reach: 'Public' },
+    conditions: publicPlay,
     slug: 'read:play:public',
     riskLevel: RiskLevel.Medium,
     reason: 'View public plays',
@@ -3073,7 +3174,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { audienceLimited: false, ...playedAtEvent },
+    conditions: openPlayAtEvent,
     slug: 'read:play:event',
     riskLevel: RiskLevel.Medium,
     reason: 'View the plays at an event you attend',
@@ -3083,7 +3184,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { ...playNowAtEvent, ...chosenEditor },
+    conditions: chosenEditorAtEvent,
     slug: 'read:play:event:chosen',
     riskLevel: RiskLevel.Medium,
     reason: 'View a play you were chosen to edit, at an event you attend',
@@ -3099,7 +3200,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { householdId: '{{ householdId }}', audienceLimited: false },
+    conditions: openHouseholdPlay,
     slug: 'read:play:household',
     riskLevel: RiskLevel.Medium,
     reason: "View your household's plays",
@@ -3107,7 +3208,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.read,
     subject: ResourceType.Play,
-    conditions: { householdId: '{{ householdId }}' },
+    conditions: householdPlay,
     slug: 'read:play:household:limited',
     riskLevel: RiskLevel.Medium,
     reason: "View all of your household's plays, limited ones included",
@@ -3171,7 +3272,7 @@ export const PERMISSION_CATALOG = [
     action: Action.update,
     subject: ResourceType.Play,
     fields: PLAY_EDIT_FIELDS,
-    conditions: { recordedById: '{{ user.id }}' },
+    conditions: recordedByActingUser,
     slug: 'update:play:own',
     riskLevel: RiskLevel.Low,
     reason: 'Edit the plays you recorded',
@@ -3192,7 +3293,7 @@ export const PERMISSION_CATALOG = [
     action: Action.update,
     subject: ResourceType.Play,
     fields: PLAY_EDIT_FIELDS,
-    conditions: { householdId: '{{ householdId }}' },
+    conditions: householdPlay,
     slug: 'update:play:household',
     riskLevel: RiskLevel.Medium,
     reason: "Update your household's plays",
@@ -3224,7 +3325,7 @@ export const PERMISSION_CATALOG = [
     action: Action.update,
     subject: ResourceType.Play,
     fields: PLAY_ACCESS_FIELDS,
-    conditions: { OR: [playedOnlyAtEvent, { recordedById: null, ...playNowAtEvent }] },
+    conditions: accessHeldByEvent,
     slug: 'update:play:access',
     riskLevel: RiskLevel.Medium,
     reason: 'Change who can edit and see a play at an event you help run',
@@ -3233,7 +3334,7 @@ export const PERMISSION_CATALOG = [
     action: Action.update,
     subject: ResourceType.Play,
     fields: PLAY_ACCESS_FIELDS,
-    conditions: { recordedById: '{{ user.id }}' },
+    conditions: recordedByActingUser,
     slug: 'update:play:access:own',
     riskLevel: RiskLevel.Medium,
     reason: 'Change who can edit and see the plays you recorded',
@@ -3242,7 +3343,7 @@ export const PERMISSION_CATALOG = [
     action: Action.update,
     subject: ResourceType.Play,
     fields: PLAY_ACCESS_FIELDS,
-    conditions: { ...acceptedByActingUser, ...leftWithoutRecorder },
+    conditions: accessLeftToAcceptedPlayers,
     slug: 'update:play:access:accepted',
     riskLevel: RiskLevel.Medium,
     reason: 'Change who can edit and see a play you played and accepted, when nobody else is left to',
@@ -3288,7 +3389,7 @@ export const PERMISSION_CATALOG = [
   permission({
     action: Action.delete,
     subject: ResourceType.Play,
-    conditions: { householdId: '{{ householdId }}' },
+    conditions: householdPlay,
     slug: 'delete:play:household',
     riskLevel: RiskLevel.Medium,
     reason: "Delete your household's plays",
@@ -3331,6 +3432,228 @@ export const PERMISSION_CATALOG = [
     slug: 'create:play_player:observer:join',
     riskLevel: RiskLevel.Low,
     reason: 'Join a play as a spectator',
+  }),
+
+  // --- Play notes ---
+  // A note is its author's own words and not part of the shared record, so the
+  // editing levels of a play say nothing about it: whoever is on a locked play
+  // writes one (#2011). `User` holds what a person has on their own notes, and
+  // what their place on a play, or its reach, shows them. The event and
+  // household roles hold what each gives, as they do for plays.
+  //
+  // A level names an audience by the play's own rules. People is whoever reads
+  // the play when it is limited to the people on it, and Audience is everyone
+  // who reads it. Side is the people on one side, and whoever recorded, hosts or
+  // looks after the play is not among them: they may be playing against it.
+  //
+  // None of these keeps a private note private. `AbilityFactory` does, with a
+  // denial after every grant, so no edit to this catalog opens one.
+  permission({
+    action: Action.create,
+    subject: ResourceType.PlayNote,
+    conditions: { authorId: '{{ user.id }}', play: { is: actingUserOnPlay }, ...sharedAsItsAuthorMay },
+    slug: 'create:play_note',
+    riskLevel: RiskLevel.Low,
+    reason: 'Write a note on a play you are on',
+  }),
+  // On the play or off it, and after the play is deleted: a note is its
+  // author's to keep.
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { authorId: '{{ user.id }}' },
+    slug: 'read:play_note:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the play notes you wrote',
+  }),
+  permission({
+    action: Action.update,
+    subject: ResourceType.PlayNote,
+    fields: ['text'],
+    conditions: { authorId: '{{ user.id }}' },
+    slug: 'update:play_note:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Edit the text of the play notes you wrote',
+  }),
+  // Asked only of the note as it will be, and never put in the write's `where`.
+  // Asked of the stored note, it refuses an author whose note was shared with a
+  // side they have left, or with one that was deleted, and they couldn't take it
+  // back.
+  permission({
+    action: Action.update,
+    subject: ResourceType.PlayNote,
+    fields: PLAY_NOTE_SHARING_FIELDS,
+    conditions: { authorId: '{{ user.id }}', ...sharedAsItsAuthorMay },
+    slug: 'update:play_note:sharing',
+    riskLevel: RiskLevel.Low,
+    reason: 'Change who the play notes you wrote are shared with',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { authorId: '{{ user.id }}' },
+    slug: 'delete:play_note:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'Delete the play notes you wrote',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: sharedWithSideOfActingUser,
+    slug: 'read:play_note:side',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the play notes shared with the side you are on',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: recordedOrPlayedByActingUser } },
+    slug: 'read:play_note:people',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the notes shared with the people on a play you recorded or are on',
+  }),
+  // Each of the next four is bound and rated as the play permission of the same
+  // name.
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: playReachingFriend } },
+    slug: 'read:play_note:friends',
+    riskLevel: RiskLevel.Medium,
+    reason: "View the notes on your friends' plays that are shared with everyone who sees the play",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: playReachingFriendOfFriend } },
+    slug: 'read:play_note:friends-of-friends',
+    riskLevel: RiskLevel.Medium,
+    reason: "View the notes on your friends' friends' plays that are shared with everyone who sees the play",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: playReachingExtendedNetwork } },
+    slug: 'read:play_note:extended-network',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the notes on plays in your extended network that are shared with everyone who sees the play',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: publicPlay } },
+    slug: 'read:play_note:public',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the notes on public plays that are shared with everyone who sees the play',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: openPlayAtEvent } },
+    slug: 'read:play_note:event',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the notes on plays at an event you attend that are shared with everyone who sees the play',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: chosenEditorAtEvent } },
+    slug: 'read:play_note:event:chosen',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the notes shared with the people on a play you were chosen to edit, at an event you attend',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: playNowAtEvent } },
+    slug: 'read:play_note:event:limited',
+    riskLevel: RiskLevel.Medium,
+    reason: 'View the notes shared with the people on any play at an event you help run',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: openHouseholdPlay } },
+    slug: 'read:play_note:household',
+    riskLevel: RiskLevel.Medium,
+    reason: "View the notes on your household's plays that are shared with everyone who sees the play",
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: householdPlay } },
+    slug: 'read:play_note:household:limited',
+    riskLevel: RiskLevel.Medium,
+    reason: "View the notes shared with the people on any of your household's plays",
+  }),
+  // Removing someone else's note is for whoever decides who sees the play: its
+  // recorder, then the accepted players, the event or the household it is left
+  // to. Nobody edits one. A note shared with a side is never theirs to remove,
+  // since they don't read it.
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: recordedByActingUser } },
+    slug: 'delete:play_note:recorded',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Delete a note shared with the people on a play you recorded',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: accessLeftToAcceptedPlayers } },
+    slug: 'delete:play_note:accepted',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Delete a note shared with the people on a play you played and accepted, when nobody else is left to',
+  }),
+  // An event moderator's, which stops at the notes they can read. Hosts and
+  // organizers hold it too, so a moderator never removes one a host can't.
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithAudience, play: { is: openPlayAtEvent } },
+    slug: 'delete:play_note:event',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Delete a note shared with everyone who sees the play, at an event you help run or moderate',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: accessHeldByEvent } },
+    slug: 'delete:play_note:event:access',
+    riskLevel: RiskLevel.Medium,
+    reason: 'Delete a note shared with the people on a play whose access is yours, at an event you help run',
+  }),
+  permission({
+    action: Action.delete,
+    subject: ResourceType.PlayNote,
+    conditions: { ...sharedWithPeople, play: { is: householdPlay } },
+    slug: 'delete:play_note:household',
+    riskLevel: RiskLevel.Medium,
+    reason: "Delete a note shared with the people on any of your household's plays",
+  }),
+
+  // --- Play flags ---
+  // Anyone on a play says what is wrong with it, in any role, accepted or not,
+  // and at every editing level, so a locked play can still be corrected (#2012).
+  // They read their own flag back, on the play or off it, with what became of
+  // it. Reading the play's other flags and settling one have no permission here:
+  // they follow the edit right on the play, as the entries of its log do.
+  permission({
+    action: Action.create,
+    subject: ResourceType.PlayFlag,
+    conditions: { authorId: '{{ user.id }}', status: 'Open', play: { is: actingUserOnPlay } },
+    slug: 'create:play_flag',
+    riskLevel: RiskLevel.Low,
+    reason: 'Raise a flag on a play you are on',
+  }),
+  permission({
+    action: Action.read,
+    subject: ResourceType.PlayFlag,
+    conditions: { authorId: '{{ user.id }}' },
+    slug: 'read:play_flag:own',
+    riskLevel: RiskLevel.Low,
+    reason: 'View the play flags you raised',
   }),
 
   // --- Rule Variants ---

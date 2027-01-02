@@ -149,6 +149,7 @@ export class GameController {
 
   @ApiResponse({ status: Http.Unauthorized, description: 'Authentication required' })
   @ApiResponse({ status: Http.Forbidden, description: 'Insufficient permissions' })
+  @ApiResponse({ status: Http.Conflict, description: 'Another record, such as a play, uses the game (`GAME_IN_USE`)' })
   @CheckPolicies((ability) => ability.can(Action.delete, ResourceType.Game))
   @Delete(':id')
   deleteGame(@Param('id') id: string) {

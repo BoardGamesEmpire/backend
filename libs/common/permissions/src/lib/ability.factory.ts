@@ -1,6 +1,12 @@
 import { clonePluginUnit } from '@bge/actor-context';
-import type { Permission } from '@bge/database';
-import { Action, ATTENDANCE_ONLY_RESOURCE_TYPES } from '@bge/database';
+import type { Permission, Prisma } from '@bge/database';
+import {
+  Action,
+  ATTENDANCE_ONLY_RESOURCE_TYPES,
+  PlayNoteSharing,
+  ResourceType,
+  SHARED_PLAY_NOTE_LEVELS,
+} from '@bge/database';
 import { parsePluginPermissionSlug, pluginPermissionCaslSubject } from '@boardgamesempire/plugin-manifest';
 import { AbilityBuilder, detectSubjectType, ExtractSubjectType } from '@casl/ability';
 import { createPrismaAbility } from '@casl/prisma';
@@ -123,6 +129,12 @@ export class AbilityFactory {
     // cached before the `permissions` field existed.
     this.applyUserPermissions(userWithRoles.permissions ?? [], ability, userWithRoles);
 
+    // After everything that allows, the direct permissions included: nothing
+    // held opens someone else's private note, or writes or edits any note of
+    // theirs (#2011).
+    denyOthersPrivatePlayNotes(ability, userWithRoles.id);
+    denyWritingOthersPlayNotes(ability, userWithRoles.id);
+
     return ability.build({ detectSubjectType: detectAppSubjectType });
   }
 
@@ -189,7 +201,9 @@ export class AbilityFactory {
    * denial would stop denying.
    *
    * The attendance-only resource types are denied last, after every allow, so a
-   * key reaches none of them, whatever its owner attends (#1543).
+   * key reaches none of them, whatever its owner attends (#1543). So is every
+   * play note but the owner's own: a person can take their notes out with a
+   * key, and a key reaches nobody else's, shared or not (#2011).
    */
   createForApiKey(owner: UserWithRoles, apiKey: ApikeyWithScopes): AppAbility {
     const ability = new AbilityBuilder<AppAbility>(createPrismaAbility);
@@ -210,6 +224,7 @@ export class AbilityFactory {
     }
 
     denyAttendanceOnly(ability);
+    denyOthersPlayNotes(ability, owner.id);
 
     return ability.build({ detectSubjectType: detectAppSubjectType });
   }
@@ -259,7 +274,8 @@ export class AbilityFactory {
    *   deterministically from the canonical slug; a slug naming another
    *   plugin's namespace is corrupted state and rejects.
    * - The attendance-only resource types are denied last, after every allow,
-   *   so no grant of a plugin's reaches an event chat (#1543).
+   *   so no grant of a plugin's reaches an event chat (#1543). Nor does one
+   *   reach a play note, which is denied whole in the same place (#2011).
    */
   createForPlugin(snapshot: PluginGrantSnapshot): AppAbility {
     const ability = new AbilityBuilder<AppAbility>(createPrismaAbility);
@@ -330,6 +346,7 @@ export class AbilityFactory {
     }
 
     denyAttendanceOnly(ability);
+    ability.cannot(Action.manage, ResourceType.PlayNote);
 
     return ability.build({ detectSubjectType: detectAppSubjectType });
   }
@@ -588,6 +605,57 @@ function denyAttendanceOnly(ability: AbilityBuilder<AppAbility>): void {
   for (const type of ATTENDANCE_ONLY_RESOURCE_TYPES) {
     ability.cannot(Action.manage, type);
   }
+}
+
+/**
+ * Denies every action on someone else's play note that isn't shared now
+ * (#2011), so a private note is its author's alone: not the Owner's through
+ * `manage:all`, not an Admin's or a Moderator's through their read of every
+ * type, and not anyone's through a direct permission. `createForUser` calls it
+ * last, because CASL lets a later rule win. It is here and not in the
+ * permission catalog, so no edit of the Owner's widens it.
+ *
+ * A note counts as shared only when it says so at a level the code lists, its
+ * play is there, and so is the side it was shared with. Deleting a play or a
+ * side leaves `sharing` as it was, so the level alone would hand the note to
+ * whoever reads every type.
+ *
+ * Each test is written to hold on a row that was loaded without its column, so
+ * such a row is refused: `notIn` and not `sharing: 'Private'`, which a missing
+ * level would pass. A test for null holds on a missing column and not on one set
+ * to `undefined`, so never build a note to check with `playId: undefined`.
+ */
+function denyOthersPrivatePlayNotes(ability: AbilityBuilder<AppAbility>, userId: string): void {
+  const othersPrivateNotes = {
+    authorId: { not: userId },
+    OR: [
+      { sharing: { notIn: [...SHARED_PLAY_NOTE_LEVELS] } },
+      { playId: null },
+      { sharing: PlayNoteSharing.Side, sideId: null },
+    ],
+  } satisfies Prisma.PlayNoteWhereInput;
+
+  ability.cannot(Action.manage, ResourceType.PlayNote, othersPrivateNotes);
+}
+
+/**
+ * Denies writing a play note in someone else's name, and every change to one
+ * they wrote, shared or not (#2011). The Owner's `manage:all` would allow both,
+ * and a direct permission could. Reading and removing a shared note stay with
+ * whoever holds them: taking a note down is moderation, and rewriting it puts
+ * words in its author's mouth. `createForUser` calls it last, as above.
+ */
+function denyWritingOthersPlayNotes(ability: AbilityBuilder<AppAbility>, userId: string): void {
+  ability.cannot([Action.create, Action.update], ResourceType.PlayNote, {
+    authorId: { not: userId },
+  } satisfies Prisma.PlayNoteWhereInput);
+}
+
+/** Denies an API key every play note but its owner's own, shared ones included (#2011). */
+function denyOthersPlayNotes(ability: AbilityBuilder<AppAbility>, ownerId: string): void {
+  ability.cannot(Action.manage, ResourceType.PlayNote, {
+    authorId: { not: ownerId },
+  } satisfies Prisma.PlayNoteWhereInput);
 }
 
 /** Words a key scope's render refusal for the log line of a dropped key scope (#266). */

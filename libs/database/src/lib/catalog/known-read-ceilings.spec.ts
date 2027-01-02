@@ -246,7 +246,46 @@ const KNOWN_READ_CEILINGS: PinnedReadCeilings = {
     EventGuest: { 'read:play:event': 'binds eventId' },
     EventSpectator: { 'read:play:event': 'binds eventId' },
   },
+  // Whoever can edit a play reads its other flags through the play (#2012).
+  PlayFlag: {
+    User: { 'read:play_flag:own': 'binds user.id' },
+  },
   PlayLogEntry: {},
+  // A note shared with the audience reads as its play does, and one shared with
+  // the people on the play as a limited play does. The elevated users read every
+  // shared note through their read of every type, and never a private one, which
+  // the ability denies them (#2011).
+  PlayNote: {
+    User: {
+      'read:play_note:own': 'binds user.id',
+      'read:play_note:side': 'binds user.id',
+      'read:play_note:people': 'binds user.id',
+      'read:play_note:friends': 'binds user.id',
+      'read:play_note:friends-of-friends': 'binds user.id',
+      'read:play_note:extended-network': 'binds user.id',
+      'read:play_note:public': 'fixed filter',
+    },
+    HouseholdOwner: {
+      'read:play_note:household': 'binds householdId',
+      'read:play_note:household:limited': 'binds householdId',
+    },
+    HouseholdAdmin: {
+      'read:play_note:household': 'binds householdId',
+      'read:play_note:household:limited': 'binds householdId',
+    },
+    HouseholdMember: { 'read:play_note:household': 'binds householdId' },
+    HouseholdGuest: { 'read:play_note:household': 'binds householdId' },
+    EventHost: { 'read:play_note:event': 'binds eventId', 'read:play_note:event:limited': 'binds eventId' },
+    EventCoHost: { 'read:play_note:event': 'binds eventId', 'read:play_note:event:limited': 'binds eventId' },
+    EventOrganizer: { 'read:play_note:event': 'binds eventId', 'read:play_note:event:limited': 'binds eventId' },
+    EventModerator: { 'read:play_note:event': 'binds eventId' },
+    EventParticipant: {
+      'read:play_note:event': 'binds eventId',
+      'read:play_note:event:chosen': 'binds eventId, user.id',
+    },
+    EventGuest: { 'read:play_note:event': 'binds eventId' },
+    EventSpectator: { 'read:play_note:event': 'binds eventId' },
+  },
   PlayPlayer: {},
   RuleVariant: {},
   // No role reads stores through a grant: the store list is open to anyone,

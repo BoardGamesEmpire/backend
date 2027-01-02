@@ -90,6 +90,27 @@ describe('consentUngrantableCause (#1150)', () => {
     ).toBe('categorical_exclusion');
   });
 
+  // A plugin's ability denies play notes after every allow, the consenting
+  // user's own included, so no consent could confer one.
+  it.each(Object.values(PluginGrantScope))(
+    'a core requested permission on play notes is ungrantable at %s scope: categorical_exclusion (#2011)',
+    (decidingScope) => {
+      expect(
+        consentUngrantableCause({
+          check: request('read:play_note:own'),
+          decidingScope,
+          corePermission: corePermission('read:play_note:own', {
+            action: 'read',
+            subject: 'PlayNote',
+            conditions: { authorId: '{{ user.id }}' },
+          }),
+          catalogRisk: RiskLevel.Low,
+          source: 'active',
+        }),
+      ).toBe('categorical_exclusion');
+    },
+  );
+
   it('a core requested permission with no conditions at household scope is ungrantable: unbound_unit_scope (#591)', () => {
     expect(
       consentUngrantableCause({

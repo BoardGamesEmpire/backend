@@ -153,6 +153,11 @@ export class PluginConsentCheckClassifier {
         `Plugin ${pluginId} check '${canonicalSlug}' points at a permission on a type only event attendance ` +
           'reaches, which it was not on when consented to; reporting pending (the ability confers nothing, #1543)',
       );
+    } else if (cause === 'play_note_subject') {
+      this.logger.warn(
+        `Plugin ${pluginId} check '${canonicalSlug}' points at a permission on play notes, which no plugin may ` +
+          'reach and which it was not on when consented to; reporting pending (the ability confers nothing, #2011)',
+      );
     } else if (cause === 'plugin_administration_permission') {
       this.logger.warn(
         `Plugin ${pluginId} check '${canonicalSlug}' is consented to, but it administers plugins, which no ` +
@@ -290,6 +295,7 @@ export type ConsentCheckNonConferringCause =
   | 'denied'
   | 'wildcard_subject'
   | 'attendance_only_subject'
+  | 'play_note_subject'
   | 'plugin_administration_permission'
   | 'unbound_unit_scope'
   | 'no_catalog_row'
@@ -299,6 +305,7 @@ export type ConsentCheckNonConferringCause =
 const CAUSE_OF_VERDICT: Readonly<Record<Exclude<ConsentDecisionVerdict, 'confers'>, ConsentCheckNonConferringCause>> = {
   'attendance-only': 'attendance_only_subject',
   'plugin-administration': 'plugin_administration_permission',
+  'play-note': 'play_note_subject',
   'stale-consent': 'stale_risk',
   'unit-unbound': 'unbound_unit_scope',
   'wildcard-subject': 'wildcard_subject',

@@ -1,7 +1,5 @@
-import type { DatabaseService, User } from '@bge/database';
 import { Action, FriendshipStatus, PlayEditing, PlayRole, Reach, ResourceType, SystemRole } from '@bge/database';
-import type { AppAbility } from '@bge/permissions';
-import { AbilityFactory, AbilityService, PermissionsService } from '@bge/permissions';
+import type { AbilityService, AppAbility } from '@bge/permissions';
 import { arrangeExtendedNetwork, arrangeFriendship, befriend } from '@bge/testing-e2e';
 import { subject } from '@casl/ability';
 import type { PlayArranged } from '../database/play-fixtures';
@@ -15,39 +13,26 @@ import {
 } from '../database/play-fixtures';
 import type { TestDatabase } from '../support/test-db';
 import { createTestDatabase } from '../support/test-db';
+import type { Person, Right } from './record-abilities';
+import { abilityServiceOn, CHECKED_ON_A_PLAY, freshAbilityOf, lettersHeld } from './record-abilities';
 
 /**
  * Who reads, edits, changes access to and deletes a play (#2008), over the
  * seeded catalog and a real database. Plays have no routes yet (#478), so this
- * asks the permissions what the routes will ask them.
- *
- * Each question is asked twice: as the clause of a query, which is how a route
- * lists plays and binds a write, and of the loaded row, which is how one checks
- * a play it already holds. The two evaluate the same conditions through
- * different code, and a play they disagree about shows up in the cell.
+ * asks the permissions what the routes will ask them, each question both of a
+ * query and of the loaded row. A play they disagree about shows up in the cell.
  *
  * Every actor holds `User` beside whatever the table gives them, as a signed-in
  * user does, so a refusal is a refusal of everything they hold.
  */
 
-/** One right a play gives, by the letter the tables below use. An update names its field, as a route has to. */
-const RIGHTS = [
+/** The rights a play gives, by the letters the tables below use. */
+const RIGHTS: readonly Right[] = [
   { letter: 'R', action: Action.read },
   { letter: 'E', action: Action.update, field: 'status' },
   { letter: 'A', action: Action.update, field: 'editing' },
   { letter: 'D', action: Action.delete },
-] as const;
-
-/** What the conditions on a play read, up to the players' own friendships. */
-const CHECKED_ON_A_PLAY = {
-  editors: true,
-  household: true,
-  players: { include: { user: { include: { friendshipsRequested: true, friendshipsReceived: true } } } },
-  sittings: { include: { occurrence: true } },
-  currentSitting: { include: { occurrence: { include: { event: true } } } },
-} as const;
-
-type Person = { user: User };
+];
 
 describe('who a play is open to (#2008)', () => {
   let db: TestDatabase;
@@ -55,14 +40,7 @@ describe('who a play is open to (#2008)', () => {
 
   beforeAll(() => {
     db = createTestDatabase();
-    // The graph read the server makes, uncached. No request is running, so
-    // what the service reads from one is never reached.
-    abilities = new AbilityService(
-      {} as never,
-      {} as never,
-      new PermissionsService(db.client as unknown as DatabaseService, {} as never, {} as never),
-      new AbilityFactory(),
-    );
+    abilities = abilityServiceOn(db);
   });
 
   afterAll(async () => {
@@ -71,21 +49,9 @@ describe('who a play is open to (#2008)', () => {
 
   const person = () => arrangeSignedInUser(db.client);
 
-  const abilityOf = async ({ user }: Person): Promise<AppAbility> => {
-    const ability = (await abilities.loadFreshUserAbilities([user.id])).get(user.id);
-    if (!ability) {
-      throw new Error(`No ability for user ${user.id}`);
-    }
+  const abilityOf = (who: Person) => freshAbilityOf(abilities, who);
 
-    return ability;
-  };
-
-  /**
-   * Whether a query for the plays `ability` allows this on finds the play. The
-   * clause is the whole `where`: nested in an `AND` beside an id, a deny-all is
-   * dropped by this client, which lacks `DatabaseService`'s extension, and every
-   * play would match.
-   */
+  /** Whether a query for the plays `ability` allows this on finds the play. */
   const foundByQuery = async (ability: AppAbility, playId: string, action: Action, field?: string) => {
     const [clause] = abilities.getResourceConditionsForAbilities([ability], ResourceType.Play, action, field);
     const found = await db.client.play.findMany({ where: clause, select: { id: true } });
@@ -99,18 +65,11 @@ describe('who a play is open to (#2008)', () => {
   const rightsOn = async (who: Person, playId: string): Promise<string> => {
     const ability = await abilityOf(who);
     const play = subject(ResourceType.Play, await loadPlay(playId));
-    const held: string[] = [];
 
-    for (const { letter, action, ...named } of RIGHTS) {
-      const field = 'field' in named ? named.field : undefined;
-      const [inQuery, onRow] = [await foundByQuery(ability, playId, action, field), ability.can(action, play, field)];
-
-      if (inQuery || onRow) {
-        held.push(inQuery === onRow ? letter : `${letter} (${inQuery ? 'query' : 'row'} only)`);
-      }
-    }
-
-    return held.join(' ') || '–';
+    return lettersHeld(RIGHTS, async ({ action, field }) => ({
+      inQuery: await foundByQuery(ability, playId, action, field),
+      onRow: ability.can(action, play, field),
+    }));
   };
 
   const joins = async (who: Person, playId: string, role: PlayRole = PlayRole.Player) =>

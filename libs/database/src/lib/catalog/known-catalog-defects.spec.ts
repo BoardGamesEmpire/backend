@@ -145,6 +145,10 @@ const DECLARED_GLOBAL_STAFF_GRANTS: readonly DeclaredGrant[] = [
   ['delete:play:moderate', SystemRole.Moderator, Action.delete, ResourceType.Play],
   ['delete:play_log_entry:moderate', SystemRole.Admin, Action.delete, ResourceType.PlayLogEntry],
   ['delete:play_log_entry:moderate', SystemRole.Moderator, Action.delete, ResourceType.PlayLogEntry],
+  // Shared notes only: the ability denies staff everyone else's private ones
+  // after every grant, whatever this one says (#2011).
+  ['delete:play_note:moderate', SystemRole.Admin, Action.delete, ResourceType.PlayNote],
+  ['delete:play_note:moderate', SystemRole.Moderator, Action.delete, ResourceType.PlayNote],
 
   // Server-wide reference data: platforms, the stores digital copies are
   // bought from (#933), the games catalog and the gateways games are

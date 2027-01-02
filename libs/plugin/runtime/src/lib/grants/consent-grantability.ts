@@ -20,7 +20,8 @@ export type ConsentUngrantableCause =
    * Plugin administration (core, or a declared permission whose bare slug
    * mimics it), a declared permission claiming the `all` subject, or a core
    * permission on an attendance-only resource type, which only event
-   * attendance reaches and no plugin attends (#1543).
+   * attendance reaches and no plugin attends (#1543), or on play notes, which
+   * no plugin reaches (#2011).
    */
   | 'categorical_exclusion';
 
@@ -28,6 +29,7 @@ export type ConsentUngrantableCause =
 const CAUSE_OF_REFUSAL: Readonly<Record<ConsentRefusal, ConsentUngrantableCause>> = {
   'attendance-only': 'categorical_exclusion',
   'plugin-administration': 'categorical_exclusion',
+  'play-note': 'categorical_exclusion',
   'unit-unbound': 'unbound_unit_scope',
   'wildcard-subject': 'wildcard_subject',
 };
@@ -41,8 +43,8 @@ const CAUSE_OF_REFUSAL: Readonly<Record<ConsentRefusal, ConsentUngrantableCause>
  * Causes are tested in a fixed order: plugin administration, which needs no
  * row to tell, then no catalog row, then `consentRefusal`, the rule every
  * reader of a consent decision applies (#1206): a core permission on an
- * attendance-only resource type (a categorical exclusion that needs the row
- * to tell), wildcard subject, unbound unit scope.
+ * attendance-only resource type or on play notes (categorical exclusions that
+ * need the row to tell), wildcard subject, unbound unit scope.
  */
 export function consentUngrantableCause(input: {
   /** The catalog's risk for the slug; undefined when it has no row. */

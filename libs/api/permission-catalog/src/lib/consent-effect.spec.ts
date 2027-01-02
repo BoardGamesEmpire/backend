@@ -52,10 +52,11 @@ describe('countConsentDecisionsLost (#772)', () => {
     ).toBe(1);
   });
 
-  // A decision on either confers nothing before the edit either, so the edit
-  // takes nothing from the plugin (#1206).
+  // A decision on one of these confers nothing before the edit either, so the
+  // edit takes nothing from the plugin (#1206).
   it.each([
     ['an attendance-only type', { slug: 'read:event_chat_message', subject: ResourceType.EventChatMessage }],
+    ['play notes', { slug: 'read:play_note:people', subject: ResourceType.PlayNote }],
     ['plugin administration', { slug: 'manage:plugin', action: Action.manage, subject: ResourceType.Plugin }],
   ] as const)('counts none for a permission on %s, whose decisions never conferred (#1206)', (_label, rule) => {
     const before = householdBound({ ...rule, conditions: null, riskLevel: RiskLevel.Medium });

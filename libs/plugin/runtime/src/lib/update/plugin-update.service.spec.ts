@@ -4198,6 +4198,31 @@ describe('PluginUpdateService', () => {
       await expect(service.assess(directory())).rejects.toBeInstanceOf(PluginUpdateForbiddenPermissionError);
     });
 
+    // A plugin's ability denies play notes after every allow (#2011).
+    it('refuses a new manifest that requests a permission on play notes (#2011)', async () => {
+      const manifest = nextManifest();
+      await writeManifest({
+        ...manifest,
+        permissions: {
+          ...manifest.permissions,
+          checks: [
+            ...manifest.permissions.checks,
+            { slug: 'read:play_note:people', required: false, reason: { en: 'Reads play notes.' } },
+          ],
+        },
+      });
+      const held = await db.permission.findMany();
+      db.permission.findMany.mockResolvedValue([
+        ...held,
+        { slug: 'read:play_note:people', subject: 'PlayNote', riskLevel: RiskLevel.Low } as Permission,
+      ]);
+
+      await expect(service.assess(directory())).rejects.toMatchObject({
+        constructor: PluginUpdateForbiddenPermissionError,
+        permissionSlug: 'read:play_note:people',
+      });
+    });
+
     it('reports the DataGateway name a move into data-gateway would take when another row holds it', async () => {
       dataGatewayNameHeld();
       await writeManifest(nextManifest({ category: 'data-gateway' }));

@@ -5,6 +5,7 @@ import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
 import { buildPluginManifest, validatePluginManifest } from '@boardgamesempire/plugin-manifest';
 import {
   collectAttendanceOnlyViolations,
+  collectPlayNoteViolations,
   collectUnboundedUnitConsentViolations,
   collectWildcardSubjectViolations,
   compareExactReentry,
@@ -68,6 +69,32 @@ describe('consent-gates', () => {
 
       expect(collectAttendanceOnlyViolations(validated, corePermissions)).toEqual([]);
     });
+  });
+
+  // A plugin's ability denies play notes after every allow, whoever wrote them,
+  // so the install refuses to ask.
+  describe('collectPlayNoteViolations (#2011)', () => {
+    it.each(['server', 'household', 'user'] as const)(
+      'flags a core check at %s scope whose Permission row is on play notes',
+      (consentScope) => {
+        const manifest = buildPluginManifest({ scope: 'household' });
+        manifest.permissions.checks = [
+          ...manifest.permissions.checks,
+          { slug: 'read:play_note:own', required: false, reason: { en: 'Reads play notes.' }, consentScope },
+        ];
+        const corePermissions = new Map<string, Permission>([
+          ['feedback:read', { slug: 'feedback:read', subject: 'Event', riskLevel: RiskLevel.Medium } as Permission],
+          [
+            'read:play_note:own',
+            { slug: 'read:play_note:own', subject: 'PlayNote', riskLevel: RiskLevel.Low } as Permission,
+          ],
+        ]);
+
+        expect(collectPlayNoteViolations(validate(manifest), corePermissions)).toEqual([
+          expect.objectContaining({ permissionSlug: 'read:play_note:own' }),
+        ]);
+      },
+    );
   });
 
   describe('collectUnboundedUnitConsentViolations', () => {

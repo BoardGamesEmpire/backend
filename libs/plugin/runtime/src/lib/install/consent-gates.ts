@@ -5,6 +5,7 @@ import {
   isAttendanceOnly,
   isWildcardSubject,
   PluginGrantScope,
+  ResourceType,
   RiskLevel,
 } from '@bge/database';
 import type { StaticAnalysisFinding } from '@boardgamesempire/plugin-analysis';
@@ -79,6 +80,33 @@ export const collectAttendanceOnlyViolations = (
       violations.push({
         permissionSlug: check.canonicalSlug,
         detail: `is on ${permission.subject}, which only event attendance reaches — never grantable to a plugin (#1543)`,
+      });
+    }
+  }
+
+  return violations;
+};
+
+/**
+ * Play note exclusion on the CORE side (#2011), resolvable only once the
+ * `Permission` rows are loaded: a note is its author's own words, and a plugin
+ * reaches none, the consenting user's included.
+ * `AbilityFactory.createForPlugin` denies the type after every allow, so a
+ * consent to one could never confer anything.
+ */
+export const collectPlayNoteViolations = (
+  validated: PluginManifestValidationResult,
+  corePermissions: ReadonlyMap<string, Permission>,
+): readonly ForbiddenPermissionViolation[] => {
+  const violations: ForbiddenPermissionViolation[] = [];
+
+  for (const check of validated.permissionChecks) {
+    const permission = check.origin === 'core' ? corePermissions.get(check.canonicalSlug) : undefined;
+
+    if (permission?.subject === ResourceType.PlayNote) {
+      violations.push({
+        permissionSlug: check.canonicalSlug,
+        detail: 'is on play notes, which no plugin reaches — never grantable to a plugin (#2011)',
       });
     }
   }

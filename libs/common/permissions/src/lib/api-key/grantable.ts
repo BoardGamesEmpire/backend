@@ -107,6 +107,8 @@ export function grantablePermissions(owner: UserWithRoles): GrantablePermission[
  * - its subject isn't an attendance-only resource type, such as an event chat's
  *   messages: only event attendance grants those, and a key attends nothing,
  *   whatever its owner attends (#1543);
+ * - on a play note, its conditions bind `authorId` to the owner: a key reaches
+ *   its owner's own notes and nobody else's (#2011);
  * - it isn't retired (the loader already leaves retired rows out; a stale
  *   cached graph must not bring one back);
  * - it renders in at least one context where its owner holds it, with every
@@ -121,8 +123,9 @@ export function grantablePermissions(owner: UserWithRoles): GrantablePermission[
  * too. So is the `all` check: the factory still builds an allow from an
  * existing `all`-subject scope row, and create and edit refuse such slugs. The
  * attendance-only check has the factory behind it: every key's ability denies
- * those types after its allows, so a key scope over one reaches nothing. Risk
- * excludes nothing.
+ * those types after its allows, so a key scope over one reaches nothing. So has
+ * the play note check: the ability denies everyone else's notes the same way.
+ * Risk excludes nothing.
  */
 export function mayKeyHold(owner: UserWithRoles, permissionId: string): boolean {
   return firstGrantableContext(owner, permissionId, Date.now()) !== undefined;
@@ -138,15 +141,25 @@ export function mayKeyHold(owner: UserWithRoles, permissionId: string): boolean 
  * direct permission's rule is on its row's `resourceType`, the type
  * {@link buildsDirectPermissionRule} tests, and the key's rule is built there
  * too.
+ *
+ * On a play note it takes one thing more: the rendered conditions hold
+ * `authorId` to the owner at the top level, where no other branch gets past it
+ * (#2011).
  */
 function firstGrantableContext(owner: UserWithRoles, permissionId: string, now: number): HoldingContext | undefined {
-  return holdingContexts(owner, permissionId, now).find(
-    (held) =>
-      held.permission.retiredAt == null &&
-      held.permission.subject !== 'all' &&
-      !isAttendanceOnly(held.subject) &&
-      !('refusal' in renderHeldAllow(held)),
-  );
+  return holdingContexts(owner, permissionId, now).find((held) => {
+    if (held.permission.retiredAt != null || held.permission.subject === 'all' || isAttendanceOnly(held.subject)) {
+      return false;
+    }
+
+    const render = renderHeldAllow(held);
+
+    if ('refusal' in render) {
+      return false;
+    }
+
+    return held.subject !== ResourceType.PlayNote || render.conditions?.['authorId'] === owner.id;
+  });
 }
 
 /** Each permission id anywhere in the owner's graph, held or not; {@link holdingContexts} decides which count. */

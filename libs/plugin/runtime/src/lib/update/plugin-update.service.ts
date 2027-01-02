@@ -64,6 +64,7 @@ import { PluginExecutionPolicy } from '../execution/plugin-execution-policy.serv
 import { PluginGrantAuthorityService } from '../grants/plugin-grant-authority.service';
 import {
   collectAttendanceOnlyViolations,
+  collectPlayNoteViolations,
   collectUnboundedUnitConsentViolations,
   collectWildcardSubjectViolations,
   compareExactReentry,
@@ -1754,6 +1755,7 @@ export class PluginUpdateService {
     const [violation] = [
       ...collectWildcardSubjectViolations(next, bySlug),
       ...collectAttendanceOnlyViolations(next, bySlug),
+      ...collectPlayNoteViolations(next, bySlug),
       ...collectUnboundedUnitConsentViolations(next, bySlug),
     ];
 
@@ -2407,9 +2409,9 @@ export class PluginUpdateService {
    * asked to review it, and its state reads `review_pending` for the same
    * reason, so the two agree (#1661).
    * That holds because loading the update refuses a manifest with a
-   * wildcard-subject, attendance-only or unbound core permission, so a Granted
-   * optional decision that no longer covers can only be one whose risk rose
-   * (the standing's `risk_raised`).
+   * wildcard-subject, attendance-only, play note or unbound core permission, so
+   * a Granted optional decision that no longer covers can only be one whose
+   * risk rose (the standing's `risk_raised`).
    * The update's own re-consent slugs need no separate place: the comparison
    * lists a slug for a scope only where `next` checks it at that scope, so
    * they are always among the candidates.

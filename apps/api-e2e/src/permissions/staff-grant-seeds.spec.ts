@@ -112,6 +112,7 @@ describe('staff grant seeds', () => {
       ['delete:household:administer', Action.delete, ResourceType.Household],
       ['delete:play:moderate', Action.delete, ResourceType.Play],
       ['delete:play_log_entry:moderate', Action.delete, ResourceType.PlayLogEntry],
+      ['delete:play_note:moderate', Action.delete, ResourceType.PlayNote],
     ] as const;
 
     for (const [slug, action, subject] of floor) {
@@ -142,6 +143,7 @@ describe('staff grant seeds', () => {
         'delete:household:administer',
         'delete:play:moderate',
         'delete:play_log_entry:moderate',
+        'delete:play_note:moderate',
       ]),
     );
 
@@ -149,6 +151,7 @@ describe('staff grant seeds', () => {
     // Staff can delete a play and not edit one, so removing an entry from its
     // log is a permission of its own (#2010).
     expect(moderator).toContain('delete:play_log_entry:moderate');
+    expect(moderator).toContain('delete:play_note:moderate');
     // Moderation is not administration: removing content is not deleting a
     // household or rewriting its roster.
     expect(moderator).not.toContain('manage:household_member:administer');

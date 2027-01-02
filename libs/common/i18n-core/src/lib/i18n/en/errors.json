@@ -16,6 +16,7 @@
   "game": {
     "not_found": "Game with ID {id} not found",
     "cannot_delete_in_collection": "Cannot delete game that is part of a collection",
+    "in_use": "This game can't be deleted while other records use it, such as a play, someone's play notes or an event",
     "server_owned_stays_public": "Game with ID {id} was imported and must stay public",
     "description_too_long": "A game's description must be at most {max} characters",
     "range_reversed": "{minField} ({min}) must not be more than {maxField} ({max})"
