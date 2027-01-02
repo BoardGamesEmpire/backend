@@ -100,14 +100,21 @@ describe('WindowLog (#1006)', () => {
     expect(log.readyAt(300, 4, 'live')).toBe(1000);
   });
 
-  // A count can't reach back further than the window's own period.
-  it.each([
-    ['later than its period', 5000],
-    ['it does not name', undefined],
-  ])('fills for its own period on a reset %s', (_, resetAfterMs) => {
+  // The upstream is then counting over a longer period than it was configured
+  // with, and refuses calls until that one resets.
+  it('fills until a reset later than its own period', () => {
     const log = fourASecond();
 
-    log.fillTo(100, 0, resetAfterMs);
+    log.fillTo(100, 0, 5000);
+
+    expect(log.readyAt(100, 1, 'live')).toBe(5100);
+    expect(log.readyAt(5100, 4, 'live')).toBe(5100);
+  });
+
+  it('fills for its own period when no reset is named', () => {
+    const log = fourASecond();
+
+    log.fillTo(100, 0);
 
     expect(log.readyAt(100, 1, 'live')).toBe(1100);
   });
@@ -172,7 +179,7 @@ describe('WindowLog (#1006)', () => {
     log.record(0, 1);
 
     expect(log.readyAt(0, 1, 'live')).toBe(1100);
-    log.fillTo(1100, 0, 5000);
+    log.fillTo(1100, 0);
     expect(log.readyAt(1100, 1, 'live')).toBe(2200);
   });
 

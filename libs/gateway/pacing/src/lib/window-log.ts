@@ -69,9 +69,10 @@ export class WindowLog {
 
   /**
    * Counts as many calls as leave `remaining`, until the upstream starts
-   * counting again. Calls already counted are among them, so one that would
-   * expire sooner is held until then, and none is ever let go early. With no
-   * reset named, those keep their own time and only the missing ones are added.
+   * counting again, even when that is past the window's own period. Calls
+   * already counted are among them, so one that would expire sooner is held
+   * until then, and none is ever let go early. With no reset named, those keep
+   * their own time and only the missing ones are added.
    */
   fillTo(now: number, remaining: number, resetAfterMs?: number): void {
     this.dropExpired(now);
@@ -83,11 +84,24 @@ export class WindowLog {
       return;
     }
 
-    const resetAt = now + Math.min(resetAfterMs, this.spanMs);
+    const resetAt = now + resetAfterMs;
     const missing = counted - this.usedUntil(resetAt);
 
     this.takeOldest(missing, resetAt);
     this.add(missing, resetAt);
+  }
+
+  /**
+   * Counts the calls `other` does, each from when it was made, for a window
+   * added after them. One that `other` holds for a later reset counts from
+   * `now` at the latest.
+   */
+  countFrom(other: WindowLog, now: number): void {
+    for (const { cost, expiresAt } of other.entries) {
+      this.add(cost, Math.min(now, expiresAt - other.spanMs) + this.spanMs);
+    }
+
+    this.dropExpired(now);
   }
 
   isEmpty(now: number): boolean {

@@ -108,17 +108,47 @@ describe('Counter (#1006)', () => {
       expect(narrowed.windowsReadyAt(2000, 1, 'live')).toBe(60_000);
     });
 
-    it('for a period it has no window for adds one', () => {
+    it('for a period it has no window for adds one, which counts the calls already made', () => {
       const added = counter();
 
-      // The calls already made aren't in the new window: what it is told is a
-      // limit, and the 429 that came with it is reported on its own.
       added.take(0, 2);
+      added.observe(100, { kind: 'limit', max: 3, periodMs: 5000 });
+
+      expect(added.windowsReadyAt(100, 1, 'live')).toBe(100);
+      expect(added.windowsReadyAt(100, 2, 'live')).toBe(5000);
+    });
+
+    it('a shorter window it adds leaves out the calls older than its period', () => {
+      const added = counter();
+
+      added.take(0, 1);
+      added.take(400, 1);
+      added.observe(600, { kind: 'limit', max: 2, periodMs: 500 });
+
+      expect(added.windowsReadyAt(600, 1, 'live')).toBe(600);
+      expect(added.windowsReadyAt(600, 2, 'live')).toBe(900);
+    });
+
+    // The shorter window has let go of the first call by then.
+    it('a window it adds counts what the longest window does', () => {
+      const added = burstAndSustain();
+
+      added.take(0, 1);
+      added.observe(2000, { kind: 'limit', max: 1, periodMs: 5000 });
+
+      expect(added.windowsReadyAt(2000, 1, 'live')).toBe(5000);
+    });
+
+    // A call held for a reported reset expires later than it would have, which
+    // must not make it look like one still to come.
+    it('a window it adds counts a call held for a later reset from now at the latest', () => {
+      const added = counter();
+
+      added.observe(0, { kind: 'remaining', remaining: 0, resetAfterMs: 8000 });
       added.observe(0, { kind: 'limit', max: 2, periodMs: 5000 });
 
-      expect(added.windowsReadyAt(0, 2, 'live')).toBe(0);
-      added.take(0, 2);
-      expect(added.windowsReadyAt(1000, 1, 'live')).toBe(5000);
+      expect(added.windowsReadyAt(7999, 1, 'live')).toBe(8000);
+      expect(added.windowsReadyAt(8000, 2, 'live')).toBe(8000);
     });
 
     // The upstream names its own period, and knows nothing of the margin.
@@ -155,7 +185,7 @@ describe('Counter (#1006)', () => {
     it.each([
       ['the shortest window that holds the reset', 500, 500],
       ['a longer window when the reset is past the shortest', 30_000, 30_000],
-      ['the longest window when the reset is past them all', 120_000, 60_000],
+      ['the longest window when the reset is past them all', 120_000, 120_000],
       ['the shortest window when no reset is given', undefined, 1000],
     ])('fills %s', (_, resetAfterMs, readyAt) => {
       const filled = burstAndSustain();

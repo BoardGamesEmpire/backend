@@ -111,7 +111,7 @@ tightens the budget; the configuration is the ceiling.
 | ----------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `throttled` | The upstream refused a call, as with a 429.               | Stops calls for `retryAfterMs`, or for the layer's shortest window without one.                                                                        |
 | `remaining` | The upstream said how many calls are left.                | Counts as many as it takes to match, until `resetAfterMs`, or for a whole window without one. A call already counted is held until `resetAfterMs` too. |
-| `limit`     | The upstream named a limit, such as in the body of a 429. | Lowers the window of that period, or adds one. Send the 429 itself as `throttled` too.                                                                 |
+| `limit`     | The upstream named a limit, such as in the body of a 429. | Lowers the window of that period, or adds one that counts the calls the layer's longest window does. Send the 429 itself as `throttled` too.           |
 
 - **Name the layer when the route draws on several.** A `limit` or `remaining`
   that doesn't throws, because one account's number on a layer that every

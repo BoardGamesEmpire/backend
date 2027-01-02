@@ -56,7 +56,7 @@ export class Counter {
   observe(now: number, signal: UpstreamSignal): void {
     switch (signal.kind) {
       case 'limit':
-        this.applyLimit(signal.max, signal.periodMs);
+        this.applyLimit(now, signal.max, signal.periodMs);
         break;
 
       case 'remaining':
@@ -76,10 +76,11 @@ export class Counter {
 
   /**
    * Narrows the window of that period. With none, adds one, since the upstream
-   * has just named a limit the layer didn't know of. It starts empty and keeps
-   * the shortest window's reserve and margin.
+   * has just named a limit the layer didn't know of. It keeps the shortest
+   * window's reserve and margin, and counts the calls already made, as far back
+   * as the longest window goes.
    */
-  private applyLimit(max: number, periodMs: number): void {
+  private applyLimit(now: number, max: number, periodMs: number): void {
     const known = this.windows.find((window) => window.config.periodMs === periodMs);
 
     if (known) {
@@ -89,7 +90,10 @@ export class Counter {
 
     const { liveReserve, marginMs } = this.windows[0].config;
 
-    this.windows.push(new WindowLog({ liveReserve, marginMs, max, periodMs }));
+    const added = new WindowLog({ liveReserve, marginMs, max, periodMs });
+
+    added.countFrom(this.windows[this.windows.length - 1], now);
+    this.windows.push(added);
     this.sortWindows();
   }
 

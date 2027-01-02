@@ -213,6 +213,8 @@ class LayeredBudget implements UpstreamBudget {
 
     const waitsOn = call.counters.filter((counter) => held.has(counter) || !fits(call, counter, now));
 
+    // Before its longest wait is checked: a timer wakes just after the time it
+    // was set for, so a call whose room comes right then would be refused.
     if (waitsOn.length === 0) {
       return this.take(call, now);
     }
