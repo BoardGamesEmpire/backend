@@ -45,7 +45,8 @@ const MESSAGES = {
   // Added at the callback to a refusal better-auth sends bare (#1056).
   unable_to_get_user_info:
     "Your sign-in provider's answer couldn't be used, so you weren't signed in. Trying again won't help until it's fixed, so tell the server's admin",
-  state_mismatch: "This sign-in expired or was already finished, so it didn't go through. Start signing in again",
+  state_mismatch:
+    "This sign-in or provider link expired or was already finished, so it didn't go through. Start it again",
   access_denied:
     'The sign-in was cancelled or not allowed at your sign-in provider. Try again, or choose another way to sign in',
 } as const;
