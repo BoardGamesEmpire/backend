@@ -1,0 +1,9 @@
+{
+  "name": "gateway-pacing",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/gateway/pacing/src",
+  "projectType": "library",
+  "tags": ["gateway", "publish"],
+  "// targets": "to see all targets run: nx show project gateway-pacing --web",
+  "targets": {}
+}

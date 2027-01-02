@@ -1085,6 +1085,22 @@ _Avoid_: alias, store identifier, external ID (that is the id at the DataGateway
 Whether a call to a DataGateway is live, a call a user is waiting on screen for, such as a search, or background, work that runs as a job, such as every import and a sync's backfill. A DataGateway keeps part of its upstream's budget for live calls.
 _Avoid_: priority (that is the job queue's order)
 
+**Budget**:
+What a DataGateway keeps to stay inside its upstream's rate limits. It is made of layers.
+_Avoid_: quota (that limits a server's users), rate limiter
+
+**Layer**:
+One limit an upstream enforces, such as Steam's store per network address. A call goes out only when every layer it draws on has room.
+_Avoid_: tier, bucket
+
+**Window**:
+The most calls a layer allows in any period of one length, such as 4 in any second.
+_Avoid_: quota period
+
+**Reserve**:
+The part of a window, or of the calls a layer allows at once, that only live calls may use.
+_Avoid_: buffer, headroom
+
 **Interview**:
 The server asking a DataGateway to describe itself: its capabilities, formats and the vocabularies it can list. Its sections load after it. It recurs over the DataGateway's life.
 _Avoid_: handshake, registration, discovery, sync, language sync
