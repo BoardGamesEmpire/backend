@@ -76,19 +76,28 @@ export class MediaLinkService {
       );
     }
 
+    // Not an `upsert`: with nothing to update, Prisma reads and then inserts,
+    // so two first attaches of one object at once both find no row and the
+    // second fails on `media_object_id`, aborting the caller's transaction
+    // (#2135). `ON CONFLICT DO NOTHING` waits for the other insert and skips
+    // its own, and the read after it sees the committed row, so both attaches
+    // share one row with the first one's presentation. That read relies on
+    // READ COMMITTED, which every caller uses: under REPEATABLE READ or
+    // SERIALIZABLE the conflict raises a serialization failure instead.
     const presentation = target.presentation ?? {};
-    const mediaRow = await tx.media.upsert({
-      where: { mediaObjectId },
-      create: {
-        mediaObjectId,
-        title: presentation.title ?? null,
-        caption: presentation.caption ?? null,
-        altText: presentation.altText ?? null,
-        thumbnailUrl: presentation.thumbnailUrl ?? null,
-      },
-      update: {}, // presentation is set on first attach; editing is a separate concern
-      select: { id: true },
+    await tx.media.createMany({
+      data: [
+        {
+          mediaObjectId,
+          title: presentation.title ?? null,
+          caption: presentation.caption ?? null,
+          altText: presentation.altText ?? null,
+          thumbnailUrl: presentation.thumbnailUrl ?? null,
+        },
+      ],
+      skipDuplicates: true, // presentation is set on first attach; editing is a separate concern
     });
+    const mediaRow = await tx.media.findUniqueOrThrow({ where: { mediaObjectId }, select: { id: true } });
 
     try {
       const attachment = await handler.create(tx, mediaRow.id, target.subjectId, target.context ?? {});

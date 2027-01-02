@@ -19,7 +19,8 @@ describe('MediaLinkService', () => {
     service = ctx.module.get(MediaLinkService);
 
     db.$transaction.mockImplementation((cb) => cb(db));
-    db.media.upsert.mockResolvedValue({ id: 'media-1' } as never);
+    db.media.createMany.mockResolvedValue({ count: 1 } as never);
+    db.media.findUniqueOrThrow.mockResolvedValue({ id: 'media-1' } as never);
   });
 
   describe('assertSubjectReadable', () => {
@@ -117,6 +118,30 @@ describe('MediaLinkService', () => {
   });
 
   describe('attachWithin (contribution path — no subject-auth)', () => {
+    it('ensures the Media row with an insert that skips a conflict, so a concurrent first attach shares it (#2135)', async () => {
+      // A read-then-insert upsert lets two first attaches both insert, and the
+      // second's unique violation aborts the caller's transaction.
+      db.mediaObject.findUnique.mockResolvedValue({ mimeType: 'image/png' } as never);
+      db.gameImage.upsert.mockResolvedValue({ id: 'gi1' } as never);
+
+      const result = await service.attachWithin(db as never, 'mo1', {
+        subjectType: ResourceType.Game,
+        subjectId: 'g1',
+        presentation: { altText: 'A box cover' },
+      });
+
+      expect(db.media.createMany).toHaveBeenCalledWith({
+        data: [{ mediaObjectId: 'mo1', title: null, caption: null, altText: 'A box cover', thumbnailUrl: null }],
+        skipDuplicates: true,
+      });
+      expect(db.media.upsert).not.toHaveBeenCalled();
+      expect(db.media.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { mediaObjectId: 'mo1' },
+        select: { id: true },
+      });
+      expect(result).toMatchObject({ mediaId: 'media-1', attachmentId: 'gi1' });
+    });
+
     it('maps a missing subject (FK violation) to NotFound', async () => {
       db.mediaObject.findUnique.mockResolvedValue({ mimeType: 'image/png' } as never);
       db.gameImage.upsert.mockRejectedValue(
