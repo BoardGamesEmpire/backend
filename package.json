@@ -1,6 +1,6 @@
 {
   "name": "@board-games-empire/backend",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "scripts": {
     "affected:apps": "nx affected:apps",
