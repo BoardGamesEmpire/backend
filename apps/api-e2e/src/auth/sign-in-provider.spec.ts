@@ -273,7 +273,7 @@ describe('signing in through a sign-in provider', () => {
       expect(Object.fromEntries(location.searchParams)).toEqual({
         error: 'state_mismatch',
         error_description:
-          "This sign-in expired or was already finished, so it didn't go through. Start signing in again",
+          "This sign-in or provider link expired or was already finished, so it didn't go through. Start it again",
       });
     });
   });

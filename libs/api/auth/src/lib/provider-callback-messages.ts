@@ -12,6 +12,22 @@ const CALLBACK_PATH = '/callback/:id';
 const FALLBACK: I18nPath = 'errors.auth.sign_in_provider_failed';
 
 /**
+ * The codes better-auth can refuse with before it hands on the flow's state
+ * (#2121): the flow expired (#1050) or was already finished, the request came
+ * back incomplete, or this server had trouble. Nothing says then whether the
+ * flow was a link or a sign-in, so each message names both, and both tables
+ * share them.
+ */
+const FLOW_UNKNOWN_MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
+  state_mismatch: 'errors.auth.provider_flow_expired',
+  state_not_found: 'errors.auth.provider_flow_expired',
+  state_invalid: 'errors.auth.provider_flow_expired',
+  invalid_callback_request: 'errors.auth.provider_flow_expired',
+
+  internal_server_error: 'errors.auth.provider_flow_unavailable',
+};
+
+/**
  * The message for each code a provider sign-in can fail with at the callback
  * (#1056). Every code gets one, a code nobody has seen yet the fallback. The
  * code itself never changes: clients match on it, and these only add the
@@ -22,12 +38,9 @@ const FALLBACK: I18nPath = 'errors.auth.sign_in_provider_failed';
  * a provider sends back under RFC 6749 §4.1.2.1.
  */
 const MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
-  // The sign-in can't be matched to one that's still waiting: it expired
-  // (#1050), was already finished, or the request came back incomplete.
-  state_mismatch: 'errors.auth.sign_in_provider_flow_expired',
-  state_not_found: 'errors.auth.sign_in_provider_flow_expired',
-  state_invalid: 'errors.auth.sign_in_provider_flow_expired',
-  invalid_callback_request: 'errors.auth.sign_in_provider_flow_expired',
+  ...FLOW_UNKNOWN_MESSAGES,
+
+  // The provider's answer, or the flow itself, came back incomplete.
   no_code: 'errors.auth.sign_in_provider_flow_expired',
   no_callback_url: 'errors.auth.sign_in_provider_flow_expired',
 
@@ -74,23 +87,20 @@ const MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
   unable_to_create_user: 'errors.auth.sign_in_provider_unavailable',
   unable_to_create_session: 'errors.auth.sign_in_provider_unavailable',
   unable_to_update_account: 'errors.auth.sign_in_provider_unavailable',
-  internal_server_error: 'errors.auth.sign_in_provider_unavailable',
   server_error: 'errors.auth.sign_in_provider_unavailable',
   temporarily_unavailable: 'errors.auth.sign_in_provider_unavailable',
 };
 
 /**
  * A link's own table, in the same groups as a sign-in's (#2121). The person
- * linking is already signed in, so no message a link comes back with speaks
- * of a sign-in: a link never reads `MESSAGES`, and a code missing here,
- * including the sign-in's own such as `account_not_linked`, gets the link's
- * fallback.
+ * linking is already signed in, so no message a link comes back with says
+ * they weren't, or to sign in again: a link never reads `MESSAGES`, and a code
+ * missing here, including the sign-in's own such as `account_not_linked`, gets
+ * the link's fallback.
  */
 const LINK_MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
-  state_mismatch: 'errors.auth.provider_link_flow_expired',
-  state_not_found: 'errors.auth.provider_link_flow_expired',
-  state_invalid: 'errors.auth.provider_link_flow_expired',
-  invalid_callback_request: 'errors.auth.provider_link_flow_expired',
+  ...FLOW_UNKNOWN_MESSAGES,
+
   no_code: 'errors.auth.provider_link_flow_expired',
   no_callback_url: 'errors.auth.provider_link_flow_expired',
 
@@ -118,7 +128,6 @@ const LINK_MESSAGES: Readonly<Partial<Record<string, I18nPath>>> = {
   validation_failed: 'errors.auth.provider_link_unavailable',
   validation_source_missing: 'errors.auth.provider_link_unavailable',
   unable_to_update_account: 'errors.auth.provider_link_unavailable',
-  internal_server_error: 'errors.auth.provider_link_unavailable',
   server_error: 'errors.auth.provider_link_unavailable',
   temporarily_unavailable: 'errors.auth.provider_link_unavailable',
 };
@@ -268,17 +277,18 @@ export function createProviderCallbackMessages(deps: {
         return;
       }
 
+      const flow: ProviderFlow = state?.link ? 'link' : 'sign-in';
+
       if (fromProvider) {
         // All three come from the request, which anyone holding a state can
         // send: kept out of the message, and cut short.
-        context.context.logger.warn('A sign-in provider refused a sign-in', {
+        context.context.logger.warn(`A sign-in provider refused a ${flow}`, {
           providerId: clip(context.params?.id),
           code: clip(code),
           providerDescription: clip(description),
         });
       }
 
-      const flow: ProviderFlow = state?.link ? 'link' : 'sign-in';
       const message = new URLSearchParams({ error_description: deps.render(providerRefusalMessage(code, flow)) });
       const pairs = target.pairs.filter((pair, index) => index <= refusal.at || pairName(pair) !== 'error_description');
 

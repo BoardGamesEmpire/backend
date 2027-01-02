@@ -25,6 +25,7 @@ function createInstance(options: { readonly warn?: jest.Mock } = {}) {
     baseURL: `${ORIGIN}/api/auth`,
     basePath: '/api/auth',
     secondaryStorage: memoryAuthStorage(new Keyv({ throwOnErrors: true })),
+    emailAndPassword: { enabled: true },
     socialProviders: { github: { clientId: 'client-id', clientSecret: 'client-secret' } },
     hooks: {
       after: createAuthMiddleware(async (context) => messages.afterRoute(context)),
@@ -52,6 +53,29 @@ async function startSignIn(auth: Instance, errorCallbackURL = '/sign-in-failed',
   const { url } = (await response.json()) as { url: string };
 
   return { state: new URL(url).searchParams.get('state') ?? '', cookie: cookiesOf(response) };
+}
+
+/** Starts a link from a signed-in user's sign-in methods: its state, and the browser's cookies. */
+async function startLink(auth: Instance) {
+  const post = (path: string, body: Record<string, string>, cookie = '') =>
+    auth.handler(
+      new Request(`${ORIGIN}/api/auth${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify(body),
+      }),
+    );
+  const session = cookiesOf(
+    await post('/sign-up/email', { name: 'Ada', email: 'ada@example.test', password: 'a-long-password' }),
+  );
+  const response = await post(
+    '/link-social',
+    { provider: 'github', callbackURL: '/sign-in-methods', errorCallbackURL: '/link-failed' },
+    session,
+  );
+  const { url } = (await response.json()) as { url: string };
+
+  return { state: new URL(url).searchParams.get('state') ?? '', session, cookie: cookiesOf(response) };
 }
 
 const callback = (auth: Instance, query: Record<string, string>, cookie = ''): Promise<Response> =>
@@ -89,7 +113,7 @@ const queryOf = (response: Response): Record<string, string> =>
 
 describe('providerRefusalMessage', () => {
   it.each([
-    ['state_mismatch', 'errors.auth.sign_in_provider_flow_expired'],
+    ['no_code', 'errors.auth.sign_in_provider_flow_expired'],
     ['invalid_code', 'errors.auth.sign_in_provider_retry'],
     ['unable_to_get_user_info', 'errors.auth.sign_in_provider_answer_unusable'],
     ['access_denied', 'errors.auth.sign_in_provider_cancelled'],
@@ -114,7 +138,6 @@ describe('providerRefusalMessage', () => {
   // The person linking is already signed in, so no link is told it wasn't
   // signed in, or to sign in again (#2121).
   it.each([
-    ['state_mismatch', 'errors.auth.provider_link_flow_expired'],
     ['no_code', 'errors.auth.provider_link_flow_expired'],
     ['invalid_code', 'errors.auth.provider_link_retry'],
     ['unable_to_get_user_info', 'errors.auth.provider_link_answer_unusable'],
@@ -131,6 +154,19 @@ describe('providerRefusalMessage', () => {
     ['__proto__', 'errors.auth.provider_link_failed'],
   ])('gives %s on a link its link message (#2121)', (code, key) => {
     expect(providerRefusalMessage(code, 'link')).toBe(key);
+  });
+
+  // better-auth refuses these before it knows whether the flow is a link or a
+  // sign-in, so the message has to be true of both (#2121).
+  it.each([
+    ['state_mismatch', 'errors.auth.provider_flow_expired'],
+    ['state_not_found', 'errors.auth.provider_flow_expired'],
+    ['state_invalid', 'errors.auth.provider_flow_expired'],
+    ['invalid_callback_request', 'errors.auth.provider_flow_expired'],
+    ['internal_server_error', 'errors.auth.provider_flow_unavailable'],
+  ])('gives %s one message for a link and a sign-in alike (#2121)', (code, key) => {
+    expect(providerRefusalMessage(code, 'link')).toBe(key);
+    expect(providerRefusalMessage(code, 'sign-in')).toBe(key);
   });
 
   // Every code gets a message, including one nobody has seen yet (#1056).
@@ -168,7 +204,7 @@ describe('createProviderCallbackMessages', () => {
       expect(new URL(locationOf(response)).pathname).toBe('/api/auth/error');
       expect(queryOf(response)).toEqual({
         error: 'state_not_found',
-        error_description: 'rendered:errors.auth.sign_in_provider_flow_expired',
+        error_description: 'rendered:errors.auth.provider_flow_expired',
       });
     });
 
@@ -182,8 +218,45 @@ describe('createProviderCallbackMessages', () => {
 
       expect(queryOf(response)).toEqual({
         error: 'state_mismatch',
-        error_description: 'rendered:errors.auth.sign_in_provider_flow_expired',
+        error_description: 'rendered:errors.auth.provider_flow_expired',
       });
+    });
+  });
+
+  // Run through better-auth, so what it knows of the flow at each refusal is
+  // its own answer and not this spec's (#2121).
+  describe('a link a signed-in user started (#2121)', () => {
+    // Its state cookie lasts five minutes. Without it better-auth refuses
+    // before it hands on the flow, so nothing says this was a link.
+    it('does not tell a link that outlived its state cookie to sign in again', async () => {
+      const auth = createInstance();
+      const { state, session } = await startLink(auth);
+
+      const response = await callback(auth, { state, code: 'abc' }, session);
+
+      expect(locationOf(response).startsWith('/link-failed?')).toBe(true);
+      expect(queryOf(response)).toEqual({
+        error: 'state_mismatch',
+        error_description: 'rendered:errors.auth.provider_flow_expired',
+      });
+    });
+
+    it('describes a link the provider refused as a link, and logs it as one', async () => {
+      const warn = jest.fn();
+      const auth = createInstance({ warn });
+      const { state, session, cookie } = await startLink(auth);
+
+      const response = await callback(auth, { state, error: 'access_denied' }, `${session}; ${cookie}`);
+
+      expect(queryOf(response)).toEqual({
+        error: 'access_denied',
+        error_description: 'rendered:errors.auth.provider_link_cancelled',
+      });
+      expect(warn).toHaveBeenCalledWith(
+        'warn',
+        'A sign-in provider refused a link',
+        expect.objectContaining({ providerId: 'github', code: 'access_denied' }),
+      );
     });
   });
 
@@ -267,7 +340,7 @@ describe('createProviderCallbackMessages', () => {
 
       expect(queryOf(response)).toEqual({
         error: 'state_mismatch',
-        error_description: 'rendered:errors.auth.sign_in_provider_flow_expired',
+        error_description: 'rendered:errors.auth.provider_flow_expired',
       });
     });
   });

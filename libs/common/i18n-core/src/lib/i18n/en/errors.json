@@ -391,6 +391,8 @@
     "provider_link_needs_recent_sign_in": "Linking a sign-in provider needs a recent sign-in. Sign in again, then link it",
     "provider_link_needs_registration": "Only a registered user can link a sign-in provider. Create an account, then link it",
     "provider_link_failed": "This sign-in provider couldn't be linked to your user on this server. Make sure you're signed in, then link it again from your sign-in methods",
+    "provider_flow_expired": "This sign-in or provider link expired or was already finished, so it didn't go through. Start it again",
+    "provider_flow_unavailable": "Something went wrong on this server, so the sign-in or provider link didn't go through. Try again in a few minutes",
     "provider_link_flow_expired": "This link expired or was already finished, so the sign-in provider wasn't linked. Link it again from your sign-in methods",
     "provider_link_retry": "Your sign-in provider's answer couldn't be checked, so the provider wasn't linked. Link it again from your sign-in methods",
     "provider_link_answer_unusable": "Your sign-in provider's answer couldn't be used, so the provider wasn't linked. Trying again won't help until it's fixed, so tell the server's admin",
