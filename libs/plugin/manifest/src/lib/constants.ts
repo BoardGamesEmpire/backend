@@ -12,6 +12,13 @@
 /** Kebab-case, 3–64 chars, must start with a letter. */
 export const PLUGIN_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
 
+/**
+ * A plugin registry's own slug, such as `bge-official`: kebab-case, 3–64
+ * chars, must start with a letter. It has no author part, since it only has to
+ * be unique on the one server whose admin added the registry (#1102).
+ */
+export const PLUGIN_REGISTRY_SLUG_PATTERN = /^[a-z][a-z0-9-]{2,63}$/;
+
 // The plugin artifact checksum pattern lives in `@boardgamesempire/plugin-contract`
 // (`PLUGIN_ARTIFACT_SHA256_PATTERN`), beside the branded type it parses (#1117).
 

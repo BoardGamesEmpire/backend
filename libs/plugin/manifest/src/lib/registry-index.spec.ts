@@ -132,6 +132,11 @@ describe('parseRegistryIndex (#1097)', () => {
     expect(parseRegistryIndex({ registrySchemaVersion: 1, slug: 'bge-official', name: 'x' }).kind).toBe('malformed');
   });
 
+  it('refuses a registry slug with an author part: only plugin slugs have one (#1102)', () => {
+    expect(parseRegistryIndex(rawIndex([], { slug: 'alice.registry' })).kind).toBe('malformed');
+    expect(parseRegistryIndex(rawIndex([], { slug: 'bge-official' })).kind).toBe('parsed');
+  });
+
   it('skips a malformed entry and keeps the valid ones, carrying official', () => {
     const withoutCategory = rawEntry({ slug: 'bad-one', category: undefined });
     const result = parsed(rawIndex([rawEntry({ slug: 'good-one', official: true }), withoutCategory]));

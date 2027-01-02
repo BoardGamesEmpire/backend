@@ -27,8 +27,7 @@ export class PluginRegistrySourceDisabledError extends Error {
 
 /**
  * A source already has the slug the added index names (#1101), `bge-official`
- * included. A registry's slug passed the plugin slug pattern, so it is safe to
- * show.
+ * included. The slug passed the registry slug pattern, so it is safe to show.
  */
 export class PluginRegistrySourceSlugTakenError extends Error {
   override readonly name = 'PluginRegistrySourceSlugTakenError';
@@ -126,7 +125,7 @@ export class PluginRegistryIndexMalformedError extends Error {
  * (#1097): the source's index URL leads somewhere else, such as a fork's
  * index. Nothing of it is used, so its entries are never shown under this
  * source, badged official through it, or recorded with its slug. The index's
- * slug passed the plugin slug pattern, so it is safe to show and to log.
+ * slug passed the registry slug pattern, so it is safe to show and to log.
  */
 export class PluginRegistryIdentityMismatchError extends Error {
   override readonly name = 'PluginRegistryIdentityMismatchError';
