@@ -346,6 +346,10 @@ Next`,
       ['[img src="a.png" alt="Game [2025]"][/img]', String.raw`Game \[2025\]`],
       ['[img=a.png alt="Map"][/img]T', 'Map\\\nT'],
       ['[img=a.png width=600 alt="b=c d=e" ][/img]T', 'b=c d=e\\\nT'],
+      ['[img src="a.png" alt="Map ] legend"][/img]', String.raw`Map \] legend`],
+      ['[img=a.png alt="Map ] legend"][/img]', String.raw`Map \] legend`],
+      ['[img=a.png  width=600 alt=\'Map [ legend\' title="]" ][/img]', String.raw`Map \[ legend`],
+      ['[img=a.png alt="Game [2025]"][/img]', String.raw`Game \[2025\]`],
       ['see[img src="a.png" alt="the map"][/img]below', 'see\\\nthe map\\\nbelow'],
       ['[h2][img src="a.png" alt="Banner"][/img][/h2]', '## Banner'],
       ['[h2][img src="a.png"][/img][/h2]Text', 'Text'],
@@ -413,6 +417,12 @@ Next`,
     ])('shows nothing for an image linked to %s, which is no address a link may have (#929)', (address) => {
       expect(convertToMarkdown(`a [url=${address}][img]a.png[/img][/url]`, ContentFormat.BBCode)).toBe('a');
       expect(convertToMarkdown(`[url=${address}][img alt="Logo"][/img][/url]`, ContentFormat.BBCode)).toBe('Logo');
+    });
+
+    it('doesn’t pair a stray quote in a tag with one in the text after it (#929)', () => {
+      expect(convertToMarkdown('[b=x title="5]Bold[/b] says "hi" [1]', ContentFormat.BBCode)).toBe(
+        String.raw`**Bold** says "hi" \[1\]`,
+      );
     });
 
     it.each(['[Muse Plus] out now', 'a [b ] c[/b]', '[About "The Game"] read on', 'an open [img src="a.png"] tag'])(
@@ -760,6 +770,9 @@ Next`,
       ['one tag with many attributes and no end', (n: number) => '[a' + ' b=1'.repeat(n)],
       ['quoted values with no closing bracket', (n: number) => '[a="x" '.repeat(n)],
       ['unclosed noparse tags', (n: number) => '[noparse]'.repeat(n)],
+      ['a tag opened in each quoted value after a bare one', (n: number) => '[a=x' + ' b="[a=x"'.repeat(n)],
+      ['bracketed values and pairs of brackets in turn', (n: number) => '[a=x' + ' b="[a=x"" b="]"'.repeat(n)],
+      ['an open quote and bracket after a bare value', (n: number) => '[a=x b="['.repeat(n)],
       ['a bare value and many attributes', (n: number) => `[a=x${' b=1'.repeat(n)}][/a]`],
       ['a bare value and attributes that run into text', (n: number) => `[a=x${' b=1'.repeat(n)} !][/a]`],
       ['a bare value with a long run of spaces in it', (n: number) => `[a=x${' '.repeat(n)}!][/a]`],

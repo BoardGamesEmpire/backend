@@ -11,10 +11,23 @@ const VALUE = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s[\]"']+)`;
 const NAMED = String.raw`(?:[ \t]+[a-z][a-z0-9_-]*=${VALUE})`;
 
 /**
- * A tag's own value, as in `[url=…]`, not in quotes. It may hold brackets in
- * pairs, as an address can: `[url=https://example.com/a[1]]`.
+ * A named attribute whose quoted value holds a bracket, such as
+ * ` alt="Map ] legend"`. What follows the closing quote must end the
+ * attribute, or a stray quote would pair with one in the text after the tag.
  */
-const BARE = String.raw`(?:[^[\]\n]|\[[^[\]\n]*\])*`;
+const BRACKETED = String.raw`[ \t][a-z][a-z0-9_-]*=(?:"[^"\n[\]]*[[\]][^"\n]*"|'[^'\n[\]]*[[\]][^'\n]*')(?=[\]\s])`;
+
+/** A character of a bare value that's no bracket and starts no `BRACKETED` attribute. */
+const PLAIN = String.raw`(?!${BRACKETED})[^[\]\n]`;
+
+/**
+ * A tag's own value, as in `[url=…]`, not in quotes. It may hold brackets in
+ * pairs, as an address can: `[url=https://example.com/a[1]]`. Named attributes
+ * after it may hold any bracket in their quotes. Only eight of them may, and no
+ * pairs outside quotes follow the first: without both limits, a tag opened
+ * inside each quoted value would read the rest of the text again.
+ */
+const BARE = String.raw`(?:${PLAIN}|\[[^[\]\n]*\])*(?:${BRACKETED}(?:${PLAIN})*){0,8}`;
 
 /**
  * An opening or closing tag: `[b]`, `[/b]`, `[url=https://…]`, `[*]`,
