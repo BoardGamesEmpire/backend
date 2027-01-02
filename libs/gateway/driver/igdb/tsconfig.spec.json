@@ -23,6 +23,9 @@
       "path": "../contract-testing/tsconfig.lib.json"
     },
     {
+      "path": "../../pacing/tsconfig.lib.json"
+    },
+    {
       "path": "../../../plugin/manifest/tsconfig.lib.json"
     }
   ]

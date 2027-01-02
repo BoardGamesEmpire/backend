@@ -7,6 +7,7 @@ import { IgdbHttpError } from './client/igdb-http.error';
 import { IgdbQuery } from './client/igdb-query';
 import type { IgdbCredentials } from './igdb-caller';
 import { IgdbCaller } from './igdb-caller';
+import { roomyBudget } from './testing/roomy-budget';
 import type { IgdbGame } from './types';
 
 const TOKEN_URL = 'http://127.0.0.1:4010/oauth2/token';
@@ -25,12 +26,21 @@ describe('IgdbCaller', () => {
 
   const tokenRequests = () => fetch.requests.filter(({ url }) => isTokenRequest(url));
 
+  /** Lets a call make the request it is about to make. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
   /** A caller over `fetch`, its first token fetched as the app's boot would. */
   const started = async (
     over: FakeFetch,
     credentials: () => IgdbCredentials = () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
   ) => {
-    const started = new IgdbCaller({ fetch: over, credentials, tokenUrl: TOKEN_URL, logger });
+    const started = new IgdbCaller({
+      budget: roomyBudget(),
+      fetch: over,
+      credentials,
+      tokenUrl: TOKEN_URL,
+      logger,
+    });
     await started.start();
 
     return started;
@@ -96,16 +106,17 @@ describe('IgdbCaller', () => {
       expect(tokenRequests()).toHaveLength(1);
     });
 
-    it('aborts the request when unsubscribed (#1082)', () => {
+    it('aborts the request when unsubscribed (#1082)', async () => {
       let signal: AbortSignal | undefined;
 
-      caller
+      const subscription = caller
         .call((_client, given) => {
           signal = given;
           return new Promise<never>(() => undefined);
         })
-        .subscribe()
-        .unsubscribe();
+        .subscribe();
+      await settle();
+      subscription.unsubscribe();
 
       expect(signal?.aborted).toBe(true);
     });
@@ -191,8 +202,6 @@ describe('IgdbCaller', () => {
       over.requests
         .filter(({ url }) => !isTokenRequest(url))
         .map(({ headers }) => [headers['client-id'], headers['authorization']]);
-
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
     it('a new pair gets its own token before the next query, which never carries the old one', async () => {
       const { upstream } = strictUpstream();
@@ -312,6 +321,7 @@ describe('IgdbCaller', () => {
     it('a call waiting on a refresh that another call started retries once when that refresh fails (#1084)', async () => {
       const upstream = withTokenAnswers([callEnded, () => tokenReply('token-2')]);
       const waiting = new IgdbCaller({
+        budget: roomyBudget(),
         fetch: upstream,
         credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         tokenUrl: TOKEN_URL,
@@ -347,6 +357,7 @@ describe('IgdbCaller', () => {
           : tokenReply('token-2');
       });
       const racing = new IgdbCaller({
+        budget: roomyBudget(),
         fetch: upstream,
         credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         tokenUrl: TOKEN_URL,
@@ -385,12 +396,12 @@ describe('IgdbCaller', () => {
           : tokenReply('token-3');
       });
       const racing = new IgdbCaller({
+        budget: roomyBudget(),
         fetch: upstream,
         credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         tokenUrl: TOKEN_URL,
         logger,
       });
-      const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
       const subscriptionA = racing.call(makeRequest401ThenSuccess<string>('result-a')).subscribe();
       const subscriptionB = racing.call(makeRequest401ThenSuccess<string>('result-b')).subscribe();
@@ -413,6 +424,7 @@ describe('IgdbCaller', () => {
     it('stops joining refreshes that ended with their call after four, failing with the last (#1084)', async () => {
       const upstream = withTokenAnswers([callEnded, callEnded, callEnded, callEnded, () => tokenReply('never-asked')]);
       const refused = new IgdbCaller({
+        budget: roomyBudget(),
         fetch: upstream,
         credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         tokenUrl: TOKEN_URL,
@@ -432,6 +444,7 @@ describe('IgdbCaller', () => {
         () => tokenReply('never-asked'),
       ]);
       const failing = new IgdbCaller({
+        budget: roomyBudget(),
         fetch: upstream,
         credentials: () => ({ clientId: 'id', clientSecret: 'secret' }),
         tokenUrl: TOKEN_URL,

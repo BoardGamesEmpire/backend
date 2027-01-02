@@ -14,6 +14,26 @@ exactly what it was asked before. It replaced `igdb-api-node`, whose
 rejects. The token endpoint stays a parameter, so the gateway app keeps
 `IGDB_TOKEN_URL`.
 
+## Pacing
+
+IGDB [allows](https://api-docs.igdb.com/#rate-limits) 4 requests a second, and
+8 open at once. The driver asks a budget before each query, so it stays inside
+both rather than finding out by a 429 (#1006). `src/lib/igdb-budget.ts` holds
+the numbers, and `@boardgamesempire/gateway-pacing` does the counting.
+
+- At most 4 queries go out in any 1.1 seconds, 1 of them kept for live calls.
+  The extra 100 ms is for queries that arrive closer together than they left.
+- At most 8 queries are open at once, 2 of them kept for live calls.
+- A live call waits up to 5 seconds for room. A background call is answered at
+  once.
+
+A call that finds no room answers `RESULT_STATUS_RATE_LIMITED`, with how long
+to wait. After a 429, no query goes out for a second. Token requests go to
+Twitch and aren't counted.
+
+Each driver counts only its own queries, and starts from nothing when it is
+created.
+
 ## The `testing` export
 
 `@bge/gateway-driver-igdb/testing` (`src/testing.ts`) gives the IGDB plugin's
