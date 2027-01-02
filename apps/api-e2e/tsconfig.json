@@ -34,6 +34,9 @@
       "path": "../../libs/api/game-import"
     },
     {
+      "path": "../../libs/gateway/driver/runtime"
+    },
+    {
       "path": "../../libs/api/product"
     },
     {

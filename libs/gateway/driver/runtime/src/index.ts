@@ -19,6 +19,7 @@ export * from './lib/plugin-driver-source';
 export * from './lib/served-plugin';
 export * from './lib/utils/coverage-filter';
 export * from './lib/utils/cross-references';
+export * from './lib/utils/game-match';
 export * from './lib/utils/hash-config';
 export * from './lib/utils/remote-connection-options';
 export * from './lib/utils/stored-enums';
